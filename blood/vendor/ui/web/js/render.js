@@ -1306,6 +1306,8 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
     const [x, y, w, h] = new Float32Array(buffer, p + RUN.rect, 4)
     const start = data.getUint32(p + RUN.byteOff, true), length = data.getUint32(p + RUN.byteLen, true)
     if (start + length > nt) throw Error('Invalid text range')
+    const sizeMilli = data.getUint16(p + RUN.sizeMilli, true)
+    if (sizeMilli === 0) continue
     const [red, green, blue, alpha] = new Uint8Array(buffer, p + RUN.rgba, 4)
     const rawAlign = data.getUint8(p + RUN.align)
     const banded = (rawAlign & (RUN_BANDED | RUN_CLIP_INDEX)) === (RUN_BANDED | RUN_CLIP_INDEX)
@@ -1330,12 +1332,10 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
     const rawScaleY = banded ? data.getFloat32(p + RUN.clip + 12, true) : 0
     const runScaleY = Number.isFinite(rawScaleY) && rawScaleY > 0 ? rawScaleY : runScale
     const face = data.getUint8(p + RUN.face)
-    const sizeMilli = data.getUint16(p + RUN.sizeMilli, true)
-    if (sizeMilli === 0) continue
     runs.push({
       x: x + data.getFloat32(p + RUN.shift, true), y: y + data.getFloat32(p + RUN.shift + 4, true), w, h,
       bounds, radii, band,
-      size: (sizeMilli / 64) * runScale,
+      size: (sizeMilli / 16) * runScale,
       scaleY: runScaleY / runScale,
       face,
       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,

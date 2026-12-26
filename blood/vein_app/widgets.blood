@@ -2,7 +2,7 @@ namespace vein_app
 
 /// Critically damped spring transition matching `crypt`'s crisp zero-overshoot controls.
 pub fn detent_spring() -> ui.Transition {
-    .Curve(ui.motion.Spring { duration: 0.12, bounce: 0.0 })
+    .Curve(motion.Spring { duration: 0.12, bounce: 0.0 })
 }
 
 /// Tier-1 tray card container (`bg_base` with subtle obsidian depth and crisp hairline edge).

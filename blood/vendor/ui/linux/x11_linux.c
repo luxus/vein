@@ -1360,9 +1360,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
                 uint32_t btn = 0u;
                 if (x11_button_code(bp->detail, &btn)) {
-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP,
-                               x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
-                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
+                        bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
                     // the wheel hits the event's logical position with no tick in between.

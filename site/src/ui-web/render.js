@@ -1346,7 +1346,7 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
     runs.push({
       x: x + data.getFloat32(p + RUN.shift, true), y: y + data.getFloat32(p + RUN.shift + 4, true), w, h,
       bounds, radii, band,
-      size: (sizeMilli / 64) * runScale,
+      size: (sizeMilli / 16) * runScale,
       scaleY: runScaleY / runScale,
       face,
       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,
