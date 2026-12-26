@@ -38,13 +38,6 @@ pub fn SearchIndexCache.new() -> SearchIndexCache {
     SearchIndexCache {}
 }
 
-/// Invalidates any cached search results.
-pub fn SearchIndexCache.clear(mut cache: SearchIndexCache) {
-    cache.valid = false
-    cache.query = ""
-    cache.indices = []
-}
-
 /// Returns cached indices when `(snapshot_rev, query.trim(), category_index)` matches;
 /// otherwise recomputes via `search_economy_entry_indices`.
 pub fn SearchIndexCache.get_or_search(

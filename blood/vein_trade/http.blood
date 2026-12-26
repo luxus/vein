@@ -160,15 +160,3 @@ pub fn send(move req: Request) -> Result<Response, TradeError> needs { http.Clie
         body: reply.body
     })
 }
-
-pub fn decode_json<T: std.Json>(resp: Response) -> Result<T, TradeError> {
-    try {
-        .Ok(std.json.decode_bytes<T>(resp.body)?)
-    } catch {
-        std.json.Bad { .. } => .Err(.ApiError {
-            status: resp.status
-            code: .None
-            message: "invalid JSON response"
-        })
-    }
-}

@@ -357,6 +357,9 @@ priv fn run_app() -> u8 needs {
     let startup_hud_until_ms: u64 = 0
     let startup_hud_logo: Option<ui.ImageId> = .None
     let startup_hud_logo_glow: Option<ui.ImageId> = .None
+    let startup_hud_logo_glow_core: Option<ui.ImageId> = .None
+    let startup_hud_logo_glow_mid: Option<ui.ImageId> = .None
+    let startup_hud_logo_glow_outer: Option<ui.ImageId> = .None
     if start_hidden {
         if open_startup_splash_hud() is .Some(hud) {
             fonts_install(mut hud)
@@ -364,12 +367,18 @@ priv fn run_app() -> u8 needs {
             seed_brand_logo(mut hud, mut splash_icons)
             let logo_id = splash_icons.get("brand:vein")
             let logo_glow_id = splash_icons.get("brand:vein_glow")
+            let logo_glow_core_id = splash_icons.get("brand:vein_glow_core")
+            let logo_glow_mid_id = splash_icons.get("brand:vein_glow_mid")
+            let logo_glow_outer_id = splash_icons.get("brand:vein_glow_outer")
             let hud_scene = ui.Scene.open<Msg>(128u64, STARTUP_SPLASH_W, STARTUP_SPLASH_H)
             let now_splash_ms = std.sys.Clock.now() / 1_000_000
             let splash_dur = if settings.reduced_motion { STARTUP_SPLASH_REDUCED_MS } else { STARTUP_SPLASH_DURATION_MS }
             let hud_state = StartupSplashState {
                 logo: logo_id
                 logo_glow: logo_glow_id
+                logo_glow_core: logo_glow_core_id
+                logo_glow_mid: logo_glow_mid_id
+                logo_glow_outer: logo_glow_outer_id
                 elapsed_ms: 0u64
                 reduced_motion: settings.reduced_motion
                 theme: settings.theme.clone()
@@ -383,6 +392,9 @@ priv fn run_app() -> u8 needs {
             startup_hud_until_ms = now_splash_ms + splash_dur
             startup_hud_logo = logo_id
             startup_hud_logo_glow = logo_glow_id
+            startup_hud_logo_glow_core = logo_glow_core_id
+            startup_hud_logo_glow_mid = logo_glow_mid_id
+            startup_hud_logo_glow_outer = logo_glow_outer_id
         } else {
             let _ = vein_platform.notify_desktop(
                 system_tray,
@@ -396,6 +408,9 @@ priv fn run_app() -> u8 needs {
         startup_hud_scene = .None
         startup_hud_logo = .None
         startup_hud_logo_glow = .None
+        startup_hud_logo_glow_core = .None
+        startup_hud_logo_glow_mid = .None
+        startup_hud_logo_glow_outer = .None
         if std.mem.replace(mut startup_hud, .None) is .Some(hud) {
             hud.close()
         }
@@ -497,7 +512,7 @@ priv fn run_app() -> u8 needs {
     }
 
     let now = vein_trade.now_unix_secs()
-    let cached_economy = vein_trade.EconomyCacheStore.load_for_league(settings.league).ok() ?? .None
+    let cached_economy = vein_trade.economy_cache_load_for_league(settings.league).ok() ?? .None
     let econ_status = if cached_economy is .Some(snap) {
         format_economy_status(snap, now)
     } else {
@@ -727,6 +742,9 @@ priv fn run_app() -> u8 needs {
                     startup_hud_start_ms = 0
                     startup_hud_logo = .None
                     startup_hud_logo_glow = .None
+                    startup_hud_logo_glow_core = .None
+                    startup_hud_logo_glow_mid = .None
+                    startup_hud_logo_glow_outer = .None
                     startup_hud_scene = .None
                     if std.mem.replace(mut startup_hud, .None) is .Some(hud) {
                         hud.close()
@@ -752,6 +770,9 @@ priv fn run_app() -> u8 needs {
                                     let hud_state = StartupSplashState {
                                         logo: startup_hud_logo
                                         logo_glow: startup_hud_logo_glow
+                                        logo_glow_core: startup_hud_logo_glow_core
+                                        logo_glow_mid: startup_hud_logo_glow_mid
+                                        logo_glow_outer: startup_hud_logo_glow_outer
                                         elapsed_ms: elapsed_hud_ms
                                         reduced_motion: hud_reduced
                                         theme: hud_theme
@@ -1073,6 +1094,9 @@ priv fn run_app() -> u8 needs {
                     startup_hud_start_ms = 0
                     startup_hud_logo = .None
                     startup_hud_logo_glow = .None
+                    startup_hud_logo_glow_core = .None
+                    startup_hud_logo_glow_mid = .None
+                    startup_hud_logo_glow_outer = .None
                     startup_hud_scene = .None
                     if std.mem.replace(mut startup_hud, .None) is .Some(hud) {
                         hud.close()

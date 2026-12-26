@@ -76,15 +76,6 @@ pub struct ReleaseInfo {
     pub install_asset: Option<ReleaseAssetInfo>
 }
 
-/// Detects the current installation channel from environment variables and executable path.
-pub fn detect_update_target() -> UpdateTarget needs { std.sys.Env } {
-    let exe = match std.os.argv0_bytes() {
-        .Some(b) => (try b.to_str()).ok() ?? ""
-        .None => ""
-    }
-    detect_update_target_for_exe(exe)
-}
-
 /// Detects the current installation channel using an explicitly resolved executable path.
 pub fn detect_update_target_for_exe(exe: str) -> UpdateTarget needs { std.sys.Env } {
     let appimage_env = std.sys.Env.var("APPIMAGE")
@@ -414,19 +405,6 @@ pub fn download_and_verify_release(
         return .Err(.IntegrityFailed("downloaded update failed SHA-256 verification"))
     }
     .Ok(asset_bytes)
-}
-
-/// Downloads a release asset and its `.sha256` sidecar, verifying digest and host allowlist.
-pub fn download_and_verify_asset(asset_url: str, sha256_url: str) -> Result<Vec<u8>, TradeError> needs { http.Client } {
-    download_and_verify_release(
-        ReleaseAssetInfo {
-            name: "asset"
-            download_url: asset_url.clone()
-            sha256_url: sha256_url.clone()
-            sig_url: .None
-        },
-        "",
-    )
 }
 
 /// Atomically writes a verified update binary under `<base_dir>/updates/<version>/<asset_name>`.

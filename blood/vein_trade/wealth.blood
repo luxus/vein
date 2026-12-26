@@ -175,30 +175,6 @@ pub fn value_wealth_snapshot(
     }
 }
 
-/// Re-values an existing snapshot's items against a newer `EconomySnapshot`.
-pub fn WealthSnapshot.revalue(
-    snapshot: WealthSnapshot,
-    economy: EconomySnapshot,
-) -> WealthSnapshot {
-    let raw_tabs: Vec<(str, Vec<(str, Option<str>, u64)>)> = Vec.with_capacity(snapshot.tabs.len())
-    for t in 0..snapshot.tabs.len() {
-        let tab = snapshot.tabs[t]
-        let items: Vec<(str, Option<str>, u64)> = Vec.with_capacity(tab.items.len())
-        for i in 0..tab.items.len() {
-            let item = tab.items[i]
-            items.push((item.name.clone(), item.base_type.clone(), item.quantity))
-        }
-        raw_tabs.push((tab.tab_name.clone(), items))
-    }
-    value_wealth_snapshot(
-        snapshot.league,
-        snapshot.captured_at_unix,
-        snapshot.source,
-        raw_tabs.view_of(),
-        economy,
-    )
-}
-
 /// Syncs wealth from `source`.
 /// `ManualSnapshot` values immediately against `economy`; `OAuthStashApi` returns typed
 /// `PoE2StashApiPending` until GGG enables `account:stashes` for PoE 2.
@@ -240,24 +216,21 @@ pub fn append_bounded_snapshots(
     out
 }
 
-/// Bounded JSON snapshot store under `~/.local/state/vein/wealth/{league_slug}.json`.
-@derive(Copy)
-pub struct WealthStore {}
-
-pub fn WealthStore.default_dir() -> Result<str, TradeError> needs { std.sys.Env } {
+/// Bounded JSON snapshot store helpers under `~/.local/state/vein/wealth/{league_slug}.json`.
+pub fn wealth_store_default_dir() -> Result<str, TradeError> needs { std.sys.Env } {
     let state_dir = default_state_dir() ?? {
         return .Err(.CacheIo(state_dir_missing_error()))
     }
     .Ok(std.path.join(state_dir, "wealth"))
 }
 
-pub fn WealthStore.path_for_league(league: str) -> Result<str, TradeError> needs { std.sys.Env } {
-    let dir = WealthStore.default_dir()?
+pub fn wealth_store_path_for_league(league: str) -> Result<str, TradeError> needs { std.sys.Env } {
+    let dir = wealth_store_default_dir()?
     let slug = league_cache_slug(league)
     .Ok(std.path.join(dir, "$slug.json"))
 }
 
-pub fn WealthStore.load_from_path(path: str) -> Result<WealthHistory, TradeError> needs { std.sys.Fs } {
+pub fn wealth_store_load_from_path(path: str) -> Result<WealthHistory, TradeError> needs { std.sys.Fs } {
     let .Some((raw, _updated_at)) = read_text_bounded(path, MAX_WEALTH_FILE_BYTES, "wealth history")? else {
         return .Ok(WealthHistory { league: "", snapshots: [] })
     }
@@ -268,9 +241,9 @@ pub fn WealthStore.load_from_path(path: str) -> Result<WealthHistory, TradeError
     }
 }
 
-pub fn WealthStore.load_league(league: str) -> Result<WealthHistory, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let path = WealthStore.path_for_league(league)?
-    let history = WealthStore.load_from_path(path)?
+pub fn wealth_store_load_league(league: str) -> Result<WealthHistory, TradeError> needs { std.sys.Env, std.sys.Fs } {
+    let path = wealth_store_path_for_league(league)?
+    let history = wealth_store_load_from_path(path)?
     if history.league.is_empty() {
         history.league = league.clone()
     }
@@ -278,7 +251,7 @@ pub fn WealthStore.load_league(league: str) -> Result<WealthHistory, TradeError>
 }
 
 /// Persists `history` atomically via `NativeFs` (`0700` dir, `0600` file, unique temp name).
-pub fn WealthStore.save_to_path_private(
+pub fn wealth_store_save_to_path_private(
     path: str,
     history: WealthHistory,
 ) -> Result<(), TradeError> needs { NativeFs } {
@@ -303,17 +276,17 @@ pub fn WealthStore.save_to_path_private(
 }
 
 /// Loads, appends (bounded to `MAX_WEALTH_SNAPSHOTS`), and saves atomically via `NativeFs`.
-pub fn WealthStore.append_league_private(
+pub fn wealth_store_append_league_private(
     league: str,
     move snapshot: WealthSnapshot,
 ) -> Result<WealthHistory, TradeError> needs { std.sys.Env, std.sys.Fs, NativeFs } {
-    let path = WealthStore.path_for_league(league)?
-    let existing = WealthStore.load_from_path(path)?
+    let path = wealth_store_path_for_league(league)?
+    let existing = wealth_store_load_from_path(path)?
     let bounded = append_bounded_snapshots(existing.snapshots.view_of(), move snapshot, MAX_WEALTH_SNAPSHOTS)
     let updated = WealthHistory {
         league: league.clone()
         snapshots: bounded
     }
-    WealthStore.save_to_path_private(path, updated)?
+    wealth_store_save_to_path_private(path, updated)?
     .Ok(updated)
 }

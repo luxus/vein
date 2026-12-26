@@ -557,17 +557,6 @@ pub fn SessionTelemetry.maps_per_hour(t: SessionTelemetry) -> f64 {
     t.maps_run.to_f64() * 3600.0 / t.session_active_secs.to_f64()
 }
 
-pub fn SessionTelemetry.avg_map_clear_secs(t: SessionTelemetry) -> f64 {
-    if t.completed_maps == 0 { return 0.0 }
-    t.total_map_clear_secs.to_f64() / t.completed_maps.to_f64()
-}
-
-pub fn SessionTelemetry.hideout_ratio(t: SessionTelemetry) -> f64 {
-    let total = t.hideout_secs + t.map_secs
-    if total == 0 { return 0.0 }
-    t.hideout_secs.to_f64() / total.to_f64()
-}
-
 pub fn SessionTelemetry.total_earnings_div(t: SessionTelemetry) -> f64 {
     t.priced_drops_div + t.trade_sales_div
 }

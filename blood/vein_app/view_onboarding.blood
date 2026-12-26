@@ -68,13 +68,13 @@ pub fn render_onboarding_content(model: Model, p: Palette, mut v: ui.View<Msg>) 
                 }
             }
 
-            // Sleek obsidian progress track with circular milestone dots (25% -> 50% -> 75% -> 100%)
-            v.row("ob_vessel_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, pad: ui.Insets.xy(22.0, 0.0), align: .Center }) { mut v =>
+            // Carved fractured-obsidian vein progress track with milestone sockets (25% -> 50% -> 75% -> 100%)
+            v.row("ob_vessel_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, pad: ui.Insets.xy(22.0, 0.0), align: .Center }) { mut v =>
                 render_onboarding_progress_vessel(
                     mut v,
                     "ob_progress_vessel",
                     ONBOARDING_CARD_W - 44.0,
-                    16.0,
+                    26.0,
                     progress,
                     pulse,
                     reduced,
@@ -126,7 +126,7 @@ priv fn render_awakening_view(icons: IconGpuStore, elapsed_ms: u64, reduced_moti
         v.on_click(.SkipAwakening)
         render_awakening_canvas(mut v, "aw_canvas", ONBOARDING_CARD_W, ONBOARDING_CARD_H, elapsed_ms, reduced_motion, p)
 
-        // Centered obsidian `vein.png` emblem matching startup splash (quiet dark rim + inner V-fissure pulse)
+        // Centered obsidian `vein-logo.png` emblem matching startup splash (heart-in-stone inside-out pulse)
         let emblem_top = (ONBOARDING_CARD_H * 0.36) - 56.0
         v.col("aw_emblem_wrap", ui.Box {
             w: .Fill
@@ -135,36 +135,21 @@ priv fn render_awakening_view(icons: IconGpuStore, elapsed_ms: u64, reduced_moti
             justify: .Start
             pad: ui.Insets { left: 0.0, top: emblem_top, right: 0.0, bottom: 0.0 }
         }) { mut v =>
-            let rim_col = ui.Color.from_rgb(0x1C1012u32, env * 0.36)
-            let logo_st = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x0B0608u32, env))
-                border: .Some(rim_col)
-                border_w: 0.75
-                radius: 22.0
-                corners: .Squircle
-                clip_children: true
-                scale: entry_scale
-                opacity: env
-            })
-            v.stack("aw_emblem", ui.Box { w: .Fixed { pt: 112.0 }, h: .Fixed { pt: 112.0 }, style: logo_st }) { mut v =>
-                if icons.get("brand:vein") is .Some(img_id) {
-                    v.image("aw_logo_img", ui.Size { w: 112.0, h: 112.0 }, img_id)
-                } else {
-                    draw_vein_logo(mut v, "aw_logo_fb", 112.0, p)
-                }
-                if icons.get("brand:vein_glow") is .Some(glow_id) {
-                    let v_pulse_alpha = logo_v_pulse_alpha(elapsed_ms, env, reduced_motion)
-                    let glow_ov_st = v.style(ui.Style {
-                        overlay: true
-                        blocks_input: false
-                        bg: .Some(ui.Color.clear())
-                        opacity: v_pulse_alpha
-                    })
-                    v.row("aw_v_glow_wrap", ui.Box { w: .Fixed { pt: 112.0 }, h: .Fixed { pt: 112.0 }, style: glow_ov_st }) { mut v =>
-                        v.image("aw_v_glow", ui.Size { w: 112.0, h: 112.0 }, glow_id)
-                    }
-                }
-            }
+            render_heart_in_stone_emblem(
+                mut v,
+                "aw_emblem",
+                112.0,
+                icons.get("brand:vein"),
+                icons.get("brand:vein_glow"),
+                icons.get("brand:vein_glow_core"),
+                icons.get("brand:vein_glow_mid"),
+                icons.get("brand:vein_glow_outer"),
+                elapsed_ms,
+                env,
+                entry_scale,
+                reduced_motion,
+                p,
+            )
         }
 
         // 18 tumbling gold/black volcanic ash flakes matching startup splash z-order

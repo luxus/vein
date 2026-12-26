@@ -63,11 +63,6 @@ pub fn parse_proc_environ_var(bytes: [u8], key: str) -> Option<str> {
     .None
 }
 
-/// Walks `/proc` starting at `pid` to detect whether the process runs inside Gamescope.
-pub fn detect_gamescope(pid: u32) -> Result<Option<GamescopeInfo>, PlatformError> needs { std.sys.Fs } {
-    detect_gamescope_in("/proc", pid)
-}
-
 /// Scans `/proc` for a running PoE 2 process hosted inside any Gamescope compositor.
 pub fn find_running_gamescope_poe2() -> Option<GamescopeInfo> needs { std.sys.Fs } {
     find_running_gamescope_poe2_in("/proc")

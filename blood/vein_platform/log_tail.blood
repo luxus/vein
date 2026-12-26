@@ -22,11 +22,6 @@ pub fn ClientLogTailer.open_at_end(move path: str) -> Result<ClientLogTailer, Pl
     .Ok(ClientLogTailer { path: path, offset: len, dev_ino: identity, partial: [], bom_checked: len >= 3 })
 }
 
-/// The watched log file path.
-pub fn ClientLogTailer.path(tailer: ClientLogTailer) -> str {
-    tailer.path.clone()
-}
-
 /// Reads newly appended complete lines since the previous poll (up to 256 KB per tick).
 /// Strips a leading UTF-8 BOM at offset 0 and follows symlinks to regular files.
 pub fn ClientLogTailer.poll_lines(mut tailer: ClientLogTailer) -> Result<Vec<str>, PlatformError> needs { std.sys.Fs } {

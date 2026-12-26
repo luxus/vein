@@ -288,3 +288,57 @@ test "vascular meander, lub-dub pressure wave, dilation, and Murray law stay bou
     assert me_z >= -4.0 && me_z <= 4.0
     assert wave_z > 0.99 && dil_z >= 1.55 && dw_z > 1.0 && dw_z < 2.5
 }
+
+@budget(max_heap_allocs: 0)
+priv fn sample_heart_zones_zero_alloc(elapsed_ms: u64, env: f32, reduced: bool) -> (f32, f32, f32, f32) {
+    let n_src = noise.Noise { seed: 53u32 }
+    (
+        logo_heart_zone_alpha(elapsed_ms, 0u8, env, reduced),
+        logo_heart_zone_alpha(elapsed_ms, 1u8, env, reduced),
+        logo_heart_zone_alpha(elapsed_ms, 2u8, env, reduced),
+        stone_channel_y(n_src, 13.0, 0.5, 2.05),
+    )
+}
+
+test "logo_heart_zone_alpha propagates strictly inside-out with zero heap allocs" {
+    for step in 0u64..64u64 {
+        let t = step * 25u64
+        let c = logo_heart_zone_alpha(t, 0u8, 1.0, false)
+        let m = logo_heart_zone_alpha(t, 1u8, 1.0, false)
+        let o = logo_heart_zone_alpha(t, 2u8, 1.0, false)
+        assert c >= 0.0 && c <= 1.0
+        assert m >= 0.0 && m <= 1.0
+        assert o >= 0.0 && o <= 1.0
+    }
+
+    // At systolic lub peak (1920 ms): core peaks ahead of mid (85 ms lag) and outer (175 ms lag)
+    let c0 = logo_heart_zone_alpha(1920u64, 0u8, 1.0, false)
+    let m0 = logo_heart_zone_alpha(1920u64, 1u8, 1.0, false)
+    let o0 = logo_heart_zone_alpha(1920u64, 2u8, 1.0, false)
+    let c_rest = logo_heart_zone_alpha(1200u64, 0u8, 1.0, false)
+    assert c0 > m0 && m0 > o0
+    assert c0 > 0.82 && (c0 - c_rest) > 0.60
+
+    // At 2005 ms (lub + 85 ms): mid zone reaches its peak
+    let m1 = logo_heart_zone_alpha(2005u64, 1u8, 1.0, false)
+    assert m1 > m0
+
+    // At 2095 ms (lub + 175 ms): outer zone reaches its peak
+    let o2 = logo_heart_zone_alpha(2095u64, 2u8, 1.0, false)
+    assert o2 > o0
+
+    // Safe wraparound when elapsed_ms < delay (no underflow)
+    let w_mid = logo_heart_zone_alpha(10u64, 1u8, 1.0, false)
+    let w_out = logo_heart_zone_alpha(10u64, 2u8, 1.0, false)
+    assert w_mid >= 0.0 && w_mid <= 1.0
+    assert w_out >= 0.0 && w_out <= 1.0
+
+    // Zero env and reduced motion
+    assert logo_heart_zone_alpha(1920u64, 0u8, 0.0, false) == 0.0
+    assert logo_heart_zone_alpha(1920u64, 0u8, 1.0, true) > logo_heart_zone_alpha(1920u64, 1u8, 1.0, true)
+    assert logo_heart_zone_alpha(1920u64, 1u8, 1.0, true) > logo_heart_zone_alpha(1920u64, 2u8, 1.0, true)
+
+    let (cz, mz, oz, sy) = sample_heart_zones_zero_alloc(1920u64, 1.0, false)
+    assert cz > mz && mz > oz
+    assert sy >= 10.0 && sy <= 16.0
+}

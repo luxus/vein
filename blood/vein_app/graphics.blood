@@ -432,7 +432,7 @@ pub fn seed_cached_icons(
     seed_brand_logo(mut sh, mut store)
     for ci in 0..CORE_ICON_URLS.len() {
         let (cur_key, url) = CORE_ICON_URLS[ci]
-        if vein_trade.IconCacheStore.load_cached(url) is .Some(bytes) {
+        if vein_trade.icon_cache_load_cached(url) is .Some(bytes) {
             if decode_icon_rgba(bytes.view_of()) is .Some((rgba, w, h)) {
                 let id = match store.get(cur_key) {
                     .Some(old_id) => sh.replace_image(old_id, rgba.view_of(), w, h)
@@ -449,7 +449,7 @@ pub fn seed_cached_icons(
         if store.get(url) is .Some(_) {
             continue
         }
-        if vein_trade.IconCacheStore.load_cached(url) is .Some(bytes) {
+        if vein_trade.icon_cache_load_cached(url) is .Some(bytes) {
             if decode_icon_rgba(bytes.view_of()) is .Some((rgba, w, h)) {
                 let id = sh.upload_image(rgba.view_of(), w, h)
                 store.insert(url, id)
@@ -497,8 +497,38 @@ pub fn currency_store_key_for_name(name: str) -> Option<str> {
     }
 }
 
+priv fn glow_smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    if e1 <= e0 {
+        return if x >= e1 { 1.0 } else { 0.0 }
+    }
+    let t = (x - e0) / (e1 - e0)
+    let c = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    c * c * (3.0 - 2.0 * c)
+}
+
+priv fn glow_sqrt_pos(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0
+    }
+    let g: f32 = if x < 1.0 { 0.5 } else { x * 0.5 }
+    for _i in 0..6 {
+        g = 0.5 * (g + x / g)
+    }
+    g
+}
+
+priv fn glow_byte(val: f32) -> u8 {
+    let i = val.to_i32()
+    if i < 0 { 0u8 } else if i > 255 { 255u8 } else { i.to_u8() }
+}
+
 pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    if store.get("brand:vein") is .Some(_) && store.get("brand:vein_glow") is .Some(_) {
+    if store.get("brand:vein") is .Some(_)
+        && store.get("brand:vein_glow") is .Some(_)
+        && store.get("brand:vein_glow_core") is .Some(_)
+        && store.get("brand:vein_glow_mid") is .Some(_)
+        && store.get("brand:vein_glow_outer") is .Some(_)
+    {
         return
     }
     let roots = data_search_roots()
@@ -517,39 +547,104 @@ pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
                     let id = sh.upload_image(rgba.view_of(), w, h)
                     store.insert("brand:vein", id)
                 }
-                if store.get("brand:vein_glow") is .None {
+                let need_full = store.get("brand:vein_glow") is .None
+                let need_core = store.get("brand:vein_glow_core") is .None
+                let need_mid = store.get("brand:vein_glow_mid") is .None
+                let need_outer = store.get("brand:vein_glow_outer") is .None
+                if need_full || need_core || need_mid || need_outer {
                     let total = w * h * 4
-                    let glow: Vec<u8> = Vec.with_capacity(total)
-                    let idx: u64 = 0
-                    while idx + 3 < total && idx + 3 < rgba.len() {
-                        let r = rgba[idx].to_i32()
-                        let g = rgba[idx + 1].to_i32()
-                        let b = rgba[idx + 2].to_i32()
-                        let a = rgba[idx + 3].to_i32()
-                        let mg = if g > b { g } else { b }
-                        let excess = if r > mg { r - mg } else { 0 }
-                        if a > 0 && excess > 24 {
-                            let raw_k = (excess - 24).to_f32() / 145.0
-                            let boosted = if r > 235 && g > 130 { raw_k + 0.35 } else { raw_k }
-                            let k = if boosted < 0.0 { 0.0 } else if boosted > 1.0 { 1.0 } else { boosted }
-                            let gg = if g + 16 > 255 { 255 } else { g + 16 }
-                            let bb = if b + 24 > 255 { 255 } else { b + 24 }
-                            let aa = (k * (a.to_f32() / 255.0) * 255.0).to_i32()
-                            let aa_c = if aa < 0 { 0 } else if aa > 255 { 255 } else { aa }
-                            glow.push(255u8)
-                            glow.push(gg.to_u8())
-                            glow.push(bb.to_u8())
-                            glow.push(aa_c.to_u8())
-                        } else {
-                            glow.push(0u8)
-                            glow.push(0u8)
-                            glow.push(0u8)
-                            glow.push(0u8)
+                    let glow_full: Vec<u8> = if need_full { Vec.with_capacity(total) } else { [] }
+                    let glow_core: Vec<u8> = if need_core { Vec.with_capacity(total) } else { [] }
+                    let glow_mid: Vec<u8> = if need_mid { Vec.with_capacity(total) } else { [] }
+                    let glow_outer: Vec<u8> = if need_outer { Vec.with_capacity(total) } else { [] }
+                    let wf = if w > 1 { (w - 1).to_f32() } else { 1.0 }
+                    let hf = if h > 1 { (h - 1).to_f32() } else { 1.0 }
+                    for py in 0..h {
+                        let ny = py.to_f32() / hf
+                        let dy = (ny - 0.72) * 0.92
+                        let row_off = py * w * 4
+                        for px in 0..w {
+                            let idx = row_off + px * 4
+                            if idx + 3 >= rgba.len() {
+                                break
+                            }
+                            let r = rgba[idx].to_i32()
+                            let g = rgba[idx + 1].to_i32()
+                            let b = rgba[idx + 2].to_i32()
+                            let a = rgba[idx + 3].to_i32()
+                            let mg = if g > b { g } else { b }
+                            let excess = if r > mg { r - mg } else { 0 }
+                            if a > 0 && excess > 24 {
+                                let raw_k = (excess - 24).to_f32() / 145.0
+                                let boosted = if r > 235 && g > 130 { raw_k + 0.35 } else { raw_k }
+                                let k = if boosted < 0.0 { 0.0 } else if boosted > 1.0 { 1.0 } else { boosted }
+                                let af = a.to_f32() / 255.0
+                                let nx = px.to_f32() / wf
+                                let dx = (nx - 0.50) * 1.15
+                                let dist = glow_sqrt_pos(dx * dx + dy * dy)
+                                if need_full {
+                                    let gg = if g + 16 > 255 { 255 } else { g + 16 }
+                                    let bb = if b + 24 > 255 { 255 } else { b + 24 }
+                                    glow_full.push(255u8)
+                                    glow_full.push(gg.to_u8())
+                                    glow_full.push(bb.to_u8())
+                                    glow_full.push(glow_byte(k * af * 255.0))
+                                }
+                                if need_core {
+                                    let wm = 1.0 - glow_smoothstep(0.11, 0.27, dist)
+                                    let gg = if g + 42 > 255 { 255 } else { g + 42 }
+                                    let bb = if b + 38 > 255 { 255 } else { b + 38 }
+                                    glow_core.push(255u8)
+                                    glow_core.push(gg.to_u8())
+                                    glow_core.push(bb.to_u8())
+                                    glow_core.push(glow_byte(k * wm * af * 255.0))
+                                }
+                                if need_mid {
+                                    let wm = glow_smoothstep(0.10, 0.24, dist) * (1.0 - glow_smoothstep(0.36, 0.54, dist))
+                                    let gg = if g + 20 > 255 { 255 } else { g + 20 }
+                                    let bb = if b + 24 > 255 { 255 } else { b + 24 }
+                                    glow_mid.push(255u8)
+                                    glow_mid.push(gg.to_u8())
+                                    glow_mid.push(bb.to_u8())
+                                    glow_mid.push(glow_byte(k * wm * af * 255.0))
+                                }
+                                if need_outer {
+                                    let wm = glow_smoothstep(0.34, 0.52, dist)
+                                    let gg = if g + 10 > 255 { 255 } else { g + 10 }
+                                    let bb = if b + 16 > 255 { 255 } else { b + 16 }
+                                    glow_outer.push(248u8)
+                                    glow_outer.push(gg.to_u8())
+                                    glow_outer.push(bb.to_u8())
+                                    glow_outer.push(glow_byte(k * wm * af * 255.0))
+                                }
+                            } else {
+                                if need_full {
+                                    glow_full.push(0u8); glow_full.push(0u8); glow_full.push(0u8); glow_full.push(0u8)
+                                }
+                                if need_core {
+                                    glow_core.push(0u8); glow_core.push(0u8); glow_core.push(0u8); glow_core.push(0u8)
+                                }
+                                if need_mid {
+                                    glow_mid.push(0u8); glow_mid.push(0u8); glow_mid.push(0u8); glow_mid.push(0u8)
+                                }
+                                if need_outer {
+                                    glow_outer.push(0u8); glow_outer.push(0u8); glow_outer.push(0u8); glow_outer.push(0u8)
+                                }
+                            }
                         }
-                        idx += 4
                     }
-                    let gid = sh.upload_image(glow.view_of(), w, h)
-                    store.insert("brand:vein_glow", gid)
+                    if need_full {
+                        store.insert("brand:vein_glow", sh.upload_image(glow_full.view_of(), w, h))
+                    }
+                    if need_core {
+                        store.insert("brand:vein_glow_core", sh.upload_image(glow_core.view_of(), w, h))
+                    }
+                    if need_mid {
+                        store.insert("brand:vein_glow_mid", sh.upload_image(glow_mid.view_of(), w, h))
+                    }
+                    if need_outer {
+                        store.insert("brand:vein_glow_outer", sh.upload_image(glow_outer.view_of(), w, h))
+                    }
                 }
                 return
             }
@@ -563,7 +658,7 @@ pub fn draw_vein_brand_logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, icons
     if icons.get("brand:vein") is .Some(img_id) {
         let rim = v.style(ui.Style {
             bg: .Some(ui.Color.from_rgb(0x0B0809u32, 1.0))
-            border: .Some(ui.Color.from_rgb(0x6E171Fu32, 0.72))
+            border: .Some(ui.Color.from_rgb(0x8A1826u32, 0.80))
             border_w: 1.0
             radius: size * 0.21
             corners: .Squircle

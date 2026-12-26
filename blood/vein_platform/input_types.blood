@@ -167,11 +167,6 @@ pub fn build_find_sequence_with_ctrl(held: [ModifierKey], ctrl: ModifierKey) -> 
     actions
 }
 
-/// Builds a modifier-clean find-in-stash sequence (`Ctrl+F`, `Ctrl+A`, `Ctrl+V`).
-pub fn build_find_sequence(held: [ModifierKey]) -> Vec<KeyAction> {
-    build_find_sequence_with_ctrl(held, choose_copy_ctrl_key(held))
-}
-
 priv fn release_held(held_modifiers: [ModifierKey], mut actions: Vec<KeyAction>) {
     for i in 0..held_modifiers.len() {
         actions.push(KeyAction { key: .Modifier(held_modifiers[i]), pressed: false })

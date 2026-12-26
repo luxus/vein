@@ -253,11 +253,6 @@ pub fn NumericFilterField.toggle_exclude(mut field: NumericFilterField) {
     }
 }
 
-/// Adjusts the primary numeric bound by `steps` increments.
-pub fn NumericFilterField.step(mut field: NumericFilterField, steps: i32) -> bool {
-    field.step_bound(true, steps)
-}
-
 /// Adjusts either the `min` (`is_min == true`) or `max` bound by `steps` increments.
 /// Single-bound chips (`!is_range`) always read and write `min_text` so updates never land in a dead field.
 pub fn NumericFilterField.step_bound(mut field: NumericFilterField, is_min: bool, steps: i32) -> bool {

@@ -122,8 +122,8 @@ pub fn refresh_stats_cache_if_stale(
     force: bool,
 ) -> Option<vein_core.StatDatabase> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
     if !force {
-        if vein_trade.StatsCacheStore.load_default() is .Ok(.Some((_, updated_at))) {
-            if !vein_trade.StatsCacheStore.is_stale(updated_at, now_unix, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
+        if vein_trade.stats_cache_load_default() is .Ok(.Some((_, updated_at))) {
+            if !vein_trade.stats_cache_is_stale(updated_at, now_unix, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
                 return .None
             }
         }
@@ -138,7 +138,7 @@ pub fn refresh_stats_cache_if_stale(
     if vein_core.stats_template_count(db) < 500 {
         return .None
     }
-    let _ = vein_trade.StatsCacheStore.save(raw_json)
+    let _ = vein_trade.stats_cache_save(raw_json)
     .Some(db)
 }
 
@@ -155,7 +155,7 @@ pub fn load_stat_database() -> Option<vein_core.StatDatabase> needs { std.sys.Fs
             }
         }
     }
-    if vein_trade.StatsCacheStore.load_default() is .Ok(.Some((cached_json, _age))) {
+    if vein_trade.stats_cache_load_default() is .Ok(.Some((cached_json, _age))) {
         if cached_json.len() > 32 {
             let cached_bytes = std.bytes.of_str(cached_json)
             if vein_core.load_stat_database_with_polarity(cached_bytes.view_of(), aliases.view_of(), lb_opt_bytes.view_of()) is .Some(db) {
@@ -255,7 +255,7 @@ pub fn load_anointment_database() -> Option<vein_core.AnointmentDb> needs { std.
 
 /// Loads persisted `AppSettings`, falling back to defaults.
 pub fn load_settings_or_default() -> vein_platform.AppSettings needs { std.sys.Env, std.sys.Fs } {
-    match vein_platform.SettingsStore.load_default() {
+    match vein_platform.settings_load_default() {
         .Ok(.Some(loaded)) => loaded
         _ => vein_platform.AppSettings {}
     }
@@ -818,7 +818,7 @@ pub fn run_worker_loop(
                 if std.os.target() is .Windows {
                     let _ = vein_platform.windows_clipboard_write(term)
                     std.time.sleep(std.time.millis(15))
-                    let _ = vein_platform.WindowsInputInjector.send_find_sequence(held_modifiers.view_of(), vein_platform.CopyTiming {})
+                    let _ = vein_platform.windows_send_find_sequence(held_modifiers.view_of(), vein_platform.CopyTiming {})
                     if settings.restore_clipboard {
                         std.time.sleep(std.time.millis(90))
                         if prev_clip is .Some(old) {
@@ -846,7 +846,7 @@ pub fn run_worker_loop(
             }
             .StashScroll { go_left } => {
                 if std.os.target() is .Windows {
-                    let _ = vein_platform.WindowsInputInjector.send_arrow(go_left, vein_platform.CopyTiming {})
+                    let _ = vein_platform.windows_send_arrow(go_left, vein_platform.CopyTiming {})
                 } else {
                     if uinput_inj is .None {
                         uinput_inj = vein_platform.UinputInjector.open().ok()
@@ -908,7 +908,7 @@ pub fn run_worker_loop(
                 if std.os.target() is .Windows {
                     let _ = vein_platform.windows_clipboard_write(text)
                     std.time.sleep(std.time.millis(20))
-                    let ok = vein_platform.WindowsInputInjector.send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
+                    let ok = vein_platform.windows_send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
                     let _ = ev_tx.try_send(.Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
                 } else {
                     let _ = vein_platform.linux_clipboard_write(text, .None)
@@ -928,7 +928,7 @@ pub fn run_worker_loop(
                 if std.os.target() is .Windows {
                     let _ = vein_platform.windows_clipboard_write(text)
                     std.time.sleep(std.time.millis(20))
-                    let ok = vein_platform.WindowsInputInjector.send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
+                    let ok = vein_platform.windows_send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
                     let _ = ev_tx.try_send(.Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
                 } else {
                     let _ = vein_platform.linux_clipboard_write(text, .None)

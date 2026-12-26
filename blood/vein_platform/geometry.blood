@@ -89,13 +89,6 @@ priv fn monitor_contains_physical(mon: MonitorInfo, cursor_phys: CursorPos) -> b
     cursor_phys.x >= x0 && cursor_phys.x < x0 + width && cursor_phys.y >= y0 && cursor_phys.y < y0 + height
 }
 
-/// Returns the logical pixel height of the monitor containing `cursor` (logical coords).
-pub fn monitor_logical_height_for(cursor: CursorPos, monitors: [MonitorInfo]) -> Option<f32> {
-    let selected = select_logical(cursor, monitors)
-    let .Some(mon) = selected else { return .None }
-    .Some(mon.height.to_f32() / normalized_scale(mon.scale))
-}
-
 priv fn select_logical(cursor: CursorPos, monitors: [MonitorInfo]) -> Option<MonitorInfo> {
     for i in 0..monitors.len() {
         if monitor_contains_logical(monitors[i], cursor) {

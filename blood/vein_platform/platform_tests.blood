@@ -992,12 +992,12 @@ test "NotesStore round-trips privately, returns empty on missing, and enforces 3
         let path = std.path.join(dir.path(), "notes.txt")
 
         // Missing file returns empty string.
-        assert NotesStore.load_from(path)? == ""
+        assert notes_load_from(path)? == ""
 
         // Basic round-trip.
         let sample = "T15 farm plan:\n- Breach + Delirium\n- Note: café"
-        NotesStore.save_to(path, sample)?
-        assert NotesStore.load_from(path)? == sample
+        notes_save_to(path, sample)?
+        assert notes_load_from(path)? == sample
 
         // Multi-byte payload exceeding MAX_NOTES_BYTES truncates safely on a UTF-8 boundary.
         let big = "a"
@@ -1005,8 +1005,8 @@ test "NotesStore round-trips privately, returns empty on missing, and enforces 3
             big.push("é")
         }
         assert big.len() > MAX_NOTES_BYTES
-        NotesStore.save_to(path, big)?
-        let reloaded = NotesStore.load_from(path)?
+        notes_save_to(path, big)?
+        let reloaded = notes_load_from(path)?
         assert reloaded.len() <= MAX_NOTES_BYTES
         assert reloaded.len() == MAX_NOTES_BYTES - 1
         let rb: Vec<u8> = []
@@ -1016,7 +1016,7 @@ test "NotesStore round-trips privately, returns empty on missing, and enforces 3
         // Externally bloated file > MAX_NOTES_BYTES is rejected on load.
         let bloated = Vec.filled(MAX_NOTES_BYTES + 1, 65u8)
         std.sys.Fs.write(path, bloated)?
-        assert NotesStore.load_from(path) is .Err(.SettingsIo(_))
+        assert notes_load_from(path) is .Err(.SettingsIo(_))
     }
 }
 

@@ -29,18 +29,6 @@ pub fn UinputInjector.open() -> Result<UinputInjector, PlatformError> needs { Li
     }
 }
 
-/// Emits a modifier-clean `Ctrl+C` using the supplied press/release timings.
-pub fn UinputInjector.send_copy(
-    injector: UinputInjector,
-    held_modifiers: [ModifierKey],
-    timing: CopyTiming,
-    restore_modifiers: bool,
-) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_copy_sequence(held_modifiers, restore_modifiers)
-    emit_actions(injector.fd, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
-}
-
 /// Emits a modifier-clean `Ctrl+Alt+C` so PoE 2 includes advanced mod roll ranges.
 pub fn UinputInjector.send_advanced_copy(
     injector: UinputInjector,

@@ -128,19 +128,9 @@ pub fn EvdevHotkeyListener.open(move config: HotkeyConfig) -> Result<EvdevHotkey
     })
 }
 
-/// Number of currently monitored keyboard devices.
-pub fn EvdevHotkeyListener.device_count(listener: EvdevHotkeyListener) -> u64 {
-    listener.fds.len()
-}
-
 /// Returns a copy of open `/dev/input/event*` descriptors for `Window.watch_fd`.
 pub fn EvdevHotkeyListener.raw_fds(listener: EvdevHotkeyListener) -> Vec<i32> {
     listener.fds.clone()
-}
-
-/// Hot-reloads shortcut bindings without restarting the listener or grabbing devices.
-pub fn EvdevHotkeyListener.set_config(mut listener: EvdevHotkeyListener, move config: HotkeyConfig) -> Option<HotkeyEvent> {
-    listener.matcher.set_config(move config)
 }
 
 /// Drains pending non-blocking key events from all open keyboard devices.
@@ -204,11 +194,6 @@ pub fn EvdevWheelListener.open() -> Result<EvdevWheelListener, PlatformError> ne
         return .Err(.UinputPermissionDenied)
     }
     .Ok(EvdevWheelListener { fds: fds })
-}
-
-/// Number of currently monitored mouse devices.
-pub fn EvdevWheelListener.device_count(listener: EvdevWheelListener) -> u64 {
-    listener.fds.len()
 }
 
 /// Returns a copy of open mouse `/dev/input/event*` descriptors for `Window.watch_fd`.

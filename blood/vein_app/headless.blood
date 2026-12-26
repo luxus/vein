@@ -361,10 +361,12 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
 
 /// Renders one preview view offscreen and writes `path` as a PNG.
 pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide_topbar: bool) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
-    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" {
+    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" || view == "startup-splash-drip" {
         let elapsed_ms: u64 = match view {
-            "startup-splash-1" => 1200u64
-            "startup-splash-3" => 2224u64
+            "startup-splash-1" => 1920u64
+            "startup-splash-2" => 2005u64
+            "startup-splash-3" => 2095u64
+            "startup-splash-drip" => 2380u64
             _ => 1920u64
         }
         let sh = ui.Window.open(width, height, "vein-splash", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
@@ -379,6 +381,9 @@ pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide
         let splash_state = StartupSplashState {
             logo: splash_icons.get("brand:vein")
             logo_glow: splash_icons.get("brand:vein_glow")
+            logo_glow_core: splash_icons.get("brand:vein_glow_core")
+            logo_glow_mid: splash_icons.get("brand:vein_glow_mid")
+            logo_glow_outer: splash_icons.get("brand:vein_glow_outer")
             elapsed_ms
             reduced_motion: false
             theme: "vein"

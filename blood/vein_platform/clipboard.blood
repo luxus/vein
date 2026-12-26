@@ -1,16 +1,5 @@
 namespace vein_platform
 
-/// Which clipboard backend should be used for copying the hovered item.
-@derive(Eq)
-pub enum ClipboardTarget {
-    /// Host Wayland compositor clipboard via `wayland-data-control`.
-    HostWayland
-    /// Native Windows clipboard.
-    Windows
-    /// Nested Gamescope inner XWayland clipboard reached via `DISPLAY`.
-    GamescopeX11 { display: str }
-}
-
 /// Result of a sentinel-guarded PoE 2 item copy.
 @derive(Eq)
 pub struct CopyOutcome {
@@ -214,7 +203,7 @@ pub fn copy_poe2_item_windows(
     }
     let sentinel = make_sentinel(std.sys.Clock.now())
     windows_clipboard_write(sentinel)?
-    match WindowsInputInjector.send_advanced_copy(held_modifiers, CopyTiming {}, false) {
+    match windows_send_advanced_copy(held_modifiers, CopyTiming {}, false) {
         .Ok(()) => {}
         .Err(err) => {
             if previous is .Some(prev) {
@@ -240,7 +229,7 @@ pub fn copy_poe2_item_windows(
         let elapsed = timer.elapsed_ms()
         if !retried && elapsed >= 200 {
             retried = true
-            let _ = WindowsInputInjector.send_advanced_copy([], CopyTiming {}, false)
+            let _ = windows_send_advanced_copy([], CopyTiming {}, false)
         }
         if elapsed >= 550 {
             break .Err(.Timeout)

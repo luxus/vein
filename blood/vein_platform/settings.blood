@@ -456,17 +456,13 @@ priv fn sanitize_regex_hotkeys(entries: Vec<RegexHotkey>) -> Vec<RegexHotkey> {
     out
 }
 
-/// XDG-config-backed settings store enforcing `0700` directories and `0600` files.
-@derive(Copy)
-pub struct SettingsStore {}
-
-/// Resolves the platform config path for `settings.json`.
-pub fn SettingsStore.default_path() -> Result<str, PlatformError> needs { std.sys.Env } {
+/// Resolves the platform config path for `settings.json` (0700 dir, 0600 file).
+pub fn settings_default_path() -> Result<str, PlatformError> needs { std.sys.Env } {
     .Ok(std.path.join(default_config_dir()?, "settings.json"))
 }
 
 /// Loads and sanitizes settings; a missing file is `.None`.
-pub fn SettingsStore.load_from(path: str) -> Result<Option<AppSettings>, PlatformError> needs { std.sys.Fs } {
+pub fn settings_load_from(path: str) -> Result<Option<AppSettings>, PlatformError> needs { std.sys.Fs } {
     let stat = stat_regular_file(path)?
     if stat is .None {
         return .Ok(.None)
@@ -493,7 +489,7 @@ pub fn SettingsStore.load_from(path: str) -> Result<Option<AppSettings>, Platfor
 }
 
 /// Writes sanitized settings atomically with a `0700` parent directory and `0600` file.
-pub fn SettingsStore.save_to(path: str, move settings: AppSettings) -> Result<(), PlatformError> needs { NativeFs } {
+pub fn settings_save_to(path: str, move settings: AppSettings) -> Result<(), PlatformError> needs { NativeFs } {
     let normalized = settings.sanitized()
     let dir = try {
         std.path.parent(path)?
@@ -513,28 +509,24 @@ pub fn SettingsStore.save_to(path: str, move settings: AppSettings) -> Result<()
 }
 
 /// Loads settings from the default XDG config path.
-pub fn SettingsStore.load_default() -> Result<Option<AppSettings>, PlatformError> needs { std.sys.Env, std.sys.Fs } {
-    let path = SettingsStore.default_path()?
-    SettingsStore.load_from(path)
+pub fn settings_load_default() -> Result<Option<AppSettings>, PlatformError> needs { std.sys.Env, std.sys.Fs } {
+    let path = settings_default_path()?
+    settings_load_from(path)
 }
 
 /// Saves settings atomically to the default XDG config path.
-pub fn SettingsStore.save_default(move settings: AppSettings) -> Result<(), PlatformError> needs { std.sys.Env, NativeFs } {
-    let path = SettingsStore.default_path()?
-    SettingsStore.save_to(path, settings)
+pub fn settings_save_default(move settings: AppSettings) -> Result<(), PlatformError> needs { std.sys.Env, NativeFs } {
+    let path = settings_default_path()?
+    settings_save_to(path, settings)
 }
 
-/// XDG-config-backed scratchpad notes store enforcing `0700` directories and `0600` files.
-@derive(Copy)
-pub struct NotesStore {}
-
-/// Resolves the platform config path for `notes.txt`.
-pub fn NotesStore.path() -> Result<str, PlatformError> needs { std.sys.Env } {
+/// Resolves the platform config path for `notes.txt` (0700 dir, 0600 file).
+pub fn notes_path() -> Result<str, PlatformError> needs { std.sys.Env } {
     .Ok(std.path.join(default_config_dir()?, "notes.txt"))
 }
 
 /// Loads scratchpad notes from `path`; a missing file returns `""`.
-pub fn NotesStore.load_from(path: str) -> Result<str, PlatformError> needs { std.sys.Fs } {
+pub fn notes_load_from(path: str) -> Result<str, PlatformError> needs { std.sys.Fs } {
     let stat = stat_regular_file(path)?
     if stat is .None {
         return .Ok("")
@@ -556,7 +548,7 @@ pub fn NotesStore.load_from(path: str) -> Result<str, PlatformError> needs { std
 }
 
 /// Writes scratchpad notes atomically to `path`, capped on a UTF-8 boundary to `MAX_NOTES_BYTES`.
-pub fn NotesStore.save_to(path: str, text: str) -> Result<(), PlatformError> needs { NativeFs } {
+pub fn notes_save_to(path: str, text: str) -> Result<(), PlatformError> needs { NativeFs } {
     let dir = try {
         std.path.parent(path)?
     } catch {
@@ -575,13 +567,13 @@ pub fn NotesStore.save_to(path: str, text: str) -> Result<(), PlatformError> nee
 }
 
 /// Loads scratchpad notes from the default XDG config path; returns `""` if missing.
-pub fn NotesStore.load() -> Result<str, PlatformError> needs { std.sys.Env, std.sys.Fs } {
-    let path = NotesStore.path()?
-    NotesStore.load_from(path)
+pub fn notes_load() -> Result<str, PlatformError> needs { std.sys.Env, std.sys.Fs } {
+    let path = notes_path()?
+    notes_load_from(path)
 }
 
 /// Saves scratchpad notes atomically to the default XDG config path.
-pub fn NotesStore.save(text: str) -> Result<(), PlatformError> needs { std.sys.Env, NativeFs } {
-    let path = NotesStore.path()?
-    NotesStore.save_to(path, text)
+pub fn notes_save(text: str) -> Result<(), PlatformError> needs { std.sys.Env, NativeFs } {
+    let path = notes_path()?
+    notes_save_to(path, text)
 }

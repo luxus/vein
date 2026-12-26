@@ -43,28 +43,6 @@ pub fn MarketAnalysisCache.new() -> MarketAnalysisCache {
     MarketAnalysisCache {}
 }
 
-/// Clears any cached `MarketAnalysis`.
-pub fn MarketAnalysisCache.clear(mut cache: MarketAnalysisCache) {
-    cache.valid = false
-    cache.query_id = ""
-}
-
-/// Returns a cached analysis when `(query_id, snapshot_rev, now_unix / 60)` matches,
-/// otherwise computes via `analyze_market` using `snapshot.updated_at_unix` as `snapshot_rev`.
-pub fn MarketAnalysisCache.get_or_compute(
-    mut cache: MarketAnalysisCache,
-    result: vein_trade.PriceCheckResult,
-    snapshot: Option<vein_trade.EconomySnapshot>,
-    now_unix: u64,
-    rules: vein_core.MarketAnalysisRules,
-) -> MarketAnalysis {
-    let snap_rev: u64 = match snapshot {
-        .Some(s) => s.updated_at_unix
-        .None => 0
-    }
-    cache.get_or_compute_with_rev(result, snapshot, snap_rev, now_unix, rules)
-}
-
 /// Returns a cached analysis when `(query_id, snapshot_rev, now_unix / 60)` matches,
 /// using an explicit caller-tracked `snapshot_rev`.
 pub fn MarketAnalysisCache.get_or_compute_with_rev(

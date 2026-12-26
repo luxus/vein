@@ -88,7 +88,7 @@ pub fn run_bg_worker_loop(
                     let _ = ev_tx.try_send(.StatDbUpdated { db: fresh_db })
                 }
                 if !force {
-                    if vein_trade.EconomyCacheStore.load_for_league(league) is .Ok(.Some(cached)) {
+                    if vein_trade.economy_cache_load_for_league(league) is .Ok(.Some(cached)) {
                         if !cached.is_stale(now, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
                             let status = format_economy_status(cached, now)
                             let _ = ev_tx.try_send(.EconomyLoaded { snapshot: cached, status })
@@ -100,7 +100,7 @@ pub fn run_bg_worker_loop(
                 let client = vein_trade.EconomyClient.new()
                 match client.fetch_league_snapshot(league) {
                     .Ok(snap) => {
-                        let _ = vein_trade.EconomyCacheStore.save(snap)
+                        let _ = vein_trade.economy_cache_save(snap)
                         let status = format_economy_status(snap, now)
                         let _ = ev_tx.try_send(.EconomyLoaded { snapshot: snap, status })
                     }
@@ -117,11 +117,11 @@ pub fn run_bg_worker_loop(
                 let limit = if urls.len() > 128 { 128u64 } else { urls.len() }
                 for i in 0..limit {
                     let url = urls[i]
-                    let bytes_opt: Option<Vec<u8>> = match vein_trade.IconCacheStore.load_cached(url) {
+                    let bytes_opt: Option<Vec<u8>> = match vein_trade.icon_cache_load_cached(url) {
                         .Some(cached) => .Some(move cached)
                         .None => match vein_trade.fetch_icon_bytes_cached(mut icon_mem, url, now) {
                             .Ok(fetched) => {
-                                let _ = vein_trade.IconCacheStore.save_cached(url, fetched.view_of())
+                                let _ = vein_trade.icon_cache_save_cached(url, fetched.view_of())
                                 .Some(move fetched)
                             }
                             .Err(err) => {
@@ -168,7 +168,7 @@ pub fn run_bg_worker_loop(
                 }
             }
             .SaveSettings { settings } => {
-                let saved = vein_platform.SettingsStore.save_default(settings.clone())
+                let saved = vein_platform.settings_save_default(settings.clone())
                 let ok = saved is .Ok(_)
                 let next_preset = vein_platform.normalize_rules_preset(settings.rules_preset)
                 if next_preset != active_preset {
@@ -368,7 +368,7 @@ pub fn run_bg_worker_loop(
                 }
             }
             .LoadNotes => {
-                match vein_platform.NotesStore.load() {
+                match vein_platform.notes_load() {
                     .Ok(text) => {
                         let _ = ev_tx.try_send(.NotesLoaded { text, status: "Saved" })
                     }
@@ -380,7 +380,7 @@ pub fn run_bg_worker_loop(
                 }
             }
             .SaveNotes { text } => {
-                match vein_platform.NotesStore.save(text) {
+                match vein_platform.notes_save(text) {
                     .Ok(()) => {
                         let _ = ev_tx.try_send(.NotesSaved { ok: true, status: "Saved" })
                     }
@@ -412,7 +412,7 @@ pub fn run_bg_worker_loop(
                 }
             }
             .LoadWealth { league } => {
-                match vein_trade.WealthStore.load_league(league) {
+                match vein_trade.wealth_store_load_league(league) {
                     .Ok(history) => {
                         let _ = ev_tx.try_send(.WealthLoaded { history, status: "" })
                     }
@@ -427,7 +427,7 @@ pub fn run_bg_worker_loop(
                 }
             }
             .SaveWealthSnapshot { league, snapshot } => {
-                match vein_trade.WealthStore.append_league_private(league.clone(), move snapshot) {
+                match vein_trade.wealth_store_append_league_private(league.clone(), move snapshot) {
                     .Ok(history) => {
                         let _ = ev_tx.try_send(.WealthLoaded { history, status: "Snapshot saved" })
                         let _ = ev_tx.try_send(.Toast { text: "Wealth snapshot saved" })

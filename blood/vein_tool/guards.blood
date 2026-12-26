@@ -626,13 +626,6 @@ priv fn private_strings_in_text_with(rel: str, raw: str, matchers: PrivateString
     }
 }
 
-pub fn private_strings_in_text(rel: str, raw: str) -> Vec<str> {
-    let errors: Vec<str> = []
-    let matchers = compile_private_string_matchers()
-    private_strings_in_text_with(rel, raw, matchers, mut errors)
-    errors
-}
-
 priv fn is_scannable_text_file(name: str) -> bool {
     if name.starts_with("test_") { return false }
     if name.ends_with(".blood")

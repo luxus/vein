@@ -328,17 +328,6 @@ pub fn HotkeyMatcher.new(move config: HotkeyConfig) -> HotkeyMatcher {
     HotkeyMatcher { config: config }
 }
 
-/// Replaces the active shortcut configuration, releasing any active hold session.
-pub fn HotkeyMatcher.set_config(mut matcher: HotkeyMatcher, move config: HotkeyConfig) -> Option<HotkeyEvent> {
-    matcher.config = config
-    if matcher.hold_active {
-        matcher.hold_active = false
-        matcher.hold_key = .None
-        return .Some(.PriceCheckHoldReleased)
-    }
-    .None
-}
-
 /// Clears an active hold session without emitting a release event.
 pub fn HotkeyMatcher.cancel_hold(mut matcher: HotkeyMatcher) {
     matcher.hold_active = false

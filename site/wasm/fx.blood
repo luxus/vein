@@ -178,7 +178,7 @@ pub fn vein_web_search_pulse(elapsed_ms: u64) -> f32 {
 
 priv fn edge_profile_y(dx: f32) -> f32 {
     let nd = clamp01(abs_f32(dx) / 36.0)
-    164.0 + (1.0 - nd * nd) * 1.8
+    164.2 + (1.0 - nd * nd) * 1.6
 }
 
 priv fn smoothstep_range(u: f32, lo: f32, hi: f32) -> f32 {
@@ -186,70 +186,48 @@ priv fn smoothstep_range(u: f32, lo: f32, hi: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Computes edge-coalescing blood droplets merging along the bottom edge into 1 central drop.
-/// Layout (32 f32s total):
+/// Computes heartbeat-synced `3200 ms` (`2 × CARDIAC_PERIOD_MS`) blood droplet state anchored at
+/// the logo's bottom root fissure. Preserves exact 32-f32 ABI:
 ///   - `out[0..12]` central accumulating drop:
 ///     `[anchor_x, anchor_y, bead_y, bead_r, neck_w, neck_active, drop_active, drop_x, drop_y, drop_r, drop_elong, drop_alpha]`
-///   - `out[12..32]` 4 staggered edge feeder droplets × 5 f32s:
-///     `[x, y, r, alpha, start_x]`
+///   - `out[12..22]` 2 flanking seepage beads × 5 f32s: `[x, y, r, alpha, start_x]`
+///   - `out[22..27]` trailing satellite bead × 5 f32s: `[x, y, r, alpha, start_x]`
+///   - `out[27..32]` reserved zeroed slot
 @export("vein_web_drips_step")
 pub fn vein_web_drips_step(elapsed_ms: u64, cx: f32, reduced: u32, mut out: [f32]) -> u32 {
     if out.len() < 32 {
         return 0u32
     }
-    let period_ms: f32 = 5600.0
-    let period_u64: u64 = 5600
-    let anchor_x = cx + 1.0
+    let period_u64: u64 = CARDIAC_PERIOD_MS * 2u64
+    let period_ms: f32 = period_u64.to_f32()
+    let anchor_x = cx - 0.8
     let anchor_y: f32 = 165.8
     let is_reduced = reduced != 0u32
+    let beat = if is_reduced { 0.25 } else { vein_web_cardiac_pulse(elapsed_ms) }
     let cycle_u = if is_reduced {
-        0.58
+        0.50
     } else {
         clamp01((elapsed_ms % period_u64).to_f32() / period_ms)
     }
 
-    let start_dxs: [f32; 4] = [-31.0, 29.0, -21.0, 22.0]
-    let emerge_us: [f32; 4] = [0.03, 0.15, 0.32, 0.47]
-    let merge_us: [f32; 4] = [0.22, 0.39, 0.55, 0.69]
-    let base_rs: [f32; 4] = [1.85, 1.95, 1.80, 1.90]
-    let masses: [f32; 4] = [0.25, 0.26, 0.24, 0.26]
-
-    let acc_mass: f32 = 0.10
-    let merge_pulse: f32 = 0.0
-    for f in 0..4 {
-        let mu = merge_us[f]
-        acc_mass += masses[f] * smoothstep_range(cycle_u, mu - 0.035, mu + 0.03)
-        merge_pulse += 0.04 * raised_bell(cycle_u, mu + 0.015, 0.045)
-
-        let k_f: u64 = 12 + f * 5
-        let sdx = start_dxs[f]
-        let sx = anchor_x + sdx
-        let eu = emerge_us[f]
-        if cycle_u > eu && cycle_u < mu + 0.02 {
-            let t = clamp01((cycle_u - eu) / (mu - eu))
-            let move_t = clamp01((t - 0.22) / 0.78)
-            let glide = move_t * move_t * (2.2 - 1.2 * move_t)
-            let dx = lerp(sdx, 0.0, glide)
-            let fx = anchor_x + dx
-            let fy = edge_profile_y(dx) + 0.4 + 0.5 * clamp01(t * 4.0)
-            let fr = base_rs[f] * (0.45 + 0.55 * ease_crisp(clamp01(t * 3.5))) * (1.0 - 0.35 * sub_progress(t, 0.85, 1.0))
-            let fa = clamp01(t * 6.0) * (1.0 - sub_progress(t, 0.90, 1.0))
-            out[k_f] = fx
-            out[k_f + 1] = fy
-            out[k_f + 2] = fr
-            out[k_f + 3] = fa
-            out[k_f + 4] = sx
-        } else {
-            out[k_f] = sx
-            out[k_f + 1] = edge_profile_y(sdx)
-            out[k_f + 2] = 0.0
-            out[k_f + 3] = 0.0
-            out[k_f + 4] = sx
-        }
+    // Two subtle flanking seepage beads (±19 pt)
+    let seep_dx: [f32; 2] = [-19.0, 18.5]
+    for si in 0..2 {
+        let k_s: u64 = 12 + si * 5
+        let sd = seep_dx[si]
+        let sx = anchor_x + sd
+        out[k_s] = sx
+        out[k_s + 1] = edge_profile_y(sd) + 0.55
+        out[k_s + 2] = 0.85 + 0.35 * beat + (if si == 0 { 0.12 } else { 0.0 })
+        out[k_s + 3] = 0.48 + 0.28 * beat
+        out[k_s + 4] = sx
+    }
+    for k_z in 22..32 {
+        out[k_z] = 0.0
     }
 
-    let bead_y = anchor_y + 0.7
-    let bead_r: f32 = 1.4
+    let bead_y = anchor_y + 0.55
+    let bead_r: f32 = 1.1
     let neck_w: f32 = 0.0
     let neck_active: f32 = 0.0
     let drop_active: f32 = 0.0
@@ -259,37 +237,60 @@ pub fn vein_web_drips_step(elapsed_ms: u64, cx: f32, reduced: u32, mut out: [f32
     let drop_elong: f32 = 1.0
     let drop_alpha: f32 = 0.0
 
-    if cycle_u < 0.70 {
-        let norm_m = clamp01((acc_mass - 0.10) / 1.01)
-        let swell = clamp01(norm_m + merge_pulse)
-        bead_r = 1.45 + 3.45 * (swell * 0.55 + ease_crisp(swell) * 0.45)
-        bead_y = anchor_y + 0.7 + norm_m * 7.6
-        neck_w = bead_r * (1.10 - 0.25 * norm_m)
-        neck_active = if norm_m > 0.12 { 1.0 } else { 0.0 }
-    } else if cycle_u < 0.80 {
-        let t = clamp01((cycle_u - 0.70) / 0.10)
-        bead_y = anchor_y + 8.3 + 17.5 * t * t
-        bead_r = 4.9 * (1.0 - 0.07 * t)
-        neck_w = lerp(4.1, 0.38, ease_crisp(t))
-        neck_active = 1.0 - 0.30 * t
-    } else {
-        let ft = clamp01((cycle_u - 0.80) / 0.20)
-        let recoil = clamp01(1.0 - ft * 3.0)
-        bead_y = anchor_y + 0.7
-        bead_r = 1.4 + recoil * 0.35
+    if cycle_u < 0.28 {
+        let b1 = smoothstep_range(cycle_u, 0.0, 0.28)
+        bead_r = 1.1 + 1.5 * b1 + 0.22 * beat
+        bead_y = anchor_y + 0.55 + b1 * 2.1
+        neck_w = bead_r * 0.82
+        neck_active = if b1 > 0.18 { 0.65 } else { 0.0 }
+    } else if cycle_u < 0.54 {
+        let b2 = smoothstep_range(cycle_u, 0.28, 0.54)
+        bead_r = 2.6 + 2.1 * b2 + 0.28 * beat
+        bead_y = anchor_y + 2.65 + b2 * 6.55
+        neck_w = 1.55 - b2 * 0.30
+        neck_active = 1.0
+    } else if cycle_u < 0.67 {
+        let t = clamp01((cycle_u - 0.54) / 0.13)
+        bead_y = anchor_y + 9.2 + 17.3 * t * t
+        bead_r = 4.7 * (1.0 - 0.06 * t)
+        let waist = 1.25 - 0.90 * ease_crisp(t)
+        neck_w = if waist < 0.35 { 0.35 } else { waist }
+        neck_active = 1.0 - 0.28 * t
+    } else if cycle_u < 0.96 {
+        let ft = clamp01((cycle_u - 0.67) / 0.29)
+        let recoil_osc = sin_f32(ft * PI_F32 * 5.0) * (1.0 - ft) * (1.0 - ft)
+        bead_y = anchor_y + 0.55 + recoil_osc * 0.45
+        bead_r = 1.15 + (if recoil_osc > 0.0 { recoil_osc * 0.45 } else { 0.0 })
         neck_w = 0.0
         neck_active = 0.0
         if !is_reduced {
-            let dy = anchor_y + 25.8 + 148.0 * ft * ft
-            let fade = 1.0 - sub_progress(dy, 274.0, 332.0)
+            let start_y = anchor_y + 26.5
+            let max_travel: f32 = 335.0 - start_y
+            let dy = start_y + max_travel * ft * ft
+            let fade = 1.0 - sub_progress(dy, start_y + max_travel * 0.62, 335.0)
             if dy < 335.0 && fade > 0.01 {
                 drop_active = 1.0
                 drop_y = dy
-                drop_r = 4.55 * (1.0 - 0.14 * ft)
-                drop_elong = 1.38 + ft * 0.88
+                drop_r = 4.45 * (1.0 - 0.12 * ft)
+                drop_elong = 1.32 + ft * 0.85
                 drop_alpha = fade
             }
+            let sat_ft = ft - 0.08
+            if sat_ft > 0.0 {
+                let sy = start_y - 6.0 + max_travel * 0.88 * sat_ft * sat_ft
+                let s_fade = 1.0 - sub_progress(sy, start_y + max_travel * 0.62 - 10.0, 327.0)
+                if sy < 335.0 && s_fade > 0.01 {
+                    out[22] = anchor_x
+                    out[23] = sy
+                    out[24] = 1.38 * (1.0 - 0.20 * sat_ft)
+                    out[25] = s_fade * 0.92
+                    out[26] = anchor_x
+                }
+            }
         }
+    } else {
+        bead_y = anchor_y + 0.55
+        bead_r = 1.1
     }
 
     out[0] = anchor_x

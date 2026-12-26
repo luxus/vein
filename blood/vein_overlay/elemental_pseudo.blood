@@ -62,12 +62,3 @@ pub fn match_count_group_for_stat(
     }
     .None
 }
-
-/// Matches `stat_id` against the built-in `count: 1` rule definitions.
-pub fn elemental_pseudo_group_for_stat(stat_id: str, mod_text: str) -> Option<(str, Vec<str>)> {
-    let defaults = vein_core.default_count_groups()
-    match match_count_group_for_stat(stat_id, mod_text, defaults.view_of()) {
-        .Some(m) => .Some((m.label, m.stat_ids))
-        .None => .None
-    }
-}

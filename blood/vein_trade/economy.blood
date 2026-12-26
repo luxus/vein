@@ -225,30 +225,27 @@ priv fn is_circuit_breaker_error(err: TradeError) -> bool {
     }
 }
 
-/// Disk-backed cache for per-league `EconomySnapshot` JSON files.
-@derive(Copy)
-pub struct EconomyCacheStore {}
-
-pub fn EconomyCacheStore.cache_dir() -> Option<str> needs { std.sys.Env } {
+/// Disk-backed cache helpers for per-league `EconomySnapshot` JSON files.
+pub fn economy_cache_dir() -> Option<str> needs { std.sys.Env } {
     default_cache_dir()
 }
 
-pub fn EconomyCacheStore.path_for_league(league: str) -> Option<str> needs { std.sys.Env } {
+pub fn economy_cache_path_for_league(league: str) -> Option<str> needs { std.sys.Env } {
     let slug = league_cache_slug(league)
-    match EconomyCacheStore.cache_dir() {
+    match economy_cache_dir() {
         .Some(dir) => .Some(std.path.join(dir, "economy_$slug.json"))
         .None => .None
     }
 }
 
-pub fn EconomyCacheStore.load_for_league(
+pub fn economy_cache_load_for_league(
     league: str,
 ) -> Result<Option<EconomySnapshot>, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(path) = EconomyCacheStore.path_for_league(league) else { return .Ok(.None) }
-    EconomyCacheStore.load_from_path(path)
+    let .Some(path) = economy_cache_path_for_league(league) else { return .Ok(.None) }
+    economy_cache_load_from_path(path)
 }
 
-pub fn EconomyCacheStore.load_from_path(
+pub fn economy_cache_load_from_path(
     path: str,
 ) -> Result<Option<EconomySnapshot>, TradeError> needs { std.sys.Fs } {
     let .Some((raw, _updated_at)) = read_text_bounded(path, MAX_ECONOMY_CACHE_BYTES, "economy cache")? else {
@@ -265,17 +262,17 @@ pub fn EconomyCacheStore.load_from_path(
     .Ok(.Some(snap))
 }
 
-pub fn EconomyCacheStore.save(
+pub fn economy_cache_save(
     snapshot: EconomySnapshot,
 ) -> Result<str, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let path = EconomyCacheStore.path_for_league(snapshot.league) ?? {
+    let path = economy_cache_path_for_league(snapshot.league) ?? {
         return .Err(.CacheIo(cache_dir_missing_error()))
     }
-    EconomyCacheStore.save_to_path(path, snapshot)?
+    economy_cache_save_to_path(path, snapshot)?
     .Ok(path)
 }
 
-pub fn EconomyCacheStore.save_to_path(
+pub fn economy_cache_save_to_path(
     path: str,
     snapshot: EconomySnapshot,
 ) -> Result<(), TradeError> needs { std.sys.Fs } {
@@ -308,37 +305,34 @@ pub fn EconomyCacheStore.save_to_path(
     .Ok(())
 }
 
-/// Disk cache for raw GGG `/api/trade2/data/stats` JSON (updated alongside the 24h economy sync).
-@derive(Copy)
-pub struct StatsCacheStore {}
-
-pub fn StatsCacheStore.default_path() -> Option<str> needs { std.sys.Env } {
-    match EconomyCacheStore.cache_dir() {
+/// Disk cache helpers for raw GGG `/api/trade2/data/stats` JSON (updated alongside the 24h economy sync).
+pub fn stats_cache_default_path() -> Option<str> needs { std.sys.Env } {
+    match economy_cache_dir() {
         .Some(dir) => .Some(std.path.join(dir, "trade2_stats.json"))
         .None => .None
     }
 }
 
-pub fn StatsCacheStore.load_default() -> Result<Option<(str, u64)>, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(path) = StatsCacheStore.default_path() else { return .Ok(.None) }
-    StatsCacheStore.load_from_path(path)
+pub fn stats_cache_load_default() -> Result<Option<(str, u64)>, TradeError> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = stats_cache_default_path() else { return .Ok(.None) }
+    stats_cache_load_from_path(path)
 }
 
-pub fn StatsCacheStore.load_from_path(
+pub fn stats_cache_load_from_path(
     path: str,
 ) -> Result<Option<(str, u64)>, TradeError> needs { std.sys.Fs } {
     read_text_bounded(path, STATS_MAX_CACHE_BYTES, "stats cache")
 }
 
-pub fn StatsCacheStore.save(json: str) -> Result<str, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let path = StatsCacheStore.default_path() ?? {
+pub fn stats_cache_save(json: str) -> Result<str, TradeError> needs { std.sys.Env, std.sys.Fs } {
+    let path = stats_cache_default_path() ?? {
         return .Err(.CacheIo(cache_dir_missing_error()))
     }
-    StatsCacheStore.save_to_path(path, json)?
+    stats_cache_save_to_path(path, json)?
     .Ok(path)
 }
 
-pub fn StatsCacheStore.save_to_path(path: str, json: str) -> Result<(), TradeError> needs { std.sys.Fs } {
+pub fn stats_cache_save_to_path(path: str, json: str) -> Result<(), TradeError> needs { std.sys.Fs } {
     if json.len() > STATS_MAX_CACHE_BYTES {
         return .Err(.CacheIo("stats payload exceeds size cap"))
     }
@@ -359,7 +353,7 @@ pub fn StatsCacheStore.save_to_path(path: str, json: str) -> Result<(), TradeErr
     .Ok(())
 }
 
-pub fn StatsCacheStore.is_stale(updated_at_unix: u64, now_unix: u64, ttl_secs: u64) -> bool {
+pub fn stats_cache_is_stale(updated_at_unix: u64, now_unix: u64, ttl_secs: u64) -> bool {
     std.u64.saturating_sub(now_unix, updated_at_unix) >= ttl_secs
 }
 
@@ -372,15 +366,6 @@ pub struct EconomyClient {
 
 pub fn EconomyClient.new() -> EconomyClient {
     EconomyClient.build(DEFAULT_POE_NINJA_BASE_URL, DEFAULT_POE2SCOUT_ECONOMY_BASE_URL, false)
-}
-
-pub fn EconomyClient.with_base_urls_for_loopback(
-    ninja_base: str,
-    scout_base: str,
-) -> Result<EconomyClient, TradeError> {
-    let _ = validate_url(ninja_base, allowed_economy_hosts(), true)?
-    let _ = validate_url(scout_base, allowed_economy_hosts(), true)?
-    .Ok(EconomyClient.build(trim_trailing_slash(ninja_base), trim_trailing_slash(scout_base), true))
 }
 
 priv fn EconomyClient.build(

@@ -1,6 +1,5 @@
 namespace vein_trade
 
-pub const ALLOWED_ICON_HOSTS: [str; 2] = ["web.poecdn.com", "assets.poe.ninja"]
 pub const MAX_ICON_BYTES: u64 = 512 * 1024
 pub const ICON_NEGATIVE_TTL_SECS: u64 = 300
 pub const MAX_ICON_MEMORY_ENTRIES: u64 = 256
@@ -152,36 +151,33 @@ pub fn IconMemoryCache.clear(mut cache: IconMemoryCache) {
     cache.negative_until_secs = Map.new<str, u64>()
 }
 
-/// Disk-backed cache for downloaded PoE 2 item and currency icons.
-@derive(Copy)
-pub struct IconCacheStore {}
-
-pub fn IconCacheStore.cache_dir() -> Option<str> needs { std.sys.Env } {
+/// Disk-backed cache helpers for downloaded PoE 2 item and currency icons.
+pub fn icon_cache_dir() -> Option<str> needs { std.sys.Env } {
     match default_cache_dir() {
         .Some(base) => .Some(std.path.join(base, "icons"))
         .None => .None
     }
 }
 
-pub fn IconCacheStore.path_for_url(url: str) -> Option<str> needs { std.sys.Env } {
-    match IconCacheStore.cache_dir() {
-        .Some(dir) => .Some(IconCacheStore.path_in_dir(dir, url))
+pub fn icon_cache_path_for_url(url: str) -> Option<str> needs { std.sys.Env } {
+    match icon_cache_dir() {
+        .Some(dir) => .Some(icon_cache_path_in_dir(dir, url))
         .None => .None
     }
 }
 
-pub fn IconCacheStore.path_in_dir(dir: str, url: str) -> str {
+pub fn icon_cache_path_in_dir(dir: str, url: str) -> str {
     let key = icon_cache_key(url)
     let ext = icon_extension(url)
     std.path.join(dir, "$key$ext")
 }
 
-pub fn IconCacheStore.load_cached(url: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(path) = IconCacheStore.path_for_url(url) else { return .None }
-    IconCacheStore.load_from_path(path)
+pub fn icon_cache_load_cached(url: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = icon_cache_path_for_url(url) else { return .None }
+    icon_cache_load_from_path(path)
 }
 
-pub fn IconCacheStore.load_from_path(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+pub fn icon_cache_load_from_path(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let meta = (try std.sys.Fs.lstat(path)).ok() ?? return .None
     if meta.kind != .File || meta.len == 0 || meta.len > MAX_ICON_BYTES {
         return .None
@@ -189,17 +185,17 @@ pub fn IconCacheStore.load_from_path(path: str) -> Option<Vec<u8>> needs { std.s
     (try std.sys.Fs.read(path)).ok()
 }
 
-pub fn IconCacheStore.save_cached(
+pub fn icon_cache_save_cached(
     url: str,
     bytes: [u8],
 ) -> Result<str, TradeError> needs { std.sys.Env, std.sys.Fs } {
-    let dir = IconCacheStore.cache_dir() ?? {
+    let dir = icon_cache_dir() ?? {
         return .Err(.CacheIo(cache_dir_missing_error()))
     }
-    IconCacheStore.save_in_dir(dir, url, bytes)
+    icon_cache_save_in_dir(dir, url, bytes)
 }
 
-pub fn IconCacheStore.save_in_dir(
+pub fn icon_cache_save_in_dir(
     dir: str,
     url: str,
     bytes: [u8],
@@ -212,7 +208,7 @@ pub fn IconCacheStore.save_in_dir(
     } catch {
         std.sys.IoError { .. } => return .Err(.CacheIo("mkdir $dir failed"))
     }
-    let target = IconCacheStore.path_in_dir(dir, url)
+    let target = icon_cache_path_in_dir(dir, url)
     try {
         std.sys.Fs.write_atomic(target, bytes)?
     } catch {

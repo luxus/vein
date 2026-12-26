@@ -50,9 +50,9 @@ test "icon cache round trips and picks extension" {
     assert icon_extension("https://web.poecdn.com/gen/image/foo.png?scale=1") == ".png"
 
     provide { std.sys.MemFs } {
-        let .Ok(saved) = IconCacheStore.save_in_dir("/cache/icons", url, "RIFFtest") else { assert false }
+        let .Ok(saved) = icon_cache_save_in_dir("/cache/icons", url, "RIFFtest") else { assert false }
         assert saved.ends_with(".webp")
-        let .Some(loaded) = IconCacheStore.load_from_path(saved) else { assert false }
+        let .Some(loaded) = icon_cache_load_from_path(saved) else { assert false }
         assert (try std.text.from_utf8_slice(loaded)).ok() is .Some("RIFFtest")
     }
 }
@@ -203,8 +203,8 @@ test "economy cache round trip staleness age formatting and slug" {
     }
     provide { std.sys.MemFs } {
         let path = "/cache/economy_test.json"
-        assert EconomyCacheStore.save_to_path(path, snap) is .Ok(())
-        let .Ok(.Some(loaded)) = EconomyCacheStore.load_from_path(path) else { assert false }
+        assert economy_cache_save_to_path(path, snap) is .Ok(())
+        let .Ok(.Some(loaded)) = economy_cache_load_from_path(path) else { assert false }
         assert loaded.league == snap.league
         assert loaded.entries.len() == 1
         assert loaded.entries[0].source == .PoeNinja
@@ -229,13 +229,13 @@ test "stats cache round trip and staleness" {
     provide { std.sys.MemFs } {
         let path = "/cache/trade2_stats.json"
         let payload = "{\"result\":[{\"id\":\"explicit\",\"entries\":[]}]}"
-        assert StatsCacheStore.load_from_path(path) is .Ok(.None)
-        assert StatsCacheStore.save_to_path(path, payload) is .Ok(())
-        let .Ok(.Some((loaded, _))) = StatsCacheStore.load_from_path(path) else { assert false }
+        assert stats_cache_load_from_path(path) is .Ok(.None)
+        assert stats_cache_save_to_path(path, payload) is .Ok(())
+        let .Ok(.Some((loaded, _))) = stats_cache_load_from_path(path) else { assert false }
         assert loaded == payload
     }
-    assert !StatsCacheStore.is_stale(10_000, 10_500, DEFAULT_ECONOMY_TTL_SECS)
-    assert StatsCacheStore.is_stale(10_000, 96_400, DEFAULT_ECONOMY_TTL_SECS)
+    assert !stats_cache_is_stale(10_000, 10_500, DEFAULT_ECONOMY_TTL_SECS)
+    assert stats_cache_is_stale(10_000, 96_400, DEFAULT_ECONOMY_TTL_SECS)
 }
 
 test "updater selects platform assets, validates filenames, verifies signatures, and stages files" {

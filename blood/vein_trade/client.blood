@@ -108,10 +108,6 @@ priv fn TradeClient.build(
     })
 }
 
-pub fn TradeClient.credentials(client: TradeClient) -> TradeCredentials {
-    client.creds.clone()
-}
-
 pub fn TradeClient.fetch_leagues(
     mut client: TradeClient,
 ) -> Result<Vec<LeagueInfo>, TradeError> needs { http.Client, std.sys.Clock } {
@@ -125,13 +121,6 @@ pub fn TradeClient.fetch_stats_json(
     mut client: TradeClient,
 ) -> Result<str, TradeError> needs { http.Client, std.sys.Clock } {
     let url = "${client.base_url}/api/trade2/data/stats"
-    send_text(mut client, "GET", url, "data", .None, DATA_MAX_BODY_BYTES, .None)
-}
-
-pub fn TradeClient.fetch_items_json(
-    mut client: TradeClient,
-) -> Result<str, TradeError> needs { http.Client, std.sys.Clock } {
-    let url = "${client.base_url}/api/trade2/data/items"
     send_text(mut client, "GET", url, "data", .None, DATA_MAX_BODY_BYTES, .None)
 }
 
@@ -178,26 +167,6 @@ pub fn TradeClient.fetch_listings(
         start = end
     }
     .Ok(entries)
-}
-
-pub fn TradeClient.exchange(
-    mut client: TradeClient,
-    league: str,
-    request: ExchangeRequest,
-) -> Result<ExchangeResponse, TradeError> needs { http.Client, std.sys.Clock } {
-    let url = "${client.base_url}/api/trade2/exchange/${encode_path_segment(league)}"
-    let browser_url = trade2_browser_url(league, .None)
-    let text = send_text(mut client, "POST", url, "exchange", .Some(std.json.encode(request)), DEFAULT_MAX_BODY_BYTES, .Some(browser_url))?
-    decode_text<ExchangeResponse>(text, 200)
-}
-
-pub fn TradeClient.search_and_fetch(
-    mut client: TradeClient,
-    league: str,
-    request: TradeSearchRequest,
-    max_fetch: u64,
-) -> Result<PriceCheckResult, TradeError> needs { http.Client, std.sys.Clock } {
-    search_and_fetch_currency(mut client, league, request, max_fetch, .None)
 }
 
 pub fn TradeClient.search_and_fetch_with_currency(

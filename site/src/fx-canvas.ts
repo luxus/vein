@@ -40,16 +40,16 @@ function fillBloodGradient(
   alpha: number,
 ): CanvasGradient {
   const g = ctx.createRadialGradient(
-    cx - r * 0.30,
-    cy - r * 0.25,
-    Math.max(0.2, r * 0.14),
+    cx + r * 0.12,
+    cy + r * 0.26,
+    Math.max(0.2, r * 0.12),
     cx,
     cy,
-    Math.max(0.8, r * 1.18),
+    Math.max(0.8, r * 1.16),
   );
-  g.addColorStop(0, `rgba(184, 18, 32, ${(alpha * 0.98).toFixed(3)})`);
-  g.addColorStop(0.42, `rgba(92, 3, 9, ${(alpha * 0.99).toFixed(3)})`);
-  g.addColorStop(1, `rgba(30, 1, 4, ${(alpha * 0.95).toFixed(3)})`);
+  g.addColorStop(0, `rgba(232, 28, 48, ${(alpha * 0.96).toFixed(3)})`);
+  g.addColorStop(0.42, `rgba(122, 4, 12, ${(alpha * 0.99).toFixed(3)})`);
+  g.addColorStop(1, `rgba(26, 1, 3, ${(alpha * 0.96).toFixed(3)})`);
   return g;
 }
 
@@ -64,27 +64,55 @@ function drawCoalescingDrip(
   alpha: number,
 ): void {
   if (alpha <= 0.01 || beadR <= 0.4) return;
-  const grad = fillBloodGradient(ctx, ax, beadY, beadR, alpha);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  if (neckActive > 0.05 && beadY - ay > beadR * 0.35) {
-    const rootW = Math.max(beadR * 1.25, neckW * 2.0 + 1.8);
-    const waistW = Math.max(0.32, neckW * (0.45 + 0.55 * neckActive));
-    const midY = ay + (beadY - ay) * 0.46;
-    ctx.moveTo(ax - rootW, ay - 0.6);
-    ctx.bezierCurveTo(ax - waistW * 1.2, ay + 2.2, ax - waistW, midY, ax - beadR * 0.94, beadY - beadR * 0.18);
-    ctx.arc(ax, beadY, beadR, Math.PI * 1.06, -Math.PI * 0.06, true);
-    ctx.bezierCurveTo(ax + waistW, midY, ax + waistW * 1.2, ay + 2.2, ax + rootW, ay - 0.6);
-    ctx.quadraticCurveTo(ax, ay + 0.9, ax - rootW, ay - 0.6);
-  } else {
-    ctx.arc(ax, beadY, beadR, 0, Math.PI * 2);
+  if (neckActive > 0.05 && beadY - ay > beadR * 0.25) {
+    // 6-segment concave viscoelastic neck matching native Blood renderer
+    const segs = 6;
+    const endY = beadY - beadR * 0.18;
+    const rootR = Math.max(1.4, beadR * 0.56);
+    let prevY = ay - 0.4;
+    let prevW = rootR * 2;
+    ctx.lineCap = "round";
+    for (let si = 1; si <= segs; si++) {
+      const u = si / segs;
+      const y = ay - 0.4 + (endY - (ay - 0.4)) * u;
+      const dMid = (u - 0.56) / 0.56;
+      const bell = Math.min(1, dMid * dMid);
+      const edgeR = rootR * (1 - u) + beadR * 0.62 * u;
+      const waistR = Math.max(0.35, neckW);
+      const rHere = waistR + (edgeR - waistR) * bell;
+      const w = (prevW + rHere * 2) * 0.5;
+      ctx.strokeStyle = `rgba(26, 1, 3, ${(alpha * 0.94).toFixed(3)})`;
+      ctx.lineWidth = w + 0.65;
+      ctx.beginPath();
+      ctx.moveTo(ax, prevY);
+      ctx.lineTo(ax, y);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(122, 4, 12, ${(alpha * 0.98).toFixed(3)})`;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(ax, prevY);
+      ctx.lineTo(ax, y);
+      ctx.stroke();
+      prevY = y;
+      prevW = rHere * 2;
+    }
   }
+
+  ctx.fillStyle = fillBloodGradient(ctx, ax, beadY, beadR, alpha);
+  ctx.beginPath();
+  ctx.arc(ax, beadY, beadR, 0, Math.PI * 2);
   ctx.closePath();
   ctx.fill();
 
-  // Crisp curved upper-left wet specular highlight
-  ctx.strokeStyle = `rgba(255, 198, 204, ${(alpha * 0.62).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.55, beadR * 0.18);
+  // Lower-belly ruby caustic accent
+  ctx.fillStyle = `rgba(255, 68, 86, ${(alpha * 0.45).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(ax + beadR * 0.12, beadY + beadR * 0.30, beadR * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp curved upper-left wet specular highlight (#FFD8DC)
+  ctx.strokeStyle = `rgba(255, 216, 220, ${(alpha * 0.86).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.55, beadR * 0.19);
   ctx.lineCap = "round";
   ctx.beginPath();
   ctx.arc(ax, beadY, beadR * 0.64, Math.PI * 1.12, Math.PI * 1.48, false);
@@ -93,7 +121,7 @@ function drawCoalescingDrip(
 
 function edgeProfileY(dx: number): number {
   const nd = Math.min(1, Math.abs(dx) / 36);
-  return 164.0 + (1 - nd * nd) * 1.8;
+  return 164.2 + (1 - nd * nd) * 1.6;
 }
 
 function drawEdgeBead(
@@ -119,31 +147,6 @@ function drawEdgeBead(
   ctx.beginPath();
   ctx.arc(x, y + r * 0.08, r * 0.56, Math.PI * 1.14, Math.PI * 1.48, false);
   ctx.stroke();
-}
-
-function drawCoalescingBridge(
-  ctx: CanvasRenderingContext2D,
-  fx: number,
-  fy: number,
-  fr: number,
-  ax: number,
-  ay: number,
-  ar: number,
-  alpha: number,
-): void {
-  const dir = fx < ax ? 1 : -1;
-  const x0 = fx + dir * fr * 0.55;
-  const x1 = ax - dir * ar * 0.55;
-  const midX = (x0 + x1) * 0.5;
-  const thick = Math.max(0.7, Math.min(fr, ar) * 0.52);
-  ctx.fillStyle = `rgba(98, 4, 10, ${(alpha * 0.88).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.moveTo(x0, fy - fr * 0.45);
-  ctx.quadraticCurveTo(midX, (fy + ay) * 0.5 - thick * 0.35, x1, ay - ar * 0.5);
-  ctx.lineTo(x1, ay + ar * 0.42);
-  ctx.quadraticCurveTo(midX, (fy + ay) * 0.5 + thick * 0.65, x0, fy + fr * 0.48);
-  ctx.closePath();
-  ctx.fill();
 }
 
 function drawFallingTeardrop(
@@ -186,12 +189,18 @@ function drawFallingTeardrop(
   ctx.closePath();
   ctx.fill();
 
-  // Delicate curved glossy specular highlight on lower-left belly
-  ctx.strokeStyle = `rgba(255, 206, 210, ${(alpha * 0.66).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.55, r * 0.19);
+  // Lower-belly internal refracted ruby caustic (#E81C30 -> #FF4456)
+  ctx.fillStyle = `rgba(255, 68, 86, ${(alpha * 0.42).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(x + r * 0.10, y + r * 0.32, r * 0.36, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Curved upper-left wet specular glint (#FFD8DC)
+  ctx.strokeStyle = `rgba(255, 216, 220, ${(alpha * 0.88).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.55, r * 0.20);
   ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.arc(x, y, r * 0.62, Math.PI * 1.05, Math.PI * 1.44, false);
+  ctx.arc(x, y, r * 0.62, Math.PI * 1.12, Math.PI * 1.48, false);
   ctx.stroke();
 }
 
@@ -263,33 +272,113 @@ function drawAshFlake(
   ctx.restore();
 }
 
-function buildRedFissureGlowMask(img: HTMLImageElement): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = img.naturalWidth;
-  c.height = img.naturalHeight;
-  const ctx = c.getContext("2d");
-  if (!ctx) return c;
-  ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, c.width, c.height);
-  const px = data.data;
-  for (let i = 0; i < px.length; i += 4) {
-    const r = px[i] ?? 0;
-    const g = px[i + 1] ?? 0;
-    const b = px[i + 2] ?? 0;
-    const excess = r - Math.max(g, b);
-    if (excess > 24) {
-      const strength = Math.min(1, (excess - 24) / 145);
-      // Pure luminous arterial crimson (zero peach/orange tint)
-      px[i] = 255;
-      px[i + 1] = Math.min(255, g + 16);
-      px[i + 2] = Math.min(255, b + 24);
-      px[i + 3] = Math.round(strength * 255);
-    } else {
-      px[i + 3] = 0;
+interface GlowMaskSet {
+  full: HTMLCanvasElement;
+  core: HTMLCanvasElement;
+  mid: HTMLCanvasElement;
+  outer: HTMLCanvasElement;
+}
+
+function glowSmoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+function logoHeartZoneAlpha(
+  wasm: VeinWasmEngine,
+  elapsedMs: number,
+  zone: 0 | 1 | 2,
+  reduced: boolean,
+): number {
+  if (reduced) {
+    return zone === 0 ? 0.22 : zone === 1 ? 0.14 : 0.08;
+  }
+  const delay = zone === 0 ? 0 : zone === 1 ? 85 : 175;
+  const shifted = (elapsedMs + 1600 - delay) % 1600;
+  const beat = wasm.cardiacPulse(shifted);
+  const breath = 0.5 - 0.5 * Math.cos((shifted / 3400) * Math.PI * 2);
+  const level = zone === 0
+    ? 0.10 + breath * 0.12 + beat * 0.72
+    : zone === 1
+      ? 0.06 + breath * 0.10 + beat * 0.68
+      : 0.04 + breath * 0.08 + beat * 0.60;
+  return Math.max(0, Math.min(1, level));
+}
+
+function buildRedFissureGlowMask(img: HTMLImageElement): GlowMaskSet {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const make = () => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    return c;
+  };
+  const cFull = make();
+  const cCore = make();
+  const cMid = make();
+  const cOuter = make();
+  const ctxFull = cFull.getContext("2d");
+  const ctxCore = cCore.getContext("2d");
+  const ctxMid = cMid.getContext("2d");
+  const ctxOuter = cOuter.getContext("2d");
+  if (!ctxFull || !ctxCore || !ctxMid || !ctxOuter) {
+    return { full: cFull, core: cCore, mid: cMid, outer: cOuter };
+  }
+  ctxFull.drawImage(img, 0, 0);
+  const src = ctxFull.getImageData(0, 0, w, h);
+  const dFull = ctxFull.createImageData(w, h);
+  const dCore = ctxCore.createImageData(w, h);
+  const dMid = ctxMid.createImageData(w, h);
+  const dOuter = ctxOuter.createImageData(w, h);
+  const px = src.data;
+  const wf = w > 1 ? w - 1 : 1;
+  const hf = h > 1 ? h - 1 : 1;
+  for (let py = 0; py < h; py++) {
+    const dy = (py / hf - 0.72) * 0.92;
+    for (let pxX = 0; pxX < w; pxX++) {
+      const i = (py * w + pxX) * 4;
+      const r = px[i] ?? 0;
+      const g = px[i + 1] ?? 0;
+      const b = px[i + 2] ?? 0;
+      const a = px[i + 3] ?? 0;
+      const excess = r - Math.max(g, b);
+      if (a > 0 && excess > 24) {
+        const rawK = (excess - 24) / 145;
+        const k = Math.max(0, Math.min(1, r > 235 && g > 130 ? rawK + 0.35 : rawK));
+        const af = a / 255;
+        const dx = (pxX / wf - 0.50) * 1.15;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        dFull.data[i] = 255;
+        dFull.data[i + 1] = Math.min(255, g + 16);
+        dFull.data[i + 2] = Math.min(255, b + 24);
+        dFull.data[i + 3] = Math.round(k * af * 255);
+
+        const wc = 1 - glowSmoothstep(0.11, 0.27, dist);
+        dCore.data[i] = 255;
+        dCore.data[i + 1] = Math.min(255, g + 42);
+        dCore.data[i + 2] = Math.min(255, b + 38);
+        dCore.data[i + 3] = Math.round(k * wc * af * 255);
+
+        const wm = glowSmoothstep(0.10, 0.24, dist) * (1 - glowSmoothstep(0.36, 0.54, dist));
+        dMid.data[i] = 255;
+        dMid.data[i + 1] = Math.min(255, g + 20);
+        dMid.data[i + 2] = Math.min(255, b + 24);
+        dMid.data[i + 3] = Math.round(k * wm * af * 255);
+
+        const wo = glowSmoothstep(0.34, 0.52, dist);
+        dOuter.data[i] = 248;
+        dOuter.data[i + 1] = Math.min(255, g + 10);
+        dOuter.data[i + 2] = Math.min(255, b + 16);
+        dOuter.data[i + 3] = Math.round(k * wo * af * 255);
+      }
     }
   }
-  ctx.putImageData(data, 0, 0);
-  return c;
+  ctxFull.putImageData(dFull, 0, 0);
+  ctxCore.putImageData(dCore, 0, 0);
+  ctxMid.putImageData(dMid, 0, 0);
+  ctxOuter.putImageData(dOuter, 0, 0);
+  return { full: cFull, core: cCore, mid: cMid, outer: cOuter };
 }
 
 function drawAmbientCapillaryWisps(
@@ -381,7 +470,7 @@ export function mountHeroSplash(
   canvas.style.height = `${SPLASH_H}px`;
 
   const logoImg = new Image();
-  let glowMask: HTMLCanvasElement | null = null;
+  let glowMasks: GlowMaskSet | null = null;
   let logoReady = false;
   let visible = true;
   let raf = 0;
@@ -396,7 +485,7 @@ export function mountHeroSplash(
 
   logoImg.onload = () => {
     if (disposed) return;
-    glowMask = buildRedFissureGlowMask(logoImg);
+    glowMasks = buildRedFissureGlowMask(logoImg);
     logoReady = true;
     schedule();
   };
@@ -408,78 +497,59 @@ export function mountHeroSplash(
     const reduced = prefersReducedMotion();
     const elapsedMs = now - start;
     const beat = reduced ? 0.30 : wasm.cardiacPulse(elapsedMs);
-    const slowBreath = reduced ? 0.35 : 0.5 - 0.5 * Math.cos((elapsedMs / 3400) * Math.PI * 2);
-    const smoothPulse = reduced ? 0.32 : beat * 0.72 + slowBreath * 0.28;
+    const coreBeat = logoHeartZoneAlpha(wasm, elapsedMs, 0, reduced);
+    const midBeat = logoHeartZoneAlpha(wasm, elapsedMs, 1, reduced);
+    const outerBeat = logoHeartZoneAlpha(wasm, elapsedMs, 2, reduced);
     const cx = SPLASH_W * 0.5;
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, SPLASH_W, SPLASH_H);
 
-    // 1. Soft atmospheric arterial crimson glow & breathing capillary wisps behind the obsidian stone
-    const breathe = 1 + smoothPulse * 0.08;
-    const grad = ctx.createRadialGradient(cx, LOGO_CY, 10, cx, LOGO_CY, 98 * breathe);
-    grad.addColorStop(0, `rgba(158, 11, 26, ${(0.24 + smoothPulse * 0.18).toFixed(3)})`);
-    grad.addColorStop(0.55, `rgba(74, 2, 8, ${(0.16 + smoothPulse * 0.09).toFixed(3)})`);
+    // 1. Radially lagged arterial crimson aura (85 ms) & capillary wisps (175 ms)
+    const breathe = 1 + midBeat * 0.09;
+    const grad = ctx.createRadialGradient(cx, LOGO_CY + 10, 10, cx, LOGO_CY + 10, 98 * breathe);
+    grad.addColorStop(0, `rgba(158, 11, 26, ${(0.22 + midBeat * 0.24).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(74, 2, 8, ${(0.14 + midBeat * 0.12).toFixed(3)})`);
     grad.addColorStop(1, "rgba(20, 1, 3, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(cx, LOGO_CY, 104 * breathe, 0, Math.PI * 2);
+    ctx.arc(cx, LOGO_CY + 10, 104 * breathe, 0, Math.PI * 2);
     ctx.fill();
-    drawAmbientCapillaryWisps(ctx, cx, LOGO_CY, 49, 52, smoothPulse, reduced);
+    drawAmbientCapillaryWisps(ctx, cx, LOGO_CY + 6, 49, 54, outerBeat, reduced);
 
-    // 2. Subtle curved wet crimson film hugging the bottom stone edge
+    // 2. Compact wet dark crimson meniscus clinging under the bottom root fissure (±11 pt)
     ctx.lineCap = "round";
-    ctx.strokeStyle = "rgba(30, 1, 4, 0.58)";
-    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = "rgba(26, 1, 3, 0.84)";
+    ctx.lineWidth = 2.3;
     ctx.beginPath();
-    ctx.moveTo(cx - 34, edgeProfileY(-35));
-    ctx.quadraticCurveTo(cx + 1, 167.2, cx + 34, edgeProfileY(33));
+    ctx.moveTo(cx - 11.8, edgeProfileY(-11));
+    ctx.quadraticCurveTo(cx - 0.8, 166.6, cx + 10.2, edgeProfileY(11));
     ctx.stroke();
 
-    ctx.strokeStyle = "rgba(92, 4, 10, 0.72)";
-    ctx.lineWidth = 1.05;
+    ctx.strokeStyle = "rgba(122, 4, 12, 0.90)";
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.moveTo(cx - 33, edgeProfileY(-34));
-    ctx.quadraticCurveTo(cx + 1, 167.0, cx + 33, edgeProfileY(32));
+    ctx.moveTo(cx - 11.2, edgeProfileY(-10.4));
+    ctx.quadraticCurveTo(cx - 0.8, 166.4, cx + 9.6, edgeProfileY(10.4));
     ctx.stroke();
 
-    // 3. Four staggered edge droplets sliding downhill & coalescing into 1 central drop
+    // 3. Heartbeat-synced 3-beat blood droplet + flanking seepage beads + satellite bead
     const drips = wasm.dripsStep(elapsedMs, cx, reduced);
-    const ax = drips[0] ?? cx + 1;
+    const ax = drips[0] ?? cx - 0.8;
     const ay = drips[1] ?? 165.8;
-    const beadY = drips[2] ?? 166.5;
-    const beadR = drips[3] ?? 1.5;
+    const beadY = drips[2] ?? 166.35;
+    const beadR = drips[3] ?? 1.1;
     const neckW = drips[4] ?? 0;
     const neckActive = drips[5] ?? 0;
 
-    for (let f = 0; f < 4; f++) {
+    for (let f = 0; f < 2; f++) {
       const fBase = 12 + f * 5;
       const fx = drips[fBase] ?? ax;
       const fy = drips[fBase + 1] ?? ay;
       const fr = drips[fBase + 2] ?? 0;
       const fa = drips[fBase + 3] ?? 0;
-      const startX = drips[fBase + 4] ?? fx;
       if (fa > 0.02 && fr > 0.25) {
-        // Faint wet smear trail behind the sliding droplet
-        if (Math.abs(fx - startX) > 1.5) {
-          ctx.strokeStyle = `rgba(110, 6, 12, ${(fa * 0.44).toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.7, fr * 0.52);
-          ctx.beginPath();
-          ctx.moveTo(startX, edgeProfileY(startX - ax) + 0.25);
-          ctx.quadraticCurveTo(
-            (startX + fx) * 0.5,
-            edgeProfileY((startX + fx) * 0.5 - ax) + 0.35,
-            fx,
-            fy - 0.1,
-          );
-          ctx.stroke();
-        }
-        // Liquid meniscus bridge pulling into the central drop right before merge
-        const dist = Math.abs(fx - ax);
-        if (dist < beadR + fr + 4.5 && fa > 0.12) {
-          drawCoalescingBridge(ctx, fx, fy, fr, ax, Math.min(beadY, ay + beadR * 0.55), beadR, fa);
-        }
         drawEdgeBead(ctx, fx, fy, fr, fa);
       }
     }
@@ -490,17 +560,22 @@ export function mountHeroSplash(
       drawFallingTeardrop(
         ctx,
         drips[7] ?? ax,
-        drips[8] ?? ay + 25.8,
-        drips[9] ?? 4.5,
-        drips[10] ?? 1.4,
+        drips[8] ?? ay + 26.5,
+        drips[9] ?? 4.45,
+        drips[10] ?? 1.32,
         drips[11] ?? 0,
       );
     }
+    const satA = drips[25] ?? 0;
+    const satR = drips[24] ?? 0;
+    if (satA > 0.02 && satR > 0.25) {
+      drawFallingTeardrop(ctx, drips[22] ?? ax, drips[23] ?? ay + 20, satR, 1.1, satA);
+    }
 
-    // 4. Centered obsidian emblem with subtle tactile heartbeat throb and crisp inner V-fissure pulse
+    // 4. Centered obsidian emblem with tactile heart-in-stone throb & inside-out 3-zone pulse
     const entryT = reduced ? 1 : Math.min(1, elapsedMs / 480);
     const easedEntry = 1 - Math.pow(1 - entryT, 3);
-    const logoScale = (0.90 + 0.10 * easedEntry) * (reduced ? 1 : 1 + 0.022 * beat);
+    const logoScale = (0.90 + 0.10 * easedEntry) * (reduced ? 1 : 1 + 0.026 * beat);
 
     ctx.save();
     ctx.translate(cx, LOGO_CY);
@@ -514,20 +589,39 @@ export function mountHeroSplash(
     ctx.fillRect(LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
     if (logoReady) {
       ctx.drawImage(logoImg, LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
-      if (glowMask) {
-        const vPulseAlpha = reduced ? 0.14 : 0.08 + slowBreath * 0.18 + beat * 0.36;
+      // Sub-surface crimson heart-core bloom centered at V-apex (0.50, 0.72)
+      const hx = LOGO_X + LOGO_SIZE * 0.50;
+      const hy = LOGO_Y + LOGO_SIZE * 0.72;
+      const hr = LOGO_SIZE * 0.24 * (0.86 + coreBeat * 0.28);
+      const hg = ctx.createRadialGradient(hx, hy, 1, hx, hy, hr);
+      hg.addColorStop(0, `rgba(255, 59, 78, ${(coreBeat * 0.30).toFixed(3)})`);
+      hg.addColorStop(0.5, `rgba(184, 14, 30, ${(coreBeat * 0.14).toFixed(3)})`);
+      hg.addColorStop(1, "rgba(48, 1, 6, 0)");
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (glowMasks) {
         ctx.save();
         ctx.globalCompositeOperation = "screen";
-        ctx.globalAlpha = vPulseAlpha;
-        ctx.drawImage(glowMask, LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
+        ctx.globalAlpha = outerBeat;
+        ctx.drawImage(glowMasks.outer, LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
+        ctx.globalAlpha = midBeat;
+        ctx.drawImage(glowMasks.mid, LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
+        ctx.globalAlpha = coreBeat;
+        ctx.drawImage(glowMasks.core, LOGO_X, LOGO_Y, LOGO_SIZE, LOGO_SIZE);
         ctx.restore();
       }
     }
     ctx.restore();
 
-    // Whisper-subtle static dark obsidian edge (no bright flashing red outline)
+    // Subtle dark-to-crimson rim synced to the heart core
+    const rimR = Math.round(28 + beat * 54);
+    const rimG = 16;
+    const rimB = Math.round(18 + beat * 8);
     drawRoundedSquircle(ctx, LOGO_X, LOGO_Y, LOGO_SIZE, 22);
-    ctx.strokeStyle = "rgba(28, 16, 18, 0.36)";
+    ctx.strokeStyle = `rgba(${rimR}, ${rimG}, ${rimB}, ${(0.38 + beat * 0.14).toFixed(3)})`;
     ctx.lineWidth = 0.75;
     ctx.stroke();
     ctx.restore();

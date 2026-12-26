@@ -308,8 +308,8 @@ test "economy cache rejects corrupt JSON and honors TTL boundaries" {
     provide { std.sys.MemFs } {
         let _ = try std.sys.Fs.make_dir_all("/cache")
         let _ = try std.sys.Fs.write_atomic("/cache/corrupt.json", "{not valid json")
-        assert EconomyCacheStore.load_from_path("/cache/corrupt.json") is .Err(.CacheIo(_))
-        assert EconomyCacheStore.load_from_path("/cache/missing.json") is .Ok(.None)
+        assert economy_cache_load_from_path("/cache/corrupt.json") is .Err(.CacheIo(_))
+        assert economy_cache_load_from_path("/cache/missing.json") is .Ok(.None)
     }
 
     let snap = EconomySnapshot {

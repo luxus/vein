@@ -16,24 +16,6 @@ pub struct ActiveWindow {
     pub fullscreen: i64 = 0
 }
 
-/// Client window entry returned by Hyprland's `j/clients`.
-@derive(std.Json, Eq)
-pub struct HyprlandClientInfo {
-    pub address: str = ""
-    pub pid: i64 = 0
-    pub at: Vec<i64> = []
-    pub size: Vec<i64> = []
-    pub monitor: i64 = 0
-    pub floating: bool = false
-    pub pinned: bool = false
-}
-
-/// Returns the current Linux process ID by resolving `/proc/self`.
-pub fn current_process_pid() -> Option<i64> needs { std.sys.Fs } {
-    let raw = (try std.sys.Fs.read_link("/proc/self")).ok() ?? return .None
-    (try std.num.parse_i64(raw.trim())).ok()
-}
-
 /// Direct request client for Hyprland's `.socket.sock`.
 pub struct HyprlandClient {
     priv socket_path: str
@@ -59,11 +41,6 @@ pub fn HyprlandClient.from_env() -> Result<HyprlandClient, PlatformError> needs 
         return .Err(.HyprlandUnavailable("socket not found at $path"))
     }
     .Ok(HyprlandClient { socket_path: path })
-}
-
-/// Creates a client pointing at an explicit socket path.
-pub fn HyprlandClient.from_socket_path(socket_path: str) -> HyprlandClient {
-    HyprlandClient { socket_path: socket_path.clone() }
 }
 
 /// Returns the socket path this client connects to.
@@ -120,62 +97,6 @@ pub fn HyprlandClient.dispatch(client: HyprlandClient, expr: str) -> Result<(), 
     } else {
         .Err(.HyprlandProtocol("dispatch `$expr` failed: $trimmed"))
     }
-}
-
-/// Queries all mapped windows via `j/clients`.
-pub fn HyprlandClient.clients(client: HyprlandClient) -> Result<Vec<HyprlandClientInfo>, PlatformError> needs { LinuxNative } {
-    let body = client.request("j/clients")?
-    try {
-        .Ok(std.json.decode<Vec<HyprlandClientInfo>>(body)?)
-    } catch {
-        std.json.Bad { .. } => .Err(.HyprlandProtocol("clients JSON invalid"))
-    }
-}
-
-/// Finds the first mapped Hyprland client matching `pid`.
-pub fn HyprlandClient.find_window_by_pid(client: HyprlandClient, pid: i64) -> Option<HyprlandClientInfo> needs { LinuxNative } {
-    let list = client.clients().ok() ?? return .None
-    for i in 0..list.len() {
-        if list[i].pid == pid {
-            return .Some(list[i].clone())
-        }
-    }
-    .None
-}
-
-/// Floats, pins, sizes, and positions the overlay window owned by `pid` on Hyprland.
-/// Returns `false` if Hyprland has not mapped the toplevel yet.
-pub fn HyprlandClient.configure_floating_overlay(
-    client: HyprlandClient,
-    pid: i64,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-) -> bool needs { LinuxNative } {
-    let .Some(win) = client.find_window_by_pid(pid) else { return false }
-    if !win.floating {
-        let _ = client.dispatch("setfloating pid:$pid")
-    }
-    if !win.pinned {
-        let _ = client.dispatch("pin pid:$pid")
-    }
-    let _ = client.dispatch("resizewindowpixel exact $w $h,pid:$pid")
-    let _ = client.dispatch("movewindowpixel exact $x $y,pid:$pid")
-    true
-}
-
-/// Resizes and moves the floating overlay window owned by `pid` to exact coordinates.
-pub fn HyprlandClient.resize_and_move_window(
-    client: HyprlandClient,
-    pid: i64,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-) needs { LinuxNative } {
-    let _ = client.dispatch("resizewindowpixel exact $w $h,pid:$pid")
-    let _ = client.dispatch("movewindowpixel exact $x $y,pid:$pid")
 }
 
 /// Moves the floating overlay window owned by `pid` by relative `(dx, dy)` pixels.

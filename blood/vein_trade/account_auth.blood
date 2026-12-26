@@ -413,17 +413,6 @@ pub fn pkce_pair_from_verifier(verifier: str) -> Result<PkcePair, TradeError> {
     })
 }
 
-/// Generates a fresh 256-bit CSPRNG PKCE verifier (43 base64url chars) and its S256 challenge.
-pub fn generate_pkce_pair() -> Result<PkcePair, TradeError> needs { std.sys.Random } {
-    let rand_bytes = try {
-        std.sys.Random.bytes(32u64)?
-    } catch {
-        std.os.Errno { .. } => return .Err(.CredentialsIo("failed to gather random bytes for PKCE"))
-    }
-    let verifier = base64url_encode(rand_bytes.view_of())
-    pkce_pair_from_verifier(verifier)
-}
-
 /// Builds an OAuth 2.1 + PKCE authorization URL after validating the host allowlist.
 pub fn build_authorize_url(
     config: OAuthConfig,

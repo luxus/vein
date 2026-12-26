@@ -389,21 +389,8 @@ pub fn WindowsTriggerServer.close(mut server: WindowsTriggerServer) needs { Wind
     }
 }
 
-/// Win32 `SendInput` synthetic keyboard injector reusing `build_*_sequence_with_ctrl`.
-@derive(Copy)
-pub struct WindowsInputInjector {}
-
-pub fn WindowsInputInjector.send_copy(
-    held_modifiers: [ModifierKey],
-    timing: CopyTiming,
-    restore_modifiers: bool,
-) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
-    let (release, ctrl) = plan_win_injection(held_modifiers)
-    let actions = build_copy_sequence_with_ctrl(release.view_of(), ctrl, restore_modifiers)
-    emit_win_actions(actions.view_of(), release.len(), ctrl, timing)
-}
-
-pub fn WindowsInputInjector.send_advanced_copy(
+/// Win32 `SendInput` synthetic keyboard injection helpers reusing `build_*_sequence_with_ctrl`.
+pub fn windows_send_advanced_copy(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
     restore_modifiers: bool,
@@ -413,7 +400,7 @@ pub fn WindowsInputInjector.send_advanced_copy(
     emit_win_actions(actions.view_of(), release.len(), ctrl, timing)
 }
 
-pub fn WindowsInputInjector.send_paste(
+pub fn windows_send_paste(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
@@ -422,7 +409,7 @@ pub fn WindowsInputInjector.send_paste(
     emit_win_actions(actions.view_of(), release.len(), ctrl, timing)
 }
 
-pub fn WindowsInputInjector.send_chat_command(
+pub fn windows_send_chat_command(
     held_modifiers: [ModifierKey],
     submit: bool,
     timing: CopyTiming,
@@ -432,7 +419,7 @@ pub fn WindowsInputInjector.send_chat_command(
     emit_win_actions(actions.view_of(), release.len(), ctrl, timing)
 }
 
-pub fn WindowsInputInjector.send_arrow(
+pub fn windows_send_arrow(
     go_left: bool,
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
@@ -440,7 +427,7 @@ pub fn WindowsInputInjector.send_arrow(
     emit_win_actions(actions.view_of(), 0, .RightCtrl, timing)
 }
 
-pub fn WindowsInputInjector.send_find_sequence(
+pub fn windows_send_find_sequence(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
