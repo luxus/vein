@@ -15,10 +15,14 @@ All notable changes to `vein` will be documented in this file.
 
 ### Changed
 
+- **Blood `v0.0.24` & `grisetio/blood-nix` `v0.5.0` Upgrade:** Upgraded toolchain, manifests, and `blood/package.lock` (18 locked deps, adding `gpu`, `CACHE_FORMAT` 37 / `f37`) to official Blood `v0.0.24` (`41b020de0`) via `grisetio/blood-nix` `v0.5.0` (`57c3a3ce`), including native Windows `.ico`/`VERSIONINFO` embedding (`#6626`) and asm-free `.blood.deplibs` (`#6534`).
+- **Vendored `vendor/{ui,abi}` `v0.0.24` Sync:** Synced `blood/vendor/ui` and `blood/vendor/abi` to `41b020de0` (bringing `#6649` Win32 DirectWrite ClearType 3x1 + D3D12 dual-source blending, `#6669` Win32 wheel/DPI/OS appearance, `#6602` Segoe UI Variable + growable text buffers, `#5399` Win32 wrap cap removal, `#6597` 1:1 image/hairline snap, `#6604` deferred `Cmds.focus`, `ui` directly using `pkg/{motion,color,gpu}`, and `ui.Wakeup` in `web/surface.blood`) while keeping local Linux/web patches.
+- **Web & Documentation Sync (`v0.0.24`):** Moved `sizeMilli === 0` early skip right after the text-range check in `site/src/ui-web/render.js` to match `blood/vendor/ui/web/js/render.js` (`41b020de0`) while keeping Vein font/clip customizations and official `v0.0.24` `1/16 pt` scaling (`sizeMilli / 16`); refreshed `README.md`, `AGENTS.md`, `docs/blood-ui-gaps.md`, `docs/code-quality.md`, and `docs/engineering-core.md` (tracking post-`v0.0.24` `dev` commits as `v0.0.25` candidates).
 - **Unified Guide / Awakening FX:** Extracted shared `draw_splash_aura_at`, `draw_splash_drips_at`, `draw_volcanic_ash_flakes`, `splash_slow_breath`, and `logo_v_pulse_alpha` in `vein_fx.blood` so the Awakening ritual uses the exact same animation system and `brand:vein_glow` inner V-fissure pulse as the startup splash HUD; removed the legacy diagonal triangle shimmer (`draw_logo_shimmer_sheen`) and jagged progress diamonds.
 
 ### Fixed
 
+- **`PrivateAddress` HTTP Error Classification:** Updated HTTP error handling for `v0.0.24`'s `PrivateAddress` classification.
 - **PoE 2 Account Filtering & OAuth 2.1 Path:** Changed `OnlineFilterSummary.realm` default from `"poe2"` to `""`; added strict `is_poe2_realm` filtering in `fetch_poe2_characters_detailed` and `fetch_account_filters_detailed` so PoE 1 characters/filters are never shown under PoE 2; wired official OAuth 2.1 `GET api.pathofexile.com/character/poe2` support and surfaced `POE2_OAUTH_DOCS_HINT` when using `POESESSID` alone.
 
 ## [0.8.1] - 2026-12-26

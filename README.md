@@ -3,7 +3,7 @@
 **Vein — PoE 2 Price Checker written in Blood.**
 
 A native GPU overlay for **Linux** (Wayland / Hyprland) and **Windows**,
-written in [Blood](https://github.com/anomalyco/blood) (`v0.0.23`) with the
+written in [Blood](https://github.com/anomalyco/blood) (`v0.0.24`) with the
 `pkg/ui` retained-mode toolkit. No Electron, no WebView, no .NET, no automated
 trading.
 
@@ -104,13 +104,13 @@ Requirements:
 
 - **Using Nix (recommended):** run `nix develop path:.` (powered by
   [`grisetio/blood-nix`](https://github.com/grisetio/blood-nix) pinned to
-  `40f6e6e`), which supplies Blood **`v0.0.23`**, `blood-ui` (`wgpu-native`
+  `v0.5.0` / `57c3a3ce`), which supplies Blood **`v0.0.24`**, `blood-ui` (`wgpu-native`
   `v29.0.1.1`), Clang, `lld`, and all Linux GUI development libraries
   automatically.
-  - Note: if your host `PATH` has an older `blood` (e.g. `0.0.22`), always run
+  - Note: if your host `PATH` has an older `blood` (e.g. `0.0.22`/`0.0.23`), always run
     builds and checks inside `nix develop path:.`.
 - Without Nix:
-  - Blood **`v0.0.23`** compiler (`pkg/ui` is vendored under `blood/vendor/ui`),
+  - Blood **`v0.0.24`** compiler (`pkg/ui` is vendored under `blood/vendor/ui`),
   - Clang 19+ and the development packages for Wayland, XCB (xcb + xcb-randr),
     xkbcommon, FreeType, Fontconfig (and HarfBuzz for text),
   - `wgpu-native` v29 headers and library via `VEIN_WGPU_PREFIX` (default
@@ -177,7 +177,7 @@ nix build path:.#default       # full hermetic Nix package build
 | `blood/vein_chrome_sync` | standalone Chrome Native Messaging host (`io.vein.sync`) for Linux Unix socket / Windows Named Pipe IPC |
 | `blood/vein_web_ui` | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports) |
 | `blood/promo_video` | deterministic 10s 1080p60 showcase video generator |
-| `blood/vendor/ui`, `blood/vendor/abi` | vendored `pkg/ui` (retained UI, Wayland/X11/Win32/web host, wgpu) and `abi` from Blood `v0.0.23` (`f3fc22cb`) + Wave 1/2 backports |
+| `blood/vendor/ui`, `blood/vendor/abi` | vendored `pkg/ui` (retained UI, Wayland/X11/Win32/web host, wgpu) and `abi` from Blood `v0.0.24` (`41b020de0`) + local patches |
 | `extensions/chrome-sync` | Manifest V3 companion Chrome extension for local cookie sync |
 | `site/` | Blood-WASM engines (`site/wasm` → `vein-web.wasm`, `vein_web_ui` → `vein-ui.wasm`) and Cloudflare Workers showcase (`vein.luxus.ai`) |
 | `docs/blood-ui-gaps.md` | migration ledger, backport log, and remaining `pkg/ui` platform gaps |

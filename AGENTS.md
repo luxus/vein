@@ -9,9 +9,9 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 
 > [!WARNING]
 > **Toolchain trap:** the host `PATH` may contain an older `blood` (e.g.
-> `0.0.22`). Run **every** `blood`, `just`, and build command inside
-> `nix develop path:.`, which provides Blood **`v0.0.23`** and `blood-ui`
-> (`wgpu-native v29.0.1.1`) via `grisetio/blood-nix` (`40f6e6e`).
+> `0.0.22`/`0.0.23`). Run **every** `blood`, `just`, and build command inside
+> `nix develop path:.`, which provides Blood **`v0.0.24`** and `blood-ui`
+> (`wgpu-native v29.0.1.1`) via `grisetio/blood-nix` (`v0.5.0` / `57c3a3ce`).
 
 ## Read First, in Order
 
@@ -32,7 +32,7 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 | `vein_chrome_sync` | First-Party (`strict`) | Standalone Chrome Native Messaging host (`io.vein.sync`). |
 | `vein_web_ui` | First-Party (`strict`) | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports). |
 | `promo_video` | First-Party (`strict`) | Deterministic 10s 1080p60 showcase video generator. |
-| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.23` (`f3fc22cb`) plus documented Wave 1/2 backports. Do not edit unless backporting an upstream fix or patching `wgpu_linux.c`. |
+| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.24` (`41b020de0`) plus documented local patches. Do not edit unless backporting an upstream fix or patching `wgpu_linux.c`. |
 | `site/` (`vein_web`) | First-Party (`strict`) | Pure Blood-WASM FX/parser engine (`site/wasm/build.sh` → `site/public/vein-web.wasm` + `vein-ui.wasm`) and Cloudflare Workers showcase (`vein.luxus.ai`, `cf` CLI + `cloudflare.config.ts`). |
 
 Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
@@ -63,8 +63,8 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 - **File size & shape.** Keep every `.blood` and `.c` file `<= 1500` lines and
   every package directory `<= 40` `.blood` files.
 - **Keep `site/src/ui-web/render.js` in sync** whenever `blood/vendor/ui/`
-  changes run packing/encoding formats (for example `size_milli` 1/64 pt
-  scaling: `sizeMilli / 64`).
+  changes run packing/encoding formats (for example `size_milli` 1/16 pt
+  scaling: `sizeMilli / 16` at official `v0.0.24`).
 - **Check web targets when changing shared UI/parser code:** lint
   `vein_web_ui`, run `bash site/wasm/build.sh` (verifies zero host imports),
   and run `cd site && npm run typecheck`.
@@ -79,7 +79,7 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 | Rule | Enforcer |
 |---|---|
 | Type safety, zero warnings, zero `allow` suppressions | `blood check` + `blood lint` + `blood/blood-lint.json` (`just blood-check`) |
-| Strict package boundaries & single pinned Blood release (`v0.0.23` / `f3fc22cb`) | `blood/package.lock` + `vein_tool guards` (incl. lockfile rev parity) |
+| Strict package boundaries & single pinned Blood release (`v0.0.24` / `41b020de0`) | `blood/package.lock` + `vein_tool guards` (incl. lockfile rev parity) |
 | No blocking I/O, FFI/net needles, or `sleep` inside UI view/FX/widget/palette/scroll modules | `vein_tool guards` (`check_view_event_loop_guards`) |
 | No Rust, no Cargo | `vein_tool guards` (`run_all_checks`) |
 | Rules first, engine second | `docs/engineering-core.md` (rule 7), `blood/vein_core/smart_rules*.blood` |
@@ -90,7 +90,7 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 
 Run inside `nix develop path:.` before reporting a change complete:
 
-- `nix develop path:.` — Blood `v0.0.23` + `blood-ui` (`wgpu-native` v29.0.1.1) via `grisetio/blood-nix` `40f6e6e` (keep `blood-ui` in `buildInputs`, never `nativeBuildInputs` or devShell `packages`)
+- `nix develop path:.` — Blood `v0.0.24` + `blood-ui` (`wgpu-native` v29.0.1.1) via `grisetio/blood-nix` `v0.5.0` (`57c3a3ce`; keep `blood-ui` in `buildInputs`, never `nativeBuildInputs` or devShell `packages`)
 - `nix develop path:. -c just blood-check` — `blood check` + `blood lint` (incl. `vein_web_ui`)
 - `nix develop path:. -c just blood-dead` — dead-code audit (added in Wave 2 `guards-hardener`)
 - `nix develop path:. -c just blood-test` — `blood test` (`pkg/verify` proofs, mock-HTTP tests, `@budget` suites)

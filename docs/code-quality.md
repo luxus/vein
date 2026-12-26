@@ -2,7 +2,7 @@
 
 This document maps standing `vein` engineering rules to their automated
 enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
-`nix develop path:.` (Blood `v0.0.23` + `blood-ui` `wgpu-native v29.0.1.1`).
+`nix develop path:.` (Blood `v0.0.24` + `blood-ui` `wgpu-native v29.0.1.1`).
 
 | Rule | Enforcer |
 |---|---|
