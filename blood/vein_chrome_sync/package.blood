@@ -1,6 +1,14 @@
 Package {
     name: "vein_chrome_sync"
+    version: "0.8.1"
     entry: "vein_chrome_sync.main"
+    windows: Windows {
+        icon: "vein.ico"
+        product: "Vein Chrome Sync"
+        description: "Chrome Native Messaging Host for Vein"
+        company: "Vein Contributors"
+        copyright: "MIT License"
+    }
     ffi: Ffi {
         symbols: [
             "vein_unix_send",
