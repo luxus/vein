@@ -862,14 +862,15 @@ pub fn draw_act2_preselect(
                 opacity: listing_a
             },
         )
-        // Subtle forged-gold glow outline around the Entropy Vest tooltip pop-in card (on top of screenshot layer).
+        // Forged-gold glow outline tightly hugging the Entropy Vest tooltip pop-in card
+        // (measured from listing-preview.png 1840x1120: x=236..1075, y=211..908 -> +71.8, +64.2, 255.7x212.4 pt).
         let tip_glow_a = fade_window(t, ns_ms(8040), ns_ms(180), ns_ms(9650), ns_ms(300))
         if tip_glow_a > 0.004 {
             stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
             draw_outline_highlight(
                 mut v, "a2_tip_glow",
-                ui.Rect.new(rare_r.x + 48.0, rare_r.y + 60.0, 250.0, 214.0),
-                6.0, FORGED_GOLD, 1.25, 0.025, tip_glow_a * 0.90,
+                ui.Rect.new(rare_r.x + 71.5, rare_r.y + 64.0, 256.3, 212.8),
+                4.8, FORGED_GOLD, 1.35, 0.025, tip_glow_a * 0.90,
             )
             stage.layer_end(v)
         }

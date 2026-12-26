@@ -98,10 +98,10 @@ pub const IMG_SEARCH: u32 = 5u32
 pub const IMG_ONBOARDING: u32 = 6u32
 pub const IMG_LOGO: u32 = 7u32
 
-// ── Shared Organic Cardiac Pulse (ported from vein_fx.blood) ────────────────────────────────────
+// ── Shared Organic Cardiac Pulse (unified 1.00s clock synced to vein_audio.blood) ───────────────
 
 priv const PI_F32: f32 = 3.1415927
-priv const CARDIAC_PERIOD_S: f32 = 1.6
+priv const CARDIAC_PERIOD_S: f32 = 1.0
 
 priv fn clamp01(x: f32) -> f32 {
     if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
@@ -115,15 +115,25 @@ priv fn raised_bell(phase: f32, center: f32, half_width: f32) -> f32 {
     c * c
 }
 
-/// Organic double-beat (`lub-dub`) cardiac pulse intensity in `[0.0, 1.0]`, period `1.6s`.
-/// Systolic peak (`lub`) crests at phase `0.20` (`1.0`); diastolic beat (`dub`) at `0.39` (`0.56`).
+/// Organic double-beat (`lub-dub`) cardiac pulse intensity in `[0.0, 1.0]`, period `1.00s`.
+/// Act 1 (`0..5s`): `lub` peaks at `0.50, 1.50, 2.50, 3.50s` (`dub` at `+0.190s`), pressure surge at `4.00s`.
+/// Act 5 (`19..24s`): calm living pulse with `lub` peaks at `20.00, 21.00, 22.00, 23.00s` (`dub` at `+0.190s`).
 pub fn cardiac_pulse(t_s: f32) -> f32 {
-    let wrapped = if t_s >= 0.0 { t_s } else { 0.0 }
-    let cycles = (wrapped / CARDIAC_PERIOD_S).floor()
-    let phase = (wrapped - cycles * CARDIAC_PERIOD_S) / CARDIAC_PERIOD_S
-    let lub = raised_bell(phase, 0.20, 0.11)
-    let dub = 0.56 * raised_bell(phase, 0.39, 0.09)
+    let t = if t_s >= 0.0 { t_s } else { 0.0 }
+    // Act 5 impact lands at 19.00s; pulse settles cleanly before first beat at 20.00s.
+    let local_t = if t >= 19.0 {
+        if t < 19.5 { return 0.0 }
+        t - 19.5
+    } else {
+        t
+    }
+    let cycles = (local_t / CARDIAC_PERIOD_S).floor()
+    let phase = (local_t - cycles * CARDIAC_PERIOD_S) / CARDIAC_PERIOD_S
+    let lub = raised_bell(phase, 0.50, 0.14)
+    let dub = 0.56 * raised_bell(phase, 0.69, 0.11)
+    let surge = if t > 3.76 && t < 4.24 { 0.85 * raised_bell(t, 4.00, 0.24) } else { 0.0 }
     let beat = if lub > dub { lub } else { dub }
+    if surge > beat { beat = surge }
     clamp01(beat)
 }
 
@@ -135,4 +145,5 @@ pub struct FilmControls {
     pub key_x: f32 = -2.4
     pub fissure_glow: f32 = 1.0
     pub bloom: f32 = 0.06
+    pub overlay_bg: u32 = 0u32
 }

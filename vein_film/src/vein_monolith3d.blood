@@ -9,8 +9,8 @@ namespace bloodshot.vein_legend
 
 priv const ARM_BEAD_COUNT: u64 = 44u64
 priv const ROOT_BEAD_COUNT: u64 = 16u64
-priv const BRANCH_COUNT: u64 = 6u64
-priv const BRANCH_BEAD_COUNT: u64 = 26u64
+priv const BRANCH_COUNT: u64 = 12u64
+priv const BRANCH_BEAD_COUNT: u64 = 22u64
 
 @derive(Copy)
 pub struct MonolithRig {
@@ -111,7 +111,8 @@ priv fn root_pts() -> [bloodshot.CrackPoint; 4] {
     ]
 }
 
-// 6 short, organic, sinuous capillary side veins whispering downward into rock cracks.
+// 12 organic branching side veins: 6 primary capillaries (0..5) + 6 tapering secondary
+// and anastomosing veins (6..11) whispering downward into basalt cracks.
 priv fn branch_pts(idx: u64) -> [bloodshot.CrackPoint; 4] {
     match idx {
         0u64 => [
@@ -144,24 +145,69 @@ priv fn branch_pts(idx: u64) -> [bloodshot.CrackPoint; 4] {
             bloodshot.CrackPoint { u:  0.58, v: 1.20, width: 0.010 },
             bloodshot.CrackPoint { u:  0.67, v: 1.11, width: 0.004 },
         ]
-        _ => [
+        5u64 => [
             bloodshot.CrackPoint { u:  0.22, v: 0.92, width: 0.020 },
             bloodshot.CrackPoint { u:  0.30, v: 0.82, width: 0.014 },
             bloodshot.CrackPoint { u:  0.35, v: 0.68, width: 0.009 },
             bloodshot.CrackPoint { u:  0.43, v: 0.58, width: 0.004 },
         ]
+        // Secondary outer capillaries forking off upper primary branches.
+        6u64 => [
+            bloodshot.CrackPoint { u: -0.66, v: 1.84, width: 0.014 },
+            bloodshot.CrackPoint { u: -0.74, v: 1.72, width: 0.011 },
+            bloodshot.CrackPoint { u: -0.78, v: 1.58, width: 0.007 },
+            bloodshot.CrackPoint { u: -0.84, v: 1.46, width: 0.003 },
+        ]
+        7u64 => [
+            bloodshot.CrackPoint { u:  0.64, v: 1.81, width: 0.014 },
+            bloodshot.CrackPoint { u:  0.72, v: 1.69, width: 0.011 },
+            bloodshot.CrackPoint { u:  0.76, v: 1.55, width: 0.007 },
+            bloodshot.CrackPoint { u:  0.82, v: 1.43, width: 0.003 },
+        ]
+        // Anastomosing arches linking mid-height branches back into the lower V-arms.
+        8u64 => [
+            bloodshot.CrackPoint { u: -0.53, v: 1.37, width: 0.014 },
+            bloodshot.CrackPoint { u: -0.49, v: 1.24, width: 0.012 },
+            bloodshot.CrackPoint { u: -0.39, v: 1.14, width: 0.009 },
+            bloodshot.CrackPoint { u: -0.27, v: 1.07, width: 0.007 },
+        ]
+        9u64 => [
+            bloodshot.CrackPoint { u:  0.51, v: 1.33, width: 0.014 },
+            bloodshot.CrackPoint { u:  0.47, v: 1.21, width: 0.012 },
+            bloodshot.CrackPoint { u:  0.38, v: 1.11, width: 0.009 },
+            bloodshot.CrackPoint { u:  0.27, v: 1.04, width: 0.007 },
+        ]
+        // Lower tapering fine capillaries draining toward the obsidian pool apron.
+        10u64 => [
+            bloodshot.CrackPoint { u: -0.30, v: 0.84, width: 0.013 },
+            bloodshot.CrackPoint { u: -0.35, v: 0.69, width: 0.010 },
+            bloodshot.CrackPoint { u: -0.40, v: 0.55, width: 0.006 },
+            bloodshot.CrackPoint { u: -0.46, v: 0.41, width: 0.003 },
+        ]
+        _ => [
+            bloodshot.CrackPoint { u:  0.30, v: 0.82, width: 0.013 },
+            bloodshot.CrackPoint { u:  0.35, v: 0.67, width: 0.010 },
+            bloodshot.CrackPoint { u:  0.40, v: 0.53, width: 0.006 },
+            bloodshot.CrackPoint { u:  0.45, v: 0.39, width: 0.003 },
+        ]
     }
 }
 
-// Staggered branch start times synced to the downward main arm flow (1.60s -> 3.60s).
+// Staggered branch start times synced to the downward main arm flow (1.60s -> 3.85s).
 priv fn branch_start_time(idx: u64) -> f32 {
     match idx {
         0u64 => 1.60
         3u64 => 1.66
+        6u64 => 1.92
+        7u64 => 1.98
         1u64 => 2.02
         4u64 => 2.08
+        8u64 => 2.34
+        9u64 => 2.40
         2u64 => 2.48
-        _ => 2.54
+        5u64 => 2.54
+        10u64 => 2.74
+        _ => 2.80
     }
 }
 
@@ -532,13 +578,12 @@ priv fn act1_root_head_s(t_s: f32) -> f32 {
 // Smooth deep-crimson arterial sheen rippling downward along the veins (WCAG flash-safe).
 priv fn vein_glow_at(t_s: f32, s: f32, base_glow: f32, act5: bool) -> f32 {
     if act5 {
-        let wave = cardiac_pulse(t_s - s * 0.40)
-        return base_glow * (0.94 + 0.22 * wave)
+        let wave = cardiac_pulse(t_s - s * 0.22)
+        return base_glow * (0.94 + 0.24 * wave)
     }
-    let pulse_in = hermite01(ramp01(t_s, 3.88, 4.10))
-    let wave = cardiac_pulse(t_s - s * 0.44)
+    let wave = cardiac_pulse(t_s - s * 0.22)
     let beat8 = ease_expo_out(ramp01(t_s, 3.96, 4.28)) * (1.0 - 0.35 * ramp01(t_s, 4.28, 5.00))
-    base_glow * (0.92 + 0.26 * wave * pulse_in + 0.18 * beat8)
+    base_glow * (0.92 + 0.24 * wave + 0.16 * beat8)
 }
 
 priv fn bead_transform(pos: bloodshot.V3, angle_z: f32, rx: f32, ry: f32, rz: f32) -> bloodshot.Transform3D {
@@ -565,7 +610,8 @@ priv fn emit_liquid_stream(
 ) {
     if !act5 && head_s <= 0.004 { return }
 
-    // 34 overlapping elongated glossy blood beads forming a seamless liquid ribbon inside the groove.
+    // Overlapping elongated glossy blood beads forming a seamless liquid ribbon inside the groove,
+    // with +30% visible radial vessel dilation synced to the unified cardiac `lub` pulse.
     for i in 0..count {
         let sf = (i.to_f32() + 0.5) / count.to_f32()
         let fill = if act5 { 1.0 } else { hermite01((head_s - sf) / 0.12) }
@@ -573,9 +619,10 @@ priv fn emit_liquid_stream(
 
         let (pos, w, angle_z) = sample_channel(shell, pts, sf, recess)
         let rad = w * width_scale * (0.25 + 0.75 * fill)
+        let dilation = 1.0 + 0.30 * cardiac_pulse(t_open - sf * 0.14)
         let glow = vein_glow_at(t_open, sf, base_glow, act5)
-        // Slight bulge along flow direction (elong) + proud convex Z dome so specular gleams cleanly.
-        let xf = bead_transform(pos, angle_z, rad * 0.72, rad * elong, rad * 0.68)
+        // Radial dilation expands X/Z cross-section on `lub` while keeping along-flow elongation continuous.
+        let xf = bead_transform(pos, angle_z, rad * dilation * 0.72, rad * elong, rad * dilation * 0.68)
         s.instance(rig.blood_bead, xf, blood_mat(glow))
     }
 

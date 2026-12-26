@@ -226,6 +226,228 @@ cmd_example() {
   exec "$BIN_DIR/$name" "$@"
 }
 
+# Exact premultiplied src_over 3-stage blend in planar RGB (gbrp, zero YUV subsampling halos):
+#   T     = O1 - O0          (transmission = 1 - alpha)
+#   M     = Plate * T / 255  (attenuated background)
+#   Final = O0 + M           (composited RGB)
+composite_premul_matte_filter() {
+  printf '%s' \
+    "[0:v]format=gbrp[plate];" \
+    "[1:v]format=gbrp,split=2[o0_t][o0_f];" \
+    "[2:v]format=gbrp[o1];" \
+    "[o1][o0_t]blend=all_expr='clip(A-B,0,255)'[trans];" \
+    "[plate][trans]blend=all_expr='clip(A*B/255,0,255)'[mul];" \
+    "[o0_f][mul]blend=all_expr='clip(A+B,0,255)'[comp]"
+}
+
+# Check whether all frames [start..end] exist in dir using printf format fmt.
+baku_chunk_complete() {
+  local dir="$1"
+  local start="$2"
+  local end="$3"
+  local fmt="$4"
+  local f fname
+  for ((f = start; f <= end; f++)); do
+    printf -v fname "$fmt" "$f"
+    if [ ! -s "$dir/$fname" ]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
+# Render one Baku Cycles act (300 frames) in restart-safe chunks of BAKU_CHUNK_SIZE (default 60).
+render_baku_act_chunks() {
+  local act_num="$1"
+  local out_dir="$2"
+  local total_frames=300
+  local ba_bin="${BAKU_BIN:-/run/current-system/sw/bin/ba}"
+  local ba_device="${BAKU_DEVICE:-OPTIX}"
+  local ba_spp="${BAKU_SPP:-32}"
+  local ba_fmt="${BAKU_FRAME_FMT:-frame_%04d.png}"
+  local ba_base="${BAKU_FRAME_BASE:-1}"
+  local chunk="${BAKU_CHUNK_SIZE:-60}"
+  local scene_script="${BAKU_SCENE_SCRIPT:-$VEIN_FILM_DIR/baku/vein_wall.blood}"
+  local sess="vein-wall-act${act_num}-$$"
+
+  if [ ! -x "$ba_bin" ]; then
+    echo "film.sh hybrid-render: ERROR — Baku CLI not executable at $ba_bin" >&2
+    exit 1
+  fi
+  if [ ! -f "$scene_script" ]; then
+    echo "film.sh hybrid-render: ERROR — Baku scene script not found at $scene_script" >&2
+    exit 1
+  fi
+
+  mkdir -p "$out_dir"
+  local end_all=$((ba_base + total_frames - 1))
+  local need_any=0
+  local s e
+  for ((s = ba_base; s <= end_all; s += chunk)); do
+    e=$((s + chunk - 1))
+    if [ "$e" -gt "$end_all" ]; then e="$end_all"; fi
+    if ! baku_chunk_complete "$out_dir" "$s" "$e" "$ba_fmt"; then
+      need_any=1
+      break
+    fi
+  done
+
+  if [ "$need_any" -eq 0 ]; then
+    echo "film.sh hybrid-render: Act $act_num Baku plates complete ($total_frames frames in $out_dir), skipping." >&2
+    return 0
+  fi
+
+  local ba_ld="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"
+  echo "film.sh hybrid-render: opening warm Baku session '$sess' (act=$act_num, device=$ba_device, spp=$ba_spp)..." >&2
+  # shellcheck disable=SC2064
+  trap "LD_LIBRARY_PATH='$ba_ld' '$ba_bin' --session '$sess' session.shutdown >/dev/null 2>&1 || true" RETURN
+
+  LD_LIBRARY_PATH="$ba_ld" "$ba_bin" run "$scene_script" \
+    --session "$sess" \
+    --arg "act=$act_num" \
+    --no-qa
+
+  for ((s = ba_base; s <= end_all; s += chunk)); do
+    e=$((s + chunk - 1))
+    if [ "$e" -gt "$end_all" ]; then e="$end_all"; fi
+    if baku_chunk_complete "$out_dir" "$s" "$e" "$ba_fmt"; then
+      echo "film.sh hybrid-render: Act $act_num chunk $s..$e already exists, skipping." >&2
+      continue
+    fi
+    echo "film.sh hybrid-render: Act $act_num rendering Baku chunk $s..$e -> $out_dir..." >&2
+    LD_LIBRARY_PATH="$ba_ld" "$ba_bin" --session "$sess" render.sequence \
+      "{\"out_dir\":\"$out_dir\",\"frame_start\":$s,\"frame_end\":$e,\"chunk_size\":$chunk,\"width\":1920,\"height\":1080,\"samples\":$ba_spp,\"device\":\"$ba_device\",\"file_format\":\"PNG\"}"
+    if ! baku_chunk_complete "$out_dir" "$s" "$e" "$ba_fmt"; then
+      echo "film.sh hybrid-render: ERROR — Act $act_num chunk $s..$e incomplete after render." >&2
+      exit 1
+    fi
+  done
+}
+
+cmd_matte_test() {
+  local out_dir="${1:-$BUILD_DIR/matte-test}"
+  out_dir="$(abs_path "$out_dir")"
+  mkdir -p "$out_dir/bg0" "$out_dir/bg1"
+  cmd_build vein_legend
+  cd "$WS_DIR"
+
+  echo "film.sh matte-test: rendering Act 1 (f240) and Act 5 (f1350) black/white mattes..." >&2
+  "$BIN_DIR/vein_legend" --stills "$out_dir/bg0" --at f240,f1350 --set overlay_bg=1
+  "$BIN_DIR/vein_legend" --stills "$out_dir/bg1" --at f240,f1350 --set overlay_bg=2
+
+  # Synthetic dark obsidian-to-slate gradient plate matching 1920x1080.
+  local plate="$out_dir/dummy_plate.png"
+  ffmpeg -y -v error -f lavfi \
+    -i "color=c=0x16121a:s=1920x1080:d=1" \
+    -vf "format=gbrp,geq=r='clip(18+44*(Y/H)+24*exp(-((X-W*0.5)*(X-W*0.5)/(W*W*0.045))),0,255)':g='clip(14+22*(Y/H)+10*exp(-((X-W*0.5)*(X-W*0.5)/(W*W*0.045))),0,255)':b='clip(22+32*(Y/H)+12*exp(-((X-W*0.5)*(X-W*0.5)/(W*W*0.045))),0,255)'" \
+    -frames:v 1 "$plate"
+
+  local filter
+  filter="$(composite_premul_matte_filter);[comp]format=rgb24[out]"
+  for f in f240 f1350; do
+    ffmpeg -y -v error \
+      -i "$plate" \
+      -i "$out_dir/bg0/${f}.png" \
+      -i "$out_dir/bg1/${f}.png" \
+      -filter_complex "$filter" \
+      -map "[out]" -frames:v 1 "$out_dir/comp_${f}.png"
+    echo "film.sh matte-test: wrote $out_dir/comp_${f}.png" >&2
+  done
+}
+
+cmd_hybrid_render() {
+  local out_mp4="$VEIN_FILM_DIR/out/vein_legendary.mp4"
+  if [ $# -ge 1 ] && [ "${1#-}" = "$1" ]; then
+    out_mp4="$(abs_path "$1")"
+    shift
+  fi
+
+  local ba_fmt="${BAKU_FRAME_FMT:-frame_%04d.png}"
+  local ba_base="${BAKU_FRAME_BASE:-1}"
+  local baku_dir="$BUILD_DIR/baku_frames"
+  local act1_plates="$baku_dir/act1"
+  local act5_plates="$baku_dir/act5"
+  local hyb_dir="$BUILD_DIR/hybrid"
+  mkdir -p "$(dirname "$out_mp4")" "$act1_plates" "$act5_plates" "$hyb_dir"
+
+  # 1. Render Baku Cycles Act 1 (300f) and Act 5 (300f) in restart-safe 60-frame chunks.
+  render_baku_act_chunks 1 "$act1_plates"
+  render_baku_act_chunks 5 "$act5_plates"
+
+  # 2. Build vein_legend and render Bloodshot mattes + Acts 2–4B + mastered 24.0s WAV.
+  cmd_build vein_legend
+  cd "$WS_DIR"
+
+  local a1_o0="$hyb_dir/act1_o0.rgb.mov"
+  local a1_o1="$hyb_dir/act1_o1.rgb.mov"
+  local a5_o0="$hyb_dir/act5_o0.rgb.mov"
+  local a5_o1="$hyb_dir/act5_o1.rgb.mov"
+  local mid_mov="$hyb_dir/acts234.rgb.mov"
+  local mix_wav="$hyb_dir/soundtrack.wav"
+  local a1_comp="$hyb_dir/act1_comp.rgb.mov"
+  local a5_comp="$hyb_dir/act5_comp.rgb.mov"
+
+  echo "film.sh hybrid-render: exporting mastered 24.0s WAV (via --lint)..." >&2
+  VEIN_EXPORT_WAV="$mix_wav" "$BIN_DIR/vein_legend" --lint --json >/dev/null
+
+  echo "film.sh hybrid-render: rendering Bloodshot Act 1 matte pair (f0..f300)..." >&2
+  "$BIN_DIR/vein_legend" --render "$a1_o0" --backend ffmpeg --from f0 --to f300 --set overlay_bg=1
+  "$BIN_DIR/vein_legend" --render "$a1_o1" --backend ffmpeg --from f0 --to f300 --set overlay_bg=2
+
+  echo "film.sh hybrid-render: rendering Bloodshot Acts 2–4B (f300..f1140)..." >&2
+  "$BIN_DIR/vein_legend" --render "$mid_mov" --backend ffmpeg --from f300 --to f1140 --set overlay_bg=0
+
+  echo "film.sh hybrid-render: rendering Bloodshot Act 5 matte pair (f1140..f1440)..." >&2
+  "$BIN_DIR/vein_legend" --render "$a5_o0" --backend ffmpeg --from f1140 --to f1440 --set overlay_bg=1
+  "$BIN_DIR/vein_legend" --render "$a5_o1" --backend ffmpeg --from f1140 --to f1440 --set overlay_bg=2
+
+  # 3. Exact premultiplied src_over composite in planar RGB (gbrp) for Acts 1 & 5.
+  local filter
+  filter="$(composite_premul_matte_filter);[comp]format=rgb24[out]"
+
+  echo "film.sh hybrid-render: compositing Act 1 over Baku Cycles plates..." >&2
+  ffmpeg -y -v error \
+    -framerate 60 -start_number "$ba_base" -i "$act1_plates/$ba_fmt" \
+    -i "$a1_o0" \
+    -i "$a1_o1" \
+    -filter_complex "$filter" \
+    -map "[out]" -frames:v 300 -c:v ffv1 -level 3 -pix_fmt bgr0 -r 60 "$a1_comp"
+
+  echo "film.sh hybrid-render: compositing Act 5 over Baku Cycles plates..." >&2
+  ffmpeg -y -v error \
+    -framerate 60 -start_number "$ba_base" -i "$act5_plates/$ba_fmt" \
+    -i "$a5_o0" \
+    -i "$a5_o1" \
+    -filter_complex "$filter" \
+    -map "[out]" -frames:v 300 -c:v ffv1 -level 3 -pix_fmt bgr0 -r 60 "$a5_comp"
+
+  # 4. Concatenate exact 1,440 frames (300 + 840 + 300) + mastered WAV -> BT.709 yuv420p MP4.
+  echo "film.sh hybrid-render: encoding final 1,440-frame BT.709 MP4 -> $out_mp4..." >&2
+  ffmpeg -y -v error \
+    -i "$a1_comp" \
+    -i "$mid_mov" \
+    -i "$a5_comp" \
+    -i "$mix_wav" \
+    -filter_complex "[0:v]format=rgb24,setsar=1[v0];[1:v]format=rgb24,setsar=1[v1];[2:v]format=rgb24,setsar=1[v2];[v0][v1][v2]concat=n=3:v=1:a=0,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[vout]" \
+    -map "[vout]" -map "3:a:0" \
+    -frames:v 1440 -r 60 \
+    -c:v libx264 -preset slow -crf 15 -pix_fmt yuv420p \
+    -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
+    -c:a aac -b:a 256k -ar 48000 -ac 2 -shortest \
+    -movflags +faststart \
+    "$out_mp4"
+
+  # 5. Run Bloodshot QA on decoded delivery.
+  local qa_dir="$hyb_dir/qa-frames"
+  rm -rf "$qa_dir"
+  mkdir -p "$qa_dir"
+  ffmpeg -v error -xerror -nostdin -i "$out_mp4" -map 0:v:0 \
+    -fps_mode passthrough -start_number 0 "$qa_dir/%06d.png"
+  ffmpeg -v error -xerror -nostdin -i "$out_mp4" -map 0:a:0 \
+    -c:a pcm_s16le "$qa_dir/mix.wav"
+  cmd_qa --frames "$qa_dir" --fps 60 --audio "$qa_dir/mix.wav" --strict-small-patch
+}
+
 sub="${1:-help}"
 shift || true
 
@@ -236,6 +458,8 @@ case "$sub" in
   verify) cmd_verify "$@" ;;
   stills) cmd_stills "$@" ;;
   render) cmd_render "$@" ;;
+  hybrid-render) cmd_hybrid_render "$@" ;;
+  matte-test) cmd_matte_test "$@" ;;
   qa) cmd_qa "$@" ;;
   test) cmd_test "$@" ;;
   catalog) cmd_catalog "$@" ;;
@@ -251,6 +475,8 @@ Subcommands:
   verify [flags...]           Build vein_legend and run --lint
   stills <dir> --at <frames>  Build vein_legend and render stills to <dir>
   render [out.mp4] [flags...] Build vein_legend and render 1080p60 MP4 via ffmpeg backend
+  hybrid-render [out.mp4]     Render Baku Cycles Acts 1/5 + Bloodshot mattes/Acts 2-4B + exact RGB composite + QA
+  matte-test [out_dir]        Smoke-test exact-alpha premultiplied composite on f240 & f1350 dummy plate
   qa [args...]                Build and run bloodshot.qa_cli.main
   test [flags...]             Run blood test on vein_legend_tests.blood if present
   catalog <query> [flags...]  Build and run tools.catalog.main

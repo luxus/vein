@@ -25,17 +25,47 @@ priv fn ui_grade(controls: FilmControls) -> bloodshot.gpu.CinemaGrade {
     }
 }
 
+priv fn neutral_identity_grade() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        log_contrast: 1.0
+        bloom_intensity: 0.0
+        halation_intensity: 0.0
+        star_intensity: 0.0
+        vignette: 0.0
+        grain: 0.0
+        ca_px: 0.0
+    }
+}
+
 impl bloodshot.Painter for VeinRig {
     fn draw(r: VeinRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
         let act = act_index(sample.t_ns)
-        // Leave root strictly UNFILLED on all acts:
-        // - Acts 1 & 5 render 3D monolith beneath transparent UI overlays.
-        // - Acts 2–4B paint their own Obsidian Void InkWater backdrop.
-        v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        let matte_mode = r.controls.overlay_bg
+        let is_matte_act = (act == 0u64 || act >= 5u64) && (matte_mode == 1u32 || matte_mode == 2u32)
+        let root_box = if is_matte_act {
+            let bg = if matte_mode == 1u32 {
+                ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+            } else {
+                ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+            }
+            ui.Box { style: v.style(ui.Style { bg: .Some(bg) }), w: ui.Sizing.Fill, h: ui.Sizing.Fill }
+        } else {
+            ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }
+        }
+        // Leave root strictly UNFILLED on normal mode (Acts 1 & 5 composite over 3D monolith;
+        // Acts 2–4B paint their own Obsidian Void InkWater backdrop).
+        // On overlay_bg=1|2, fill solid #000000 / #FFFFFF beneath the transparent Act 1/5 UI overlay
+        // with neutral identity CinemaGrade for mathematically exact premultiplied alpha extraction.
+        v.stack("root", root_box) { mut v =>
             match act {
                 0u64 => {
-                    draw_act1_monolith(r.monolith, r.controls, sample, mut stage)
+                    if !is_matte_act {
+                        draw_act1_monolith(r.monolith, r.controls, sample, mut stage)
+                    }
                     draw_act1_title_overlay(r.ui, sample, mut stage, mut v)
+                    if is_matte_act {
+                        stage.set_cinema_grade(neutral_identity_grade())
+                    }
                 }
                 1u64 => {
                     draw_act2_preselect(r.ui, sample, mut stage, mut v)
@@ -54,8 +84,13 @@ impl bloodshot.Painter for VeinRig {
                     stage.set_cinema_grade(ui_grade(r.controls))
                 }
                 _ => {
-                    draw_act5_monolith(r.monolith, r.controls, sample, mut stage)
+                    if !is_matte_act {
+                        draw_act5_monolith(r.monolith, r.controls, sample, mut stage)
+                    }
                     draw_act5_endcard(r.ui, sample, mut stage, mut v)
+                    if is_matte_act {
+                        stage.set_cinema_grade(neutral_identity_grade())
+                    }
                 }
             }
         }
@@ -79,11 +114,16 @@ priv fn bind_controls(mut params: bloodshot.FilmParams) -> FilmControls fails { 
         name: "bloom", domain: .Look, initial: 0.06, min: 0.0, max: 0.5
         help: "Cinema grade bloom intensity baseline"
     })?
+    let overlay_bg = params.integer(bloodshot.IntParam {
+        name: "overlay_bg", domain: .Look, initial: 0, min: 0, max: 2
+        help: "Act 1/5 overlay mode: 0=full 3D scene, 1=#000000 matte bg, 2=#FFFFFF matte bg"
+    })?
     FilmControls {
         spp: spp.to_u32()
         key_x: key_x.to_f32()
         fissure_glow: fissure_glow.to_f32()
         bloom: bloom.to_f32()
+        overlay_bg: overlay_bg.to_u32()
     }
 }
 
@@ -148,11 +188,20 @@ pub fn run(args: Vec<str>) -> u8 needs {
         let controls = bind_controls(mut params)?
         match params.finish()? {
             .Some(opts) => {
+                let export_wav = std.sys.Env.var("VEIN_EXPORT_WAV") ?? ""
                 let raw_tmp = std.sys.Env.var("TMPDIR") ?? ""
                 let tmp_dir = if raw_tmp.len() == 0 { "/tmp" } else { raw_tmp }
                 let (pid, nonce) = std.sys.Fs.temp_seed("vein-legend")
-                let wav = std.path.join(tmp_dir, "bloodshot-vein-legend-${pid}-${nonce}.wav")
-                defer { std.sys.Fs.remove(wav) ?? () }
+                let wav = if export_wav.len() > 0 {
+                    export_wav
+                } else {
+                    std.path.join(tmp_dir, "bloodshot-vein-legend-${pid}-${nonce}.wav")
+                }
+                defer {
+                    if export_wav.len() == 0 {
+                        std.sys.Fs.remove(wav) ?? ()
+                    }
+                }
                 bloodshot.run_scene_cli(build_scene(wav, controls)?, opts)
             }
             .None => 0u8
