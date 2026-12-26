@@ -4,8 +4,12 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Added
 
+- **New Anatomical Obsidian Blood-Vein Icon:** Replaced app icon across Linux, Windows (`packaging/vein.ico`), Chrome extension, and web (`vein-logo.png`).
+- **Heart-in-Stone Inside-Out Pulsing Vein FX & Viscoelastic Blood Droplets:** Added 3-zone radial propagation masks (`core` `0 ms`, `mid` `85 ms`, `outer` `175 ms`) with subsurface V-apex heart bloom and stone heartbeat throb (`1 + 0.026 * beat`), heartbeat-synced `3200 ms` 6-segment concave viscoelastic blood droplet pinch-off with trailing satellite bead and damped lip recoil, carved fractured-obsidian stone-vein progress bar (`render_onboarding_progress_vessel` + Awakening loading vein) with continuous chiseled cool-slate bevels and flooding side-cracks, and arterial crimson Murray's-Law vascular FX synced to Blood-WASM (`vein-web.wasm`).
 - **EE2-Style Widget Hub (`Shift+Space` / `F7` / `Tools`):** Added `view_widgets.blood` and `widgets_state.blood` with 6 tabs:
   - **Stopwatch / Split Timer:** Pure `vein_core/stopwatch.blood` FSM with Start/Pause/Split/Reset, optional global hotkeys (`HOTKEY_ID_STOPWATCH_TOGGLE` / `RESET`), `Client.txt` zone-change auto-split, last/avg split stats, and cap-24 split history.
   - **Stash & Vendor Regex Bar + PoE 2 Builder:** 15 PoE 2 presets (`waystone`, `tablet`, `gear`, `vendor`, `currency`), saved regex hotkey buttons (1-click Copy & Auto-Paste via `Effect.InjectPaste`), and interactive builder (category tabs, include/exclude chips, numeric min filters, 250-byte UTF-8-safe cap, Save to Hotkeys).
@@ -22,6 +26,7 @@ All notable changes to `vein` will be documented in this file.
 
 ### Fixed
 
+- **Zero Dead Code & Awakening Progress Fix:** Removed all 49 dead definitions across the Blood workspace (`just blood-dead`: `0 definitions, 0 lines`), converted static-only marker structs to free functions, and fixed `render_awakening_canvas` passing `started_ms: 0` so the Awakening loading vein fills smoothly from `0%` to `100%`.
 - **`PrivateAddress` HTTP Error Classification:** Updated HTTP error handling for `v0.0.24`'s `PrivateAddress` classification.
 - **PoE 2 Account Filtering & OAuth 2.1 Path:** Changed `OnlineFilterSummary.realm` default from `"poe2"` to `""`; added strict `is_poe2_realm` filtering in `fetch_poe2_characters_detailed` and `fetch_account_filters_detailed` so PoE 1 characters/filters are never shown under PoE 2; wired official OAuth 2.1 `GET api.pathofexile.com/character/poe2` support and surfaced `POE2_OAUTH_DOCS_HINT` when using `POESESSID` alone.
 
