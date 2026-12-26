@@ -33,3 +33,17 @@ test "encode_http_reply_meta_json formats ok and error payloads" {
     assert err_json.contains("\"ok\":false")
     assert err_json.contains("\"kind\":\"too_large\"")
 }
+
+test "classify_client_error maps PrivateAddress to invalid_url" {
+    let err = http.ClientError.Request {
+        method: http.Method.Get,
+        url: "https://internal.example/api",
+        kind: http.RequestError.PrivateAddress {
+            host: "internal.example",
+            addr: "10.0.0.1",
+        },
+    }
+    let (kind, msg) = classify_client_error(err)
+    assert kind == "invalid_url"
+    assert msg == "blocked private address 10.0.0.1 for host internal.example"
+}

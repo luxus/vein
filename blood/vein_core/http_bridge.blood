@@ -231,6 +231,9 @@ priv fn classify_client_error(err: http.ClientError) -> (str, str) {
         http.ClientError.Request { kind: http.RequestError.Insecure, .. } => {
             ("invalid_url", "http is not allowed")
         }
+        http.ClientError.Request { kind: http.RequestError.PrivateAddress { host, addr }, .. } => {
+            ("invalid_url", "blocked private address $addr for host $host")
+        }
         http.ClientError.Request { kind: http.RequestError.Downgrade { target }, .. } => {
             ("invalid_url", "https redirect to http: $target")
         }
