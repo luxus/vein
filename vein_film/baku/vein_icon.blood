@@ -1,0 +1,369 @@
+// Photorealistic Cycles 3D master icon for Vein (v4.1):
+// Matte fractured polygonal volcanic basalt rounded-squircle stone tile
+// with deeply recessed dark glossy ruby-oxblood organic branching veins.
+//
+// Run outside `nix develop` with:
+//   LD_LIBRARY_PATH=/run/opengl-driver/lib:${LD_LIBRARY_PATH:-} \
+//     /run/current-system/sw/bin/ba run vein_film/baku/vein_icon.blood \
+//     --device OPTIX --size 1024x1024 --spp 128 --render vein_film/baku/out/vein_icon_master.png
+use baku;
+
+fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+fn abs_f(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+fn max_f(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = clamp01((x - e0) / (e1 - e0))
+    t * t * (3.0 - 2.0 * t)
+}
+fn pow6(x: f32) -> f32 { let x2 = x * x; x2 * x2 * x2 }
+fn pow_f(base: f32, exp: f32) -> f32 {
+    if base <= 0.0 { 0.0 } else { std.f32.exp(exp * std.f32.ln(base)) }
+}
+fn hash2(ix: i32, iz: i32) -> f32 {
+    let v = std.f32.sin(ix.to_f32() * 127.1 + iz.to_f32() * 311.7) * 43758.5453
+    v - std.f32.floor(v)
+}
+fn vnoise(x: f32, z: f32) -> f32 {
+    let ix = std.f32.floor(x).to_i32()
+    let iz = std.f32.floor(z).to_i32()
+    let fx = x - ix.to_f32()
+    let fz = z - iz.to_f32()
+    let ux = fx * fx * (3.0 - 2.0 * fx)
+    let uz = fz * fz * (3.0 - 2.0 * fz)
+    lerp(lerp(hash2(ix, iz), hash2(ix + 1, iz), ux), lerp(hash2(ix, iz + 1), hash2(ix + 1, iz + 1), ux), uz)
+}
+fn fbm(x: f32, z: f32, octaves: i32) -> f32 {
+    let sum = 0.0f32; let amp = 0.5f32; let freq = 1.0f32; let norm = 0.0f32
+    for i in 0..octaves {
+        let rx = x * freq * 0.866 - z * freq * 0.5 + i.to_f32() * 3.7
+        let rz = x * freq * 0.5 + z * freq * 0.866 + i.to_f32() * 7.1
+        sum += amp * vnoise(rx, rz); norm += amp; freq *= 2.07; amp *= 0.48
+    }
+    if norm > 0.0 { sum / norm } else { 0.0 }
+}
+
+// ── Parent-sampled organic vascular V network ────────────────────────────────
+
+@derive(Copy)
+struct Pt { x: f32, z: f32, r: f32, glow: f32, bury: f32 }
+struct Branch { pts: Vec<Pt>, gen: i32, radial: i32 }
+
+fn murray_child(r_parent: f32, flow_fraction: f32) -> f32 {
+    r_parent * pow_f(flow_fraction, 1.0 / 2.6)
+}
+
+fn make_branch(
+    x0: f32, z0: f32, c1x: f32, c1z: f32, c2x: f32, c2z: f32, x1: f32, z1: f32,
+    r0: f32, r1: f32, g0: f32, g1: f32,
+    steps: i32, gen: i32, radial: i32, wobble: f32, seed: f32, bury_origin: f32,
+) -> Branch {
+    let pts: Vec<Pt> = []
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() / steps.to_f32()
+        let omt = 1.0 - t
+        let bx = omt*omt*omt*x0 + 3.0*omt*omt*t*c1x + 3.0*omt*t*t*c2x + t*t*t*x1
+        let bz = omt*omt*omt*z0 + 3.0*omt*omt*t*c1z + 3.0*omt*t*t*c2z + t*t*t*z1
+        let env = std.f32.sin(3.1415927 * t)
+        let wx = env * wobble * (std.f32.sin(t * 8.1 + seed) * 0.60 + std.f32.cos(t * 15.7 + seed * 1.4) * 0.40)
+        let wz = env * wobble * 0.35 * std.f32.sin(t * 11.2 + seed * 1.9)
+        let varic = if gen == 0 { 1.0 + 0.06 * std.f32.sin(t * 18.0 + seed) } else { 1.0 + 0.04 * std.f32.sin(t * 12.0 + seed) }
+        let otap = if bury_origin > 0.0 { 0.52 + 0.48 * smoothstep(0.0, 0.25, t) } else { 1.0 }
+        let bury = bury_origin * (1.0 - smoothstep(0.0, 0.24, t))
+        pts.push(Pt { x: bx + wx, z: bz + wz, r: lerp(r0, r1, t) * varic * otap, glow: lerp(g0, g1, t), bury })
+    }
+    Branch { pts, gen, radial }
+}
+
+fn spawn_child(
+    mut brs: Vec<Branch>, parent_idx: u64, frac: f32, side: f32,
+    angle_deg: f32, length: f32, bend_deg: f32, flow_frac: f32,
+    tip_r: f32, g_tip: f32, steps: i32, gen: i32, radial: i32, wobble: f32, seed: f32,
+) {
+    let pcnt = brs[parent_idx].pts.len()
+    let idx = (clamp01(frac) * (pcnt - 1u64).to_f32()).to_u64()
+    let ip = if idx > 0u64 { idx - 1u64 } else { idx }
+    let inx = if idx + 1u64 < pcnt { idx + 1u64 } else { idx }
+    let o = brs[parent_idx].pts[idx]
+    let pp = brs[parent_idx].pts[ip]
+    let pn = brs[parent_idx].pts[inx]
+    let dx = pn.x - pp.x; let dz = pn.z - pp.z
+    let dlen = max_f(std.f32.sqrt(dx*dx + dz*dz), 0.0001)
+    let ba = std.f32.atan2(dz, dx)
+    let d2r = 0.017453292f32
+    let a1 = ba + side * angle_deg * d2r
+    let a2 = ba + side * (angle_deg + bend_deg) * d2r
+    brs.push(make_branch(
+        o.x - (dx/dlen)*o.r*0.1, o.z - (dz/dlen)*o.r*0.1,
+        o.x + std.f32.cos(a1)*length*0.35, o.z + std.f32.sin(a1)*length*0.35,
+        o.x + std.f32.cos(a2)*length*0.68, o.z + std.f32.sin(a2)*length*0.68,
+        o.x + std.f32.cos(a2)*length, o.z + std.f32.sin(a2)*length,
+        murray_child(o.r, flow_frac), tip_r,
+        o.glow * 0.82, g_tip, steps, gen, radial, wobble, seed, o.r * 0.44
+    ))
+}
+
+fn build_branches() -> Vec<Branch> {
+    let brs: Vec<Branch> = []
+    // Bold organic S-curving asymmetric V trunks converging smoothly into apex (0, -0.50)
+    brs.push(make_branch(-0.56, 0.90, -0.46, 0.36, -0.18, -0.06, -0.01, -0.50, 0.044, 0.052, 0.52, 1.00, 40, 0, 20, 0.045, 1.3, 0.0))
+    brs.push(make_branch( 0.54, 0.89,  0.40, 0.34,  0.22, -0.05,  0.01, -0.50, 0.042, 0.050, 0.50, 1.00, 40, 0, 20, 0.048, 4.7, 0.0))
+    // Seamless apex root drain
+    brs.push(make_branch( 0.00, -0.46,  0.02, -0.62, -0.02, -0.78, -0.005, -0.94, 0.052, 0.014, 1.00, 0.24, 20, 0, 18, 0.014, 2.9, 0.01))
+
+    // Outward-fanning organic cracks branching directly from parent trunks
+    spawn_child(mut brs, 0u64, 0.22, -1.0, 40.0, 0.44, 18.0, 0.14, 0.004, 0.06, 16, 1, 10, 0.022, 10.1)
+    spawn_child(mut brs, 0u64, 0.44, -1.0, 44.0, 0.48, 22.0, 0.16, 0.004, 0.06, 16, 1, 10, 0.024, 11.2)
+    spawn_child(mut brs, 0u64, 0.68, -1.0, 38.0, 0.42, 18.0, 0.14, 0.004, 0.06, 14, 1, 10, 0.020, 12.3)
+    spawn_child(mut brs, 0u64, 0.86, -1.0, 32.0, 0.34, 14.0, 0.12, 0.004, 0.05, 12, 1, 8,  0.014, 13.4)
+    spawn_child(mut brs, 0u64, 0.48,  1.0, 30.0, 0.22,  8.0, 0.08, 0.003, 0.08, 12, 1, 8,  0.012, 14.5)
+
+    spawn_child(mut brs, 1u64, 0.24,  1.0, 39.0, 0.42, 18.0, 0.14, 0.004, 0.06, 16, 1, 10, 0.022, 15.6)
+    spawn_child(mut brs, 1u64, 0.46,  1.0, 42.0, 0.46, 20.0, 0.15, 0.004, 0.06, 16, 1, 10, 0.022, 16.7)
+    spawn_child(mut brs, 1u64, 0.70,  1.0, 36.0, 0.40, 16.0, 0.14, 0.004, 0.06, 14, 1, 10, 0.018, 17.8)
+    spawn_child(mut brs, 1u64, 0.87,  1.0, 30.0, 0.32, 12.0, 0.12, 0.004, 0.05, 12, 1, 8,  0.014, 18.9)
+    spawn_child(mut brs, 1u64, 0.50, -1.0, 29.0, 0.21,  8.0, 0.08, 0.003, 0.08, 12, 1, 8,  0.012, 19.7)
+    brs
+}
+
+// ── Matte Fractured Polygonal Basalt Plates (smooth blend, ZERO sawtooth!) ───
+
+@derive(Copy)
+struct Plate { x: f32, z: f32, h: f32, tx: f32, tz: f32 }
+
+fn build_plates() -> Vec<Plate> {
+    [
+        Plate { x: -0.02, z:  0.24, h:  0.068, tx:  0.05, tz: -0.08 },
+        Plate { x:  0.06, z:  0.80, h:  0.044, tx: -0.08, tz:  0.06 },
+        Plate { x: -0.38, z:  0.82, h:  0.036, tx:  0.10, tz:  0.05 },
+        Plate { x:  0.40, z:  0.76, h:  0.034, tx: -0.09, tz:  0.06 },
+        Plate { x: -0.79, z:  0.66, h:  0.046, tx:  0.12, tz: -0.07 },
+        Plate { x:  0.78, z:  0.70, h:  0.044, tx: -0.11, tz: -0.06 },
+        Plate { x: -0.66, z:  0.18, h:  0.060, tx:  0.11, tz:  0.05 },
+        Plate { x:  0.68, z:  0.15, h:  0.056, tx: -0.11, tz:  0.04 },
+        Plate { x: -0.69, z: -0.30, h:  0.048, tx:  0.09, tz: -0.08 },
+        Plate { x:  0.66, z: -0.32, h:  0.046, tx: -0.09, tz: -0.07 },
+        Plate { x: -0.33, z: -0.65, h:  0.056, tx:  0.12, tz:  0.07 },
+        Plate { x:  0.37, z: -0.68, h:  0.052, tx: -0.11, tz:  0.08 },
+        Plate { x: -0.78, z: -0.76, h:  0.028, tx:  0.08, tz:  0.08 },
+        Plate { x:  0.79, z: -0.74, h:  0.030, tx: -0.08, tz:  0.07 },
+    ]
+}
+
+fn eval_plates(x: f32, z: f32, plates: [Plate]) -> (f32, f32) {
+    let wx = x + (fbm(x * 3.4 + 1.3, z * 3.4 - 2.1, 3) - 0.5) * 0.22
+    let wz = z + (fbm(x * 3.4 - 4.7, z * 3.4 + 3.4, 3) - 0.5) * 0.22
+    let d1 = 99.0f32; let d2 = 99.0f32; let bh = 0.0f32
+    for i in 0..plates.len() {
+        let p = plates[i]
+        let dx = wx - p.x; let dz = wz - p.z
+        let d = std.f32.sqrt(dx*dx + dz*dz)
+        if d < d1 {
+            d2 = d1; d1 = d
+            bh = p.h + (x - p.x)*p.tx + (z - p.z)*p.tz
+        } else if d < d2 { d2 = d }
+    }
+    let edge = d2 - d1
+    (lerp(0.01, bh, smoothstep(0.0, 0.095, edge)), edge)
+}
+
+fn dist_to_branch(px: f32, pz: f32, br: Branch) -> (f32, f32) {
+    let best_d = 99.0f32; let best_r = 0.0f32
+    let cnt = br.pts.len()
+    for i in 0..(cnt - 1u64) {
+        let a = br.pts[i]; let b = br.pts[i + 1u64]
+        let dx = b.x - a.x; let dz = b.z - a.z
+        let l2 = dx*dx + dz*dz
+        let t = if l2 < 0.000001 { 0.0 } else { clamp01(((px-a.x)*dx + (pz-a.z)*dz)/l2) }
+        let ex = px - (a.x + dx*t); let ez = pz - (a.z + dz*t)
+        let d = std.f32.sqrt(ex*ex + ez*ez)
+        let r = lerp(a.r, b.r, t)
+        if d - r * 1.4 < best_d - best_r * 1.4 { best_d = d; best_r = r }
+    }
+    (best_d, best_r)
+}
+
+fn squircle_r(x: f32, z: f32) -> f32 {
+    let s = pow6(abs_f(x)) + pow6(abs_f(z))
+    if s <= 0.0 { 0.0 } else { std.f32.exp((1.0 / 6.0) * std.f32.ln(s)) }
+}
+
+fn eval_stone(x: f32, z: f32, plates: [Plate], brs: [Branch]) -> (f32, f32, f32) {
+    let (ph, edge) = eval_plates(x, z, plates)
+    let cleft = 1.0 - smoothstep(0.0, 0.085, edge)
+    let lip_p = smoothstep(0.03, 0.10, edge) * (1.0 - smoothstep(0.10, 0.22, edge)) * 0.014
+    let grit = (fbm(x * 12.0 - 2.1, z * 12.0 + 3.4, 3) - 0.5) * 0.014
+
+    let ch = 0.0f32; let lip = 0.0f32; let ao = 1.0f32; let wet = 0.0f32
+    for i in 0..brs.len() {
+        let br = brs[i]
+        let (d, r) = dist_to_branch(x, z, br)
+        let rc = if br.gen == 0 { max_f(r, 0.044) } else { max_f(r, 0.030) }
+        if r > 0.0005 && d < rc * 4.2 {
+            let norm = d / rc
+            let ds = if br.gen == 0 { 0.055 + r * 1.85 } else { 0.020 + r * 0.90 }
+            let c = (1.0 - smoothstep(0.55, 2.35, norm)) * ds
+            if c > ch { ch = c }
+            let ls = if br.gen == 0 { 0.016 } else { 0.006 }
+            let lp = smoothstep(1.40, 2.30, norm) * (1.0 - smoothstep(2.30, 3.40, norm)) * ls
+            if lp > lip { lip = lp }
+            let occ = 0.20 + 0.80 * smoothstep(0.50, 2.25, norm)
+            if occ < ao { ao = occ }
+            let w = 1.0 - smoothstep(0.95, 2.55, norm)
+            if w > wet { wet = w }
+        }
+    }
+    let sr = squircle_r(x, z)
+    let bt = smoothstep(0.86, 1.00, sr)
+    let h = ph + lip_p + grit + lip + (1.0 - clamp01(sr*sr))*0.042 - cleft*0.055 - ch - bt*bt*0.24
+    (-h, clamp01(ao * (1.0 - cleft * 0.72)), clamp01(wet))
+}
+
+fn map_to_squircle(u: f32, v: f32) -> (f32, f32) {
+    let r = max_f(abs_f(u), abs_f(v))
+    if r < 0.00001 { return (0.0, 0.0) }
+    let nu = abs_f(u) / r; let nv = abs_f(v) / r
+    let lp = std.f32.exp((1.0 / 6.0) * std.f32.ln(pow6(nu) + pow6(nv)))
+    (u / lp, v / lp)
+}
+
+fn build_tile(s: baku.Scene, mat: baku.Mat, plates: [Plate], brs: [Branch]) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let n: i32 = 220; let st: i32 = n + 1
+    let xyz: Vec<f32> = Vec.with_capacity((st*st*3).to_u64() + 10000u64)
+    let ao_a: Vec<f32> = Vec.with_capacity((st*st).to_u64() + 4000u64)
+    let wet_a: Vec<f32> = Vec.with_capacity((st*st).to_u64() + 4000u64)
+    let idx: Vec<u32> = Vec.with_capacity((n*n*6).to_u64() + 10000u64)
+    for j in 0..st {
+        let v = (j.to_f32() / n.to_f32()) * 2.0 - 1.0
+        for i in 0..st {
+            let u = (i.to_f32() / n.to_f32()) * 2.0 - 1.0
+            let (x, z) = map_to_squircle(u, v)
+            let (y, ao, w) = eval_stone(x, z, plates, brs)
+            xyz.push(x); xyz.push(y); xyz.push(z); ao_a.push(ao); wet_a.push(w)
+        }
+    }
+    for j in 0..n {
+        for i in 0..n {
+            let a = (j*st + i).to_u32(); let b = a + 1u32
+            let c = ((j+1)*st + i).to_u32(); let d = c + 1u32
+            idx.push(a); idx.push(b); idx.push(d); idx.push(a); idx.push(d); idx.push(c)
+        }
+    }
+    let back_y = 0.28f32; let bv = (st*st).to_u32()
+    let ring: Vec<u32> = []
+    for i in 0..st { ring.push(i.to_u32()) }
+    for j in 1..st { ring.push((j*st + n).to_u32()) }
+    let ii = n - 1; while ii >= 0 { ring.push((n*st + ii).to_u32()); ii -= 1 }
+    let jj = n - 1; while jj > 0 { ring.push((jj*st).to_u32()); jj -= 1 }
+    let rlen = ring.len()
+    for k in 0..rlen {
+        let vi = ring[k]
+        xyz.push(xyz[(vi*3u32).to_u64()]); xyz.push(back_y); xyz.push(xyz[(vi*3u32+2u32).to_u64()])
+        ao_a.push(0.3); wet_a.push(0.0)
+    }
+    for k in 0..rlen {
+        let kn = (k + 1u64) % rlen
+        idx.push(ring[k]); idx.push(bv + k.to_u32()); idx.push(bv + kn.to_u32())
+        idx.push(ring[k]); idx.push(bv + kn.to_u32()); idx.push(ring[kn])
+    }
+    let obj = s.mesh("BasaltTile", xyz.view_of(), idx.view_of())?
+    obj.attribute("ao", baku.Domain.Point, 1u32, ao_a.view_of())?
+    obj.attribute("wet", baku.Domain.Point, 1u32, wet_a.view_of())?
+    obj.mat(mat)?.smooth(64.0)?
+    obj
+}
+
+fn build_vessels(s: baku.Scene, mat: baku.Mat, plates: [Plate], brs: [Branch]) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let xyz: Vec<f32> = []; let idx: Vec<u32> = []; let core_a: Vec<f32> = []
+    for bi in 0..brs.len() {
+        let br = brs[bi]; let cnt = br.pts.len()
+        if cnt < 2u64 { continue }
+        let rad = br.radial; let base = (xyz.len() / 3u64).to_u32()
+        let ys: Vec<f32> = []
+        for k in 0..cnt {
+            let p = br.pts[k]
+            let (sy, _, _) = eval_stone(p.x, p.z, plates, brs)
+            let lift = if br.gen == 0 { p.r * 0.16 } else { p.r * 0.36 }
+            ys.push(sy - lift + p.bury)
+        }
+        for _ in 0..2 {
+            let sm: Vec<f32> = [ys[0]]
+            for k in 1..(cnt - 1u64) { sm.push(ys[k-1u64]*0.25 + ys[k]*0.5 + ys[k+1u64]*0.25) }
+            sm.push(ys[cnt - 1u64]); ys = sm
+        }
+        for k in 0..cnt {
+            let p = br.pts[k]
+            let pr = if k > 0u64 { br.pts[k-1u64] } else { p }
+            let nx_p = if k + 1u64 < cnt { br.pts[k+1u64] } else { p }
+            let tx = nx_p.x - pr.x; let tz = nx_p.z - pr.z
+            let tl = max_f(std.f32.sqrt(tx*tx + tz*tz), 0.0001)
+            let nx = -tz / tl; let nz = tx / tl
+            for ai in 0..rad {
+                let ang = ai.to_f32() / rad.to_f32() * 6.2831853
+                let ca = std.f32.cos(ang); let sa = std.f32.sin(ang)
+                xyz.push(p.x + nx * (ca * p.r * 1.08))
+                xyz.push(ys[k] + sa * (p.r * 0.80))
+                xyz.push(p.z + nz * (ca * p.r * 1.08))
+                let fr = clamp01(-sa)
+                core_a.push(p.glow * (0.20 + 0.80 * fr * fr))
+            }
+        }
+        for k in 0..(cnt - 1u64) {
+            let r0 = base + (k.to_i32() * rad).to_u32()
+            let r1 = base + ((k.to_i32() + 1) * rad).to_u32()
+            for ai in 0..rad {
+                let an = ((ai + 1) % rad).to_u32()
+                idx.push(r0 + ai.to_u32()); idx.push(r1 + ai.to_u32()); idx.push(r1 + an)
+                idx.push(r0 + ai.to_u32()); idx.push(r1 + an); idx.push(r0 + an)
+            }
+        }
+    }
+    let obj = s.mesh("BloodVeins", xyz.view_of(), idx.view_of())?
+    obj.attribute("core", baku.Domain.Point, 1u32, core_a.view_of())?
+    obj.mat(mat)?.smooth(89.0)?
+    obj
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    s.sky(0.001, 0.0014, 0.0024)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Punchy", exposure: 0.20, gamma: 1.0 })?
+    s.render_settings(baku.RenderSettings { max_bounces: 10, diffuse_bounces: 4, glossy_bounces: 5, transmission_bounces: 3, clamp_indirect: 3.5 })?
+
+    // Matte volcanic basalt (coat=0 on dry stone, bump=0.55!)
+    let obs_g = s.graph("MatteBasalt")?
+    let vor_e = obs_g.voronoi(6.0, "distance_to_edge")?
+    let n_mid = obs_g.node("noise_texture")?.float("scale", 18.0)?.float("detail", 9.0)?.float("roughness", 0.72)?.flag("use_normalize", true)?
+    let n_fine = obs_g.node("noise_texture")?.float("scale", 85.0)?.float("detail", 6.0)?.float("roughness", 0.65)?.flag("use_normalize", true)?
+    let col = obs_g.node("color_ramp")?.ramp([0.05, 0.45, 0.85], [0.012,0.013,0.017,1.0, 0.025,0.028,0.036,1.0, 0.042,0.046,0.056,1.0])?.input("fac", n_mid, "fac")?
+    let ao_a = obs_g.node("attribute")?.text("attribute", "ao")?
+    let wet_a = obs_g.node("attribute")?.text("attribute", "wet")?
+    let ao_m = obs_g.node("mix")?.text("mix_type", "MULTIPLY")?.float("fac", 0.94)?.input("color1", col, "color")?.input("color2", ao_a, "fac")?
+    let rough = obs_g.node("map_range")?.float("from_min", 0.25)?.float("from_max", 0.78)?.float("to_min", 0.68)?.float("to_max", 0.88)?.flag("clamp", true)?.input("value", n_mid, "fac")?
+    let coat = obs_g.node("map_range")?.float("from_min", 0.0)?.float("from_max", 1.0)?.float("to_min", 0.0)?.float("to_max", 0.55)?.flag("clamp", true)?.input("value", wet_a, "fac")?
+    let b1 = obs_g.node("bump")?.float("strength", 0.55)?.float("distance", 0.024)?.input("height", vor_e, "distance")?
+    let b2 = obs_g.node("bump")?.float("strength", 0.42)?.float("distance", 0.010)?.input("height", n_mid, "fac")?.input("normal", b1, "normal")?
+    let b3 = obs_g.node("bump")?.float("strength", 0.28)?.float("distance", 0.004)?.input("height", n_fine, "fac")?.input("normal", b2, "normal")?
+    obs_g.bsdf().float("metallic", 0.02)?.float("ior", 1.50)?.float("coat_roughness", 0.08)?.float("coat_ior", 1.46)?.input("base_color", ao_m, "color")?.input("roughness", rough, "result")?.input("coat_weight", coat, "result")?.input("normal", b3, "normal")?
+
+    // Dark wet ruby-oxblood blood shader with layer_weight core glow
+    let bg = s.graph("DarkWetBlood")?
+    let core = bg.node("attribute")?.text("attribute", "core")?
+    let lw = bg.layer_weight(0.50)?
+    let cm = bg.node("map_range")?.float("from_min", 0.05)?.float("from_max", 0.62)?.float("to_min", 1.0)?.float("to_max", 0.0)?.flag("clamp", true)?.input("value", lw, "facing")?
+    let cp = bg.math("MULTIPLY")?.input("value1", core, "fac")?.input("value2", cm, "result")?
+    let es = bg.node("map_range")?.float("from_min", 0.0)?.float("from_max", 1.0)?.float("to_min", 0.04)?.float("to_max", 1.25)?.flag("clamp", true)?.input("value", cp, "value")?
+    bg.bsdf().vec("base_color", [0.022, 0.0002, 0.0006])?.float("metallic", 0.0)?.float("roughness", 0.018)?.float("ior", 1.35)?.float("subsurface_weight", 0.16)?.float("subsurface_scale", 0.032)?.vec("subsurface_radius", [1.0, 0.12, 0.05])?.float("coat_weight", 1.0)?.float("coat_roughness", 0.012)?.float("coat_ior", 1.42)?.vec("emission_color", [0.88, 0.0025, 0.0065])?.input("emission_strength", es, "result")?
+
+    let plates = build_plates()
+    let brs = build_branches()
+    let _ = build_tile(s, obs_g.mat, plates.view_of(), brs.view_of())?
+    let _ = build_vessels(s, bg.mat, plates.view_of(), brs.view_of())?
+
+    let _ = s.light(baku.area(240.0, 1.4).at(-2.35, -1.05, 2.05).look_at(0.0, 0.0, 0.05).color(0.62, 0.77, 1.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(160.0, 1.2).at(2.40, -0.82, 0.70).look_at(0.0, 0.0, 0.0).color(0.54, 0.68, 0.96))?.hide_from_camera()?
+    let _ = s.light(baku.area(52.0, 0.28).at(-0.60, -2.55, 1.30).look_at(0.0, -0.05, 0.0).color(0.86, 0.92, 1.0))?.hide_from_camera()?
+    let _ = s.light(baku.point(5.5, 0.14).at(0.0, -0.26, -0.35).color(1.0, 0.004, 0.010))?.hide_from_camera()?
+
+    s.shot(baku.Shot { frame: 0, name: "IconMaster", camera: baku.camera(86.0).at(0.0, -4.82, 0.0).look_at(0.0, 0.0, 0.0) })?
+    s.lint()?
+}

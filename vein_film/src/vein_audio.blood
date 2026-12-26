@@ -435,11 +435,19 @@ priv fn render_vein_ensemble() -> audio.sfx.Track {
     e.hall(2.7, -6.5)
 }
 
+priv fn load_optional_wav(path: str) -> Option<audio.Buffer> needs { std.sys.Fs } {
+    try { .Some(bloodshot.read_wav(path)?) } catch { _ => .None }
+}
+
 /// Composes, synthesizes, mixes, masters (once, to `-16.5 LUFS` / `<= -1.6 dBTP`), and writes
 /// the 24.0s 48 kHz stereo WAV soundtrack for "VEIN — Forged in Blood".
 pub fn build_vein_soundtrack(wav_path: str) -> bloodshot.MixBounce needs { std.sys.Fs } fails { bloodshot.Error } {
     let g = clock()
     let kit = bloodshot.SampleKit.load("vein_assets/sfx")?
+    let el_hb = load_optional_wav("vein_assets/sfx/heartbeat_lubdub.wav")
+    let el_blood = load_optional_wav("vein_assets/sfx/blood_flow_drip.wav")
+    let el_impact = load_optional_wav("vein_assets/sfx/obsidian_impact.wav")
+    let el_thock = load_optional_wav("vein_assets/sfx/ui_key_thock.wav")
 
     let mix = bloodshot.MixGraph.new(DURATION_NS, AUDIO_SR)
     mix.target_lufs = TARGET_LUFS
@@ -469,24 +477,41 @@ pub fn build_vein_soundtrack(wav_path: str) -> bloodshot.MixBounce needs { std.s
     let ens_buf = audio.Buffer { sample_rate: AUDIO_SR, samples: move ens_tr.samples }
     mix.add_music(ens_buf, 0u64, 0u64, DURATION_NS, -2.5)
 
-    // 3. Foley, cardiac pulses, real SFX hits, risers, and impacts.
+    // 3. Foley, cardiac pulses, real SFX hits, ElevenLabs v3 SFX layers, risers, and impacts.
     // Act 1: visceral rising cardiac lub-dub synced to unified 1.00s cardiac clock (0.50/1.50/2.50/3.50s)
-    // layered with subtle low-passed arterial fluid-rush pressure whooshes.
-    add_cardiac_lub_dub(mut mix.foley, 0.50, -7.5)
+    // pairing ElevenLabs organic chest heartbeat over phase-locked synthetic sub-bass foundation
+    // + viscous blood-flow drips & low-passed arterial pressure whooshes.
+    add_cardiac_lub_dub(mut mix.foley, 0.50, -10.5)
     add_arterial_fluid_rush(mut mix.foley, 0.50, -21.0, 0x101u64)
-    add_cardiac_lub_dub(mut mix.foley, 1.50, -5.5)
+    add_cardiac_lub_dub(mut mix.foley, 1.50, -8.5)
     add_arterial_fluid_rush(mut mix.foley, 1.50, -19.0, 0x202u64)
-    add_cardiac_lub_dub(mut mix.foley, 2.50, -3.8)
+    add_cardiac_lub_dub(mut mix.foley, 2.50, -6.8)
     add_arterial_fluid_rush(mut mix.foley, 2.50, -17.2, 0x303u64)
-    add_cardiac_lub_dub(mut mix.foley, 3.50, -2.5)
+    add_cardiac_lub_dub(mut mix.foley, 3.50, -5.5)
     add_arterial_fluid_rush(mut mix.foley, 3.50, -15.5, 0x404u64)
+
+    if el_hb is .Some(hb) {
+        mix.foley.sample_hit(hb, 500_000_000u64, -8.5, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 1_500_000_000u64, -6.5, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 2_500_000_000u64, -4.8, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 3_500_000_000u64, -3.5, 0.0, 1.0)
+    }
+    if el_blood is .Some(bl) {
+        mix.foley.sample(bl, 460_000_000u64, -13.5, 0.0, 1.0)
+    }
 
     // Beat 7..8 anticipation riser into beat 8 obsidian fracture impact.
     mix.foley.add_anticipation_riser(g.beat_s(8), 0.50, -4.5)
     bloodshot.cinema_impact(mut mix.foley, kit, g.beat_s(8), 0.72, -1.5)
+    if el_impact is .Some(imp) {
+        mix.foley.sample_hit(imp, g.beat_ns(8), -5.5, 0.0, 1.0)
+    }
 
     // Act 2: CTRL+D thock @ b10, scan swoosh @ b11, lock tick @ b12, confirm @ b16.
     mix.foley.sample_hit(kit.thock, g.beat_ns(10), -3.5, 0.0, 0.96)
+    if el_thock is .Some(th) {
+        mix.foley.sample_hit(th, g.beat_ns(10), -4.5, 0.0, 1.0)
+    }
     mix.foley.sample_hit(kit.shutter, g.beat_ns(10) + 12_000_000u64, -15.5, -0.18, 1.08)
     mix.foley.sample_hit(kit.swoosh, g.beat_ns(11), -14.0, -0.22, 1.18)
     mix.foley.add_harmonic_tick(g.beat_s(12), audio.sfx.HARMONIC_D5, 0.0, -7.5)
@@ -515,13 +540,25 @@ pub fn build_vein_soundtrack(wav_path: str) -> bloodshot.MixBounce needs { std.s
     // Beat 37..38 climactic anticipation riser into Act 5 monolith impact.
     mix.foley.add_anticipation_riser(g.beat_s(38), 0.56, -2.5)
     bloodshot.cinema_impact(mut mix.foley, kit, g.beat_s(38), 0.65, -0.8)
+    if el_impact is .Some(imp) {
+        mix.foley.sample_hit(imp, g.beat_ns(38), -4.5, 0.0, 0.96)
+    }
     mix.foley.sample_hit(kit.send, g.beat_ns(38), -7.5, 0.0, 0.92)
 
-    // Act 5: living pulse fading calmly into the cathedral tail (20.00/21.00/22.00/23.00s).
-    add_cardiac_lub_dub(mut mix.foley, 20.00, -4.5)
-    add_cardiac_lub_dub(mut mix.foley, 21.00, -6.0)
-    add_cardiac_lub_dub(mut mix.foley, 22.00, -7.8)
-    add_cardiac_lub_dub(mut mix.foley, 23.00, -10.5)
+    // Act 5: living pulse fading calmly into the cathedral tail (20.00/21.00/22.00/23.00s) + wet drips.
+    if el_blood is .Some(bl) {
+        mix.foley.sample(bl, 19_500_000_000u64, -16.5, 0.0, 1.0)
+    }
+    add_cardiac_lub_dub(mut mix.foley, 20.00, -7.5)
+    add_cardiac_lub_dub(mut mix.foley, 21.00, -9.0)
+    add_cardiac_lub_dub(mut mix.foley, 22.00, -10.8)
+    add_cardiac_lub_dub(mut mix.foley, 23.00, -13.5)
+    if el_hb is .Some(hb) {
+        mix.foley.sample_hit(hb, 20_000_000_000u64, -5.5, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 21_000_000_000u64, -7.0, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 22_000_000_000u64, -8.8, 0.0, 1.0)
+        mix.foley.sample_hit(hb, 23_000_000_000u64, -11.5, 0.0, 1.0)
+    }
 
     // Clean edges BEFORE single mastering pass (silent head + tail fade to exact zero).
     apply_clean_edges(mut mix.music.samples)

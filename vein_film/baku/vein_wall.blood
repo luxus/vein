@@ -1,0 +1,1119 @@
+// Photorealistic Cycles 3D anatomical pulsing blood-vein basalt cliff wall (v4.1)
+// for "VEIN — Forged in Blood" (Act 1 & Act 5 wall plates, 60 fps).
+//
+// CLI contract (run outside `nix develop` with OPTIX GPU):
+//   LD_LIBRARY_PATH=/run/opengl-driver/lib:${LD_LIBRARY_PATH:-} \
+//     /run/current-system/sw/bin/ba run vein_film/baku/vein_wall.blood -- \
+//     act=1 start=0 end=300 out_dir=<dir> size=1920x1080 spp=32 device=OPTIX
+//
+// Optional sparse proof list (renders only those frames in one warm session):
+//   frames=30,90,120,150,210,240,270
+//
+// Outputs zero-padded PNGs: `<out_dir>/f0000.png` .. `<out_dir>/f0299.png`.
+use baku;
+
+// ── Deterministic math helpers ───────────────────────────────────────────────
+
+fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+fn abs_f(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+fn max_f(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+fn min_f(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = clamp01((x - e0) / (e1 - e0))
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let x = clamp01(t)
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn pow_f(base: f32, exp: f32) -> f32 {
+    if base <= 0.0 { 0.0 } else { std.f32.exp(exp * std.f32.ln(base)) }
+}
+
+fn hash2(ix: i32, iz: i32) -> f32 {
+    let v = std.f32.sin(ix.to_f32() * 127.1 + iz.to_f32() * 311.7) * 43758.5453
+    v - std.f32.floor(v)
+}
+
+fn vnoise(x: f32, z: f32) -> f32 {
+    let ix = std.f32.floor(x).to_i32()
+    let iz = std.f32.floor(z).to_i32()
+    let fx = x - ix.to_f32()
+    let fz = z - iz.to_f32()
+    let ux = fx * fx * (3.0 - 2.0 * fx)
+    let uz = fz * fz * (3.0 - 2.0 * fz)
+    lerp(
+        lerp(hash2(ix, iz), hash2(ix + 1, iz), ux),
+        lerp(hash2(ix, iz + 1), hash2(ix + 1, iz + 1), ux),
+        uz
+    )
+}
+
+fn fbm(x: f32, z: f32, octaves: i32) -> f32 {
+    let sum = 0.0f32
+    let amp = 0.5f32
+    let freq = 1.0f32
+    let norm = 0.0f32
+    for i in 0..octaves {
+        let rx = x * freq * 0.866 - z * freq * 0.5 + i.to_f32() * 3.7
+        let rz = x * freq * 0.5 + z * freq * 0.866 + i.to_f32() * 7.1
+        sum += amp * vnoise(rx, rz)
+        norm += amp
+        freq *= 2.07
+        amp *= 0.48
+    }
+    if norm > 0.0 { sum / norm } else { 0.0 }
+}
+
+// ── Synchronized Cardiac Heartbeat Clock (EXACT audio sync!) ─────────────────
+
+fn bell(t: f32, center: f32, rise: f32, fall: f32) -> f32 {
+    let d = t - center
+    if d < -rise || d > fall { return 0.0 }
+    if d <= 0.0 {
+        let u = (d + rise) / rise
+        u * u * (3.0 - 2.0 * u)
+    } else {
+        let u = 1.0 - d / fall
+        u * u * (3.0 - 2.0 * u)
+    }
+}
+
+// Act 1 (0..5s): lub @ 0.50, 1.50, 2.50, 3.50 (dub +0.190s), climax surge @ 4.00s.
+// Act 5 (0..5s local = 19..24s): drop @ 0.00s, lub @ 1.00, 2.00, 3.00, 4.00 (dub +0.190s),
+// fading smoothly out 4.48s..4.96s.
+fn cardiac_lub_dub(act: u32, t_s: f32) -> f32 {
+    if act == 1u32 {
+        let p = 0.0f32
+        p = max_f(p, 0.72 * bell(t_s, 0.50, 0.08, 0.17))
+        p = max_f(p, 0.40 * bell(t_s, 0.69, 0.06, 0.14))
+        p = max_f(p, 0.84 * bell(t_s, 1.50, 0.08, 0.18))
+        p = max_f(p, 0.48 * bell(t_s, 1.69, 0.06, 0.15))
+        p = max_f(p, 0.96 * bell(t_s, 2.50, 0.08, 0.19))
+        p = max_f(p, 0.56 * bell(t_s, 2.69, 0.06, 0.16))
+        p = max_f(p, 1.04 * bell(t_s, 3.50, 0.08, 0.18))
+        p = max_f(p, 0.58 * bell(t_s, 3.69, 0.06, 0.14))
+        // Climax Beat 8 systolic surge @ 4.00s (frame 240)
+        p = max_f(p, 1.32 * bell(t_s, 4.00, 0.11, 0.42))
+        p
+    } else {
+        let fade = 1.0 - smoothstep(4.48, 4.96, t_s)
+        let p = 0.0f32
+        p = max_f(p, 1.24 * bell(t_s, 0.00, 0.08, 0.48))
+        p = max_f(p, 1.00 * bell(t_s, 1.00, 0.08, 0.19))
+        p = max_f(p, 0.56 * bell(t_s, 1.19, 0.06, 0.15))
+        p = max_f(p, 0.92 * bell(t_s, 2.00, 0.08, 0.19))
+        p = max_f(p, 0.50 * bell(t_s, 2.19, 0.06, 0.15))
+        p = max_f(p, 0.84 * bell(t_s, 3.00, 0.08, 0.19))
+        p = max_f(p, 0.46 * bell(t_s, 3.19, 0.06, 0.15))
+        p = max_f(p, 0.68 * bell(t_s, 4.00, 0.08, 0.19))
+        p = max_f(p, 0.36 * bell(t_s, 4.19, 0.06, 0.15))
+        p * fade
+    }
+}
+
+fn cardiac_wave_at(act: u32, t_s: f32, s_flow: f32) -> f32 {
+    cardiac_lub_dub(act, t_s - s_flow * 0.085)
+}
+
+// ── Anatomical parent-sampled Murray's-Law vasculature ───────────────────────
+
+@derive(Copy)
+struct VPt {
+    x: f32,
+    y_base: f32,
+    z: f32,
+    r: f32,
+    s_flow: f32,
+    glow_base: f32,
+    bury: f32, // extra +Y recess inside parent trunk at branch origin (eliminates stubs!)
+}
+
+struct Vessel {
+    pts: Vec<VPt>,
+    gen: i32,
+    radial: i32,
+}
+
+// Murray's Law: D0^2.6 = D1^2.6 + D2^2.6
+fn murray_child(r_parent: f32, flow_fraction: f32) -> f32 {
+    r_parent * pow_f(flow_fraction, 1.0 / 2.6)
+}
+
+// Asymmetric organic S-curving cubic Bezier vessel (never ruler-straight!)
+fn make_vessel(
+    x0: f32, z0: f32,
+    c1x: f32, c1z: f32,
+    c2x: f32, c2z: f32,
+    x1: f32, z1: f32,
+    r0: f32, r1: f32,
+    g0: f32, g1: f32,
+    s0: f32, s1: f32,
+    steps: i32,
+    gen: i32,
+    radial: i32,
+    wobble: f32,
+    seed: f32,
+    bury_origin: f32,
+) -> Vessel {
+    let pts: Vec<VPt> = []
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() / steps.to_f32()
+        let omt = 1.0 - t
+        let bx = omt * omt * omt * x0
+               + 3.0 * omt * omt * t * c1x
+               + 3.0 * omt * t * t * c2x
+               + t * t * t * x1
+        let bz = omt * omt * omt * z0
+               + 3.0 * omt * omt * t * c1z
+               + 3.0 * omt * t * t * c2z
+               + t * t * t * z1
+        let env = std.f32.sin(3.1415927 * t)
+        // Rich multi-harmonic biological meander
+        let wx = env * wobble * (
+            std.f32.sin(t * 7.6 + seed) * 0.56
+            + std.f32.cos(t * 14.3 + seed * 1.4) * 0.30
+            + std.f32.sin(t * 23.1 + seed * 2.3) * 0.14
+        )
+        let wz = env * wobble * 0.30 * (
+            std.f32.sin(t * 9.7 + seed * 1.9) * 0.65
+            + std.f32.cos(t * 18.2 + seed * 0.8) * 0.35
+        )
+        let varic = if gen == 0 {
+            1.0 + 0.08 * std.f32.sin(t * 19.5 + seed)
+        } else {
+            1.0 + 0.05 * std.f32.sin(t * 13.5 + seed)
+        }
+        // Smooth organic taper at child origin buried inside parent trunk
+        let orig_taper = if bury_origin > 0.0 {
+            0.55 + 0.45 * smoothstep(0.0, 0.22, t)
+        } else {
+            1.0
+        }
+        let bury = bury_origin * (1.0 - smoothstep(0.0, 0.24, t))
+        pts.push(VPt {
+            x: bx + wx,
+            y_base: 0.0,
+            z: bz + wz,
+            r: lerp(r0, r1, t) * varic * orig_taper,
+            s_flow: lerp(s0, s1, t),
+            glow_base: lerp(g0, g1, t),
+            bury,
+        })
+    }
+    Vessel { pts, gen, radial }
+}
+
+// Spawn a child branch directly from an ACTUAL vertex on `parent`, launched along
+// an acute biological flow angle (22°–38°) WITH the parent tangent, burying the
+// first rings smoothly inside the parent trunk (ZERO blunt sausage stubs!).
+fn spawn_child(
+    mut vs: Vec<Vessel>,
+    parent_idx: u64,
+    frac: f32,
+    side: f32,       // +1.0 CCW, -1.0 CW relative to parent tangent
+    angle_deg: f32,  // acute biological departure (22°–38°)
+    length: f32,
+    bend_deg: f32,
+    flow_frac: f32,
+    tip_r: f32,
+    g_tip: f32,
+    s_span: f32,
+    steps: i32,
+    gen: i32,
+    radial: i32,
+    wobble: f32,
+    seed: f32,
+) -> u64 {
+    let pcnt = vs[parent_idx].pts.len()
+    let idx = (clamp01(frac) * (pcnt - 1u64).to_f32()).to_u64()
+    let idx_p = if idx > 0u64 { idx - 1u64 } else { idx }
+    let idx_n = if idx + 1u64 < pcnt { idx + 1u64 } else { idx }
+    let origin = vs[parent_idx].pts[idx]
+    let pprev = vs[parent_idx].pts[idx_p]
+    let pnext = vs[parent_idx].pts[idx_n]
+    let dx = pnext.x - pprev.x
+    let dz = pnext.z - pprev.z
+    let dlen = max_f(std.f32.sqrt(dx * dx + dz * dz), 0.0001)
+    let base_ang = std.f32.atan2(dz, dx)
+    let d2r = 0.017453292f32
+    // Launch smoothly along acute angle WITH parent flow direction!
+    let ang1 = base_ang + side * angle_deg * d2r
+    let ang2 = base_ang + side * (angle_deg + bend_deg) * d2r
+    let c1x = origin.x + std.f32.cos(ang1) * (length * 0.34)
+    let c1z = origin.z + std.f32.sin(ang1) * (length * 0.34)
+    let c2x = origin.x + std.f32.cos(ang2) * (length * 0.68)
+    let c2z = origin.z + std.f32.sin(ang2) * (length * 0.68)
+    let ex = origin.x + std.f32.cos(ang2) * length
+    let ez = origin.z + std.f32.sin(ang2) * length
+    let r_child = murray_child(origin.r, flow_frac)
+    // Slight start offset tucked strictly inside parent centerline
+    let ox = origin.x - (dx / dlen) * origin.r * 0.12
+    let oz = origin.z - (dz / dlen) * origin.r * 0.12
+    let bury = origin.r * 0.44
+    vs.push(make_vessel(
+        ox, oz,
+        c1x, c1z,
+        c2x, c2z,
+        ex, ez,
+        r_child, tip_r,
+        origin.glow_base * 0.86, g_tip,
+        origin.s_flow, min_f(1.0, origin.s_flow + s_span),
+        steps, gen, radial, wobble, seed, bury
+    ))
+    vs.len() - 1u64
+}
+
+// Build complete joint-free asymmetric anatomical V vascular network.
+fn build_vessels() -> Vec<Vessel> {
+    let vs: Vec<Vessel> = []
+
+    // ── Primary asymmetric S-curving V trunks converging seamlessly into apex (0.0, 1.48) ──
+    // Left trunk (distinct natural S-wave, wobble=0.31)
+    let tl = 0u64
+    vs.push(make_vessel(-2.55, 6.75, -2.05, 4.95, -0.78, 3.12, -0.02, 1.48, 0.155, 0.122, 0.68, 1.00, 0.00, 0.68, 46, 0, 14, 0.31, 1.3, 0.0))
+    // Right trunk (asymmetric S-wave, wobble=0.35, kept compact for velvety dark Act 5 right half!)
+    let tr = 1u64
+    vs.push(make_vessel( 2.38, 6.68,  1.62, 4.82,  0.94, 2.98,  0.02, 1.48, 0.150, 0.120, 0.66, 1.00, 0.00, 0.68, 46, 0, 14, 0.35, 4.7, 0.0))
+
+    // ── Seamless draining root trunk (origin tucked inside V-apex confluence — zero X-cross!) ──
+    let root = 2u64
+    vs.push(make_vessel( 0.00, 1.62,  0.08, 1.08, -0.09, 0.56,  0.01, -0.04, 0.148, 0.082, 1.00, 0.56, 0.66, 0.96, 24, 0, 14, 0.09, 2.9, 0.03))
+    let _ = spawn_child(mut vs, root, 0.42, -1.0, 32.0, 0.92, 14.0, 0.20, 0.024, 0.24, 0.20, 14, 1, 10, 0.05, 3.6)
+    let _ = spawn_child(mut vs, root, 0.46,  1.0, 34.0, 0.96, 16.0, 0.20, 0.022, 0.22, 0.20, 14, 1, 10, 0.05, 3.9)
+
+    // ── Companion tributaries (venae comitantes) braided organically into trunks ──
+    let _ = spawn_child(mut vs, tl, 0.12,  1.0, 22.0, 2.45, -18.0, 0.14, 0.022, 0.22, 0.36, 24, 1, 10, 0.14, 6.1)
+    let _ = spawn_child(mut vs, tr, 0.14, -1.0, 23.0, 2.32, -17.0, 0.14, 0.020, 0.20, 0.36, 24, 1, 10, 0.14, 7.4)
+
+    // ── 14 Gen-1 secondary branches fanning gracefully OUTWARD across basalt slabs! ──
+    // Left trunk flows downward at ~-112°; side=-1.0 + positive angle_deg/bend_deg sweeps WIDE OUT left!
+    let bl1 = spawn_child(mut vs, tl, 0.18, -1.0, 42.0, 2.55, 22.0, 0.16, 0.014, 0.14, 0.32, 20, 1, 9, 0.12, 10.1)
+    let bl2 = spawn_child(mut vs, tl, 0.34, -1.0, 45.0, 2.75, 26.0, 0.18, 0.013, 0.14, 0.34, 20, 1, 9, 0.13, 11.2)
+    let bl3 = spawn_child(mut vs, tl, 0.51, -1.0, 40.0, 2.55, 24.0, 0.17, 0.012, 0.13, 0.32, 20, 1, 9, 0.12, 12.3)
+    let bl4 = spawn_child(mut vs, tl, 0.67, -1.0, 42.0, 2.22, 20.0, 0.16, 0.011, 0.12, 0.28, 18, 1, 9, 0.10, 13.4)
+    let bl5 = spawn_child(mut vs, tl, 0.82, -1.0, 34.0, 1.78, 16.0, 0.14, 0.010, 0.12, 0.24, 16, 1, 8, 0.08, 14.5)
+    // Inner pair delicately reaching central basalt keystone
+    let bli1 = spawn_child(mut vs, tl, 0.36,  1.0, 32.0, 1.05,  8.0, 0.09, 0.009, 0.14, 0.22, 14, 1, 8, 0.06, 15.6)
+    let bli2 = spawn_child(mut vs, tl, 0.60,  1.0, 34.0, 0.86, 10.0, 0.08, 0.008, 0.14, 0.20, 14, 1, 8, 0.05, 16.7)
+
+    // Right trunk flows downward at ~-68°; side=+1.0 + positive angle_deg/bend_deg sweeps WIDE OUT right (<= x=3.7 for dark Act 5 right half!)
+    let br1 = spawn_child(mut vs, tr, 0.20,  1.0, 40.0, 1.85, 20.0, 0.15, 0.013, 0.13, 0.32, 20, 1, 9, 0.11, 17.8)
+    let br2 = spawn_child(mut vs, tr, 0.36,  1.0, 43.0, 1.98, 22.0, 0.17, 0.012, 0.13, 0.34, 20, 1, 9, 0.12, 18.9)
+    let br3 = spawn_child(mut vs, tr, 0.53,  1.0, 38.0, 1.88, 22.0, 0.16, 0.011, 0.12, 0.32, 20, 1, 9, 0.11, 20.0)
+    let br4 = spawn_child(mut vs, tr, 0.69,  1.0, 40.0, 1.68, 18.0, 0.15, 0.010, 0.12, 0.28, 18, 1, 9, 0.09, 21.1)
+    let br5 = spawn_child(mut vs, tr, 0.83,  1.0, 32.0, 1.42, 14.0, 0.13, 0.009, 0.11, 0.24, 16, 1, 8, 0.07, 22.2)
+    let bri1 = spawn_child(mut vs, tr, 0.38, -1.0, 30.0, 0.98,  8.0, 0.09, 0.008, 0.13, 0.22, 14, 1, 8, 0.06, 23.3)
+    let bri2 = spawn_child(mut vs, tr, 0.62, -1.0, 32.0, 0.80,  9.0, 0.08, 0.007, 0.13, 0.20, 14, 1, 8, 0.05, 24.4)
+
+    // ── 24 Gen-2 delicate meandering tertiary venules sampled straight off Gen-1! ──
+    let _ = spawn_child(mut vs, bl1, 0.42, -1.0, 28.0, 0.95, -14.0, 0.24, 0.007, 0.08, 0.18, 10, 2, 6, 0.06, 30.1)
+    let _ = spawn_child(mut vs, bl1, 0.68,  1.0, 26.0, 0.82,  12.0, 0.22, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 31.2)
+    let _ = spawn_child(mut vs, bl2, 0.38, -1.0, 30.0, 1.05, -15.0, 0.24, 0.007, 0.08, 0.18, 10, 2, 6, 0.06, 32.3)
+    let _ = spawn_child(mut vs, bl2, 0.66,  1.0, 28.0, 0.90,  14.0, 0.22, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 33.4)
+    let _ = spawn_child(mut vs, bl3, 0.40, -1.0, 29.0, 0.98, -12.0, 0.24, 0.007, 0.08, 0.18, 10, 2, 6, 0.06, 34.5)
+    let _ = spawn_child(mut vs, bl3, 0.65,  1.0, 27.0, 0.85,  14.0, 0.22, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 35.6)
+    let _ = spawn_child(mut vs, bl4, 0.42, -1.0, 28.0, 0.86, -12.0, 0.22, 0.006, 0.07, 0.16, 10, 2, 6, 0.05, 36.7)
+    let _ = spawn_child(mut vs, bl4, 0.68,  1.0, 26.0, 0.78,  10.0, 0.20, 0.006, 0.06, 0.16, 10, 2, 6, 0.04, 37.8)
+    let _ = spawn_child(mut vs, bl5, 0.48,  1.0, 26.0, 0.72,  12.0, 0.22, 0.006, 0.06, 0.16, 10, 2, 6, 0.04, 38.9)
+    let _ = spawn_child(mut vs, bli1, 0.50, -1.0, 25.0, 0.68, -10.0, 0.20, 0.006, 0.08, 0.14, 10, 2, 6, 0.04, 40.0)
+    let _ = spawn_child(mut vs, bli2, 0.48,  1.0, 24.0, 0.60,   9.0, 0.20, 0.006, 0.08, 0.14, 10, 2, 6, 0.04, 41.1)
+    let _ = spawn_child(mut vs, tl,   0.08, -1.0, 26.0, 1.05, -14.0, 0.08, 0.007, 0.10, 0.20, 10, 2, 6, 0.05, 42.2)
+
+    let _ = spawn_child(mut vs, br1, 0.44,  1.0, 27.0, 0.86, -13.0, 0.24, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 45.1)
+    let _ = spawn_child(mut vs, br1, 0.68, -1.0, 25.0, 0.74,  11.0, 0.22, 0.006, 0.06, 0.18, 10, 2, 6, 0.04, 46.2)
+    let _ = spawn_child(mut vs, br2, 0.40,  1.0, 29.0, 0.94, -14.0, 0.24, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 47.3)
+    let _ = spawn_child(mut vs, br2, 0.66, -1.0, 27.0, 0.80,  12.0, 0.22, 0.006, 0.06, 0.18, 10, 2, 6, 0.04, 48.4)
+    let _ = spawn_child(mut vs, br3, 0.42,  1.0, 28.0, 0.88, -12.0, 0.24, 0.006, 0.07, 0.18, 10, 2, 6, 0.05, 49.5)
+    let _ = spawn_child(mut vs, br3, 0.66, -1.0, 26.0, 0.76,  12.0, 0.22, 0.006, 0.06, 0.18, 10, 2, 6, 0.04, 50.6)
+    let _ = spawn_child(mut vs, br4, 0.44,  1.0, 27.0, 0.78, -11.0, 0.22, 0.006, 0.06, 0.16, 10, 2, 6, 0.04, 51.7)
+    let _ = spawn_child(mut vs, br4, 0.68, -1.0, 25.0, 0.68,  10.0, 0.20, 0.006, 0.06, 0.16, 10, 2, 6, 0.04, 52.8)
+    let _ = spawn_child(mut vs, br5, 0.48, -1.0, 25.0, 0.64,  10.0, 0.22, 0.006, 0.06, 0.16, 10, 2, 6, 0.04, 53.9)
+    let _ = spawn_child(mut vs, bri1, 0.50,  1.0, 24.0, 0.62,  -9.0, 0.20, 0.006, 0.07, 0.14, 10, 2, 6, 0.04, 55.0)
+    let _ = spawn_child(mut vs, bri2, 0.48, -1.0, 24.0, 0.56,   8.0, 0.20, 0.006, 0.07, 0.14, 10, 2, 6, 0.04, 56.1)
+    let _ = spawn_child(mut vs, tr,   0.09,  1.0, 25.0, 0.96, -13.0, 0.08, 0.007, 0.09, 0.20, 10, 2, 6, 0.05, 57.2)
+
+    // ── 4 living anastomosing arches spanning exact sampled parent trunk vertices! ──
+    let p_l1 = vs[tl].pts[33u64]; let p_r1 = vs[tr].pts[33u64]
+    vs.push(make_vessel(p_l1.x, p_l1.z, lerp(p_l1.x, p_r1.x, 0.34), p_l1.z - 0.34, lerp(p_l1.x, p_r1.x, 0.66), p_r1.z - 0.32, p_r1.x, p_r1.z, 0.026, 0.026, 0.64, 0.64, 0.52, 0.52, 16, 2, 8, 0.05, 61.1, 0.04))
+    let p_l2 = vs[tl].pts[24u64]; let p_r2 = vs[tr].pts[24u64]
+    vs.push(make_vessel(p_l2.x, p_l2.z, lerp(p_l2.x, p_r2.x, 0.32), p_l2.z - 0.42, lerp(p_l2.x, p_r2.x, 0.68), p_r2.z - 0.40, p_r2.x, p_r2.z, 0.020, 0.020, 0.52, 0.52, 0.42, 0.42, 16, 2, 7, 0.06, 62.2, 0.03))
+    let p_l3 = vs[tl].pts[17u64]; let p_l4 = vs[bl2].pts[6u64]
+    vs.push(make_vessel(p_l3.x, p_l3.z, p_l3.x - 0.45, p_l3.z - 0.42, p_l4.x + 0.18, p_l4.z + 0.30, p_l4.x, p_l4.z, 0.017, 0.016, 0.40, 0.38, 0.38, 0.46, 12, 2, 7, 0.04, 63.3, 0.03))
+    let p_r3 = vs[tr].pts[17u64]; let p_r4 = vs[br2].pts[6u64]
+    vs.push(make_vessel(p_r3.x, p_r3.z, p_r3.x + 0.42, p_r3.z - 0.40, p_r4.x - 0.18, p_r4.z + 0.28, p_r4.x, p_r4.z, 0.016, 0.015, 0.38, 0.36, 0.38, 0.46, 12, 2, 7, 0.04, 64.4, 0.03))
+
+    vs
+}
+
+// ── Sharp Fractured Voronoi Polygonal Volcanic Basalt Cliff (>19m wide!) ─────
+
+@derive(Copy)
+struct Slab {
+    x: f32,
+    z: f32,
+    h: f32,
+    tx: f32,
+    tz: f32,
+}
+
+fn build_slabs() -> Vec<Slab> {
+    let slabs: Vec<Slab> = []
+    // Deterministic jittered grid of sharp sheared polygonal basalt slabs across x=[-10, 11], z=[-0.5, 9]
+    for gz_u in 0..7 {
+        for gx_u in 0..10 {
+            let gx = gx_u.to_i32()
+            let gz = gz_u.to_i32()
+            let fx = gx.to_f32()
+            let fz = gz.to_f32()
+            let jx = hash2(gx * 7 + 3, gz * 13 + 11) - 0.5
+            let jz = hash2(gx * 17 + 5, gz * 11 + 19) - 0.5
+            let sx = -9.2 + (fx + 0.5 + jx * 0.68) * 2.02
+            let sz = -0.3 + (fz + 0.5 + jz * 0.66) * 1.32
+            let sh = 0.08 + hash2(gx * 23 + 1, gz * 29 + 7) * 0.36
+            let tx = (hash2(gx * 31 + 2, gz * 37 + 13) - 0.5) * 0.22
+            let tz = (hash2(gx * 41 + 9, gz * 43 + 3) - 0.5) * 0.18
+            slabs.push(Slab { x: sx, z: sz, h: sh, tx, tz })
+        }
+    }
+    slabs
+}
+
+fn eval_slabs(x: f32, z: f32, slabs: [Slab]) -> (f32, f32) {
+    // Crisp slight domain warp keeps basalt edges polygonal/angular (never soft melted waves!)
+    let wx = x + (fbm(x * 1.15 + 2.1, z * 1.15 - 1.3, 2) - 0.5) * 0.34
+    let wz = z + (fbm(x * 1.15 - 3.7, z * 1.15 + 4.2, 2) - 0.5) * 0.34
+    let d1 = 999.0f32
+    let d2 = 999.0f32
+    let bh = 0.0f32
+    for i in 0..slabs.len() {
+        let s = slabs[i]
+        let dx = wx - s.x
+        let dz = wz - s.z
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        if d < d1 {
+            d2 = d1
+            d1 = d
+            // Flat tilted polygonal basalt facet!
+            bh = s.h + (x - s.x) * s.tx + (z - s.z) * s.tz
+        } else if d < d2 {
+            d2 = d
+        }
+    }
+    let edge = d2 - d1
+    // Wide smooth blend into shared cleft floor (ZERO diagonal polygon staircases!)
+    let h_smooth = lerp(0.06, bh, smoothstep(0.0, 0.48, edge))
+    (h_smooth, edge)
+}
+
+fn dist_to_primary(x: f32, z: f32, vs: [Vessel]) -> (f32, f32, i32) {
+    let best_d = 99.0f32
+    let best_r = 0.0f32
+    let best_g = 2i32
+    for vi in 0..vs.len() {
+        let v = vs[vi]
+        if v.gen >= 2 { continue }
+        let cnt = v.pts.len()
+        for k in 0..(cnt - 1u64) {
+            let a = v.pts[k]
+            let b = v.pts[k + 1u64]
+            let dx = b.x - a.x; let dz = b.z - a.z
+            let len2 = dx * dx + dz * dz
+            let t = if len2 < 0.00001 { 0.0 } else { clamp01(((x - a.x) * dx + (z - a.z) * dz) / len2) }
+            let ex = x - (a.x + dx * t)
+            let ez = z - (a.z + dz * t)
+            let d = std.f32.sqrt(ex * ex + ez * ez)
+            let r = lerp(a.r, b.r, t)
+            if d - r * 1.4 < best_d - best_r * 1.4 {
+                best_d = d
+                best_r = r
+                best_g = v.gen
+            }
+        }
+    }
+    (best_d, best_r, best_g)
+}
+
+fn eval_cliff_y_ao_wet(x: f32, z: f32, slabs: [Slab], vs: [Vessel], act: u32) -> (f32, f32, f32) {
+    let (slab_h, edge) = eval_slabs(x, z, slabs)
+
+    // Wide smooth beveled polygonal V-cleft (zero diagonal stair-stepping!)
+    let cleft = 1.0 - smoothstep(0.0, 0.46, edge)
+    let shard_lip = smoothstep(0.14, 0.38, edge) * (1.0 - smoothstep(0.38, 0.72, edge)) * 0.050
+    let grit = (fbm(x * 3.8 + 0.5, z * 3.8 - 1.1, 3) - 0.5) * 0.055
+    // Gentle smooth recess far right (no sharp cliff step behind Act 5 right trunk!)
+    let calm_right = smoothstep(2.2, 7.8, x) * 0.24
+
+    let channel = 0.0f32
+    let lip = 0.0f32
+    let ch_ao = 1.0f32
+    let wet = 0.0f32
+
+    if x > -5.8 && x < 5.0 && z > -0.3 && z < 7.3 {
+        let (d, r, gen) = dist_to_primary(x, z, vs)
+        let rc = if gen == 0 { max_f(r, 0.16) } else { max_f(r, 0.11) }
+        if r > 0.001 && d < rc * 4.4 {
+            let norm = d / rc
+            let ds = if gen == 0 { 0.22 + r * 2.05 } else { 0.11 + r * 1.48 }
+            channel = (1.0 - smoothstep(0.55, 2.30, norm)) * ds
+            let ls = if gen == 0 { 0.070 } else { 0.030 }
+            lip = smoothstep(1.40, 2.25, norm) * (1.0 - smoothstep(2.25, 3.40, norm)) * ls
+            ch_ao = 0.22 + 0.78 * smoothstep(0.55, 2.25, norm)
+            wet = 1.0 - smoothstep(1.05, 2.45, norm)
+        }
+    }
+
+    // Smooth velvety right-half vignette baked into Act 5 AO (zero vertical light-terminator seam!)
+    let act5_dim = if act == 5u32 {
+        1.0 - 0.86 * smoothstep(1.6, 5.4, x)
+    } else {
+        1.0
+    }
+
+    let h = slab_h + shard_lip + grit + lip - cleft * 0.22 - channel - calm_right
+    let ao = clamp01(ch_ao * (1.0 - cleft * 0.68) * 0.96 * act5_dim)
+    let wetness = clamp01(wet * 0.95 * act5_dim)
+    (-h, ao, wetness)
+}
+
+fn build_cliff_wall(s: baku.Scene, mat: baku.Mat, slabs: [Slab], vs: [Vessel], act: u32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let nx: i32 = 240
+    let nz: i32 = 144
+    let sx = nx + 1
+    let sz = nz + 1
+    let xyz: Vec<f32> = Vec.with_capacity((sx * sz * 3).to_u64() + 100u64)
+    let ao_attr: Vec<f32> = Vec.with_capacity((sx * sz).to_u64() + 100u64)
+    let wet_attr: Vec<f32> = Vec.with_capacity((sx * sz).to_u64() + 100u64)
+    let idx: Vec<u32> = Vec.with_capacity((nx * nz * 6).to_u64() + 100u64)
+
+    for j in 0..sz {
+        let z = -0.35 + (j.to_f32() / nz.to_f32()) * 9.0
+        for i in 0..sx {
+            let x = -9.0 + (i.to_f32() / nx.to_f32()) * 19.5
+            let (y, ao, wet) = eval_cliff_y_ao_wet(x, z, slabs, vs, act)
+            xyz.push(x)
+            xyz.push(y)
+            xyz.push(z)
+            ao_attr.push(ao)
+            wet_attr.push(wet)
+        }
+    }
+
+    // 2-pass gentle Laplacian height smoothing on cliff Y ONLY (kills diagonal sawtooth stairs
+    // while keeping procedural Cycles Voronoi/noise bump razor-sharp!)
+    for _ in 0..2 {
+        let sm_y: Vec<f32> = Vec.with_capacity((sx * sz).to_u64() + 100u64)
+        for j in 0..sz {
+            for i in 0..sx {
+                let ci = (j * sx + i).to_u64()
+                let cy = xyz[ci * 3u64 + 1u64]
+                if i > 0 && i + 1 < sx && j > 0 && j + 1 < sz {
+                    let yl = xyz[(j * sx + (i - 1)).to_u64() * 3u64 + 1u64]
+                    let yr = xyz[(j * sx + (i + 1)).to_u64() * 3u64 + 1u64]
+                    let yd = xyz[((j - 1) * sx + i).to_u64() * 3u64 + 1u64]
+                    let yu = xyz[((j + 1) * sx + i).to_u64() * 3u64 + 1u64]
+                    let avg = (yl + yr + yd + yu) * 0.25
+                    sm_y.push(cy * 0.42 + avg * 0.58)
+                } else {
+                    sm_y.push(cy)
+                }
+            }
+        }
+        for k in 0..(sx * sz).to_u64() {
+            xyz[k * 3u64 + 1u64] = sm_y[k]
+        }
+    }
+
+    for j in 0..nz {
+        for i in 0..nx {
+            let a = (j * sx + i).to_u32()
+            let b = a + 1u32
+            let c = ((j + 1) * sx + i).to_u32()
+            let d = c + 1u32
+            idx.push(a); idx.push(b); idx.push(d)
+            idx.push(a); idx.push(d); idx.push(c)
+        }
+    }
+
+    let obj = s.mesh("BasaltCliff", xyz.view_of(), idx.view_of())?
+    obj.attribute("ao", baku.Domain.Point, 1u32, ao_attr.view_of())?
+    obj.attribute("wet", baku.Domain.Point, 1u32, wet_attr.view_of())?
+    // Matte rock + 4-layer procedural Voronoi/noise bump stays crisp while polygon clefts stay silky!
+    obj.mat(mat)?.smooth(72.0)?
+    obj
+}
+
+// Seat vessels cleanly inside carved fissures with 4-neighbor front-surface sampling
+// so mid-span side branches NEVER clip in/out through neighboring basalt slab corners!
+fn seat_vessels(mut vs: Vec<Vessel>, slabs: [Slab], act: u32) {
+    for vi in 0..vs.len() {
+        let cnt = vs[vi].pts.len()
+        let ys: Vec<f32> = []
+        for k in 0..cnt {
+            let p = vs[vi].pts[k]
+            let (yc, _, _) = eval_cliff_y_ao_wet(p.x, p.z, slabs, vs.view_of(), act)
+            let d_s = if vs[vi].gen == 0 { p.r * 0.6 } else { max_f(p.r * 1.4, 0.08) }
+            let (yl, _, _) = eval_cliff_y_ao_wet(p.x - d_s, p.z, slabs, vs.view_of(), act)
+            let (yr, _, _) = eval_cliff_y_ao_wet(p.x + d_s, p.z, slabs, vs.view_of(), act)
+            let (yd, _, _) = eval_cliff_y_ao_wet(p.x, p.z - d_s, slabs, vs.view_of(), act)
+            let (yu, _, _) = eval_cliff_y_ao_wet(p.x, p.z + d_s, slabs, vs.view_of(), act)
+            // Most frontward (minimum Y) nearby slab point prevents mid-span rock clipping!
+            let sy = if vs[vi].gen == 0 {
+                yc
+            } else {
+                min_f(yc, min_f(min_f(yl, yr), min_f(yd, yu)))
+            }
+            let lift = if vs[vi].gen == 0 {
+                p.r * 0.24 + 0.022
+            } else if vs[vi].gen == 1 {
+                p.r * 0.45 + 0.036
+            } else {
+                p.r * 0.65 + 0.044
+            }
+            ys.push(sy - lift + p.bury)
+        }
+        for _ in 0..3 {
+            let sm: Vec<f32> = [ys[0]]
+            for k in 1..(cnt - 1u64) {
+                sm.push(ys[k - 1u64] * 0.25 + ys[k] * 0.50 + ys[k + 1u64] * 0.25)
+            }
+            sm.push(ys[cnt - 1u64])
+            ys = sm
+        }
+        for k in 0..cnt {
+            vs[vi].pts[k].y_base = ys[k]
+        }
+    }
+}
+
+fn build_vessel_indices(vs: [Vessel]) -> Vec<u32> {
+    let idx: Vec<u32> = []
+    let base = 0u32
+    for vi in 0..vs.len() {
+        let v = vs[vi]
+        let cnt = v.pts.len()
+        if cnt < 2u64 { continue }
+        let radial = v.radial
+        for k in 0..(cnt - 1u64) {
+            let r0 = base + (k.to_i32() * radial).to_u32()
+            let r1 = base + ((k.to_i32() + 1) * radial).to_u32()
+            for ai in 0..radial {
+                let an = ((ai + 1) % radial).to_u32()
+                let a = r0 + ai.to_u32()
+                let b = r0 + an
+                let c = r1 + ai.to_u32()
+                let d = r1 + an
+                idx.push(a); idx.push(c); idx.push(d)
+                idx.push(a); idx.push(d); idx.push(b)
+            }
+        }
+        let vert_count = (cnt.to_i32() * radial).to_u32()
+        let c0 = base + vert_count
+        for ai in 0..radial {
+            let an = ((ai + 1) % radial).to_u32()
+            idx.push(c0); idx.push(base + an); idx.push(base + ai.to_u32())
+        }
+        let end_ring = base + ((cnt.to_i32() - 1) * radial).to_u32()
+        let c1 = c0 + 1u32
+        for ai in 0..radial {
+            let an = ((ai + 1) % radial).to_u32()
+            idx.push(c1); idx.push(end_ring + ai.to_u32()); idx.push(end_ring + an)
+        }
+        base = base + vert_count + 2u32
+    }
+    idx
+}
+
+fn eval_vessel_frame(vs: [Vessel], act: u32, t_s: f32) -> (Vec<f32>, Vec<f32>) {
+    let xyz: Vec<f32> = []
+    let pulse_attr: Vec<f32> = []
+
+    let fill_front = if act == 1u32 {
+        ease_in_out((t_s - 0.15) / 3.05) * 1.12
+    } else {
+        2.0
+    }
+
+    for vi in 0..vs.len() {
+        let v = vs[vi]
+        let cnt = v.pts.len()
+        if cnt < 2u64 { continue }
+        let radial = v.radial
+
+        for k in 0..cnt {
+            let p = v.pts[k]
+            let prev = if k > 0u64 { v.pts[k - 1u64] } else { p }
+            let next = if k + 1u64 < cnt { v.pts[k + 1u64] } else { p }
+            let tx = next.x - prev.x
+            let tz = next.z - prev.z
+            let tlen = std.f32.sqrt(tx * tx + tz * tz)
+            let ux = if tlen < 0.00001 { 0.0 } else { tx / tlen }
+            let uz = if tlen < 0.00001 { -1.0 } else { tz / tlen }
+            let nx = -uz
+            let nz = ux
+
+            let f_raw = clamp01((fill_front - p.s_flow) / 0.075)
+            let meniscus = smoothstep(0.0, 0.55, f_raw)
+            let ahead_bulge = 1.0 + 0.16 * std.f32.sin(f_raw * 3.1415927) * (1.0 - smoothstep(0.8, 1.0, f_raw))
+
+            let pw = cardiac_wave_at(act, t_s, p.s_flow)
+            // +35% physical radial engorgement on lub!
+            let swell = 1.0 + 0.35 * pw
+            let r_eff = if f_raw <= 0.001 { 0.001 } else { p.r * meniscus * ahead_bulge * swell }
+            // Swell slightly prouder OUT of the fissure strictly during systolic pulse!
+            let cy = if f_raw <= 0.001 {
+                p.y_base + 0.14
+            } else {
+                p.y_base - 0.055 * pw * meniscus
+            }
+
+            let pulse_val = clamp01(p.glow_base * (0.04 + 0.96 * pw) * meniscus)
+
+            for ai in 0..radial {
+                let ang = ai.to_f32() / radial.to_f32() * 6.2831853
+                let ca = std.f32.cos(ang)
+                let sa = std.f32.sin(ang)
+                let rx = r_eff * 1.12
+                let ry = r_eff * 0.82
+                xyz.push(p.x + nx * (ca * rx))
+                xyz.push(cy + sa * ry)
+                xyz.push(p.z + nz * (ca * rx))
+                let front = clamp01(-sa)
+                pulse_attr.push(pulse_val * (0.18 + 0.82 * front * front))
+            }
+        }
+
+        let p0 = v.pts[0]
+        let f0 = clamp01((fill_front - p0.s_flow) / 0.075)
+        let pw0 = cardiac_wave_at(act, t_s, p0.s_flow)
+        xyz.push(p0.x)
+        xyz.push(p0.y_base + 0.02)
+        xyz.push(p0.z)
+        pulse_attr.push(clamp01(p0.glow_base * (0.04 + 0.96 * pw0) * f0) * 0.3)
+
+        let last = cnt - 1u64
+        let pe = v.pts[last]
+        let fe = clamp01((fill_front - pe.s_flow) / 0.075)
+        let pwe = cardiac_wave_at(act, t_s, pe.s_flow)
+        xyz.push(pe.x)
+        xyz.push(pe.y_base + 0.02)
+        xyz.push(pe.z)
+        pulse_attr.push(clamp01(pe.glow_base * (0.04 + 0.96 * pwe) * fe) * 0.3)
+    }
+
+    (xyz, pulse_attr)
+}
+
+// ── CLI parsing helpers ──────────────────────────────────────────────────────
+
+fn parse_size(sz: str) -> (u32, u32) {
+    let w = 0u32
+    let h = 0u32
+    let seen_x = false
+    let bs = std.bytes.of_str(sz)
+    for b in bs {
+        if b == 120u8 || b == 88u8 {
+            seen_x = true
+        } else if b >= 48u8 && b <= 57u8 {
+            let d = (b - 48u8).to_u32()
+            if !seen_x { w = w * 10u32 + d } else { h = h * 10u32 + d }
+        }
+    }
+    if w > 0u32 && h > 0u32 { (w, h) } else { (1920u32, 1080u32) }
+}
+
+fn parse_frame_list(spec: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if spec.is_empty() { return out }
+    let cur = 0u32
+    let has = false
+    let bs = std.bytes.of_str(spec)
+    for b in bs {
+        if b >= 48u8 && b <= 57u8 {
+            cur = cur * 10u32 + (b - 48u8).to_u32()
+            has = true
+        } else if has {
+            out.push(cur)
+            cur = 0u32
+            has = false
+        }
+    }
+    if has { out.push(cur) }
+    out
+}
+
+fn pad4(n: u32) -> str {
+    if n < 10u32 { "000$n" }
+    else if n < 100u32 { "00$n" }
+    else if n < 1000u32 { "0$n" }
+    else { "$n" }
+}
+
+// ── Scene Entry ──────────────────────────────────────────────────────────────
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let act = baku.arg_u32("act", 1u32)
+    let start_f = baku.arg_u32("start", 0u32)
+    let end_f = baku.arg_u32("end", 0u32)
+    let out_dir = baku.arg_str("out_dir", "")
+    let size_str = baku.arg_str("size", "1920x1080")
+    let spp = baku.arg_u32("spp", 32u32)
+    let device = baku.arg_str("device", "OPTIX")
+    let frames_arg = baku.arg_str("frames", "")
+    let (width, height) = parse_size(size_str)
+
+    s.sky(0.001, 0.0014, 0.0024)?
+    s.color_config(baku.ColorConfig {
+        view_transform: "AgX",
+        look: "AgX - Punchy",
+        exposure: 0.22,
+        gamma: 1.0,
+    })?
+    s.render_settings(baku.RenderSettings {
+        max_bounces: 8,
+        diffuse_bounces: 3,
+        glossy_bounces: 5,
+        transmission_bounces: 3,
+        clamp_indirect: 3.5,
+    })?
+
+    // ── MATTE Fractured Volcanic Basalt Cliff (coat=0 on dry stone, bump=0.55!) ──
+    let obs_g = s.graph("MatteBasaltCliff")?
+    let vor_edge = obs_g.voronoi(5.5, "distance_to_edge")?
+    let vor_f1 = obs_g.voronoi(3.8, "f1")?
+    let n_mid = obs_g.node("noise_texture")?
+        .float("scale", 18.0)?
+        .float("detail", 9.0)?
+        .float("roughness", 0.72)?
+        .flag("use_normalize", true)?
+    let n_fine = obs_g.node("noise_texture")?
+        .float("scale", 85.0)?
+        .float("detail", 6.0)?
+        .float("roughness", 0.65)?
+        .flag("use_normalize", true)?
+
+    // Dark slate/basalt charcoal: crevices [0.012,0.013,0.017] -> facets [0.042,0.046,0.056]
+    let obs_col = obs_g.node("color_ramp")?
+        .ramp(
+            [0.05, 0.45, 0.85],
+            [
+                0.012, 0.013, 0.017, 1.0,
+                0.025, 0.028, 0.036, 1.0,
+                0.042, 0.046, 0.056, 1.0,
+            ]
+        )?
+        .input("fac", n_mid, "fac")?
+    let obs_ao_attr = obs_g.node("attribute")?.text("attribute", "ao")?
+    let obs_wet_attr = obs_g.node("attribute")?.text("attribute", "wet")?
+    let obs_ao_mul = obs_g.node("mix")?
+        .text("mix_type", "MULTIPLY")?
+        .float("fac", 0.92)?
+        .input("color1", obs_col, "color")?
+        .input("color2", obs_ao_attr, "fac")?
+
+    // DRY basalt roughness 0.68..0.88 (matte stone — ZERO plastic glare!)
+    let obs_rough = obs_g.node("map_range")?
+        .float("from_min", 0.25)?
+        .float("from_max", 0.78)?
+        .float("to_min", 0.68)?
+        .float("to_max", 0.88)?
+        .flag("clamp", true)?
+        .input("value", n_mid, "fac")?
+    // Coat ONLY on narrow damp lip hugging carved blood channels (0.0 -> 0.55)!
+    let obs_coat = obs_g.node("map_range")?
+        .float("from_min", 0.0)?
+        .float("from_max", 1.0)?
+        .float("to_min", 0.0)?
+        .float("to_max", 0.55)?
+        .flag("clamp", true)?
+        .input("value", obs_wet_attr, "fac")?
+
+    // Crisp multi-scale mineral basalt fracture bump (Voronoi edges + F1 + 18/85 noise!)
+    let b_vor = obs_g.node("bump")?
+        .float("strength", 0.65)?
+        .float("distance", 0.075)?
+        .input("height", vor_edge, "distance")?
+    let b_f1 = obs_g.node("bump")?
+        .float("strength", 0.42)?
+        .float("distance", 0.048)?
+        .input("height", vor_f1, "distance")?
+        .input("normal", b_vor, "normal")?
+    let b_mid = obs_g.node("bump")?
+        .float("strength", 0.55)?
+        .float("distance", 0.024)?
+        .input("height", n_mid, "fac")?
+        .input("normal", b_f1, "normal")?
+    let b_fine = obs_g.node("bump")?
+        .float("strength", 0.38)?
+        .float("distance", 0.008)?
+        .input("height", n_fine, "fac")?
+        .input("normal", b_mid, "normal")?
+
+    obs_g.bsdf()
+        .float("metallic", 0.02)?
+        .float("ior", 1.50)?
+        .float("coat_roughness", 0.08)?
+        .float("coat_ior", 1.46)?
+        .input("base_color", obs_ao_mul, "color")?
+        .input("roughness", obs_rough, "result")?
+        .input("coat_weight", obs_coat, "result")?
+        .input("normal", b_fine, "normal")?
+
+    // ── Dark Wet Slate Floor + Subtle Glossy Blood Pool ──────────────────────
+    let floor_g = s.graph("DarkSlateFloor")?
+    let fn_rip = floor_g.node("noise_texture")?
+        .float("scale", 9.0)?
+        .float("detail", 5.0)?
+        .float("roughness", 0.55)?
+        .flag("use_normalize", true)?
+    let floor_bump = floor_g.node("bump")?
+        .float("strength", 0.10)?
+        .float("distance", 0.015)?
+        .input("height", fn_rip, "fac")?
+    floor_g.bsdf()
+        .vec("base_color", [0.007, 0.008, 0.011])?
+        .float("metallic", 0.05)?
+        .float("roughness", 0.16)?
+        .float("ior", 1.52)?
+        .float("coat_weight", 0.72)?
+        .float("coat_roughness", 0.045)?
+        .input("normal", floor_bump, "normal")?
+
+    let pool_g = s.graph("BloodPoolMat")?
+    let pn_rip = pool_g.node("wave_texture")?
+        .float("scale", 7.5)?
+        .float("distortion", 2.2)?
+        .float("detail", 2.0)?
+    let pool_bump = pool_g.node("bump")?
+        .float("strength", 0.04)?
+        .float("distance", 0.010)?
+        .input("height", pn_rip, "fac")?
+    pool_g.bsdf()
+        .vec("base_color", [0.018, 0.0002, 0.0005])?
+        .float("roughness", 0.05)?
+        .float("ior", 1.35)?
+        .float("subsurface_weight", 0.16)?
+        .float("subsurface_scale", 0.035)?
+        .vec("subsurface_radius", [1.0, 0.12, 0.05])?
+        .float("coat_weight", 0.95)?
+        .float("coat_roughness", 0.04)?
+        .float("coat_ior", 1.42)?
+        .vec("emission_color", [0.82, 0.0022, 0.0060])?
+        .float("emission_strength", 0.07)?
+        .input("normal", pool_bump, "normal")?
+
+    // ── Dark Wet Arterial Blood Shader (layer_weight core glow, ZERO salmon-pink!) ──
+    let blood_g = s.graph("DarkWetBlood")?
+    let pulse = blood_g.node("attribute")?.text("attribute", "pulse")?
+    let lw = blood_g.layer_weight(0.50)?
+    // Invert facing: 1.0 at deep inner core facing camera -> 0.0 at grazing dark oxblood rim!
+    let core_mask = blood_g.node("map_range")?
+        .float("from_min", 0.05)?
+        .float("from_max", 0.62)?
+        .float("to_min", 1.0)?
+        .float("to_max", 0.0)?
+        .flag("clamp", true)?
+        .input("value", lw, "facing")?
+    let core_pulse = blood_g.math("MULTIPLY")?
+        .input("value1", pulse, "fac")?
+        .input("value2", core_mask, "result")?
+    let b_noise = blood_g.node("noise_texture")?
+        .float("scale", 14.0)?
+        .float("detail", 4.0)?
+        .float("roughness", 0.45)?
+        .flag("use_normalize", true)?
+    let b_bump = blood_g.node("bump")?
+        .float("strength", 0.05)?
+        .float("distance", 0.006)?
+        .input("height", b_noise, "fac")?
+    // Ultra-pure ruby emission strictly capped (0.015 rest -> 0.78 lub -> 1.05 climax!)
+    let b_emit_str = blood_g.node("map_range")?
+        .float("from_min", 0.0)?
+        .float("from_max", 1.0)?
+        .float("to_min", 0.015)?
+        .float("to_max", 1.05)?
+        .flag("clamp", true)?
+        .input("value", core_pulse, "value")?
+    blood_g.bsdf()
+        .vec("base_color", [0.022, 0.0002, 0.0006])? // deep dark oxblood #180002
+        .float("metallic", 0.0)?
+        .float("roughness", 0.018)?
+        .float("ior", 1.35)?
+        .float("subsurface_weight", 0.16)?
+        .float("subsurface_scale", 0.032)?
+        .vec("subsurface_radius", [1.0, 0.12, 0.05])?
+        .float("coat_weight", 1.0)?
+        .float("coat_roughness", 0.012)?
+        .float("coat_ior", 1.42)?
+        .vec("emission_color", [0.88, 0.0025, 0.0065])?
+        .input("emission_strength", b_emit_str, "result")?
+        .input("normal", b_bump, "normal")?
+
+    // ── Geometry ─────────────────────────────────────────────────────────────
+    let slabs = build_slabs()
+    let vs = build_vessels()
+    let _ = build_cliff_wall(s, obs_g.mat, slabs.view_of(), vs.view_of(), act)?
+    seat_vessels(mut vs, slabs.view_of(), act)
+    let vessel_indices = build_vessel_indices(vs.view_of())
+
+    let (init_xyz, init_pulse) = eval_vessel_frame(vs.view_of(), act, 0.0)
+    let vessels_obj = s.mesh("BloodVessels", init_xyz.view_of(), vessel_indices.view_of())?
+    vessels_obj.attribute("pulse", baku.Domain.Point, 1u32, init_pulse.view_of())?
+    vessels_obj.mat(blood_g.mat)?.smooth(89.0)?
+
+    let _ = s.plane("MirrorFloor", 24.0, 14.0)?.at(0.5, -6.5, 0.0)?.mat(floor_g.mat)?
+    let _ = s.cylinder("BloodPool", 1.75, 0.004, 64)?.scale(1.60, 0.85, 1.0)?.at(0.0, -0.35, 0.001)?.mat(pool_g.mat)?
+
+    // 3 falling glossy blood teardrops descending from the V-apex
+    let drop0 = s.sphere("Drop0", 0.052, 20)?.scale(0.66, 0.66, 1.55)?.at(0.00, -0.36, 1.25)?.mat(blood_g.mat)?
+    let drop1 = s.sphere("Drop1", 0.040, 18)?.scale(0.64, 0.64, 1.65)?.at(-0.04, -0.38, 0.72)?.mat(blood_g.mat)?
+    let drop2 = s.sphere("Drop2", 0.034, 16)?.scale(0.62, 0.62, 1.60)?.at(0.05, -0.37, 0.35)?.mat(blood_g.mat)?
+
+    // ── Cool Silver-Slate Raking Moonlight + Pulsing Crimson Cavity Lights ───
+    let _ = s.light(
+        baku.area(if act == 5u32 { 340.0 } else { 420.0 }, 2.4)
+            .at(-6.8, -2.2, 7.8)
+            .look_at(-0.8, 0.0, 3.0)
+            .color(0.62, 0.76, 1.0)
+    )?.hide_from_camera()?
+
+    let _ = s.light(
+        baku.area(if act == 5u32 { 110.0 } else { 250.0 }, if act == 5u32 { 2.8 } else { 2.2 })
+            .at(if act == 5u32 { 1.8 } else { 6.2 }, if act == 5u32 { -4.6 } else { -2.4 }, 5.4)
+            .look_at(if act == 5u32 { -1.2 } else { 0.8 }, 0.0, 2.8)
+            .color(0.56, 0.70, 0.96)
+    )?.hide_from_camera()?
+
+    // Thin razor specular glint strip tracing wet meniscus highlights along blood veins
+    let _ = s.light(
+        baku.area(82.0, 0.48)
+            .at(-1.8, -6.2, 5.6)
+            .look_at(0.0, -0.1, 2.4)
+            .color(0.86, 0.92, 1.0)
+    )?.hide_from_camera()?
+
+    // Pulsing pure-crimson cavity point lights carry the visceral heartbeat glow across matte basalt!
+    let pulse_apex = s.light(
+        baku.point(45.0, 0.38)
+            .at(0.0, -0.95, 1.55)
+            .color(1.0, 0.004, 0.010)
+    )?.hide_from_camera()?
+    let pulse_mid = s.light(
+        baku.point(38.0, 0.52)
+            .at(0.0, -1.35, 3.85)
+            .color(1.0, 0.004, 0.010)
+    )?.hide_from_camera()?
+    let pulse_pool = s.light(
+        baku.point(18.0, 0.82)
+            .at(0.0, -1.45, 0.55)
+            .color(1.0, 0.004, 0.010)
+    )?.hide_from_camera()?
+
+    let cam_init = if act == 1u32 {
+        baku.camera(42.0).at(0.0, -6.8, 4.9).look_at(0.0, 0.0, 4.5)
+    } else {
+        baku.camera(36.0).at(3.15, -11.4, 2.75).look_at(2.55, 0.0, 2.85)
+    }
+    s.shot(baku.Shot { frame: 0, name: "VeinWall", camera: cam_init })?
+    s.lint()?
+
+    // ── Determine which frames to render ─────────────────────────────────────
+    let todo: Vec<u32> = parse_frame_list(frames_arg)
+    if todo.len() == 0u64 && end_f > start_f {
+        let f = start_f
+        while f < end_f {
+            todo.push(f)
+            f = f + 1u32
+        }
+    }
+
+    if todo.len() > 0u64 && !out_dir.is_empty() {
+        for idx_i in 0..todo.len() {
+            let f = todo[idx_i]
+            let t_s = f.to_f32() / 60.0
+            let p_core = cardiac_lub_dub(act, t_s)
+            let breath = 1.0 - 0.004 * p_core
+            if act == 1u32 {
+                let u = ease_in_out(clamp01(t_s / 4.4))
+                let cam_y = lerp(-6.8, -11.4, u) * breath
+                let cam_z = lerp(4.85, 2.55, u)
+                let tgt_z = lerp(4.55, 2.80, u)
+                let lens = lerp(44.0, 35.0, u) * (1.0 + 0.004 * p_core)
+                s.camera_key_loc(f, 0.0, cam_y, cam_z)?
+                s.camera_key_target(f, 0.0, 0.0, tgt_z)?
+                s.camera_key_lens(f, lens)?
+            } else {
+                let drift = clamp01(t_s / 5.0)
+                let cam_x = lerp(3.15, 2.95, drift)
+                let cam_y = lerp(-11.2, -11.65, drift) * breath
+                let cam_z = lerp(2.75, 2.68, drift)
+                let tgt_x = lerp(2.55, 2.42, drift)
+                let tgt_z = lerp(2.85, 2.80, drift)
+                s.camera_key_loc(f, cam_x, cam_y, cam_z)?
+                s.camera_key_target(f, tgt_x, 0.0, tgt_z)?
+                s.camera_key_lens(f, 36.0 * (1.0 + 0.004 * p_core))?
+            }
+        }
+
+        let film = baku.Film {
+            width,
+            height,
+            samples: spp,
+            device,
+            denoise: true,
+        }
+        let empty_normals: Vec<f32> = []
+        for idx_i in 0..todo.len() {
+            let f = todo[idx_i]
+            let t_s = f.to_f32() / 60.0
+            let p_apex = cardiac_wave_at(act, t_s, 0.65)
+            let p_mid = cardiac_wave_at(act, t_s, 0.30)
+
+            let (xyz_f, pulse_f) = eval_vessel_frame(vs.view_of(), act, t_s)
+            vessels_obj.update_mesh(xyz_f.view_of(), empty_normals.view_of(), vessel_indices.view_of())?
+            vessels_obj.attribute("pulse", baku.Domain.Point, 1u32, pulse_f.view_of())?
+
+            let drop_vis = if act == 1u32 { smoothstep(2.45, 2.85, t_s) } else { 1.0 - smoothstep(4.45, 4.95, t_s) }
+            let ds = max_f(drop_vis, 0.02)
+            let dz_hide = if drop_vis < 0.05 { -2.0 } else { 0.0 }
+            let d0_ph = (t_s * 0.85) - std.f32.floor(t_s * 0.85)
+            let d1_ph = (t_s * 0.85 + 0.33) - std.f32.floor(t_s * 0.85 + 0.33)
+            let d2_ph = (t_s * 0.85 + 0.66) - std.f32.floor(t_s * 0.85 + 0.66)
+            drop0.at(0.00, -0.36, 1.38 - d0_ph * d0_ph * 1.42 + dz_hide)?.scale(0.66 * ds, 0.66 * ds, 1.55 * ds)?
+            drop1.at(-0.05, -0.38, 1.36 - d1_ph * d1_ph * 1.40 + dz_hide)?.scale(0.56 * ds, 0.56 * ds, 1.62 * ds)?
+            drop2.at(0.05, -0.37, 1.34 - d2_ph * d2_ph * 1.38 + dz_hide)?.scale(0.52 * ds, 0.52 * ds, 1.58 * ds)?
+
+            let fill_mid = if act == 1u32 { smoothstep(0.55, 1.35, t_s) } else { 1.0 }
+            let fill_apex = if act == 1u32 { smoothstep(1.55, 2.35, t_s) } else { 1.0 }
+            let fill_pool = if act == 1u32 { smoothstep(2.25, 3.05, t_s) } else { 1.0 }
+            let ea = 4.0 + (12.0 + 260.0 * p_apex) * fill_apex
+            let em = 3.0 + (10.0 + 210.0 * p_mid) * fill_mid
+            let ep = 2.0 + (6.0 + 82.0 * p_apex) * fill_pool
+            pulse_apex.energy(ea)?.key_energy(f, ea)?
+            pulse_mid.energy(em)?.key_energy(f, em)?
+            pulse_pool.energy(ep)?.key_energy(f, ep)?
+
+            let pf = pad4(f)
+            let path = "$out_dir/f$pf.png"
+            s.render(film, path, f)?
+        }
+    }
+}

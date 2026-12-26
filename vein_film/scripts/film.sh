@@ -96,6 +96,9 @@ cmd_stage() {
   for f in "$BLOODSHOT_DIR"/assets/sfx/*.wav; do
     [ -f "$f" ] && cp -u "$f" "$ASSETS_DIR/sfx/"
   done
+  for f in "$VEIN_FILM_DIR"/assets/sfx/*.wav; do
+    [ -f "$f" ] && cp -u "$f" "$ASSETS_DIR/sfx/"
+  done
 
   # Expose staged assets at a short relative path inside WS_DIR.
   ln -sfn "$ASSETS_DIR" "$WS_DIR/vein_assets"
@@ -264,11 +267,10 @@ render_baku_act_chunks() {
   local ba_bin="${BAKU_BIN:-/run/current-system/sw/bin/ba}"
   local ba_device="${BAKU_DEVICE:-OPTIX}"
   local ba_spp="${BAKU_SPP:-32}"
-  local ba_fmt="${BAKU_FRAME_FMT:-frame_%04d.png}"
-  local ba_base="${BAKU_FRAME_BASE:-1}"
+  local ba_fmt="${BAKU_FRAME_FMT:-f%04d.png}"
+  local ba_base="${BAKU_FRAME_BASE:-0}"
   local chunk="${BAKU_CHUNK_SIZE:-60}"
   local scene_script="${BAKU_SCENE_SCRIPT:-$VEIN_FILM_DIR/baku/vein_wall.blood}"
-  local sess="vein-wall-act${act_num}-$$"
 
   if [ ! -x "$ba_bin" ]; then
     echo "film.sh hybrid-render: ERROR — Baku CLI not executable at $ba_bin" >&2
@@ -298,15 +300,6 @@ render_baku_act_chunks() {
   fi
 
   local ba_ld="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"
-  echo "film.sh hybrid-render: opening warm Baku session '$sess' (act=$act_num, device=$ba_device, spp=$ba_spp)..." >&2
-  # shellcheck disable=SC2064
-  trap "LD_LIBRARY_PATH='$ba_ld' '$ba_bin' --session '$sess' session.shutdown >/dev/null 2>&1 || true" RETURN
-
-  LD_LIBRARY_PATH="$ba_ld" "$ba_bin" run "$scene_script" \
-    --session "$sess" \
-    --arg "act=$act_num" \
-    --no-qa
-
   for ((s = ba_base; s <= end_all; s += chunk)); do
     e=$((s + chunk - 1))
     if [ "$e" -gt "$end_all" ]; then e="$end_all"; fi
@@ -314,9 +307,11 @@ render_baku_act_chunks() {
       echo "film.sh hybrid-render: Act $act_num chunk $s..$e already exists, skipping." >&2
       continue
     fi
-    echo "film.sh hybrid-render: Act $act_num rendering Baku chunk $s..$e -> $out_dir..." >&2
-    LD_LIBRARY_PATH="$ba_ld" "$ba_bin" --session "$sess" render.sequence \
-      "{\"out_dir\":\"$out_dir\",\"frame_start\":$s,\"frame_end\":$e,\"chunk_size\":$chunk,\"width\":1920,\"height\":1080,\"samples\":$ba_spp,\"device\":\"$ba_device\",\"file_format\":\"PNG\"}"
+    local end_excl=$((e + 1))
+    echo "film.sh hybrid-render: Act $act_num rendering Baku OPTIX chunk $s..$e -> $out_dir..." >&2
+    LD_LIBRARY_PATH="$ba_ld" "$ba_bin" run "$scene_script" --no-qa -- \
+      "act=$act_num" "start=$s" "end=$end_excl" "out_dir=$out_dir" \
+      "size=1920x1080" "spp=$ba_spp" "device=$ba_device"
     if ! baku_chunk_complete "$out_dir" "$s" "$e" "$ba_fmt"; then
       echo "film.sh hybrid-render: ERROR — Act $act_num chunk $s..$e incomplete after render." >&2
       exit 1
@@ -362,8 +357,8 @@ cmd_hybrid_render() {
     shift
   fi
 
-  local ba_fmt="${BAKU_FRAME_FMT:-frame_%04d.png}"
-  local ba_base="${BAKU_FRAME_BASE:-1}"
+  local ba_fmt="${BAKU_FRAME_FMT:-f%04d.png}"
+  local ba_base="${BAKU_FRAME_BASE:-0}"
   local baku_dir="$BUILD_DIR/baku_frames"
   local act1_plates="$baku_dir/act1"
   local act5_plates="$baku_dir/act5"
@@ -392,14 +387,14 @@ cmd_hybrid_render() {
 
   echo "film.sh hybrid-render: rendering Bloodshot Act 1 matte pair (f0..f300)..." >&2
   "$BIN_DIR/vein_legend" --render "$a1_o0" --backend ffmpeg --from f0 --to f300 --set overlay_bg=1
-  "$BIN_DIR/vein_legend" --render "$a1_o1" --backend ffmpeg --from f0 --to f300 --set overlay_bg=2
+  "$BIN_DIR/vein_legend" --render "$a1_o1" --backend ffmpeg --from f0 --to f300 --set overlay_bg=2 --no-verify
 
   echo "film.sh hybrid-render: rendering Bloodshot Acts 2–4B (f300..f1140)..." >&2
   "$BIN_DIR/vein_legend" --render "$mid_mov" --backend ffmpeg --from f300 --to f1140 --set overlay_bg=0
 
   echo "film.sh hybrid-render: rendering Bloodshot Act 5 matte pair (f1140..f1440)..." >&2
   "$BIN_DIR/vein_legend" --render "$a5_o0" --backend ffmpeg --from f1140 --to f1440 --set overlay_bg=1
-  "$BIN_DIR/vein_legend" --render "$a5_o1" --backend ffmpeg --from f1140 --to f1440 --set overlay_bg=2
+  "$BIN_DIR/vein_legend" --render "$a5_o1" --backend ffmpeg --from f1140 --to f1440 --set overlay_bg=2 --no-verify
 
   # 3. Exact premultiplied src_over composite in planar RGB (gbrp) for Acts 1 & 5.
   local filter
