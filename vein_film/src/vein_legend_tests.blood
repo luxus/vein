@@ -50,24 +50,41 @@ test "vein_legend: act_index maps every boundary accurately" {
     assert act_index(DURATION_NS) == 5u64
 }
 
-test "vein_legend: cardiac_pulse bounded, lub-dub peaks, and 1.6s periodic" {
-    // Check dense samples across 3 full periods for [0.0, 1.0] bounds and 1.6s periodicity.
-    for i in 0..480u64 {
+test "vein_legend: cardiac_pulse bounded, unified 1.0s lub-dub peaks, Act 1 surge and Act 5 sync" {
+    // Check dense samples across the full 24s timeline for [0.0, 1.0] bounds.
+    for i in 0..2400u64 {
         let t = i.to_f32() * 0.01
         let p = cardiac_pulse(t)
         assert p >= 0.0 && p <= 1.0
-        let p_next = cardiac_pulse(t + 1.6)
+    }
+    // Check 1.00s periodicity across Act 1 baseline beats (prior to the 4.00s surge window).
+    for i in 0..275u64 {
+        let t = i.to_f32() * 0.01
+        let p = cardiac_pulse(t)
+        let p_next = cardiac_pulse(t + 1.0)
         assert abs_f32(p - p_next) < 0.002
     }
-    // Systolic lub peaks at phase 0.20 * 1.6 = 0.32s with amplitude 1.0.
-    let lub = cardiac_pulse(0.32)
-    assert lub > 0.99
-    // Diastolic dub peaks at phase 0.39 * 1.6 = 0.624s with amplitude ~0.56.
-    let dub = cardiac_pulse(0.624)
+    // Act 1 systolic lub peaks at 0.50, 1.50, 2.50, 3.50s with amplitude 1.0.
+    assert cardiac_pulse(0.50) > 0.99
+    assert cardiac_pulse(1.50) > 0.99
+    assert cardiac_pulse(2.50) > 0.99
+    assert cardiac_pulse(3.50) > 0.99
+    // Diastolic dub peaks +0.190s after lub with amplitude ~0.56.
+    let lub = cardiac_pulse(0.50)
+    let dub = cardiac_pulse(0.69)
     assert abs_f32(dub - 0.56) < 0.02
     assert lub > dub
-    // Diastolic valley near end of cycle is resting at 0.
-    assert cardiac_pulse(1.40) < 0.01
+    // Act 1 fracture surge at 4.00s.
+    assert cardiac_pulse(4.00) > 0.80
+    // Resting valley between beats is 0.
+    assert cardiac_pulse(0.10) < 0.01
+    // Act 5 living pulse settles after 19.0s impact and peaks at 20.0, 21.0, 22.0, 23.0s.
+    assert cardiac_pulse(19.20) < 0.01
+    assert cardiac_pulse(20.00) > 0.99
+    assert abs_f32(cardiac_pulse(20.19) - 0.56) < 0.02
+    assert cardiac_pulse(21.00) > 0.99
+    assert cardiac_pulse(22.00) > 0.99
+    assert cardiac_pulse(23.00) > 0.99
     // Negative input clamps safely to t = 0.
     assert abs_f32(cardiac_pulse(-2.5) - cardiac_pulse(0.0)) < 0.0001
 }
