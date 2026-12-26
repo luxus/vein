@@ -532,8 +532,8 @@ pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
                             let raw_k = (excess - 24).to_f32() / 145.0
                             let boosted = if r > 235 && g > 130 { raw_k + 0.35 } else { raw_k }
                             let k = if boosted < 0.0 { 0.0 } else if boosted > 1.0 { 1.0 } else { boosted }
-                            let gg = if g + 85 > 255 { 255 } else { g + 85 }
-                            let bb = if b + 55 > 255 { 255 } else { b + 55 }
+                            let gg = if g + 16 > 255 { 255 } else { g + 16 }
+                            let bb = if b + 24 > 255 { 255 } else { b + 24 }
                             let aa = (k * (a.to_f32() / 255.0) * 255.0).to_i32()
                             let aa_c = if aa < 0 { 0 } else if aa > 255 { 255 } else { aa }
                             glow.push(255u8)

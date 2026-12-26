@@ -234,3 +234,57 @@ test "pulse curves, fx easing, scroll math, and palette lookups allocate zero he
     let (ti, gi, rc, tc) = sample_palette_zero_alloc(1u8, .Accent, .Some(.Rare))
     assert ti.a > 0.0 && gi.a > 0.0 && rc.a > 0.0 && tc.ink.a > 0.0
 }
+
+@budget(max_heap_allocs: 0)
+priv fn sample_vascular_zero_alloc(u: f32, surge_u: f32, pulse: f32, parent_w: f32, flow: f32) -> (f32, f32, f32, f32) {
+    let n_src = noise.Noise { seed: 71u32 }
+    let me = vascular_meander(n_src, u, 2.8)
+    let wave = vascular_pressure_wave(u, surge_u, false)
+    let dil = vascular_dilation_factor(wave, pulse)
+    let dw = vascular_murray_width(parent_w, flow)
+    (me, wave, dil, dw)
+}
+
+test "vascular meander, lub-dub pressure wave, dilation, and Murray law stay bounded with zero heap allocs" {
+    let n_src = noise.Noise { seed: 71u32 }
+    for step in 0u64..40u64 {
+        let u = step.to_f32() / 40.0
+        let me = vascular_meander(n_src, u, 3.0)
+        assert me >= -4.0 && me <= 4.0
+        let w_dir = vascular_pressure_wave(u, 0.5, false)
+        let w_sym = vascular_pressure_wave(u, 0.5, true)
+        assert w_dir >= 0.0 && w_dir <= 1.0
+        assert w_sym >= 0.0 && w_sym <= 1.0
+        let d = vascular_dilation_factor(w_dir, 0.5)
+        assert d >= 1.0 && d <= 1.70
+    }
+
+    // Systolic lub crest > diastolic dub echo > resting diastole
+    let w_lub = vascular_pressure_wave(0.50, 0.50, false)
+    let w_dub = vascular_pressure_wave(0.32, 0.50, false)
+    let w_rest = vascular_pressure_wave(0.05, 0.50, false)
+    assert w_lub > 0.99
+    assert w_dub > 0.50 && w_dub < w_lub
+    assert w_rest < 0.01
+
+    // Radial dilation expands +55-70% at systolic peak vs 1.0 at rest
+    let d_rest = vascular_dilation_factor(w_rest, 0.0)
+    let d_lub = vascular_dilation_factor(w_lub, 0.0)
+    let d_max = vascular_dilation_factor(1.0, 1.0)
+    assert d_rest < 1.01
+    assert d_lub >= 1.55 && d_lub <= 1.70
+    assert d_max <= 1.70
+
+    // Murray's Law conservation: r_1^3 + r_2^3 == r_parent^3
+    let r_p: f32 = 2.5
+    let r_1 = vascular_murray_width(r_p, 0.25)
+    let r_2 = vascular_murray_width(r_p, 0.75)
+    let sum_cubes = r_1 * r_1 * r_1 + r_2 * r_2 * r_2
+    let p_cube = r_p * r_p * r_p
+    let diff = if sum_cubes >= p_cube { sum_cubes - p_cube } else { p_cube - sum_cubes }
+    assert diff < 0.05
+
+    let (me_z, wave_z, dil_z, dw_z) = sample_vascular_zero_alloc(0.5, 0.5, 0.4, 2.5, 0.25)
+    assert me_z >= -4.0 && me_z <= 4.0
+    assert wave_z > 0.99 && dil_z >= 1.55 && dw_z > 1.0 && dw_z < 2.5
+}

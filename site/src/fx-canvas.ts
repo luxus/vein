@@ -278,10 +278,11 @@ function buildRedFissureGlowMask(img: HTMLImageElement): HTMLCanvasElement {
     const b = px[i + 2] ?? 0;
     const excess = r - Math.max(g, b);
     if (excess > 24) {
-      const strength = Math.min(1, (excess - 24) / 140);
-      px[i] = Math.min(255, Math.round(r * 1.18 + 30));
-      px[i + 1] = Math.min(255, Math.round(g * 0.35 + strength * 40));
-      px[i + 2] = Math.min(255, Math.round(b * 0.28 + strength * 30));
+      const strength = Math.min(1, (excess - 24) / 145);
+      // Pure luminous arterial crimson (zero peach/orange tint)
+      px[i] = 255;
+      px[i + 1] = Math.min(255, g + 16);
+      px[i + 2] = Math.min(255, b + 24);
       px[i + 3] = Math.round(strength * 255);
     } else {
       px[i + 3] = 0;
@@ -289,6 +290,81 @@ function buildRedFissureGlowMask(img: HTMLImageElement): HTMLCanvasElement {
   }
   ctx.putImageData(data, 0, 0);
   return c;
+}
+
+function drawAmbientCapillaryWisps(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  innerR: number,
+  reach: number,
+  beat: number,
+  reduced: boolean,
+): void {
+  // Avoid top-center (-1.57) wordmark; weave delicate dark-crimson wisps tucked inside the aura
+  const baseAngles = [-2.68, -2.18, -0.92, -0.34, 0.28, 0.94, 2.16, 2.74];
+  const bends = [0.22, -0.24, 0.20, -0.22, 0.24, -0.19, 0.22, -0.21];
+  const scales = [0.84, 0.62, 0.66, 0.88, 0.78, 0.68, 0.76, 0.70];
+  const pulse = reduced ? 0.20 : Math.max(0, Math.min(1, beat));
+  const dil = reduced ? 1 : 1 + pulse * 0.42;
+  const baseA = reduced ? 0.18 : 0.14 + pulse * 0.22;
+  const segs = 6;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (let i = 0; i < baseAngles.length; i++) {
+    let curAng = baseAngles[i]!;
+    let curX = cx + Math.cos(curAng) * (innerR * 0.92);
+    let curY = cy + Math.sin(curAng) * (innerR * 0.92);
+    const segL = (reach * 0.72 * scales[i]!) / segs;
+    const rootW = 1.35 * Math.cbrt(0.34);
+    for (let s = 0; s < segs; s++) {
+      const u = s / segs;
+      const inv = 1 - u;
+      const fade = inv * inv;
+      const segW = rootW * Math.cbrt(inv * inv * inv * 0.85 + 0.04) * dil;
+      const nxtX = curX + Math.cos(curAng) * segL;
+      const nxtY = curY + Math.sin(curAng) * segL;
+      const t = Math.min(1, u * 0.55 + pulse * 0.35);
+      const rC = Math.round(74 + (184 - 74) * t);
+      const gC = Math.round(2 + (14 - 2) * t);
+      const bC = Math.round(8 + (30 - 8) * t);
+      const aC = baseA * fade * (0.95 - t * 0.25);
+      if (aC > 0.015) {
+        ctx.strokeStyle = `rgba(${rC}, ${gC}, ${bC}, ${aC.toFixed(3)})`;
+        ctx.lineWidth = segW;
+        ctx.beginPath();
+        ctx.moveTo(curX, curY);
+        ctx.lineTo(nxtX, nxtY);
+        ctx.stroke();
+      }
+      if (s === 2) {
+        const fa = curAng + (i % 2 === 0 ? 1 : -1) * 0.54;
+        const f1x = nxtX + Math.cos(fa) * segL * 1.1;
+        const f1y = nxtY + Math.sin(fa) * segL * 1.1;
+        const f2x = f1x + Math.cos(fa + bends[i]! * 0.6) * segL * 0.9;
+        const f2y = f1y + Math.sin(fa + bends[i]! * 0.6) * segL * 0.9;
+        const tw = segW * Math.cbrt(0.24);
+        ctx.strokeStyle = `rgba(136, 8, 20, ${(baseA * 0.42).toFixed(3)})`;
+        ctx.lineWidth = tw;
+        ctx.beginPath();
+        ctx.moveTo(nxtX, nxtY);
+        ctx.lineTo(f1x, f1y);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(232, 28, 48, ${(baseA * 0.16).toFixed(3)})`;
+        ctx.lineWidth = tw * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(f1x, f1y);
+        ctx.lineTo(f2x, f2y);
+        ctx.stroke();
+      }
+      curX = nxtX;
+      curY = nxtY;
+      curAng += bends[i]! * (0.55 + u * 0.95) * (s % 3 === 1 ? -0.35 : 1);
+    }
+  }
+  ctx.restore();
 }
 
 export function mountHeroSplash(
@@ -333,23 +409,24 @@ export function mountHeroSplash(
     const elapsedMs = now - start;
     const beat = reduced ? 0.30 : wasm.cardiacPulse(elapsedMs);
     const slowBreath = reduced ? 0.35 : 0.5 - 0.5 * Math.cos((elapsedMs / 3400) * Math.PI * 2);
-    const smoothPulse = reduced ? 0.32 : beat * 0.6 + slowBreath * 0.4;
+    const smoothPulse = reduced ? 0.32 : beat * 0.72 + slowBreath * 0.28;
     const cx = SPLASH_W * 0.5;
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, SPLASH_W, SPLASH_H);
 
-    // 1. Soft atmospheric crimson glow behind the obsidian stone
-    const breathe = 1 + smoothPulse * 0.06;
-    const grad = ctx.createRadialGradient(cx, LOGO_CY, 10, cx, LOGO_CY, 96 * breathe);
-    grad.addColorStop(0, `rgba(145, 10, 18, ${(0.22 + smoothPulse * 0.14).toFixed(3)})`);
-    grad.addColorStop(0.55, `rgba(70, 4, 10, ${(0.14 + smoothPulse * 0.06).toFixed(3)})`);
-    grad.addColorStop(1, "rgba(22, 1, 3, 0)");
+    // 1. Soft atmospheric arterial crimson glow & breathing capillary wisps behind the obsidian stone
+    const breathe = 1 + smoothPulse * 0.08;
+    const grad = ctx.createRadialGradient(cx, LOGO_CY, 10, cx, LOGO_CY, 98 * breathe);
+    grad.addColorStop(0, `rgba(158, 11, 26, ${(0.24 + smoothPulse * 0.18).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(74, 2, 8, ${(0.16 + smoothPulse * 0.09).toFixed(3)})`);
+    grad.addColorStop(1, "rgba(20, 1, 3, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(cx, LOGO_CY, 102 * breathe, 0, Math.PI * 2);
+    ctx.arc(cx, LOGO_CY, 104 * breathe, 0, Math.PI * 2);
     ctx.fill();
+    drawAmbientCapillaryWisps(ctx, cx, LOGO_CY, 49, 52, smoothPulse, reduced);
 
     // 2. Subtle curved wet crimson film hugging the bottom stone edge
     ctx.lineCap = "round";
@@ -420,10 +497,10 @@ export function mountHeroSplash(
       );
     }
 
-    // 4. Centered obsidian emblem with quiet dark rim and organic inner V-fissure pulse
+    // 4. Centered obsidian emblem with subtle tactile heartbeat throb and crisp inner V-fissure pulse
     const entryT = reduced ? 1 : Math.min(1, elapsedMs / 480);
     const easedEntry = 1 - Math.pow(1 - entryT, 3);
-    const logoScale = 0.90 + 0.10 * easedEntry;
+    const logoScale = (0.90 + 0.10 * easedEntry) * (reduced ? 1 : 1 + 0.022 * beat);
 
     ctx.save();
     ctx.translate(cx, LOGO_CY);
@@ -572,48 +649,121 @@ export function mountFissureLine(
         surgeU,
         pulse,
         1.0,
-        burstActive ? 2.8 : 2.1,
+        burstActive ? 3.2 : 2.6,
         burstActive ? 911 : 733,
         symmetric,
       );
 
-      // Soft volcanic ember halo
       ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      // Soft arterial pressure halo expanding with radial dilation
       for (let i = 1; i < 23; i++) {
         const p0 = (i - 1) * 3;
         const p1 = i * 3;
-        const heat = ((pts[p0 + 2] ?? 0) + (pts[p1 + 2] ?? 0)) * 0.5;
-        ctx.strokeStyle = `rgba(224, 20, 30, ${(alpha * (0.24 + heat * 0.48)).toFixed(3)})`;
-        ctx.lineWidth = 6 + heat * 8;
+        const dWave = ((pts[p0 + 2] ?? 0) + (pts[p1 + 2] ?? 0)) * 0.5;
+        const dil = reduced ? 1 : 1 + Math.min(0.7, dWave * 0.62 + pulse * 0.08);
+        ctx.strokeStyle = `rgba(168, 11, 24, ${(alpha * (0.20 + dWave * 0.42)).toFixed(3)})`;
+        ctx.lineWidth = 6.2 * dil + dWave * 5.2;
         ctx.beginPath();
         ctx.moveTo(pts[p0] ?? 0, pts[p0 + 1] ?? 12);
         ctx.lineTo(pts[p1] ?? 0, pts[p1 + 1] ?? 12);
         ctx.stroke();
       }
 
-      // Molten crimson fissure body
-      for (let i = 1; i < 23; i++) {
-        const p0 = (i - 1) * 3;
-        const p1 = i * 3;
-        const heat = ((pts[p0 + 2] ?? 0) + (pts[p1 + 2] ?? 0)) * 0.5;
-        ctx.strokeStyle = `rgba(245, 29, 34, ${(alpha * (0.65 + heat * 0.35)).toFixed(3)})`;
-        ctx.lineWidth = 2.0 + heat * 1.5;
-        ctx.beginPath();
-        ctx.moveTo(pts[p0] ?? 0, pts[p0 + 1] ?? 12);
-        ctx.lineTo(pts[p1] ?? 0, pts[p1 + 1] ?? 12);
-        ctx.stroke();
+      // Curved 3-segment acute-angle (28°-45°) tapering Murray's-Law capillary branches
+      const branchIdx = [3, 6, 9, 12, 15, 18, 20];
+      const branchDirs = [1, -1, 1, 1, -1, 1, -1];
+      const branchAngs = [0.56, 0.64, 0.50, 0.72, 0.58, 0.68, 0.53];
+      const branchLens = [10.5, 9.0, 12.0, 12.5, 9.5, 11.5, 8.5];
+      const branchFlows = [0.22, 0.16, 0.26, 0.28, 0.18, 0.24, 0.15];
+      const branchCurves = [0.24, -0.22, 0.18, -0.26, 0.20, -0.19, 0.22];
+      for (let bi = 0; bi < branchIdx.length; bi++) {
+        const idx = branchIdx[bi]!;
+        const bp = idx * 3;
+        const dirX = symmetric && idx < 11 ? -1 : 1;
+        const dirY = branchDirs[bi]!;
+        let ang = branchAngs[bi]!;
+        const segL = branchLens[bi]! / 3;
+        const rootW = 2.4 * Math.cbrt(branchFlows[bi]!);
+        const rootDil = pts[bp + 2] ?? 0;
+        let cxB = pts[bp] ?? 0;
+        let cyB = pts[bp + 1] ?? 12;
+        for (let s = 0; s < 3; s++) {
+          const delayIdx = Math.max(0, Math.min(22, idx + (symmetric && idx < 11 ? -s : s)));
+          const segWave = reduced ? 0 : (pts[delayIdx * 3 + 2] ?? rootDil) * (1 - s * 0.16);
+          const dil = reduced ? 1 : 1 + Math.min(0.7, segWave * 0.62 + pulse * 0.08);
+          const flow = s === 0 ? 1 : s === 1 ? 0.56 : 0.22;
+          const sw = rootW * Math.cbrt(flow) * dil;
+          const nxB = cxB + dirX * Math.cos(ang) * segL;
+          const nyB = cyB + dirY * Math.sin(ang) * segL;
+          ctx.strokeStyle = `rgba(74, 2, 8, ${(alpha * 0.84).toFixed(3)})`;
+          ctx.lineWidth = sw + 0.7;
+          ctx.beginPath();
+          ctx.moveTo(cxB, cyB);
+          ctx.lineTo(nxB, nyB);
+          ctx.stroke();
+          const rC = Math.round(112 + segWave * 120);
+          const gC = Math.round(5 + segWave * 23);
+          const bC = Math.round(16 + segWave * 32);
+          ctx.strokeStyle = `rgba(${rC}, ${gC}, ${bC}, ${(alpha * (0.78 + segWave * 0.20)).toFixed(3)})`;
+          ctx.lineWidth = sw;
+          ctx.beginPath();
+          ctx.moveTo(cxB, cyB);
+          ctx.lineTo(nxB, nyB);
+          ctx.stroke();
+          cxB = nxB;
+          cyB = nyB;
+          ang = Math.max(0.2, Math.min(1.25, ang + branchCurves[bi]! * (s === 0 ? 0.85 : 1.15)));
+        }
       }
 
-      // Incandescent white-pink molten filament core
+      // Outer oxblood vessel wall (#4A0208) + venous-to-arterial crimson body (#A80B18 -> #E81C30)
       for (let i = 1; i < 23; i++) {
         const p0 = (i - 1) * 3;
         const p1 = i * 3;
-        const heat = ((pts[p0 + 2] ?? 0) + (pts[p1 + 2] ?? 0)) * 0.5;
-        ctx.strokeStyle = `rgba(255, ${Math.round(130 + heat * 100)}, ${Math.round(115 + heat * 105)}, ${(alpha * (0.5 + heat * 0.5)).toFixed(3)})`;
-        ctx.lineWidth = 0.8 + heat * 1.05;
+        const x0 = pts[p0] ?? 0;
+        const y0 = pts[p0 + 1] ?? 12;
+        const x1 = pts[p1] ?? 0;
+        const y1 = pts[p1 + 1] ?? 12;
+        const taper = i === 1 || i === 22 ? 0.62 : 1;
+        const dWave = ((pts[p0 + 2] ?? 0) + (pts[p1 + 2] ?? 0)) * 0.5;
+        const dil = reduced ? 1 : 1 + Math.min(0.7, dWave * 0.62 + pulse * 0.08);
+        const wallW = 3.2 * dil * taper;
+        const bodyW = 2.2 * dil * taper;
+        const coreW = 1.05 * dil * taper;
+
+        ctx.strokeStyle = `rgba(74, 2, 8, ${(alpha * 0.94).toFixed(3)})`;
+        ctx.lineWidth = wallW;
         ctx.beginPath();
-        ctx.moveTo(pts[p0] ?? 0, pts[p0 + 1] ?? 12);
-        ctx.lineTo(pts[p1] ?? 0, pts[p1 + 1] ?? 12);
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        const bR = Math.round(116 + dWave * 52);
+        const bG = Math.round(5 + dWave * 6);
+        const bB = Math.round(16 + dWave * 8);
+        ctx.strokeStyle = `rgba(${bR}, ${bG}, ${bB}, ${(alpha * 0.97).toFixed(3)})`;
+        ctx.lineWidth = bodyW;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(232, 28, 48, ${(alpha * (0.72 + dWave * 0.28)).toFixed(3)})`;
+        ctx.lineWidth = coreW;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        // Delicate wet crimson specular glint (#FF6B78) along upper vessel wall
+        const gOff = bodyW * 0.24;
+        ctx.strokeStyle = `rgba(255, 107, 120, ${(alpha * (0.28 + dWave * 0.58)).toFixed(3)})`;
+        ctx.lineWidth = 0.52 + dWave * 0.42;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0 - gOff);
+        ctx.lineTo(x1, y1 - gOff);
         ctx.stroke();
       }
 

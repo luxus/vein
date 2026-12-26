@@ -49,8 +49,15 @@ test "drips and fissure buffers fill exact expected lengths" {
     assert(drips[6] > 0.5)
 
     let fiss: [f32; 69] = [0.0; 69]
-    let fn_len = vein_web_fissure_step(400.0, 12.0, 0.5, 0.8, 1.0, 2.2, 77u32, 0u32, mut fiss[0..69])
+    let fn_len = vein_web_fissure_step(400.0, 12.0, 0.5, 0.0, 1.0, 2.8, 77u32, 0u32, mut fiss[0..69])
     assert(fn_len == 69u32)
+    // Traveling lub-dub radial dilation wave crests at index 11 (u=0.5) with secondary dub behind it
+    let d_lub = fiss[11 * 3 + 2]
+    let d_dub = fiss[7 * 3 + 2]
+    let d_rest = fiss[0 * 3 + 2]
+    assert(d_lub > 0.90)
+    assert(d_dub > 0.40 && d_dub < d_lub)
+    assert(d_rest < 0.05)
 
     let emb: [f32; 144] = [0.0; 144]
     let en = vein_web_embers_step(1000, 0.6, 0u32, mut emb[0..144])

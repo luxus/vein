@@ -1,0 +1,390 @@
+namespace vein_app
+
+priv const VASC_PI: f32 = 3.1415927
+priv const VASC_TWO_PI: f32 = 6.2831853
+priv const VASC_SEGS: u64 = 22
+
+priv fn clamp01_v(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn v_rgb(hex: u32, alpha: f32) -> ui.Color {
+    ui.Color.from_rgb(hex, clamp01_v(alpha))
+}
+
+priv fn v_mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    ui.Color.mix_srgb(a, b, clamp01_v(t))
+}
+
+priv fn v_stroke(color: ui.Color, width: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle {
+        width
+        ink: color
+        caps: ui.CAP_ROUND
+    }
+}
+
+priv fn v_pt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+priv fn v_quad(
+    mut c: ui.canvas.Ctx,
+    tl: ui.canvas.Pt,
+    tr: ui.canvas.Pt,
+    br: ui.canvas.Pt,
+    bl: ui.canvas.Pt,
+    c_tl: ui.Color,
+    c_tr: ui.Color,
+    c_br: ui.Color,
+    c_bl: ui.Color,
+) {
+    c.tri(tl, tr, br, c_tl, c_tr, c_br, 0u32)
+    c.tri(tl, br, bl, c_tl, c_br, c_bl, 0u32)
+}
+
+priv fn v_bell(u: f32, center: f32, half_width: f32) -> f32 {
+    let dist = if u >= center { u - center } else { center - u }
+    if dist >= half_width {
+        return 0.0
+    }
+    let t = dist / half_width
+    let k = 0.5 + 0.5 * std.f32.cos(VASC_PI * t)
+    k * k
+}
+
+priv fn wrap01_v(x: f32) -> f32 {
+    let f = x - x.to_i64().to_f32()
+    if f < 0.0 { f + 1.0 } else { f }
+}
+
+priv fn v_bell_wrapped(u: f32, center: f32, half_width: f32) -> f32 {
+    let c = wrap01_v(center)
+    let raw = if u >= c { u - c } else { c - u }
+    let dist = if raw > 0.5 { 1.0 - raw } else { raw }
+    if dist >= half_width {
+        return 0.0
+    }
+    let t = dist / half_width
+    let k = 0.5 + 0.5 * std.f32.cos(VASC_PI * t)
+    k * k
+}
+
+priv fn cbrt_pos(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0
+    }
+    let g: f32 = if x < 0.25 { 0.5 } else if x < 1.0 { 0.78 } else { 1.0 }
+    for _i in 0..4 {
+        let g2 = g * g
+        g = (2.0 * g + x / g2) / 3.0
+    }
+    g
+}
+
+/// Computes daughter capillary width under Murray's Law (`r_parent^3 = sum r_daughter^3`).
+pub fn vascular_murray_width(parent_w: f32, flow_frac: f32) -> f32 {
+    parent_w * cbrt_pos(clamp01_v(flow_frac))
+}
+
+/// Evaluates smooth, low-frequency organic vessel meandering offset at normalized position `global_u`.
+pub fn vascular_meander(n_src: noise.Noise, global_u: f32, amp: f32) -> f32 {
+    let phase = (n_src.seed % 7u32).to_f32() * 0.9
+    let sine_main = std.f32.sin(global_u * VASC_TWO_PI * 1.45 + phase) * 0.52
+    let sine_sub = std.f32.sin(global_u * VASC_TWO_PI * 2.85 + phase * 1.3 + 1.1) * 0.16
+    let drift = n_src.perlin2(global_u * 2.6, 1.35).value * 0.42
+    (sine_main + sine_sub + drift) * amp
+}
+
+/// Evaluates the traveling `lub-dub` arterial pressure wave in `[0.0, 1.0]` at vessel position `u`.
+/// Systolic peak (`lub`) crests at `surge_u` (`1.0`); diastolic echo (`dub`) trails behind (`0.56`).
+pub fn vascular_pressure_wave(u: f32, surge_u: f32, symmetric_burst: bool) -> f32 {
+    let wave = if symmetric_burst {
+        let d = if u >= 0.5 { u - 0.5 } else { 0.5 - u }
+        let crest = surge_u * 0.46
+        let lub = v_bell(d, crest, 0.13)
+        let dub = 0.56 * v_bell(d, crest - 0.14, 0.09)
+        if lub > dub { lub } else { dub }
+    } else {
+        let lub = v_bell_wrapped(u, surge_u, 0.15)
+        let dub = 0.56 * v_bell_wrapped(u, surge_u - 0.18, 0.10)
+        if lub > dub { lub } else { dub }
+    }
+    clamp01_v(wave)
+}
+
+/// Radial dilation multiplier (`"Pochen"`) expanding vessel caliber by `+55%` to `+70%` at peak systole.
+pub fn vascular_dilation_factor(wave: f32, pulse: f32) -> f32 {
+    let extra = clamp01_v(wave) * 0.62 + clamp01_v(pulse) * 0.08
+    if extra > 0.70 { 1.70 } else { 1.0 + extra }
+}
+
+/// Renders a smooth organic meandering blood vessel with traveling `lub-dub` radial dilation
+/// and a pure venous-oxblood-to-arterial-crimson palette (`VASC_SEGS * 4 = 88` tris, strictly `<= 128`).
+priv fn draw_vascular_trunk(
+    mut c: ui.canvas.Ctx,
+    start_x: f32,
+    span_w: f32,
+    base_y: f32,
+    surge_u: f32,
+    pulse: f32,
+    fill_frac: f32,
+    halo_h: f32,
+    meander_amp: f32,
+    alpha: f32,
+    reduced_motion: bool,
+    seed: u32,
+    symmetric_burst: bool,
+) {
+    let fill = clamp01_v(fill_frac)
+    if fill <= 0.005 || alpha <= 0.005 || span_w <= 2.0 {
+        return
+    }
+    let n_src = noise.Noise { seed }
+    let drawn_w = span_w * fill
+
+    let halo_zero = v_rgb(0x1C0104u32, 0.0)
+    let halo_rest = v_rgb(0x52030Au32, alpha * 0.22)
+    let halo_peak = v_rgb(0xBE0E1Eu32, alpha * 0.46)
+    let wall_oxblood = v_rgb(0x4A0208u32, alpha * 0.94)
+    let body_venous = v_rgb(0x740510u32, alpha * 0.96)
+    let body_arterial = v_rgb(0xA80B18u32, alpha * 0.98)
+    let core_dim = v_rgb(0xB80E1Eu32, alpha * 0.88)
+    let core_arterial = v_rgb(0xE81C30u32, alpha * 0.99)
+
+    let prev_x = start_x
+    let prev_y = base_y + vascular_meander(n_src, 0.0, meander_amp) * 0.14
+    let prev_h_up: f32 = 1.6
+    let prev_h_dn: f32 = 2.2
+    let prev_halo = halo_rest
+    let prev_wave: f32 = 0.0
+    let prev_taper: f32 = 0.18
+
+    for i in 0..=VASC_SEGS {
+        let u = i.to_f32() / VASC_SEGS.to_f32()
+        let x = start_x + drawn_w * u
+        let global_u = u * fill
+        let wave = if reduced_motion {
+            0.0
+        } else {
+            vascular_pressure_wave(global_u, surge_u, symmetric_burst)
+        }
+        let end_env = std.f32.sin(VASC_PI * u)
+        let end_taper: f32 = if end_env < 0.18 { 0.18 } else { end_env }
+        let halo_env = end_env * (0.75 + 0.25 * end_env)
+        let y = base_y + vascular_meander(n_src, global_u, meander_amp) * (0.14 + 0.86 * end_env)
+        let hn = 0.68 + 0.32 * (0.5 + 0.5 * n_src.perlin2(global_u * 4.2, 2.5).value)
+        let dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(wave, pulse) }
+        let swell = dil - 1.0
+        let h_up = (halo_h * 0.62 * hn + swell * halo_h * 0.80) * halo_env
+        let h_dn = (halo_h * 0.84 * hn + swell * halo_h * 0.98) * halo_env
+        let heat = clamp01_v(wave * 0.94 + pulse * 0.22)
+        let halo_col = v_mix(halo_rest, halo_peak, heat)
+
+        if i > 0 {
+            v_quad(
+                mut c,
+                v_pt(prev_x, prev_y - prev_h_up),
+                v_pt(x, y - h_up),
+                v_pt(x, y),
+                v_pt(prev_x, prev_y),
+                halo_zero, halo_zero, halo_col, prev_halo,
+            )
+            v_quad(
+                mut c,
+                v_pt(prev_x, prev_y),
+                v_pt(x, y),
+                v_pt(x, y + h_dn),
+                v_pt(prev_x, prev_y + prev_h_dn),
+                prev_halo, halo_col, halo_zero, halo_zero,
+            )
+
+            let taper_pair = if prev_taper < end_taper { prev_taper } else { end_taper }
+            let seg_wave = (prev_wave + wave) * 0.5
+            let seg_dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(seg_wave, pulse) }
+            let seg_heat = clamp01_v(seg_wave * 0.92 + pulse * 0.18)
+
+            // Outer oxblood adventitia wall expanding +55-70% during systolic pulse
+            let wall_w = (3.4 * seg_dil) * taper_pair
+            let body_w = (2.35 * seg_dil) * taper_pair
+            let core_w = (1.15 * seg_dil) * taper_pair
+            let glint_off = body_w * 0.24
+
+            c.line(v_pt(prev_x, prev_y), v_pt(x, y), v_stroke(wall_oxblood, wall_w))
+            c.line(v_pt(prev_x, prev_y), v_pt(x, y), v_stroke(v_mix(body_venous, body_arterial, seg_heat), body_w))
+            c.line(v_pt(prev_x, prev_y), v_pt(x, y), v_stroke(v_mix(core_dim, core_arterial, seg_heat), core_w))
+
+            // Delicate wet crimson specular glint along upper vessel wall (peaks on systole)
+            let ga = alpha * (0.28 + seg_heat * 0.58)
+            if ga > 0.08 && core_w > 0.35 {
+                let gl = v_rgb(0xFF6B78u32, ga)
+                c.line(
+                    v_pt(prev_x, prev_y - glint_off),
+                    v_pt(x, y - glint_off),
+                    v_stroke(gl, 0.55 + seg_heat * 0.42),
+                )
+            }
+        }
+        prev_x = x
+        prev_y = y
+        prev_h_up = h_up
+        prev_h_dn = h_dn
+        prev_halo = halo_col
+        prev_wave = wave
+        prev_taper = end_taper
+    }
+}
+
+/// Renders 7 curved 3-segment acute-angle (`28°-45°`) tapering Murray's-Law capillary branches
+/// springing off the main meandering vessel. The `lub-dub` dilation wave ripples into each branch
+/// with a progressive phase delay (0 tris).
+priv fn draw_vascular_branches(
+    mut c: ui.canvas.Ctx,
+    start_x: f32,
+    span_w: f32,
+    base_y: f32,
+    surge_u: f32,
+    pulse: f32,
+    fill_frac: f32,
+    meander_amp: f32,
+    alpha: f32,
+    reduced_motion: bool,
+    seed: u32,
+    symmetric_burst: bool,
+) {
+    let fill = clamp01_v(fill_frac)
+    if fill <= 0.14 || alpha <= 0.02 || span_w <= 24.0 {
+        return
+    }
+    let n_src = noise.Noise { seed }
+    let slots: [f32; 7] = [0.11, 0.24, 0.37, 0.51, 0.64, 0.77, 0.89]
+    let dirs_y: [f32; 7] = [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0]
+    // Acute branching angles in radians (28°–45°)
+    let angles: [f32; 7] = [0.56, 0.64, 0.50, 0.72, 0.58, 0.68, 0.53]
+    let lens: [f32; 7] = [13.5, 11.0, 16.0, 17.5, 11.5, 15.0, 10.5]
+    let flows: [f32; 7] = [0.22, 0.16, 0.26, 0.28, 0.18, 0.24, 0.15]
+    let curves: [f32; 7] = [0.24, -0.22, 0.18, -0.26, 0.20, -0.19, 0.22]
+
+    for i in 0..7 {
+        let su = slots[i]
+        if su > fill - 0.04 {
+            continue
+        }
+        let dir_x: f32 = if symmetric_burst && su < 0.5 { -1.0 } else { 1.0 }
+        let dir_y = dirs_y[i]
+        let ang = angles[i]
+        let total_l = lens[i]
+        let seg_l = total_l / 3.0
+        let root_w = vascular_murray_width(2.2, flows[i])
+
+        let p0_env = std.f32.sin(VASC_PI * su)
+        let p0x = start_x + span_w * su
+        let p0y = base_y + vascular_meander(n_src, su, meander_amp) * (0.14 + 0.86 * p0_env)
+        let cur_x = p0x
+        let cur_y = p0y
+        let cur_ang = ang
+
+        for s in 0..3 {
+            let sf = s.to_f32()
+            let delay = (sf + 0.4) * 0.045
+            let w_u = if symmetric_burst && su < 0.5 { su - delay } else { su + delay }
+            let wave = if reduced_motion {
+                0.0
+            } else {
+                vascular_pressure_wave(w_u, surge_u, symmetric_burst)
+            }
+            let dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(wave, pulse * 0.85) }
+            let taper_flow: f32 = if s == 0 { 1.0 } else if s == 1 { 0.48 } else { 0.14 }
+            let seg_fade: f32 = if s == 0 { 0.92 } else if s == 1 { 0.68 } else { 0.36 }
+            let seg_w = vascular_murray_width(root_w, taper_flow) * dil
+            let nxt_x = cur_x + dir_x * std.f32.cos(cur_ang) * seg_l
+            let nxt_y = cur_y + dir_y * std.f32.sin(cur_ang) * seg_l
+            let heat = clamp01_v(wave * 0.92 + pulse * 0.18)
+
+            c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(v_rgb(0x4A0208u32, alpha * 0.72 * seg_fade), seg_w + 0.55))
+            c.line(
+                v_pt(cur_x, cur_y),
+                v_pt(nxt_x, nxt_y),
+                v_stroke(v_mix(v_rgb(0x700510u32, alpha * 0.78 * seg_fade), v_rgb(0xE81C30u32, alpha * 0.92 * seg_fade), heat), seg_w),
+            )
+            if heat > 0.28 && seg_w > 0.55 {
+                let gl = v_rgb(0xFF6B78u32, alpha * (heat - 0.20) * 0.66 * seg_fade)
+                c.line(
+                    v_pt(cur_x, cur_y - seg_w * 0.18),
+                    v_pt(nxt_x, nxt_y - seg_w * 0.18),
+                    v_stroke(gl, 0.38 + heat * 0.20),
+                )
+            }
+            cur_x = nxt_x
+            cur_y = nxt_y
+            cur_ang += curves[i] * (if s == 0 { 1.05 } else { 1.35 })
+            if cur_ang < 0.18 { cur_ang = 0.18 }
+            if cur_ang > 1.25 { cur_ang = 1.25 }
+        }
+    }
+}
+
+/// Draws subtle, wispy organic dark-crimson capillary filaments breathing softly behind an obsidian
+/// emblem (0 tris). Tucked tightly inside the aura with gentle curvature and smooth fade-to-zero tips.
+priv fn draw_ambient_capillary_wisps(
+    mut c: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    inner_r: f32,
+    reach: f32,
+    beat: f32,
+    env: f32,
+    reduced_motion: bool,
+) {
+    if env <= 0.02 || reach <= 4.0 {
+        return
+    }
+    // Avoid top-center (-1.57) where the wordmark sits; weave delicately off sides and lower flanks
+    let base_angs: [f32; 8] = [-2.68, -2.18, -0.92, -0.34, 0.28, 0.94, 2.16, 2.74]
+    let bends: [f32; 8] = [0.22, -0.24, 0.20, -0.22, 0.24, -0.19, 0.22, -0.21]
+    let scales: [f32; 8] = [0.84, 0.62, 0.66, 0.88, 0.78, 0.68, 0.76, 0.70]
+    let pulse = if reduced_motion { 0.20 } else { clamp01_v(beat) }
+    let dil = if reduced_motion { 1.0 } else { 1.0 + pulse * 0.42 }
+    let base_a = env * (if reduced_motion { 0.18 } else { 0.14 + pulse * 0.22 })
+    let segs: u64 = 6
+
+    for i in 0..8 {
+        let ang = base_angs[i]
+        let cur_x = cx + std.f32.cos(ang) * (inner_r * 0.92)
+        let cur_y = cy + std.f32.sin(ang) * (inner_r * 0.92)
+        let cur_ang = ang
+        let seg_l = (reach * 0.72 * scales[i]) / segs.to_f32()
+        let root_w = vascular_murray_width(1.35, 0.34)
+
+        for s in 0..segs {
+            let u = s.to_f32() / segs.to_f32()
+            let inv = 1.0 - u
+            let fade = inv * inv
+            let seg_w = vascular_murray_width(root_w, inv * inv * inv * 0.85 + 0.04) * dil
+            let nxt_x = cur_x + std.f32.cos(cur_ang) * seg_l
+            let nxt_y = cur_y + std.f32.sin(cur_ang) * seg_l
+            let col = v_mix(
+                v_rgb(0x4A0208u32, base_a * fade * 0.95),
+                v_rgb(0xB80E1Eu32, base_a * fade * (0.65 + pulse * 0.35)),
+                u * 0.55 + pulse * 0.35,
+            )
+            if base_a * fade > 0.015 {
+                c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(col, seg_w))
+            }
+            if s == 2 {
+                let fork_dir: f32 = if (i % 2) == 0 { 1.0 } else { -1.0 }
+                let fa = cur_ang + fork_dir * 0.54
+                let f1x = nxt_x + std.f32.cos(fa) * (seg_l * 1.1)
+                let f1y = nxt_y + std.f32.sin(fa) * (seg_l * 1.1)
+                let f2x = f1x + std.f32.cos(fa + bends[i] * 0.6) * (seg_l * 0.9)
+                let f2y = f1y + std.f32.sin(fa + bends[i] * 0.6) * (seg_l * 0.9)
+                let tw = vascular_murray_width(seg_w, 0.24)
+                c.line(v_pt(nxt_x, nxt_y), v_pt(f1x, f1y), v_stroke(v_rgb(0x880814u32, base_a * 0.42), tw))
+                c.line(v_pt(f1x, f1y), v_pt(f2x, f2y), v_stroke(v_rgb(0xE81C30u32, base_a * 0.16), tw * 0.55))
+            }
+            cur_x = nxt_x
+            cur_y = nxt_y
+            cur_ang += bends[i] * (0.55 + u * 0.95) * (if (s % 3) == 1 { -0.35 } else { 1.0 })
+        }
+    }
+}
