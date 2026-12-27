@@ -328,3 +328,154 @@ test "economy snapshot index lookup and circuit breaker classification" {
         assert read_text_bounded("/cache/big.json", 16, "economy cache").is_ok()
     }
 }
+
+test "exchange categories include Verisium and Forgemarks and preserve fallback category" {
+    assert POE_NINJA_EXCHANGE_CATEGORIES.len() == 15
+    let has_verisium = false
+    let has_forgemarks = false
+    for i in 0..POE_NINJA_EXCHANGE_CATEGORIES.len() {
+        if POE_NINJA_EXCHANGE_CATEGORIES[i] == "Verisium" { has_verisium = true }
+        if POE_NINJA_EXCHANGE_CATEGORIES[i] == "Forgemarks" { has_forgemarks = true }
+    }
+    assert has_verisium
+    assert has_forgemarks
+
+    assert POE_NINJA_STASH_CATEGORIES.len() == 9
+    let has_charms = false
+    let has_precursor = false
+    for i in 0..POE_NINJA_STASH_CATEGORIES.len() {
+        if POE_NINJA_STASH_CATEGORIES[i] == "UniqueCharms" { has_charms = true }
+        if POE_NINJA_STASH_CATEGORIES[i] == "PrecursorTablets" { has_precursor = true }
+    }
+    assert has_charms
+    assert has_precursor
+
+    let stash_url = build_ninja_stash_url("https://poe.ninja/", "Dawn of the Hunt", "PrecursorTablets")
+    assert stash_url == "https://poe.ninja/poe2/api/economy/stash/current/item/overview?league=Dawn%20of%20the%20Hunt&type=PrecursorTablets"
+
+    let body = """
+        {
+            "core": { "primary": "divine", "rates": { "exalted": 300.0, "chaos": 25.0 } },
+            "lines": [
+                { "id": "soul-core-x", "primaryValue": 0.5 }
+            ],
+            "items": [
+                { "id": "soul-core-x", "name": "Soul Core of X", "category": "Ritual", "detailsId": "soul-core-x" }
+            ]
+        }
+        """
+    let .Ok((kept, _)) = parse_ninja_exchange_overview(body, "SoulCores", "standard") else { assert false }
+    assert kept.len() == 1
+    assert kept[0].category == "SoulCores"
+
+    let .Ok((fb, _)) = parse_ninja_exchange_overview(body, "   ", "standard") else { assert false }
+    assert fb.len() == 1
+    assert fb[0].category == "Ritual"
+}
+
+test "parses poe ninja stash UniqueCharms and PrecursorTablets with corrupted dedup" {
+    let charms = """
+        {
+            "core": { "primary": "divine", "rates": { "exalted": 200.0, "chaos": 20.0 } },
+            "lines": [
+                {
+                    "name": "For Utopia",
+                    "baseType": "Stone Charm",
+                    "primaryValue": 1.5,
+                    "listingCount": 42,
+                    "detailsId": "for-utopia-stone-charm",
+                    "icon": "/gen/image/abc/charm.png",
+                    "corrupted": false,
+                    "sparkLine": { "totalChange": 12.5, "data": [1.0, null, 1.5] }
+                },
+                {
+                    "name": "For Utopia",
+                    "baseType": "Stone Charm",
+                    "primaryValue": 0.8,
+                    "listingCount": 19,
+                    "corrupted": true
+                },
+                {
+                    "name": "Corrupted Only Charm",
+                    "baseType": "Ruby Charm",
+                    "primaryValue": 2.0,
+                    "listingCount": 5,
+                    "corrupted": true
+                }
+            ]
+        }
+        """
+    let .Ok(charm_entries) = parse_ninja_stash_item_overview(charms, "UniqueCharms", "standard", 200.0, 20.0) else { assert false }
+    assert charm_entries.len() == 2
+    let c0 = charm_entries[0]
+    assert c0.name == "For Utopia"
+    assert c0.base_type is .Some("Stone Charm")
+    assert c0.category == "UniqueCharms"
+    assert c0.source == .PoeNinja
+    assert approx_eq(c0.divine_value, 1.5, 0.0001)
+    assert approx_eq(c0.exalted_value, 300.0, 0.001)
+    assert approx_eq(c0.chaos_value, 30.0, 0.001)
+    let .Some(vol) = c0.volume else { assert false }
+    assert approx_eq(vol, 42.0, 0.0001)
+    assert c0.volume_currency.is_none()
+    assert c0.sparkline.len() == 2
+    assert c0.sparkline_days is .Some(7u16)
+    let .Some(chg) = c0.change_pct else { assert false }
+    assert approx_eq(chg, 12.5, 0.0001)
+    assert c0.details_url is .Some("https://poe.ninja/poe2/economy/standard/for-utopia-stone-charm")
+    assert c0.icon_url is .Some("https://web.poecdn.com/gen/image/abc/charm.png")
+    assert charm_entries[1].name == "Corrupted Only Charm"
+
+    let tablets = """
+        {
+            "core": { "primary": "divine", "rates": {} },
+            "lines": [
+                { "name": "Abyss Tablet", "variant": "Normal", "primaryValue": 0.25, "listingCount": 120 },
+                { "name": "Abyss Tablet", "variant": "Magic", "primaryValue": 0.5, "listingCount": 30 },
+                { "name": "Abyss Tablet", "variant": "Rare", "primaryValue": 1.0, "listingCount": 12 }
+            ]
+        }
+        """
+    let .Ok(tab_entries) = parse_ninja_stash_item_overview(tablets, "PrecursorTablets", "standard", 100.0, 10.0) else { assert false }
+    assert tab_entries.len() == 3
+    assert tab_entries[0].name == "Abyss Tablet"
+    assert approx_eq(tab_entries[0].exalted_value, 25.0, 0.001)
+    assert approx_eq(tab_entries[0].chaos_value, 2.5, 0.001)
+    assert tab_entries[1].name == "Abyss Tablet (Magic)"
+    assert tab_entries[2].name == "Abyss Tablet (Rare)"
+}
+
+test "economy cache invalidates legacy snapshots without schema_version" {
+    let legacy_json = """
+        {
+            "league": "Standard",
+            "updated_at_unix": 50000,
+            "divine_to_exalted": 100.0,
+            "divine_to_chaos": 20.0,
+            "ninja_count": 0,
+            "scout_count": 0,
+            "entries": []
+        }
+        """
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.make_dir_all("/cache")
+        let _ = try std.sys.Fs.write_atomic("/cache/legacy.json", legacy_json)
+        let .Ok(.Some(legacy)) = economy_cache_load_from_path("/cache/legacy.json") else { assert false }
+        assert legacy.schema_version == 0u32
+        assert legacy.is_stale(50_001, DEFAULT_ECONOMY_TTL_SECS)
+
+        let fresh = EconomySnapshot {
+            league: "Standard"
+            updated_at_unix: 50_000
+            divine_to_exalted: 100.0
+            divine_to_chaos: 20.0
+            ninja_count: 0
+            scout_count: 0
+            entries: []
+        }
+        assert economy_cache_save_to_path("/cache/v2.json", fresh) is .Ok(())
+        let .Ok(.Some(loaded)) = economy_cache_load_from_path("/cache/v2.json") else { assert false }
+        assert loaded.schema_version == ECONOMY_SCHEMA_VERSION
+        assert !loaded.is_stale(50_001, DEFAULT_ECONOMY_TTL_SECS)
+    }
+}

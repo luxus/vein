@@ -3,15 +3,50 @@ namespace vein_overlay
 pub const ITEM_SEARCH_WIDTH: f32 = 740.0
 pub const ITEM_SEARCH_HEIGHT: f32 = 580.0
 
-pub const ITEM_SEARCH_CATEGORIES: [str; 7] = [
+pub const ITEM_SEARCH_CATEGORIES: [str; 18] = [
     "All",
     "Currency",
     "Uniques",
     "Fragments",
-    "Runes",
+    "Abyss",
+    "Uncut Gems",
+    "Lineage Gems",
     "Essences",
+    "Soul Cores",
+    "Idols",
+    "Runes",
+    "Omens",
+    "Expedition",
     "Delirium",
+    "Catalysts",
+    "Verisium",
+    "Forgemarks",
+    "Tablets",
 ]
+
+/// Maps raw economy API category identifiers to clean UI display labels.
+pub fn economy_category_label(raw: str) -> str {
+    let lower = vein_core.ascii_lower_str(raw.trim())
+    match lower {
+        "lineagesupportgems" => "Lineage Gems"
+        "uncutgems" => "Uncut Gems"
+        "soulcores" => "Soul Cores"
+        "ritual" => "Omens"
+        "breach" => "Catalysts"
+        "delirium" => "Liquid Emotions"
+        "abyss" => "Abyssal Bones"
+        "precursortablets" => "Precursor Tablets"
+        "uniqueweapons" => "Unique Weapon"
+        "uniquearmours" => "Unique Armour"
+        "uniqueaccessories" => "Unique Accessory"
+        "uniqueflasks" => "Unique Flask"
+        "uniquecharms" => "Unique Charm"
+        "uniquejewels" => "Unique Jewel"
+        "uniquesanctumrelics" => "Unique Relic"
+        "uniquetablets" => "Unique Tablet"
+        _ => raw.clone()
+    }
+}
 
 /// Interactive state for the quick Economy Search popup.
 pub struct ItemSearchState {
@@ -76,15 +111,32 @@ priv fn matches_category(entry: vein_trade.EconomyEntry, category_index: u64) ->
         return true
     }
     let target = ITEM_SEARCH_CATEGORIES[category_index]
-    if target == "Uniques" {
-        return is_unique_entry(entry)
+    let lower_cat = vein_core.ascii_lower_str(entry.category.trim())
+    match target {
+        "Currency" => lower_cat == "currency" || lower_cat == "vaal"
+        "Uniques" => is_unique_entry(entry)
+        "Fragments" => lower_cat == "fragments"
+        "Abyss" => lower_cat == "abyss"
+        "Uncut Gems" => lower_cat == "uncutgems"
+        "Lineage Gems" => lower_cat == "lineagesupportgems"
+        "Essences" => lower_cat == "essences"
+        "Soul Cores" => lower_cat == "soulcores"
+        "Idols" => lower_cat == "idols"
+        "Runes" => lower_cat == "runes"
+        "Omens" => lower_cat == "ritual" || lower_cat == "omens"
+        "Expedition" => lower_cat == "expedition"
+        "Delirium" => lower_cat == "delirium"
+        "Catalysts" => lower_cat == "breach" || lower_cat == "catalysts"
+        "Verisium" => lower_cat == "verisium"
+        "Forgemarks" => lower_cat == "forgemarks"
+        "Tablets" => lower_cat == "precursortablets" || lower_cat == "uniquetablets" || lower_cat.contains("tablet")
+        _ => entry.category.eq_ignore_ascii_case(target)
     }
-    entry.category.eq_ignore_ascii_case(target)
 }
 
 /// Returns `(tier, fuzzy_score)` for an economy entry:
 /// `0` = exact name match, `1` = prefix name match, `2` = fuzzy/substring name match,
-/// `3` = fuzzy/substring base_type match.
+/// `3` = fuzzy/substring base_type match, `4` = category/label substring match.
 priv fn match_score(mut matcher: fuzzy.Matcher, entry: vein_trade.EconomyEntry, needle_raw: str, needle_lower: str) -> Option<(u8, i64)> {
     let name_lower = vein_core.ascii_lower_str(entry.name)
     if name_lower == needle_lower {
@@ -101,10 +153,15 @@ priv fn match_score(mut matcher: fuzzy.Matcher, entry: vein_trade.EconomyEntry, 
             return .Some((3u8, bs))
         }
     }
+    let cat_lower = vein_core.ascii_lower_str(entry.category)
+    let label_lower = vein_core.ascii_lower_str(economy_category_label(entry.category))
+    if cat_lower.contains(needle_lower) || label_lower.contains(needle_lower) {
+        return .Some((4u8, 0i64))
+    }
     .None
 }
 
-/// Returns all matching entry indices into `snapshot.entries`, ranked by match tier (0..3),
+/// Returns all matching entry indices into `snapshot.entries`, ranked by match tier (0..4),
 /// Smith-Waterman fuzzy score descending (`pkg/fuzzy`), descending value (`divine_value` else
 /// `exalted_value / snapshot.divine_to_exalted`), then alphabetical `name`.
 pub fn search_economy_entry_indices(

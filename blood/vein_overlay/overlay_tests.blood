@@ -12,7 +12,7 @@ test "item_search ranks matches in 5 tiers, filters categories, and builds trade
     assert snap.entries.len() == 8
     assert ITEM_SEARCH_WIDTH == 740.0
     assert ITEM_SEARCH_HEIGHT == 580.0
-    assert ITEM_SEARCH_CATEGORIES.len() == 7
+    assert ITEM_SEARCH_CATEGORIES.len() == 18
 
     // Empty query sorts by descending divine_value (Astramentis 60.0 first, Fracturing Orb 1.67 second, Divine Orb 1.0 third).
     let all = search_economy_entry_indices(snap, "", 0)
@@ -27,8 +27,8 @@ test "item_search ranks matches in 5 tiers, filters categories, and builds trade
     assert snap.entries[uniques[0]].name == "Astramentis"
     assert snap.entries[uniques[1]].name == "Byrnabas"
 
-    // Essences category (index 5).
-    let essences = search_economy_entry_indices(snap, "", 5)
+    // Essences category (index 7).
+    let essences = search_economy_entry_indices(snap, "", 7)
     assert essences.len() == 1
     assert snap.entries[essences[0]].name == "Greater Essence of Electricity"
 
@@ -238,4 +238,64 @@ test "vein theme uses distinct green success and red danger tokens" {
     let lb = light.success & 0xFFu32
     assert lg > lr && lg > lb
     assert light.success != light.danger
+}
+
+test "item_search covers all 18 economy sections, aliases, labels, and tier-4 category matches" {
+    assert economy_category_label("LineageSupportGems") == "Lineage Gems"
+    assert economy_category_label("UncutGems") == "Uncut Gems"
+    assert economy_category_label("SoulCores") == "Soul Cores"
+    assert economy_category_label("Ritual") == "Omens"
+    assert economy_category_label("Breach") == "Catalysts"
+    assert economy_category_label("Delirium") == "Liquid Emotions"
+    assert economy_category_label("Abyss") == "Abyssal Bones"
+    assert economy_category_label("PrecursorTablets") == "Precursor Tablets"
+    assert economy_category_label("UniqueCharms") == "Unique Charm"
+    assert economy_category_label("UniqueTablets") == "Unique Tablet"
+
+    let snap = vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: 1_760_000_000u64
+        divine_to_exalted: 100.0
+        divine_to_chaos: 20.0
+        ninja_count: 8
+        scout_count: 0
+        entries: [
+            vein_trade.EconomyEntry { name: "Runic Alloy", category: "Verisium", source: .PoeNinja, chaos_value: 2.0, exalted_value: 10.0, divine_value: 0.1 },
+            vein_trade.EconomyEntry { name: "The Runefather's Alloy", category: "Verisium", source: .PoeNinja, chaos_value: 10.0, exalted_value: 50.0, divine_value: 0.5 },
+            vein_trade.EconomyEntry { name: "Crimson Bloodvial", category: "Forgemarks", source: .PoeNinja, chaos_value: 4.0, exalted_value: 20.0, divine_value: 0.2 },
+            vein_trade.EconomyEntry { name: "Ratha's Assault", category: "LineageSupportGems", source: .PoeNinja, chaos_value: 20.0, exalted_value: 100.0, divine_value: 1.0 },
+            vein_trade.EconomyEntry { name: "Omen of Refreshment", category: "Ritual", source: .PoeNinja, chaos_value: 8.0, exalted_value: 40.0, divine_value: 0.4 },
+            vein_trade.EconomyEntry { name: "Flesh Catalyst", category: "Breach", source: .PoeNinja, chaos_value: 1.0, exalted_value: 5.0, divine_value: 0.05 },
+            vein_trade.EconomyEntry { name: "Abyss Tablet", category: "PrecursorTablets", source: .PoeNinja, chaos_value: 6.0, exalted_value: 30.0, divine_value: 0.3 },
+            vein_trade.EconomyEntry { name: "Ancient Soul Core", category: "SoulCores", source: .PoeNinja, chaos_value: 12.0, exalted_value: 60.0, divine_value: 0.6 },
+            vein_trade.EconomyEntry { name: "Legacy Vaal Orb", category: "Vaal", source: .PoeNinja, chaos_value: 2.0, exalted_value: 10.0, divine_value: 0.1 },
+        ]
+    }
+
+    // Name queries across new sections.
+    let alloy = search_economy_entry_indices(snap, "alloy", 0)
+    assert alloy.len() == 2
+    let bloodvial = search_economy_entry_indices(snap, "bloodvial", 0)
+    assert bloodvial.len() == 1 && snap.entries[bloodvial[0]].name == "Crimson Bloodvial"
+    let ratha = search_economy_entry_indices(snap, "ratha", 0)
+    assert ratha.len() >= 1 && snap.entries[ratha[0]].name == "Ratha's Assault"
+    let tablet = search_economy_entry_indices(snap, "abyss tablet", 0)
+    assert tablet.len() == 1 && snap.entries[tablet[0]].name == "Abyss Tablet"
+
+    // Category filter tabs.
+    assert search_economy_entry_indices(snap, "", 1).len() == 1   // Currency (incl. legacy Vaal)
+    assert search_economy_entry_indices(snap, "", 6).len() == 1   // Lineage Gems
+    assert search_economy_entry_indices(snap, "", 11).len() == 1  // Omens (Ritual)
+    assert search_economy_entry_indices(snap, "", 14).len() == 1  // Catalysts (Breach)
+    assert search_economy_entry_indices(snap, "", 15).len() == 2  // Verisium
+    assert search_economy_entry_indices(snap, "", 16).len() == 1  // Forgemarks
+    assert search_economy_entry_indices(snap, "", 17).len() == 1  // Tablets
+
+    // Tier-4 category & label substring matches in "All".
+    assert search_economy_entry_indices(snap, "verisium", 0).len() == 2
+    assert search_economy_entry_indices(snap, "forgemark", 0).len() == 1
+    assert search_economy_entry_indices(snap, "omen", 0).len() == 1
+    assert search_economy_entry_indices(snap, "lineage", 0).len() == 1
+    assert search_economy_entry_indices(snap, "soul core", 0).len() == 1
+    assert search_economy_entry_indices(snap, "tablet", 0).len() == 1
 }

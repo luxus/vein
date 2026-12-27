@@ -480,6 +480,16 @@ test "scene routes Left and Right to switch Search categories and Enter to confi
     assert m.item_search.category_index == 0
     let m = step_scene_key(mut w, m, ui.KeyIn.Left, ui.Mods {})
     assert m.item_search.category_index == vein_overlay.ITEM_SEARCH_CATEGORIES.len() - 1
+    assert vein_overlay.ITEM_SEARCH_CATEGORIES.len() == 18
+    assert m.item_search.category_index == 17
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 0
+    for step in 1..18u64 {
+        m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+        assert m.item_search.category_index == step
+    }
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 0
 
     // Empty focused search input still allows Left/Right category switching and Enter confirm.
     let m_empty = Model {

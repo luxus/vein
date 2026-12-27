@@ -95,22 +95,44 @@ priv fn render_search_top_bar(model: Model, p: Palette, mut v: ui.View<Msg>) {
 }
 
 priv fn render_search_categories(active_idx: u64, p: Palette, mut v: ui.View<Msg>) {
-    v.row("search_cats", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-        for i in 0..vein_overlay.ITEM_SEARCH_CATEGORIES.len() {
-            let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
-            let is_active = i == active_idx
-            filter_chip(
-                mut v,
-                "cat_${i}",
-                label,
-                if is_active { Tone.Accent } else { Tone.Neutral },
-                false,
-                p,
-                .SetSearchCategory(i),
-            )
+    let total = vein_overlay.ITEM_SEARCH_CATEGORIES.len()
+    let split: u64 = (total + 1) / 2
+    v.col("search_cats", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.row("search_cats_r0", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            for i in 0..split {
+                let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
+                let is_active = i == active_idx
+                filter_chip(
+                    mut v,
+                    "cat_${i}",
+                    label,
+                    if is_active { Tone.Accent } else { Tone.Neutral },
+                    false,
+                    p,
+                    .SetSearchCategory(i),
+                )
+            }
+            v.row("cats_drag_0", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }) { mut v =>
+                attach_window_drag(mut v)
+            }
         }
-        v.row("cats_drag", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
-            attach_window_drag(mut v)
+        v.row("search_cats_r1", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            for i in split..total {
+                let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
+                let is_active = i == active_idx
+                filter_chip(
+                    mut v,
+                    "cat_${i}",
+                    label,
+                    if is_active { Tone.Accent } else { Tone.Neutral },
+                    false,
+                    p,
+                    .SetSearchCategory(i),
+                )
+            }
+            v.row("cats_drag_1", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }) { mut v =>
+                attach_window_drag(mut v)
+            }
         }
     }
 }
@@ -250,7 +272,7 @@ priv fn render_economy_row(
         v.col("name_col", ui.Box { w: .Fill, min_w: 0.0, h: .Hug, gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let clipped = vein_overlay.clip_line(entry.name.clone(), 34)
             v.text("name", clipped, text_style(mut v, font_row_title(), p.text_base))
-            let subtitle = entry.base_type.clone() ?? entry.category.clone()
+            let subtitle = entry.base_type.clone() ?? vein_overlay.economy_category_label(entry.category)
             v.text("sub", vein_overlay.clip_line(subtitle, 34), text_style(mut v, font_meta(), p.text_faint))
         }
 

@@ -18,6 +18,8 @@ const POE2SCOUT_BASE = "https://api.poe2scout.com";
 const POE_CDN_BASE = "https://web.poecdn.com";
 const USER_AGENT = "vein-site-refresh/0.7 (+https://vein.luxus.ai)";
 
+const ECONOMY_SCHEMA_VERSION = 2;
+
 const POE_NINJA_CATEGORIES = [
   "Currency",
   "Fragments",
@@ -32,6 +34,20 @@ const POE_NINJA_CATEGORIES = [
   "Expedition",
   "Delirium",
   "Breach",
+  "Verisium",
+  "Forgemarks",
+];
+
+const POE_NINJA_STASH_CATEGORIES = [
+  "UniqueWeapons",
+  "UniqueArmours",
+  "UniqueAccessories",
+  "UniqueFlasks",
+  "UniqueCharms",
+  "UniqueJewels",
+  "UniqueSanctumRelics",
+  "UniqueTablets",
+  "PrecursorTablets",
 ];
 
 const POE2SCOUT_UNIQUE_CATEGORIES = [
@@ -191,7 +207,10 @@ function parseNinjaOverview(dto, fallbackCategory, slug) {
     if (typeof pv !== "number" || !Number.isFinite(pv) || pv <= 0) continue;
     const meta = itemIndex.get(line.id);
     const name = meta?.name || line.id;
-    const category = meta?.category || fallbackCategory;
+    const category =
+      typeof fallbackCategory === "string" && fallbackCategory.trim().length > 0
+        ? fallbackCategory
+        : meta?.category || fallbackCategory;
     const entry = {
       name,
       category,
@@ -225,6 +244,101 @@ function parseNinjaOverview(dto, fallbackCategory, slug) {
     entries.push(entry);
   }
   return { entries, rates };
+}
+
+function uniqueDedupKey(name, baseType) {
+  return `${String(name || "").trim().toLowerCase()}::${String(baseType || "").trim().toLowerCase()}`;
+}
+
+function parseNinjaStashOverview(dto, categoryType, slug, fallbackDivEx, fallbackDivChaos) {
+  const core = dto?.core ?? {};
+  const safeFbDivEx = typeof fallbackDivEx === "number" && Number.isFinite(fallbackDivEx) && fallbackDivEx > 0 ? fallbackDivEx : 0;
+  const safeFbDivChaos = typeof fallbackDivChaos === "number" && Number.isFinite(fallbackDivChaos) && fallbackDivChaos > 0 ? fallbackDivChaos : 0;
+  let divRate = ninjaRate(core, "divine");
+  let exRate = ninjaRate(core, "exalted");
+  let chaosRate = ninjaRate(core, "chaos");
+  if (divRate <= 0 && exRate <= 0 && chaosRate <= 0) {
+    const primary = typeof core.primary === "string" ? core.primary.toLowerCase() : "";
+    if (primary === "exalted") {
+      exRate = 1;
+      divRate = safeFbDivEx > 0 ? 1 / safeFbDivEx : 0;
+      chaosRate = divRate * safeFbDivChaos;
+    } else if (primary === "chaos") {
+      chaosRate = 1;
+      divRate = safeFbDivChaos > 0 ? 1 / safeFbDivChaos : 0;
+      exRate = divRate * safeFbDivEx;
+    } else {
+      divRate = 1;
+      exRate = safeFbDivEx;
+      chaosRate = safeFbDivChaos;
+    }
+  } else {
+    if (divRate <= 0) {
+      if (exRate > 0 && safeFbDivEx > 0) divRate = exRate / safeFbDivEx;
+      else if (chaosRate > 0 && safeFbDivChaos > 0) divRate = chaosRate / safeFbDivChaos;
+    }
+    if (exRate <= 0 && divRate > 0) exRate = divRate * safeFbDivEx;
+    if (chaosRate <= 0 && divRate > 0) chaosRate = divRate * safeFbDivChaos;
+  }
+
+  const lines = Array.isArray(dto?.lines) ? dto.lines : [];
+  const nonCorruptedKeys = new Set();
+  for (const line of lines) {
+    if (line?.corrupted) continue;
+    const pv = line?.primaryValue;
+    if (typeof pv !== "number" || !Number.isFinite(pv) || pv <= 0) continue;
+    if (typeof line?.name !== "string" || !line.name.trim()) continue;
+    nonCorruptedKeys.add(uniqueDedupKey(line.name, line.baseType));
+  }
+
+  const isPrecursor = categoryType.toLowerCase() === "precursortablets";
+  const entries = [];
+  for (const line of lines) {
+    const pv = line?.primaryValue;
+    if (typeof pv !== "number" || !Number.isFinite(pv) || pv <= 0) continue;
+    const rawName = typeof line?.name === "string" ? line.name.trim() : "";
+    if (!rawName) continue;
+    if (line.corrupted && nonCorruptedKeys.has(uniqueDedupKey(rawName, line.baseType))) continue;
+    let displayName = rawName;
+    if (isPrecursor && typeof line?.variant === "string") {
+      const vTrim = line.variant.trim();
+      if (vTrim && vTrim.toLowerCase() !== "normal") {
+        displayName = `${rawName} (${vTrim})`;
+      }
+    }
+    const entry = {
+      name: displayName,
+      category: categoryType,
+      source: "PoeNinja",
+      chaos_value: roundNum(pv * chaosRate),
+      exalted_value: roundNum(pv * exRate),
+      divine_value: roundNum(pv * divRate),
+      sparkline: [],
+    };
+    if (typeof line?.baseType === "string" && line.baseType.trim().length > 0) {
+      entry.base_type = line.baseType.trim();
+    }
+    if (Array.isArray(line?.sparkLine?.data)) {
+      const sp = line.sparkLine.data
+        .filter((v) => typeof v === "number" && Number.isFinite(v))
+        .map(roundNum);
+      if (sp.length > 0) entry.sparkline = sp;
+      if (sp.length >= 2) entry.sparkline_days = 7;
+    }
+    if (typeof line?.sparkLine?.totalChange === "number" && Number.isFinite(line.sparkLine.totalChange)) {
+      entry.change_pct = roundNum(line.sparkLine.totalChange);
+    }
+    if (typeof line?.listingCount === "number" && Number.isFinite(line.listingCount)) {
+      entry.volume = roundNum(line.listingCount);
+    }
+    if (typeof line?.detailsId === "string" && line.detailsId.trim().length > 0) {
+      entry.details_url = `${POE_NINJA_BASE}/poe2/economy/${slug}/${line.detailsId.trim()}`;
+    }
+    const iconUrl = normalizeIconUrl(line?.icon);
+    if (iconUrl) entry.icon_url = iconUrl;
+    entries.push(entry);
+  }
+  return entries;
 }
 
 function parseScoutUniques(dto, categorySlug, divineToExalted, divineToChaos) {
@@ -313,20 +427,41 @@ async function main() {
     }
   }
 
+  const seenUniques = new Set();
+  for (const cat of POE_NINJA_STASH_CATEGORIES) {
+    const url = `${POE_NINJA_BASE}/poe2/api/economy/stash/current/item/overview?league=${encodeURIComponent(leagueName)}&type=${encodeURIComponent(cat)}`;
+    try {
+      const dto = await fetchJson(url);
+      const entries = parseNinjaStashOverview(dto, cat, slug, divineToExalted, divineToChaos);
+      let added = 0;
+      for (const e of entries) {
+        const key = uniqueDedupKey(e.name, e.base_type);
+        if (seenUniques.has(key)) continue;
+        seenUniques.add(key);
+        ninjaEntries.push(e);
+        added++;
+      }
+      console.log(`  poe.ninja stash ${cat}: ${added}/${entries.length}`);
+    } catch (err) {
+      console.warn(`  poe.ninja stash ${cat} skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   const scoutEntries = [];
-  const seenScout = new Set();
   for (const cat of POE2SCOUT_UNIQUE_CATEGORIES) {
     const url = `${POE2SCOUT_BASE}/poe2/Leagues/${encodeURIComponent(leagueName)}/Uniques/ByCategory?category=${encodeURIComponent(cat)}&page=1&perPage=250`;
     try {
       const dto = await fetchJson(url);
       const entries = parseScoutUniques(dto, cat, divineToExalted, divineToChaos);
+      let added = 0;
       for (const e of entries) {
-        const key = `${e.name.toLowerCase()}::${(e.base_type || "").toLowerCase()}`;
-        if (seenScout.has(key)) continue;
-        seenScout.add(key);
+        const key = uniqueDedupKey(e.name, e.base_type);
+        if (seenUniques.has(key)) continue;
+        seenUniques.add(key);
         scoutEntries.push(e);
+        added++;
       }
-      console.log(`  poe2scout ${cat}: ${entries.length}`);
+      console.log(`  poe2scout ${cat}: ${added}/${entries.length}`);
     } catch (err) {
       console.warn(`  poe2scout ${cat} skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -344,6 +479,7 @@ async function main() {
     divine_to_chaos: roundNum(divineToChaos),
     ninja_count: ninjaEntries.length,
     scout_count: scoutEntries.length,
+    schema_version: ECONOMY_SCHEMA_VERSION,
     entries,
   };
 
