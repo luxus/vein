@@ -1,6 +1,6 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.0`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.1`** +
 Blood **`v0.0.25`** (`427981f4d5a53da52eaa1f70b75170bd23c2de46`) +
 `grisetio/blood-nix` **`v0.6.0`** (`ce933903670d402ed4b2dcd1040fa4c2501c8c09`)
 (2026-12-26): signature Vein Bloody obsidian-crimson UI, transparent
@@ -160,7 +160,7 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 
 **Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
 
-## Progress (`v0.9.0`)
+## Progress (`v0.9.1`)
 
 | Area | Target | Status | Notes |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 Package {
     name: "vein_chrome_sync"
-    version: "0.9.0"
+    version: "0.9.1"
     entry: "vein_chrome_sync.main"
     windows: Windows {
         icon: "vein.ico"

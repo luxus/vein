@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.1" date="2026-12-27">
+      <description>
+        <p>Upgraded to Blood v0.0.25 (blood-nix v0.6.0), added Lineage Support Gem recognition and available status fallback, full economy search (#9), live header stopwatch timer and centered Tools pill (#10), 6 surgical pkg/ui dev backports, centralized palette, 800-line/purity guardrails, narrowed package caps, 500 ms Linux tray idle polling, and C11 ASan/UBSan shim tests.</p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-26">
       <description>
         <p>Upgraded to Blood v0.0.24 with vendor/ui sync, added EE2-style Widget Hub (Stopwatch, Regex Builder, Cheat Sheets, Scratchpad, History, XP Penalty), new anatomical fractured-obsidian blood-vein icon, Heart-in-Stone inside-out pulsing logo with viscoelastic blood droplets and carved stone-vein progress bar, PoE 2 OAuth 2.1 and realm filtering, and zero dead code.</p>

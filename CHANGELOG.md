@@ -4,6 +4,25 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-27
+
+### Added
+
+- **Tokenizer-Aware Purity Guardrails & `purity_tests.blood`:** Added `blood/vein_tool/guards_purity.blood` and `blood/vein_tool/purity_tests.blood` enforcing recursive UI event-loop purity (`view_*.blood`, `vein_fx*.blood`, `widgets*.blood`, `palette.blood`, `scroll_follow.blood`), zero raw `ui.Color.*` outside `blood/vein_app/fx/palette.blood`, zero packed semicolons across all 9 packages, `FILE_SIZE_LIMIT = 800`, and `vein_core` no-`http` boundary.
+- **C11 ASan/UBSan Shim Tests & Hardened CI:** Added `blood/vein_platform/tests/test_c_shims.c`, `blood/scripts/test-c-shims.sh`, and `just blood-c-tests` covering `vein_platform/fs_private.c`, `vein_trade/fs_private.c`, `vein_chrome_sync/unix_ipc.c` (`AF_UNIX` loopback), and strict `-std=c11 -Wall -Wextra -Werror` Linux C syntax checks; hardened Linux (`readelf -d`/`ldd`, `--preview search`) and Windows (`dumpbin` x64, `VersionInfo.ProductName == 'Vein'`) checks in `.github/workflows/ci.yml`.
+
+### Changed
+
+- **Blood `v0.0.25` & `grisetio/blood-nix` `v0.6.0` Upgrade (`#11`):** Upgraded toolchain (`toolchain: "0.0.25"` in `blood/workspace.blood`), manifests, lockfile, CI/Release workflows, and WASM bundles to official Blood `v0.0.25` (`427981f4d`) via `grisetio/blood-nix` `v0.6.0` (`ce933903`).
+- **Surgical `dev` `pkg/ui` Backports:** Backported 6 `anomalyco/blood` `dev` fixes into `blood/vendor/ui/` (`#6017` + `#4731` web `host.js` synced byte-identically to `site/src/ui-web/host.js`, `#7161` Linux glyph fallback preserving the 16-slot Fontconfig chain, `#6619` Linux headless target config, `#8935` cap-trim guard, `#7103` D3D12 `IDXGIFactory6` and vtable casts).
+- **Architecture, Capabilities & Modularity:** Moved `http_bridge` out of `vein_core` into `vein_trade` (narrowing `vein_core` to `caps: [.Fs]` and `vein_platform` to `caps: [.Clock, .Env, .Fs]`); centralized all raw color literals into `blood/vein_app/fx/palette.blood` with `@budget(max_heap_allocs: 0)` tests; organized `blood/vein_app/{views,fx}/` and split all `> 800`-line `.blood` and `.c` files so every file is `<= 800` lines with zero packed semicolons; relaxed Linux hidden-resident tray idle polling from `100 ms` to `500 ms` (`compute_idle_wait_ms`).
+
+### Fixed
+
+- **Lineage Support Gems & Available Status Fallback:** Recognized Lineage Support Gems in parser/overlay/trade and added fallback to `available` listing status.
+- **Full Economy Search (`#9`):** Made all economy sections searchable.
+- **Live Header Timer & Tools Pill (`#10`):** Updated Widget Hub header stopwatch timer live and centered the `Tools` pill.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added
