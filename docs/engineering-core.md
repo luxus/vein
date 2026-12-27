@@ -1,6 +1,6 @@
 # Engineering Core (`Strict` Profile)
 
-`vein` follows the **`Strict`** profile on Blood **`v0.0.24`** (run inside
+`vein` follows the **`Strict`** profile on Blood **`v0.0.25`** (run inside
 `nix develop path:.`). Its primary external bottlenecks are GGG trade API rate
 limits, Cloudflare, the Wayland compositor, and input injection, while local
 hot paths (item parsing, rate-limit checks, numeric formatting, animation
@@ -45,7 +45,7 @@ strictly lean and zero-allocation where practical.
    invariants (e.g. never overwriting `always_ignore` or pseudo-covered mods)
    and rule interpretation.
 
-## Blood `v0.0.24` Performance & Memory Discipline
+## Blood `v0.0.25` Performance & Memory Discipline
 
 - **Zero-allocation hot paths.** Guard tight pure helpers with
   `@budget(max_heap_allocs: 0)` test wrappers (see

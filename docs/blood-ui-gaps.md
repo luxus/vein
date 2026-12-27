@@ -1,8 +1,8 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
 Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.0`** +
-Blood **`v0.0.24`** (`41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`) +
-`grisetio/blood-nix` **`v0.5.0`** (`57c3a3ced87622d27cf8a864cbf43902edcd36b0`)
+Blood **`v0.0.25`** (`427981f4d5a53da52eaa1f70b75170bd23c2de46`) +
+`grisetio/blood-nix` **`v0.6.0`** (`ce933903670d402ed4b2dcd1040fa4c2501c8c09`)
 (2026-12-26): signature Vein Bloody obsidian-crimson UI, transparent
 click-through startup splash HUD, Awakening ritual + 4-step onboarding wizard,
 Telemetry & Whisper Mini-HUD, Wealth tracker, Linux evdev / Windows XInput
@@ -31,18 +31,18 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
 
 ## Pins and toolchain
 
-- Blood packages are pinned to official **`v0.0.24`** (`41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`)
+- Blood packages are pinned to official **`v0.0.25`** (`427981f4d5a53da52eaa1f70b75170bd23c2de46`)
   in `blood/*/package.blood` and locked in `blood/package.lock` (18 verified deps,
   including `gpu`, `fuzzy`, `motion`, `color`, `noise`, `html`, `http`, `tls`, `image`, `verify`).
 - Nix builds and dev shells use [`github:grisetio/blood-nix`](https://github.com/grisetio/blood-nix)
-  pinned to **`v0.5.0`** (`57c3a3ced87622d27cf8a864cbf43902edcd36b0`; `blood` `0.0.24` +
+  pinned to **`v0.6.0`** (`ce933903670d402ed4b2dcd1040fa4c2501c8c09`; `blood` `0.0.25` +
   `blood-ui` with `wgpu-native` **`v29.0.1.1`**, `CACHE_FORMAT` 37 / `f37`).
   `blood-ui` splits outputs into `${blood-ui}/lib` and `${blood-ui.dev}/include`
   and must stay in `buildInputs` (never `nativeBuildInputs` or devShell `packages`).
 - **Always run inside `nix develop path:.`**: the host `PATH` may carry an older
   `blood` (`0.0.22`/`0.0.23`).
 - `blood/vendor/ui` and `blood/vendor/abi` are synced from `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`
-  (`v0.0.24`) with our 3 local patches below (upstream `compiler/check/provide/policy.blood:52`
+  (`v0.0.24`; zero `pkg/ui`, `pkg/abi`, or `std/` diff in targeted compiler patch release `v0.0.25` / `427981f4d`) with our 3 local patches below (upstream `compiler/check/provide/policy.blood:52`
   still disallows `Cap.Unsafe` for external `.blood/pkgs/*` dependencies, so local
   vendoring remains required).
 - `blood/cc.sh` expands Blood's `@response-file` link invocations for wrapped compilers.
@@ -50,7 +50,7 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
   `wgpu-native` **`v29.0.1.1`** (via `VEIN_WGPU_INCLUDE`/`VEIN_WGPU_LIB` from `blood-ui`
   or `VEIN_WGPU_PREFIX` fallback), and Wayland/XCB/xkbcommon/FreeType/Fontconfig/HarfBuzz.
 - `site/wasm/build.sh` runs `blood check`/`blood test` inside `nix develop path:.`
-  (`0.0.24`) and compiles two zero-import WASM modules:
+  (`0.0.25`) and compiles two zero-import WASM modules:
   - `site/public/vein-web.wasm` (~131 KB, FX & parser engine from `site/wasm/`),
   - `site/public/vein-ui.wasm` (~2.9 MB, 1:1 `pkg/ui/web` overlay from `blood/vein_web_ui`).
 
@@ -64,11 +64,12 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
 | 2026-12-26 | `c4ef158a0` (`dev`, Wave 1 backport) | Cherry-picked 4 `pkg/ui` commits (`5e1ab940b`, `a70fa8c62`, `a6cfff92a`, `a79a023c6`) into `vendor/ui` (`a2669de` / `2147241`) |
 | 2026-12-26 | `50ed22310` (`dev`, Wave 2 `a6fb00a`) | Bumped `blood-nix` to `40f6e6e`; backported 20 `v0.0.23`-compatible `ui`/`abi` commits into `vendor/ui` & `vendor/abi`; updated `site/wasm/build.sh` to run inside `nix develop` |
 | 2026-12-26 | `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a` (`v0.0.24`) | Upgraded to official `v0.0.24` + `grisetio/blood-nix` `v0.5.0` (`57c3a3ce`), 18 locked deps (adding `gpu`), `CACHE_FORMAT` 37 (`f37`), full `vendor/{ui,abi}` sync, and `site/src/ui-web/render.js` early `sizeMilli === 0` skip + `sizeMilli / 16` |
+| 2026-12-27 | `427981f4d5a53da52eaa1f70b75170bd23c2de46` (`v0.0.25`) | Upgraded to official `v0.0.25` (targeted compiler patch release cut from `v0.0.24`, 0 `pkg/ui`/`pkg/abi`/`std/` API changes) + `grisetio/blood-nix` `v0.6.0` (`ce933903`); 18 locked deps relocked; kept all 3 local `vendor/ui` patches and `sizeMilli / 16` intact; added `vein_web_ui` to `sync-game-data.yml` lint |
 
 To inspect everything new in upstream `anomalyco/blood` since the last sync:
 
 ```bash
-git -C ../blood fetch origin dev && git -C ../blood log --oneline 41b020de0f8213cccfbd1d538d937ca0eb4b9c1a..origin/dev -- pkg/ui pkg/abi pkg/http pkg/tls pkg/image pkg/motion pkg/color pkg/fuzzy pkg/noise pkg/verify pkg/toml pkg/regex pkg/svg pkg/audio pkg/timeline pkg/gpu std/
+git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53da52eaa1f70b75170bd23c2de46..origin/dev -- pkg/ui pkg/abi pkg/http pkg/tls pkg/image pkg/motion pkg/color pkg/fuzzy pkg/noise pkg/verify pkg/toml pkg/regex pkg/svg pkg/audio pkg/timeline pkg/gpu std/
 ```
 
 ## Local `vendor/ui` patches
@@ -111,14 +112,16 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 41b020de0f8213
 `f16d2eaf3`, `a7d7e6e7b` (vertical-only), `40c198721`, `e5fd6f14e`.
 
 > [!IMPORTANT]
-> **`size_milli` 1/16 pt scaling at `v0.0.24`:** Official `v0.0.24`
-> (`41b020de0`) uses **1/16 pt** (`sizeMilli / 16`) across all backends and
+> **`size_milli` 1/16 pt scaling at `v0.0.24` / `v0.0.25`:** Official `v0.0.24`
+> (`41b020de0`) and `v0.0.25` (`427981f4d`, a targeted compiler patch release
+> cut from `v0.0.24` with zero `pkg/ui`, `pkg/abi`, or `std/` changes) use
+> **1/16 pt** (`sizeMilli / 16`) across all backends and
 > `site/src/ui-web/render.js` (also moving the `sizeMilli === 0` early skip
 > right after the `Invalid text range` bounds check to match
 > `blood/vendor/ui/web/js/render.js`). The `1/64 pt` change (`50211dde6`) is
-> post-`v0.0.24` `dev` and tracked as a `v0.0.25` candidate below.
+> post-`v0.0.24` `dev` and tracked as a `v0.0.26` candidate below.
 
-**Post-`v0.0.24` `dev` Items — Next Release (`v0.0.25`) Candidates:**
+**Post-`v0.0.24` `dev` Items — Next Release (`v0.0.26`) Candidates:**
 
 - `50211dde6` — `1/64 pt` `size_milli` quantization (`sizeMilli / 64`; re-sync `site/src/ui-web/render.js` alongside all backends when it ships).
 - `3582db74e` — `ui/app`: route `ui.QUIT_APP` once past `on_close` and `ClosePolicy`.
@@ -126,7 +129,7 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 41b020de0f8213
 - `f7dfc9372` — `ui`: block controls behind a modal when they cross window edge.
 - `e60038ddd` — `ui`: clear stale non-Scroll vertical stretch and guard scroll edges.
 
-**Note when syncing `v0.0.25`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
+**Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
 
 ## Progress (`v0.9.0`)
 
@@ -143,7 +146,9 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 41b020de0f8213
 | `vein_web` / `site` | `site/` (`vein.luxus.ai`) | `done` | Pure Blood-WASM FX & PoE 2 parser engine (`vein-web.wasm`, ~131 KB, 0 host imports) + hardened `site/src/{wasm,fx-canvas,playground,worker}.ts` + Cloudflare Workers showcase |
 | `promo_video` | `blood/promo_video` | `done` | Deterministic 10s 1080p60 showcase generator (`"PURE BLOOD POWERED"` label fixed in `ff63899`) |
 
-## Included at `v0.0.24` (`41b020de0`)
+## Included at `v0.0.25` (`427981f4d`) & `v0.0.24` (`41b020de0`)
+
+`v0.0.25` (`427981f4d`) is a targeted compiler patch release cut from `v0.0.24` with zero `pkg/ui`, `pkg/abi`, or `std/` API changes (`#8143` `test_caps` for `test_deps` derives, `#8147` loop-body `view_escapes`, `#8148` cold-check perf, `#8352` ThinLTO cold trap-section globals, `#8367` batched layout/header demands). All `v0.0.24` items remain unchanged:
 
 1. **`#6626` Windows `.ico`/`VERSIONINFO`** — native icon and version resource embedding.
 2. **`#6534` asm-free `.blood.deplibs`** — dependency library metadata without inline/external assembly.
@@ -163,7 +168,7 @@ Also preserved from `v0.0.23` (`f3fc22cb`) + Wave 1/2:
 3. **Wayland IME** — routed through `EV_PREEDIT` / `EV_COMMIT`.
 4. **Symbol / file / emoji icons & shaped glyphs on Linux** — `linux_lower_icons` works without a BGRA8 atlas; glyph atlas allows up to 2048px (`#4627`) and shaped-glyph scratch buffer grows past 4096 (`#4603`).
 5. **Single-line text fields, focused-key priority & Linux scroll** — `033f14b0`, `100ed29d`, `#4975` (focus-owned `View.on_key` bindings in `view_item_search.blood`), and `#4477`.
-6. **`grisetio/blood-nix` hermetic Nix builds** — `v0.5.0` (`57c3a3ce`) supplies `blood` `0.0.24` + `blood-ui` (`wgpu-native 29.0.1.1`).
+6. **`grisetio/blood-nix` hermetic Nix builds** — `v0.6.0` (`ce933903`) supplies `blood` `0.0.25` + `blood-ui` (`wgpu-native 29.0.1.1`).
 7. **Right/middle-click delivery** (`5e1ab940b`, `#299`) across Wayland, X11, and Win32; opt-in via `right_click_exclude_mod`.
 8. **Wayland clipboard polling (`a70fa8c62`), wgpu adapter guard (`a6cfff92a`), and dynamic image buffers (`a79a023c6`)**.
 
@@ -179,5 +184,5 @@ Also preserved from `v0.0.23` (`f3fc22cb`) + Wave 1/2:
 1. **Upstream `pkg/ui/desktop` on Linux**: `pkg/ui/desktop/desktop_stub.c` still returns `BLOOD_DESKTOP_ERR_UNSUPPORTED` on Linux and Windows. Vein keeps its Linux SNI tray (`vein_platform/linux_tray.c` + `tray.blood`), detached `xdg-open` launcher, and Win32 tray/opener.
 2. **Un-vendoring `vendor/ui`**: still blocked upstream by external-dep `Cap.Unsafe` policy in `compiler/check/provide/policy.blood:52`.
 3. **Live Windows runtime check**: CI compiles against Win32/D3D12, but runtime behavior (`WH_KEYBOARD_LL`, `SendInput`, Named Pipe IPC, XInput gamepad, DPI scaling, Chrome HKCU sync) still warrants interactive desktop verification.
-4. **Blood `v0.0.24` cache housekeeping**: `CACHE_FORMAT` is now `37` (`<cache>/v1/ws/<key>/f37/`, with `v1/pkgs/` for locked deps); CI/tooling should avoid assuming `.blood/` or `f36/` is the active cache directory.
+4. **Blood `v0.0.24`/`v0.0.25` cache housekeeping**: `CACHE_FORMAT` is `37` (`<cache>/v1/ws/<key>/f37/`, with `v1/pkgs/` for locked deps); CI/tooling should avoid assuming `.blood/` or `f36/` is the active cache directory.
 5. **Resolved:** *Mock HTTP tests* (`blood/vein_trade/mock_http_tests.blood`) — **DONE** in Wave 1 (`e81f228`).

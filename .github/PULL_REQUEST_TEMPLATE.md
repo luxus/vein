@@ -8,7 +8,7 @@
 
 ## Verification
 
-Run inside `nix develop path:.` (Blood `v0.0.24` + `blood-ui` `wgpu-native v29.0.1.1`):
+Run inside `nix develop path:.` (Blood `v0.0.25` + `blood-ui` `wgpu-native v29.0.1.1`):
 
 - [ ] `just ci` / `just blood-check` passes (incl. `vein_web_ui` and empty `blood/blood-lint.json` `allow`)
 - [ ] `just blood-dead` passes (no newly introduced dead code)

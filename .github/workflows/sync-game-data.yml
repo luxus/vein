@@ -11,8 +11,8 @@ permissions:
   issues: write
 
 env:
-  BLOOD_VERSION: "0.0.24"
-  BLOOD_LINUX_SHA256: "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94"
+  BLOOD_VERSION: "0.0.25"
+  BLOOD_LINUX_SHA256: "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
 
 jobs:
   sync:
@@ -66,7 +66,7 @@ jobs:
         run: |
           set +e
           {
-            (cd blood && blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video) &&
+            (cd blood && blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video vein_web_ui) &&
             (cd blood && BLOOD_HOST_CC=clang BLOOD_CC="$PWD/cc.sh" blood test) &&
             ./blood/target/vein-tool guards .
           } 2>&1 | tee audit.log
