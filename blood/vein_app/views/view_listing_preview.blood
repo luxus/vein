@@ -73,11 +73,12 @@ priv fn append_preview_mod_group(
     if mods.is_empty() {
         return
     }
-    let card_bg = ui.Color.from_rgb(0x0B0709u32, 1.0)
-    let extra_accent = ui.Color.from_rgb(0xF0B24Au32, 1.0)
+    let pp = preview_palette()
+    let card_bg = pp.card_deep
+    let extra_accent = pp.extra_accent
     let extra_bar_st = v.style(ui.Style { bg: .Some(extra_accent), corners: .Capsule })
     let extra_row_st = v.style(ui.Style {
-        bg: .Some(ui.Color.over_srgb(card_bg, ui.Color.from_rgb(0xE8A642u32, 1.0), 0.11))
+        bg: .Some(ui.Color.over_srgb(card_bg, pp.fractured_badge, 0.11))
         radius: 4.0
         corners: .Squircle
         pad: ui.Insets.xy(5.0, if compact { 1.5 } else { 2.0 })
@@ -151,7 +152,8 @@ pub fn render_listing_item_preview(
     let rarity_opt = preview_rarity_enum(item.rarity)
     let title_col = p.rarity_color(rarity_opt)
     let rim_col = p.rarity_edge(rarity_opt)
-    let card_bg = ui.Color.from_rgb(0x0B0709u32, 1.0)
+    let pp = preview_palette()
+    let card_bg = pp.card_deep
     let slot_st = v.style(ui.Style {
         overlay: true
         blocks_input: false
@@ -174,7 +176,7 @@ pub fn render_listing_item_preview(
         pad: ui.Insets.xy(12.0, 8.0)
     })
     let foot_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x120B0Fu32, 1.0))
+        bg: .Some(pp.card_surface)
         pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 10.0 }
     })
     let title_text = if !item.name.is_empty() {
@@ -291,13 +293,13 @@ pub fn render_listing_item_preview(
                         pad: ui.Insets.xy(10.0, if compact { 5.0 } else { 7.0 })
                     },
                 ) { mut v =>
-                    append_preview_mod_group(mut v, "en", "ENCH", ui.Color.from_rgb(0x7DA7F2u32, 1.0), ui.Color.from_rgb(0xB8CEFFu32, 1.0), item.enchant_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "rn", "RUNE", ui.Color.from_rgb(0x52D1E0u32, 1.0), ui.Color.from_rgb(0x9AE8F0u32, 1.0), item.rune_mods.view_of(), true, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "im", "IMP", gold_ink(p), ui.Color.from_rgb(0xEED898u32, 1.0), item.implicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "fr", "FRAC", ui.Color.from_rgb(0xE8A642u32, 1.0), ui.Color.from_rgb(0xF5D08Eu32, 1.0), item.fractured_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "de", "DESC", p.success, ui.Color.from_rgb(0xA4F0C8u32, 1.0), item.desecrated_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "en", "ENCH", pp.enchant_badge, pp.enchant_ink, item.enchant_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "rn", "RUNE", pp.rune_badge, pp.rune_ink, item.rune_mods.view_of(), true, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "im", "IMP", gold_ink(p), pp.implicit_ink, item.implicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "fr", "FRAC", pp.fractured_badge, pp.fractured_ink, item.fractured_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "de", "DESC", p.success, pp.desecrated_ink, item.desecrated_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
                     append_preview_mod_group(mut v, "ex", "EXP", p.text_faint, p.text_base, item.explicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "cr", "CRFT", ui.Color.from_rgb(0x7DA7F2u32, 1.0), ui.Color.from_rgb(0xC2D4FAu32, 1.0), item.crafted_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "cr", "CRFT", pp.crafted_badge, pp.crafted_ink, item.crafted_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
                 }
             }
             divider_h(mut v, "lp_foot_div", p)

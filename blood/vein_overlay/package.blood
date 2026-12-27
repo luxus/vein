@@ -4,7 +4,7 @@ Package {
     deps: [
         Dep {
             name: "vein_core"
-            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+            caps: [.Fs]
         }
         Dep {
             name: "vein_trade"

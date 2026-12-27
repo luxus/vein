@@ -1,0 +1,544 @@
+namespace vein_app
+
+priv fn wants_headless() -> bool needs { std.sys.Env } {
+    for arg in std.os.args() {
+        if arg == "--headless" || arg == "--json" {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_arg(flag: str) -> bool needs { std.sys.Env } {
+    for arg in std.os.args() {
+        if arg == flag { return true }
+    }
+    false
+}
+
+priv fn item_text() -> str needs { std.sys.Host, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        if args[i] == "--demo" { return vein_overlay.DEMO_RARE_TEXT.clone() }
+        if args[i] == "--item" && i + 1 < args.len() {
+            let res: Result<Vec<u8>, std.sys.IoError> = try std.sys.Fs.read(args[i + 1])
+            return match res {
+                .Ok(bytes) => std.text.from_utf8_lossy(bytes)
+                .Err(err) => {
+                    std.sys.Stdio.eprintln("vein: failed to read --item file: ${std.text.show(err)}")
+                    vein_overlay.DEMO_RARE_TEXT.clone()
+                }
+            }
+        }
+    }
+    let buf = std.bytes.Bytes.new()
+    let _ = (try std.sys.Stdio.read_in(mut buf)).ok()
+    let text = (try buf.to_str()).ok() ?? ""
+    if text.trim().is_empty() { vein_overlay.DEMO_RARE_TEXT.clone() } else { text }
+}
+
+priv fn initial_screen() -> Screen needs { std.sys.Env } {
+    for arg in std.os.args() {
+        match arg {
+            "--settings" => return .Settings
+            "--search" => return .Search
+            "--wealth" => return .Wealth
+            "--guide" => return .Guide
+            "--themes" => return .Themes
+            _ => {}
+        }
+    }
+    .Popup
+}
+
+priv fn json_str(mut out: std.bytes.Bytes, value: str) {
+    std.json.push_str_with(mut out, value, std.json.PutStrOptions {})
+}
+
+priv fn headless() -> u8 needs { std.sys.Clock, std.sys.Host, std.sys.Stdio, http.Client, vein_trade.NativeFs } {
+    let json = has_arg("--json")
+    let text = item_text()
+    let settings = load_settings_or_default()
+    let creds = load_credentials_or_default()
+    let db = load_stat_database() ?? (empty_stat_database() ?? return 1u8)
+    let item_db = load_item_database()
+    let anoint = load_anointment_database()
+    let loc_cache: Map<str, vein_core.LocaleDb> = Map.new()
+    let loc_db = resolve_locale_db(text, settings.game_language, mut loc_cache)
+    let check = match build_active_check_with_locale(text, settings, db, item_db, loc_db, anoint, vein_core.SmartRuleSet.default_rules(), .None, .None, 0) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("error: $err")
+            return 1u8
+        }
+    }
+    let (outcome, ms) = execute_trade_search(creds, settings.league, check.build_request(), settings.max_fetch_listings, settings.primary_currency)
+    let title = check.item.name.clone() ?? (check.item.base_type.clone() ?? check.item.item_class.clone())
+    let base = check.item.base_type.clone() ?? ""
+    let rarity = if check.item.rarity is .Some(r) { vein_core.rarity_serde_name(r) } else { "" }
+    let out = std.bytes.Bytes.new()
+    let err_text = match outcome {
+        .CloudflareChallenge { .. } => "Cloudflare challenge (403)"
+        .RateLimited { retry_after_secs, .. } => "Rate limited (${retry_after_secs}s)"
+        .SessionExpired { .. } => "Session expired (401)"
+        .Failed { message, .. } => message.clone()
+        _ => ""
+    }
+    if json {
+        out.push_str("{\"ok\":")
+        out.push_str(if err_text.is_empty() { "true" } else { "false" })
+        out.push_str(",\"title\":")
+        json_str(mut out, title)
+        out.push_str(",\"base\":")
+        json_str(mut out, base)
+        out.push_str(",\"rarity\":")
+        json_str(mut out, rarity)
+        out.push_str(",\"league\":")
+        json_str(mut out, settings.league)
+        out.push_str(",\"search_ms\":${ms},\"error\":")
+        json_str(mut out, err_text)
+        out.push_str(",\"url\":")
+        json_str(mut out, check.browser_url())
+        match outcome {
+            .Results { result } => {
+                out.push_str(",\"count\":${result.total},\"listings\":[")
+                let now = vein_trade.now_unix_secs()
+                for i in 0..result.listings.len() {
+                    if i > 0 { out.push_byte(',') }
+                    let l = result.listings[i]
+                    out.push_str("{\"account\":")
+                    json_str(mut out, l.account_name)
+                    out.push_str(",\"price\":")
+                    json_str(mut out, "${vein_overlay.format_amount(l.amount)} ${vein_overlay.short_currency(l.currency)}")
+                    out.push_str(",\"age\":")
+                    json_str(mut out, vein_trade.format_relative_age(l.indexed, now))
+                    out.push_str(",\"buyout\":")
+                    out.push_str(if l.has_buyout { "true" } else { "false" })
+                    out.push_byte('}')
+                }
+                out.push_str("]")
+            }
+            _ => out.push_str(",\"count\":0,\"listings\":[]")
+        }
+        out.push_str("}\n")
+    } else {
+        out.push_str("$title ($rarity)\n$base · ${settings.league} · ${ms}ms\n")
+        if !err_text.is_empty() {
+            out.push_str("error: $err_text\n")
+        }
+        for i in 0..check.mods.len() {
+            let (tag, _) = vein_overlay.origin_badge_label(check.mods[i].origin, check.mods[i].affix_slot)
+            out.push_str("  $tag ${check.mods[i].text}\n")
+        }
+        out.push_str("url: ${check.browser_url()}\n")
+    }
+    let written = (try out.to_str()).ok() ?? ""
+    if (try std.sys.Stdio.write_out(written)) is .Err(err) {
+        std.sys.Stdio.eprintln("vein: stdout write failed: ${std.text.show(err)}")
+    }
+    if err_text.is_empty() { 0u8 } else { 1u8 }
+}
+
+priv fn open_startup_splash_hud() -> Option<ui.Window> needs { ui.WindowHost, ui.WaylandHost } {
+    let hud_mode = ui.SurfaceMode.OverlayHud {
+        start_hidden: false
+        ignores_mouse: true
+    }
+    let hud = if std.os.target() is .Linux {
+        let opts = ui.WaylandOptions {
+            layer: .Some(.Overlay)
+            top: .None
+            right: .None
+            bottom: .None
+            left: .None
+            exclusive_zone: -1
+            keyboard: .None
+        }
+        ui.Window.open_layer(STARTUP_SPLASH_W, STARTUP_SPLASH_H, "vein-splash", ui.tokens.Theme.Dark, hud_mode, opts)
+    } else {
+        ui.Window.open(STARTUP_SPLASH_W, STARTUP_SPLASH_H, "vein-splash", ui.tokens.Theme.Dark, hud_mode)
+    }
+    if !hud.is_open() {
+        return .None
+    }
+    .Some(move hud)
+}
+
+priv fn open_overlay_window(
+    canvas_w: f32,
+    canvas_h: f32,
+    start_hidden: bool,
+) -> ui.Window needs { ui.WindowHost, ui.WaylandHost } {
+    if std.os.target() is .Linux {
+        let mode = ui.SurfaceMode.FloatingPanel {
+            start_hidden
+            focus: .Activating
+            ignores_mouse: false
+            min_w_pt: 240.0
+            min_h_pt: 40.0
+        }
+        let opts = ui.WaylandOptions {
+            layer: .Some(.Overlay)
+            top: .Some(0)
+            right: .Some(0)
+            bottom: .Some(0)
+            left: .Some(0)
+            exclusive_zone: -1
+            keyboard: .Exclusive
+        }
+        return ui.Window.open_layer(canvas_w, canvas_h, "vein", ui.tokens.Theme.Dark, mode, opts)
+    }
+    let mode = ui.SurfaceMode.FloatingPanel {
+        start_hidden
+        focus: .Activating
+        ignores_mouse: false
+        min_w_pt: 240.0
+        min_h_pt: 40.0
+    }
+    ui.Window.open(canvas_w, canvas_h, "vein", ui.tokens.Theme.Dark, mode)
+}
+
+priv fn cli_item_arg() -> Option<str> needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        if args[i] == "--item" && i + 1 < args.len() {
+            return .Some(args[i + 1].clone())
+        }
+    }
+    .None
+}
+
+
+priv struct StartupSplashHolder {
+    pub hud: Option<ui.Window> = .None
+    pub scene: Option<ui.Scene<Msg>> = .None
+    pub start_ms: u64 = 0
+    pub until_ms: u64 = 0
+    pub logo: Option<ui.ImageId> = .None
+    pub logo_glow: Option<ui.ImageId> = .None
+    pub logo_glow_core: Option<ui.ImageId> = .None
+    pub logo_glow_mid: Option<ui.ImageId> = .None
+    pub logo_glow_outer: Option<ui.ImageId> = .None
+}
+
+priv fn splash_is_active(holder: StartupSplashHolder) -> bool {
+    holder.until_ms > 0
+}
+
+priv fn splash_close_and_reset(mut holder: StartupSplashHolder) needs { ui.WindowHost } {
+    holder.until_ms = 0
+    holder.start_ms = 0
+    holder.logo = .None
+    holder.logo_glow = .None
+    holder.logo_glow_core = .None
+    holder.logo_glow_mid = .None
+    holder.logo_glow_outer = .None
+    holder.scene = .None
+    if std.mem.replace(mut holder.hud, .None) is .Some(hud) {
+        hud.close()
+    }
+}
+
+priv fn splash_init_if_hidden(
+    mut holder: StartupSplashHolder,
+    start_hidden: bool,
+    settings: vein_platform.AppSettings,
+    system_tray: Option<vein_platform.SystemTray>,
+) needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    if !start_hidden {
+        return
+    }
+    if open_startup_splash_hud() is .Some(hud) {
+        fonts_install(mut hud)
+        let splash_icons = IconGpuStore.new()
+        seed_brand_logo(mut hud, mut splash_icons)
+        let logo_id = splash_icons.get("brand:vein")
+        let logo_glow_id = splash_icons.get("brand:vein_glow")
+        let logo_glow_core_id = splash_icons.get("brand:vein_glow_core")
+        let logo_glow_mid_id = splash_icons.get("brand:vein_glow_mid")
+        let logo_glow_outer_id = splash_icons.get("brand:vein_glow_outer")
+        let hud_scene = ui.Scene.open<Msg>(128u64, STARTUP_SPLASH_W, STARTUP_SPLASH_H)
+        let now_splash_ms = std.sys.Clock.now() / 1_000_000
+        let splash_dur = if settings.reduced_motion { STARTUP_SPLASH_REDUCED_MS } else { STARTUP_SPLASH_DURATION_MS }
+        let hud_state = StartupSplashState {
+            logo: logo_id
+            logo_glow: logo_glow_id
+            logo_glow_core: logo_glow_core_id
+            logo_glow_mid: logo_glow_mid_id
+            logo_glow_outer: logo_glow_outer_id
+            elapsed_ms: 0u64
+            reduced_motion: settings.reduced_motion
+            theme: settings.theme.clone()
+            dark_mode: settings.dark_mode
+        }
+        let hud_kind = hud_scene.step_host_with(hud_state, mut hud, draw_startup_splash)
+        let _ = hud.present(mut hud_scene, hud_kind, true)
+        holder.hud = .Some(move hud)
+        holder.scene = .Some(move hud_scene)
+        holder.start_ms = now_splash_ms
+        holder.until_ms = now_splash_ms + splash_dur
+        holder.logo = logo_id
+        holder.logo_glow = logo_glow_id
+        holder.logo_glow_core = logo_glow_core_id
+        holder.logo_glow_mid = logo_glow_mid_id
+        holder.logo_glow_outer = logo_glow_outer_id
+    } else {
+        let _ = vein_platform.notify_desktop(
+            system_tray,
+            "Vein",
+            "Vein opened in the background",
+            2500,
+        )
+    }
+}
+
+priv fn splash_tick(
+    mut holder: StartupSplashHolder,
+    handle: u64,
+    fallback_settings: vein_platform.AppSettings,
+    mut hud_ev_buf: buf<ui.engine.HostEvent>,
+) needs { ui.WindowHost, std.sys.Clock } {
+    if holder.until_ms == 0 {
+        return
+    }
+    let now_hud_ms = std.sys.Clock.now() / 1_000_000
+    if now_hud_ms >= holder.until_ms {
+        splash_close_and_reset(mut holder)
+        return
+    }
+    match std.mem.replace(mut holder.hud, .None) {
+        .Some(hud) => {
+            let h = hud
+            match std.mem.replace(mut holder.scene, .None) {
+                .Some(hud_scene) => {
+                    let sc = hud_scene
+                    let hud_into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut hud_ev_buf, 0u64, 8u64)
+                    let _ = h.poll(0u64, mut hud_into)
+                    let (hud_theme, hud_dark, hud_reduced) = match std.hot.try_box_take<Model>(handle) {
+                        .Some(m) => {
+                            let triple = (m.settings.theme.clone(), m.settings.dark_mode, effective_reduced_motion(m))
+                            let _ = std.hot.try_box_put<Model>(handle, m)
+                            triple
+                        }
+                        .None => (fallback_settings.theme.clone(), fallback_settings.dark_mode, fallback_settings.reduced_motion)
+                    }
+                    let elapsed_hud_ms = if now_hud_ms > holder.start_ms { now_hud_ms - holder.start_ms } else { 0u64 }
+                    let hud_state = StartupSplashState {
+                        logo: holder.logo
+                        logo_glow: holder.logo_glow
+                        logo_glow_core: holder.logo_glow_core
+                        logo_glow_mid: holder.logo_glow_mid
+                        logo_glow_outer: holder.logo_glow_outer
+                        elapsed_ms: elapsed_hud_ms
+                        reduced_motion: hud_reduced
+                        theme: hud_theme
+                        dark_mode: hud_dark
+                    }
+                    sc.invalidate()
+                    let hud_kind = sc.step_host_with(hud_state, mut h, draw_startup_splash)
+                    let _ = h.present(mut sc, hud_kind, true)
+                    holder.hud = .Some(move h)
+                    holder.scene = .Some(move sc)
+                }
+                .None => {
+                    holder.hud = .Some(move h)
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Chooses the main event-loop poll timeout in milliseconds.
+/// Linux hidden-resident tray idle relaxes to 500 ms because IPC/tray/evdev/wheel/gamepad
+/// descriptors wake immediately via `Window.watch_fd`.
+priv fn compute_idle_wait_ms(
+    active_or_anim: bool,
+    is_resident: bool,
+    is_visible: bool,
+    is_linux: bool,
+) -> u64 {
+    if active_or_anim {
+        16u64
+    } else if is_resident && !is_visible && is_linux {
+        500u64
+    } else {
+        100u64
+    }
+}
+
+priv fn field_has_keys(w: ui.Scene<Msg>) -> bool {
+    if w.eph.focus.is_none() { return false }
+    for f in w.slab.v.fields { if f.id == w.eph.focus && !f.read_only { return true } }
+    false
+}
+
+priv fn map_evdev_hotkey_event(move ev_item: vein_platform.HotkeyEvent) -> (Option<vein_platform.TriggerCommand>, Vec<vein_platform.ModifierKey>) {
+    match move ev_item {
+        .PriceCheckHoldPressed { held_modifiers } => (.Some(.PriceCheckHold), held_modifiers)
+        .PriceCheckHoldReleased => (.Some(.PriceCheckHoldRelease), [])
+        .PriceCheckLocked { held_modifiers } => (.Some(.PriceCheckLocked), held_modifiers)
+        .OpenSettings => (.Some(.Settings), [])
+        .ItemSearch => (.Some(.ItemSearch), [])
+        .FindItem { held_modifiers } => (.Some(.FindItem), held_modifiers)
+        .OpenWiki => (.Some(.OpenWiki), [])
+        .OpenCoe => (.Some(.OpenCoe), [])
+        .ToggleWidgets => (.Some(.ToggleWidgets), [])
+        .StopwatchToggle => (.Some(.StopwatchToggle), [])
+        .StopwatchReset => (.Some(.StopwatchReset), [])
+        .ChatCommand(id) => (.Some(.ChatCommand(id)), [])
+        .RegexHotkey(id) => (.Some(.RegexHotkey(id)), [])
+    }
+}
+
+priv fn poll_system_tray_actions(
+    tr: vein_platform.SystemTray,
+    mut cur: Model,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    bg_tx: std.sync.Sink<BgWorkerCmd>,
+    mut sh: ui.Window,
+    is_resident: bool,
+    mut is_visible: bool,
+    mut pending_deadline_ms: Option<u64>,
+    mut mini_toast_deadline_ms: Option<u64>,
+    mut copy_in_flight: bool,
+    mut last_tray_league: str,
+    mut last_tray_zone: Option<str>,
+) -> (bool, bool) needs {
+    ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
+} {
+    let changed = false
+    let quit = false
+    loop {
+        match tr.poll_action() {
+            .None => break
+            .Some(.Activate) | .Some(.ToggleOverlay) => {
+                changed = true
+                if dispatch_trigger_command(.ToggleOverlay, [], mut cur, cmd_tx, bg_tx, mut sh, is_resident, mut is_visible, mut pending_deadline_ms, mut mini_toast_deadline_ms, mut copy_in_flight) {
+                    quit = true
+                }
+            }
+            .Some(.PriceCheck) => {
+                changed = true
+                mini_toast_deadline_ms = .None
+                cur.screen = .Popup
+                if !is_visible {
+                    sh.set_visible(true)
+                    is_visible = true
+                }
+                cur.pending_effects.push(.RefreshClipboard)
+            }
+            .Some(.ItemSearch) => {
+                changed = true
+                mini_toast_deadline_ms = .None
+                cur.screen = .Search
+                cur.focus_search_field = true
+                if !is_visible {
+                    sh.set_visible(true)
+                    is_visible = true
+                }
+            }
+            .Some(.Settings) => {
+                changed = true
+                mini_toast_deadline_ms = .None
+                cur.screen = .Settings
+                if !is_visible {
+                    sh.set_visible(true)
+                    is_visible = true
+                }
+            }
+            .Some(.Quit) => {
+                quit = true
+            }
+        }
+    }
+    if cur.settings.league != last_tray_league || cur.current_zone != last_tray_zone {
+        last_tray_league = cur.settings.league.clone()
+        last_tray_zone = cur.current_zone.clone()
+        tr.update(last_tray_league, last_tray_zone)
+    }
+    (changed, quit)
+}
+
+priv fn poll_linux_wheel_deltas(
+    mut wl: vein_platform.EvdevWheelListener,
+    ctrl_held_now: bool,
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    mut cur: Model,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    bg_tx: std.sync.Sink<BgWorkerCmd>,
+    mut sh: ui.Window,
+    is_resident: bool,
+    mut is_visible: bool,
+    mut pending_deadline_ms: Option<u64>,
+    mut mini_toast_deadline_ms: Option<u64>,
+    mut copy_in_flight: bool,
+) needs {
+    ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
+} {
+    let deltas = wl.poll_deltas()
+    if deltas.is_empty() || !cur.settings.stash_scroll_enabled || !ctrl_held_now {
+        return
+    }
+    let poe2_focused = if hypr_client is .Some(hc) {
+        match hc.active_window() {
+            .Ok(.Some(win)) => vein_platform.is_poe2_window(win)
+            _ => false
+        }
+    } else {
+        true
+    }
+    if !poe2_focused {
+        return
+    }
+    for di in 0..deltas.len() {
+        let d = deltas[di]
+        if d != 0 {
+            let cmd: vein_platform.TriggerCommand = if d > 0 { .StashScrollLeft } else { .StashScrollRight }
+            let _ = dispatch_trigger_command(cmd, [], mut cur, cmd_tx, bg_tx, mut sh, is_resident, mut is_visible, mut pending_deadline_ms, mut mini_toast_deadline_ms, mut copy_in_flight)
+        }
+    }
+}
+
+priv fn apply_overlay_resize(
+    mut cur: Model,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+    use_canvas: bool,
+    want_w: f32,
+    want_h: f32,
+    mut last_w: f32,
+    mut last_h: f32,
+    mut win_x: f32,
+    win_y: f32,
+) needs { ui.WindowHost } {
+    let old_w = last_w
+    last_w = want_w
+    last_h = want_h
+    if use_canvas {
+        cur.card_w = want_w
+        cur.card_h = want_h
+        if cur.screen is .Popup {
+            let pos = vein_platform.normalize_results_position(cur.settings.results_position)
+            let next_x = if pos == "left" { cur.card_x - (want_w - old_w) } else { cur.card_x }
+            let (cx, cy) = clamp_card_origin(next_x, cur.card_y, want_w, want_h, cur.canvas_w, cur.canvas_h)
+            cur.card_x = cx
+            cur.card_y = cy
+        } else {
+            let (cx, cy) = centered_card_origin(want_w, want_h, cur.canvas_w, cur.canvas_h)
+            cur.card_x = cx
+            cur.card_y = cy
+        }
+    } else {
+        sh.set_logical_size(want_w.to_u32(), want_h.to_u32())
+        scene.slab.v.vw = want_w
+        scene.slab.v.vh = want_h
+        if std.os.target() is .Windows {
+            let pos = vein_platform.normalize_results_position(cur.settings.results_position)
+            if pos == "left" {
+                win_x -= want_w - old_w
+                let _ = sh.set_panel_origin(win_x, win_y)
+            }
+        }
+    }
+}

@@ -1,0 +1,583 @@
+namespace vein_app
+
+/// Critically damped spring transition matching `crypt`'s crisp zero-overshoot controls.
+pub fn detent_spring() -> ui.Transition {
+    .Curve(motion.Spring { duration: 0.12, bounce: 0.0 })
+}
+
+/// Tier-1 tray card container (`bg_base` with subtle obsidian depth and crisp hairline edge).
+pub fn card_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        gradient: .Some(ui.Gradient {
+            from: p.layer_01
+            to: p.bg_base
+            vertical: true
+        })
+        border: .Some(p.tray_edge)
+        border_w: 1.0
+        radius: R_CARD
+        corners: .Squircle
+        clip_children: true
+        pad: ui.Insets.xy(pad_h, pad_v)
+        color: .Some(p.text_base)
+        shadow_blur: if p.dark { 8.0 } else { 2.0 }
+        shadow_dy: if p.dark { 3.0 } else { 1.0 }
+        shadow_alpha: if p.dark { 0.34 } else { 0.05 }
+    })
+}
+
+/// Active/hero obsidian card with a subtle arterial crimson rim.
+pub fn hero_card_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.over_srgb(p.layer_01, p.bg_accent, 0.08)
+            to: p.bg_base
+            vertical: true
+        })
+        border: .Some(p.crimson_edge())
+        border_w: 1.0
+        radius: R_CARD
+        corners: .Squircle
+        clip_children: true
+        pad: ui.Insets.xy(pad_h, pad_v)
+        color: .Some(p.text_base)
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: 0.42
+    })
+}
+
+/// Razor-sharp top-edge hairline glint bar (rarity or arterial crimson accent).
+pub fn glint_bar(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.5 }, style: st })
+}
+
+/// Tier-2 floating overlay shell container.
+pub fn overlay_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.bg_deep)
+        border: .Some(p.float_edge)
+        border_w: 1.0
+        radius: R_FLOAT
+        corners: .Squircle
+        clip_children: true
+        pad: ui.Insets.xy(pad_h, pad_v)
+        color: .Some(p.text_base)
+        shadow_blur: 28.0
+        shadow_dy: 10.0
+        shadow_alpha: if p.dark { 0.44 } else { 0.12 }
+    })
+}
+
+/// Text style bound to `font` and `color`.
+pub fn text_style(mut v: ui.View<Msg>, font: ui.Font, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style {
+        font
+        color: .Some(color)
+    })
+}
+
+pub fn label_muted(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
+    v.text(key, text, text_style(mut v, font_desc(), p.text_muted))
+}
+
+/// 1pt horizontal hairline divider.
+pub fn divider_h(mut v: ui.View<Msg>, key: str, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.hair) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+/// 1pt vertical hairline divider.
+pub fn divider_v(mut v: ui.View<Msg>, key: str, height: f32, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.hair) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: height }, style: st })
+}
+
+/// Highlight style for keyboard/controller-navigable rows (subtle arterial crimson wash when focused).
+pub fn interactive_row_style(mut v: ui.View<Msg>, p: Palette, focused: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if focused { p.crimson_wash() } else { ui.Color.clear() })
+        hover_bg: .Some(if focused { p.crimson_wash() } else { p.hover })
+        border: .Some(if focused { p.crimson_edge() } else { ui.Color.clear() })
+        border_w: if focused { 1.0 } else { 0.0 }
+        radius: R_ROW
+        corners: .Squircle
+        pad: ui.Insets.xy(6.0, 3.0)
+        transition: detent_spring()
+    })
+}
+
+/// Primary arterial crimson CTA button (`Search`, `Save`, `Add command`). Raised with crimson rim glint.
+pub fn btn_primary(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let wp = widget_palette()
+    let st = v.style(ui.Style {
+        font: font_ui(12.0, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(p.bg_inverse)
+        hover_bg: .Some(wp.action_hover)
+        pressed_bg: .Some(wp.action_press)
+        border: .Some(color_alpha(wp.action_border, 0.72))
+        hover_border: .Some(wp.action_hover_border)
+        border_w: 1.0
+        color: .Some(p.text_inverse)
+        radius: R_KEY
+        pad: ui.Insets.xy(12.0, 5.0)
+        shadow_blur: 6.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.42
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+/// Tactile raised button showing a miniature inline shortcut keycap badge (`Search [S]`, `Open in Browser [B]`).
+pub fn btn_with_kbd(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    kbd: str,
+    primary: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let btn_st = if primary {
+        let wp = widget_palette()
+        v.style(ui.Style {
+            bg: .Some(p.bg_inverse)
+            hover_bg: .Some(wp.action_hover)
+            pressed_bg: .Some(wp.action_press)
+            border: .Some(color_alpha(wp.action_border, 0.72))
+            hover_border: .Some(wp.action_hover_border)
+            border_w: 1.0
+            radius: R_KEY
+            pad: ui.Insets.xy(10.0, 0.0)
+            shadow_blur: 6.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.42
+            transition: detent_spring()
+            focus_for: id
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.key)
+            hover_bg: .Some(p.key_hover)
+            pressed_bg: .Some(p.key_press)
+            border: .Some(p.key_edge)
+            hover_border: .Some(p.crimson_edge())
+            border_w: 1.0
+            radius: R_KEY
+            pad: ui.Insets.xy(10.0, 0.0)
+            shadow_blur: 1.5
+            shadow_dy: 1.0
+            shadow_alpha: if p.dark { 0.45 } else { 0.10 }
+            transition: detent_spring()
+            focus_for: id
+        })
+    }
+    let ink = if primary { p.text_inverse } else { p.text_base }
+    let cap_bg = if primary {
+        ui.Color.mix_srgb(p.bg_inverse, p.text_inverse, 0.16)
+    } else {
+        p.well_tray
+    }
+    let cap_border = if primary {
+        ui.Color.mix_srgb(p.bg_inverse, p.text_inverse, 0.30)
+    } else {
+        p.border_base
+    }
+    let cap_ink = if primary { p.text_inverse } else { p.text_muted }
+    let cap_st = v.style(ui.Style {
+        bg: .Some(cap_bg)
+        border: .Some(cap_border)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(4.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, style: btn_st }) { mut v =>
+        v.on_click(move msg)
+        v.text("lbl", label, text_style(mut v, font_ui(12.0, if primary { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center), ink))
+        v.row("cap", ui.Box { w: .Hug, min_w: 17.0, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: cap_st }) { mut v =>
+            v.text("k", kbd, text_style(mut v, font_ui(10.0, ui.FACE_SEMIBOLD, .Center), cap_ink))
+        }
+    }
+}
+
+/// Visual variant for `btn_with_kbd_shimmer` (avoids multiple boolean flags).
+@derive(Copy, Eq)
+pub enum ShimmerBtnKind {
+    Primary
+    Secondary
+}
+
+/// Like `btn_with_kbd`, adding a living arterial crimson blood wave, top-rim meniscus, and
+/// clinging/oozing blood droplets clipped cleanly inside the button bounds without widening `.Hug`.
+pub fn btn_with_kbd_shimmer(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    kbd: str,
+    kind: ShimmerBtnKind,
+    anim_ms: u64,
+    reduced_motion: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let primary = kind is .Primary
+    let id = v.scope_id().child(key)
+    let hovered = v.is_hovered(id)
+    let wp = widget_palette()
+    let prim_bg = ui.Color.mix_srgb(p.bg_inverse, wp.primary_tint, 0.34)
+    let prim_hover = ui.Color.mix_srgb(p.bg_inverse, wp.primary_tint, 0.20)
+    let prim_press = ui.Color.mix_srgb(p.bg_inverse, wp.primary_tint, 0.48)
+    let btn_st = if primary {
+        v.style(ui.Style {
+            bg: .Some(prim_bg)
+            hover_bg: .Some(prim_hover)
+            pressed_bg: .Some(prim_press)
+            border: .Some(color_alpha(wp.primary_border, 0.58))
+            hover_border: .Some(color_alpha(wp.primary_hover_border, 0.80))
+            border_w: 1.0
+            radius: R_KEY
+            clip_children: true
+            pad: ui.Insets.zero()
+            shadow_blur: 4.0
+            shadow_dy: 1.5
+            shadow_alpha: 0.36
+            transition: detent_spring()
+            focus_for: id
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.key)
+            hover_bg: .Some(p.key_hover)
+            pressed_bg: .Some(p.key_press)
+            border: .Some(p.key_edge)
+            hover_border: .Some(p.crimson_edge())
+            border_w: 1.0
+            radius: R_KEY
+            clip_children: true
+            pad: ui.Insets.zero()
+            shadow_blur: 1.5
+            shadow_dy: 1.0
+            shadow_alpha: if p.dark { 0.45 } else { 0.10 }
+            transition: detent_spring()
+            focus_for: id
+        })
+    }
+    let ink = if primary { wp.primary_ink } else { p.text_base }
+    let cap_bg = if primary {
+        ui.Color.mix_srgb(prim_bg, wp.primary_shadow_tint, 0.32)
+    } else {
+        p.well_tray
+    }
+    let cap_border = if primary {
+        color_alpha(wp.primary_glint, 0.32)
+    } else {
+        p.border_base
+    }
+    let cap_ink = if primary { wp.primary_cap_ink } else { p.text_muted }
+    let cap_st = v.style(ui.Style {
+        bg: .Some(cap_bg)
+        border: .Some(cap_border)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(4.0, 0.0)
+    })
+    let sh_ov = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+    let sweep_span = label.len().to_f32() * 7.2 + kbd.len().to_f32() * 8.0 + 48.0
+    let fx_spec = ButtonBloodSpec {
+        span_w: sweep_span
+        kind
+        hovered
+        anim_ms
+        reduced_motion
+    }
+
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 } }) { mut v =>
+        v.on_click(move msg)
+        v.stack("${key}_box", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, style: btn_st }) { mut v =>
+            v.row("${key}_in", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                v.text("lbl", label, text_style(mut v, font_ui(12.0, if primary { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center), ink))
+                v.row("cap", ui.Box { w: .Hug, min_w: 17.0, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: cap_st }) { mut v =>
+                    v.text("k", kbd, text_style(mut v, font_ui(10.0, ui.FACE_SEMIBOLD, .Center), cap_ink))
+                }
+            }
+            if hovered {
+                v.canvas_styled("${key}_sh", ui.Size { w: 1.0, h: 28.0 }, sh_ov) { mut c, _t =>
+                    draw_button_hover_sheen(mut c, fx_spec)
+                }
+            }
+        }
+        if hovered {
+            v.canvas_styled("${key}_dr", ui.Size { w: 1.0, h: 28.0 }, sh_ov) { mut c, _t =>
+                draw_button_outer_drip(mut c, fx_spec)
+            }
+        }
+    }
+}
+
+/// Finds a scroll container's latest measured geometry by node id bits.
+pub fn find_scroll_metric(metrics: [ScrollMetric], key: u64) -> Option<ScrollMetric> {
+    for i in 0..metrics.len() {
+        if metrics[i].key == key {
+            return .Some(metrics[i])
+        }
+    }
+    .None
+}
+
+/// Reusable vertical scroll container with a sleek, draggable `4pt` scrollbar thumb that appears on overflow.
+/// Returns the container's node ID bits so callers can drive keyboard scroll-into-view.
+@inline
+pub fn scroll_box(
+    mut v: ui.View<Msg>,
+    key: str,
+    metrics: [ScrollMetric],
+    b: ui.Box,
+    p: Palette,
+    body: |mut ui.View<Msg>| -> (),
+) -> u64 {
+    let out_key: u64 = 0u64
+    v.row("${key}_frame", ui.Box { w: b.w, min_w: b.min_w, max_w: b.max_w, h: b.h, min_h: b.min_h, max_h: b.max_h, gap: 0.0 }) { mut v =>
+        let g = v.open_scroll(key, ui.Box {
+            w: .Fill
+            min_w: 0.0
+            h: .Fill
+            min_h: 0.0
+            gap: b.gap
+            pad: b.pad
+            style: b.style
+        })
+        let scroll_key: u64 = if v.decl.id.len() > 0 { v.decl.id[v.decl.id.len() - 1].bits } else { 0u64 }
+        out_key = scroll_key
+        if !v.is_probe || ui.engine.probe_enter(v) {
+            body(mut v)
+        }
+        v.end(move g)
+
+        if find_scroll_metric(metrics, scroll_key) is .Some(m) && m.most > 1.0 && m.height > 16.0 {
+            let pad_y: f32 = 4.0
+            let track_h = ui.nonneg_f32(m.height - pad_y * 2.0)
+            let content_h = m.height + m.most
+            let min_thumb: f32 = if track_h < 28.0 { track_h } else { 28.0 }
+            let raw_thumb = track_h * (m.height / content_h)
+            let thumb_h = if raw_thumb < min_thumb { min_thumb } else if raw_thumb > track_h { track_h } else { raw_thumb }
+            let travel = ui.nonneg_f32(track_h - thumb_h)
+            let ratio = ui.clamp01(m.offset / m.most)
+            let top_gap = pad_y + travel * ratio
+
+            let rail_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                hover_bg: .Some(p.hover)
+                radius: 5.0
+            })
+            let thumb_st = v.style(ui.Style {
+                bg: .Some(p.border_strong)
+                hover_bg: .Some(p.text_accent)
+                corners: .Capsule
+            })
+            let s_key = scroll_key
+            let s_most = m.most
+            v.col("${key}_sbar", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, style: rail_st }) { mut v =>
+                v.on_drag { ev =>
+                    match ev.kind {
+                        .Start | .Move => {
+                            let frac = if travel > 0.0 {
+                                ui.clamp01((ev.y - ev.rect.y - pad_y - thumb_h * 0.5) / travel)
+                            } else {
+                                0.0
+                            }
+                            .Some(.SetScrollOffset(s_key, frac * s_most, s_most))
+                        }
+                        _ => .None
+                    }
+                }
+                v.spacer("sb_top", .Fixed { pt: 1.0 }, .Fixed { pt: top_gap })
+                v.rect("sb_thumb", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: thumb_h }, style: thumb_st })
+            }
+        }
+    }
+    out_key
+}
+
+/// Tactile raised neutral `Key` button (`Browser`, `Load Leagues`, `Paste cURL`).
+pub fn btn_neutral(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: font_ui(12.0, ui.FACE_MEDIUM, .Center)
+        bg: .Some(p.key)
+        hover_bg: .Some(p.key_hover)
+        pressed_bg: .Some(p.key_press)
+        border: .Some(p.key_edge)
+        hover_border: .Some(p.crimson_edge())
+        border_w: 1.0
+        color: .Some(p.text_base)
+        radius: R_KEY
+        pad: ui.Insets.xy(11.0, 5.0)
+        shadow_blur: 1.5
+        shadow_dy: 1.0
+        shadow_alpha: if p.dark { 0.45 } else { 0.10 }
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+/// Compact raised `Key` button for inline table/listing rows (`Hideout`, `Trade`, `Copy`).
+pub fn btn_small(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: font_ui(11.0, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(p.key)
+        hover_bg: .Some(p.key_hover)
+        pressed_bg: .Some(p.key_press)
+        border: .Some(p.key_edge)
+        hover_border: .Some(p.crimson_edge())
+        border_w: 1.0
+        color: .Some(p.text_base)
+        radius: R_CELL
+        pad: ui.Insets.xy(9.0, 3.0)
+        shadow_blur: 1.2
+        shadow_dy: 1.0
+        shadow_alpha: if p.dark { 0.40 } else { 0.09 }
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 23.0 }, st, move msg)
+}
+
+/// Quiet ghost action link (`Wiki`, `db`, `CoE`, `Settings`, `×`).
+pub fn btn_ghost(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: font_ui(11.5, ui.FACE_MEDIUM, .Center)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.pressed)
+        color: .Some(p.text_muted)
+        hover_color: .Some(p.text_base)
+        radius: R_CELL
+        pad: ui.Insets.xy(7.0, 3.0)
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 23.0 }, st, move msg)
+}
+
+/// Subtle tinted danger `Key` button (`Remove`, `Close completely`).
+pub fn btn_danger(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let tc = p.tone(.Danger)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: font_ui(11.5, ui.FACE_MEDIUM, .Center)
+        bg: .Some(tc.fill)
+        hover_bg: .Some(ui.Color.over_srgb(p.bg_base, p.danger, 0.25))
+        pressed_bg: .Some(ui.Color.over_srgb(p.bg_base, p.danger, 0.34))
+        border: .Some(tc.border)
+        border_w: 1.0
+        color: .Some(tc.ink)
+        radius: R_CELL
+        pad: ui.Insets.xy(10.0, 4.0)
+        shadow_blur: 1.2
+        shadow_dy: 1.0
+        shadow_alpha: if p.dark { 0.35 } else { 0.08 }
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 25.0 }, st, move msg)
+}
+
+/// Compact `28x28` icon-only danger button (calm muted rest state, red tint on hover).
+pub fn icon_btn_danger(mut v: ui.View<Msg>, key: str, icon: IconKind, p: Palette, move msg: Msg) {
+    let tc = p.tone(.Danger)
+    let id = v.scope_id().child(key)
+    let hovered = v.is_hovered(id)
+    let st = v.style(ui.Style {
+        bg: .Some(if hovered { tc.fill } else { ui.Color.clear() })
+        hover_bg: .Some(tc.fill)
+        pressed_bg: .Some(ui.Color.over_srgb(p.bg_base, p.danger, 0.30))
+        border: .Some(if hovered { tc.border } else { ui.Color.clear() })
+        border_w: 1.0
+        radius: R_KEY
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        draw_icon(mut v, "ic", icon, 14.0, if hovered { tc.ink } else { p.text_muted })
+    }
+}
+
+/// Compact mod-selector-style toggle chip (`[✓] Auto-send` / `[ ] Auto-paste`).
+/// Returns `true` when hovered so the parent view can render a hover tooltip.
+pub fn mod_style_toggle(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    active: bool,
+    p: Palette,
+    move msg: Msg,
+) -> bool {
+    let tc = p.tone(.Accent)
+    let id = v.scope_id().child(key)
+    let hovered = v.is_hovered(id)
+    let st = v.style(ui.Style {
+        bg: .Some(if active { tc.fill } else { p.key })
+        hover_bg: .Some(if active { ui.Color.over_srgb(tc.fill, tc.ink, 0.12) } else { p.key_hover })
+        pressed_bg: .Some(p.key_press)
+        border: .Some(if active { tc.border } else { p.key_edge })
+        border_w: 1.0
+        radius: R_KEY
+        pad: ui.Insets.xy(7.0, 0.0)
+        shadow_blur: 1.2
+        shadow_dy: 1.0
+        shadow_alpha: if p.dark { 0.36 } else { 0.08 }
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        let sq_st = v.style(ui.Style {
+            bg: .Some(if active { p.bg_accent } else { p.well_tray })
+            border: .Some(if active { p.bg_accent } else { p.well_edge })
+            border_w: 1.0
+            radius: 4.0
+        })
+        v.row("sq", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center, style: sq_st }) { mut v =>
+            if active {
+                draw_icon(mut v, "ck", .Check, 10.0, p.text_inverse)
+            } else {
+                v.text("pl", "+", text_style(mut v, font_ui(10.5, ui.FACE_BOLD, .Center), p.text_faint))
+            }
+        }
+        v.text("lbl", label, text_style(mut v, font_ui(11.5, ui.FACE_MEDIUM, .Left), if active { tc.ink } else { p.text_muted }))
+    }
+    hovered
+}
+
+/// Clickable footer league link shared across popup, empty popup, and economy search.
+/// First click arms `"Press again to change"`; second click jumps to Settings → General (league focused).
+pub fn footer_league_btn(mut v: ui.View<Msg>, key: str, league: str, armed: bool, p: Palette) {
+    let id = v.scope_id().child(key)
+    let lbl = if armed { "Press again to change" } else { league }
+    let tc = p.tone(.Accent)
+    let st = v.style(ui.Style {
+        font: font_ui(11.5, if armed { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Right)
+        bg: .Some(if armed { tc.fill } else { ui.Color.clear() })
+        hover_bg: .Some(if armed { tc.fill } else { p.hover })
+        border: .Some(if armed { tc.border } else { ui.Color.clear() })
+        border_w: if armed { 1.0 } else { 0.0 }
+        color: .Some(if armed { tc.ink } else { p.text_muted })
+        hover_color: .Some(if armed { tc.ink } else { p.text_base })
+        radius: 5.0
+        pad: ui.Insets.xy(7.0, 2.0)
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, lbl, .Hug, .Fixed { pt: 21.0 }, st, .ClickFooterLeague)
+}

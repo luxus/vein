@@ -20,26 +20,44 @@ test "layer 1 item_db loads compact and full EE2 entries with O(1) lookup" {
 {"n":"Ab Aeterno","ns":"U","u":"Runemastered Grand Cuisses","t":["runeforged"]}
 {"n":"Ab Aeterno","ns":"U","u":"Grand Cuisses","i":"https://web.poecdn.com/gen/image/ab.png","t":["str_dex_int_armour"]}
 """
-    let .Some(db) = load_item_database(sample) else { assert false; return }
+    let .Some(db) = load_item_database(sample) else {
+        assert false
+        return
+    }
     assert db.entry_count() == 5
 
-    let .Some(vest) = db.lookup_base("slipstrike vest") else { assert false; return }
+    let .Some(vest) = db.lookup_base("slipstrike vest") else {
+        assert false
+        return
+    }
     assert vest.category == .BodyArmour && vest.kind == .Item
 
-    let .Some(belt) = db.lookup_unique("BYRNABAS") else { assert false; return }
+    let .Some(belt) = db.lookup_unique("BYRNABAS") else {
+        assert false
+        return
+    }
     assert belt.unique_base is .Some("Wide Belt")
     assert belt.icon_url is .Some("https://web.poecdn.com/gen/image/test.png")
 
-    let .Some(gem) = db.lookup_gem("Spark") else { assert false; return }
+    let .Some(gem) = db.lookup_gem("Spark") else {
+        assert false
+        return
+    }
     assert gem.category == .SkillGem
 
     // Prefers entry with icon and without runeforged tag.
-    let .Some(ab) = db.lookup_unique("Ab Aeterno") else { assert false; return }
+    let .Some(ab) = db.lookup_unique("Ab Aeterno") else {
+        assert false
+        return
+    }
     assert ab.unique_base is .Some("Grand Cuisses")
     assert ab.icon_url is .Some("https://web.poecdn.com/gen/image/ab.png")
 
     let stats_json = "{\"result\":[{\"id\":\"explicit\",\"entries\":[{\"id\":\"explicit.stat_99\",\"text\":\"+#% increased Mana Cost\",\"type\":\"explicit\"}]}]}"
-    let .Some(sdb) = load_stat_database_with_polarity(stats_json, "[]", "[\"stat_99\"]") else { assert false; return }
+    let .Some(sdb) = load_stat_database_with_polarity(stats_json, "[]", "[\"stat_99\"]") else {
+        assert false
+        return
+    }
     assert sdb.is_lower_better("explicit.stat_99")
     assert !sdb.is_lower_better("explicit.stat_123")
 
@@ -50,7 +68,10 @@ Byrnabas
 --------
 Item Level: 80
 """
-    let .Ok(parsed) = parse_item_with_db(raw_item, sdb, .Some(db.clone())) else { assert false; return }
+    let .Ok(parsed) = parse_item_with_db(raw_item, sdb, .Some(db.clone())) else {
+        assert false
+        return
+    }
     assert parsed.base_type is .Some("Wide Belt")
 
     let raw_cost = """
@@ -63,7 +84,10 @@ Item Level: 70
 --------
 12% increased Mana Cost
 """
-    let .Ok(cost_item) = parse_item_with_db(raw_cost, sdb, .Some(db)) else { assert false; return }
+    let .Ok(cost_item) = parse_item_with_db(raw_cost, sdb, .Some(db)) else {
+        assert false
+        return
+    }
     assert cost_item.modifiers.len() == 1
     assert cost_item.modifiers[0].lower_is_better
 }
@@ -72,7 +96,10 @@ test "layer 1 real generated items.ndjson and lower_better_stats.json load clean
     provide { std.sys.SystemFs } {
         let items_bytes = read_layer_data_file("items.ndjson")
         assert items_bytes.len() > 10000
-        let .Some(idb) = load_item_database(items_bytes) else { assert false; return }
+        let .Some(idb) = load_item_database(items_bytes) else {
+            assert false
+            return
+        }
         assert idb.entry_count() >= 3000
         assert idb.lookup_unique("Byrnabas") is .Some(_)
         assert idb.lookup_base("Slipstrike Vest") is .Some(e) && e.category == .BodyArmour
@@ -80,7 +107,10 @@ test "layer 1 real generated items.ndjson and lower_better_stats.json load clean
         let lb_bytes = read_layer_data_file("lower_better_stats.json")
         let stats_bytes = read_layer_data_file("trade2_stats.json")
         let aliases_bytes = read_layer_data_file("stat_aliases.json")
-        let .Some(sdb) = load_stat_database_with_polarity(stats_bytes, aliases_bytes, lb_bytes) else { assert false; return }
+        let .Some(sdb) = load_stat_database_with_polarity(stats_bytes, aliases_bytes, lb_bytes) else {
+            assert false
+            return
+        }
         assert sdb.lower_better_suffixes.len() >= 10
     }
 }
@@ -89,7 +119,10 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
     provide { std.sys.SystemFs } {
         let raw = read_layer_data_file("smart_rules.json")
         assert raw.len() > 100
-        let .Ok(loaded) = load_smart_rules_json(raw) else { assert false; return }
+        let .Ok(loaded) = load_smart_rules_json(raw) else {
+            assert false
+            return
+        }
         let defaults = SmartRuleSet.default_rules()
         assert loaded.scoring.max_picks == defaults.scoring.max_picks
         assert loaded.scoring.rules.len() == defaults.scoring.rules.len()
@@ -113,7 +146,10 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
         assert loaded.market_analysis.moderate_min_listings == defaults.market_analysis.moderate_min_listings
 
         let ee2_raw = read_layer_data_file("ee2_parity.json")
-        let .Ok(ee2_loaded) = load_smart_rules_json(ee2_raw) else { assert false; return }
+        let .Ok(ee2_loaded) = load_smart_rules_json(ee2_raw) else {
+            assert false
+            return
+        }
         let ee2_defaults = SmartRuleSet.ee2_parity_rules()
         assert ee2_loaded.count_groups.len() == ee2_defaults.count_groups.len()
         assert ee2_loaded.item_filters.disable_defence_on_magic_normal == ee2_defaults.item_filters.disable_defence_on_magic_normal
@@ -146,7 +182,10 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
   }
 }
 """
-    let .Ok(custom) = load_smart_rules_json(custom_json) else { assert false; return }
+    let .Ok(custom) = load_smart_rules_json(custom_json) else {
+        assert false
+        return
+    }
     let m = ModInput {
         origin: .Explicit
         text: "12 to Thorns damage"

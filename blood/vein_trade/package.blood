@@ -4,6 +4,15 @@ Package {
     deps: [
         Dep {
             name: "vein_core"
+            caps: [.Fs]
+        }
+        Dep {
+            name: "http"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood.git"
+                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                path: "pkg/http"
+            }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
     ]

@@ -1,37 +1,5 @@
 namespace vein_core
 
-test "http_bridge method validation and redirect header stripping" {
-    assert parse_http_method("GET") is .Ok(http.Method.Get)
-    assert parse_http_method("post") is .Ok(http.Method.Post)
-    assert parse_http_method("DELETE") is .Ok(http.Method.Delete)
-    assert parse_http_method("CONNECT") is .Err(_)
-    assert parse_http_method("FOOBAR") is .Err(_)
-    assert parse_http_method("") is .Err(_)
-
-    let u1 = http.Url { scheme: http.Scheme.Https, host: "www.pathofexile.com", port: 443, target: "/a" }
-    let u2 = http.Url { scheme: http.Scheme.Https, host: "WWW.PATHOFEXILE.COM", port: 443, target: "/b" }
-    let u3 = http.Url { scheme: http.Scheme.Https, host: "cdn.pathofexile.com", port: 443, target: "/b" }
-    let u4 = http.Url { scheme: http.Scheme.Http, host: "www.pathofexile.com", port: 80, target: "/b" }
-    let u5 = http.Url { scheme: http.Scheme.Https, host: "www.pathofexile.com", port: 8443, target: "/b" }
-    assert !redirect_changes_origin(u1, u2)
-    assert redirect_changes_origin(u1, u3)
-    assert redirect_changes_origin(u1, u4)
-    assert redirect_changes_origin(u1, u5)
-
-    let hdrs: Vec<(str, str)> = [
-        ("Cookie", "POESESSID=secret"),
-        ("Authorization", "Bearer tok"),
-        ("proxy-authorization", "Basic abc"),
-        ("HOST", "www.pathofexile.com"),
-        ("User-Agent", "vein/1.0"),
-        ("Accept", "application/json"),
-    ]
-    let stripped = strip_sensitive_redirect_headers(hdrs.view_of())
-    assert stripped.len() == 2
-    assert stripped[0].0 == "User-Agent"
-    assert stripped[1].0 == "Accept"
-}
-
 test "rate_limit alignment, 429 cap, out-of-order prune, policy cap, pre-header record" {
     // Malformed first triple must not shift index alignment of second triple.
     let pairs = parse_rate_limit_header("bad,5:60:120", "99:10:0,3:60:10")

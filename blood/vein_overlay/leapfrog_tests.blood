@@ -59,8 +59,14 @@ test "Match >= N of M emits native trade2 count group for single-ID mods and pre
     assert check.effective_min_match_count() == .Some(target)
     let req_cnt = check.build_request()
     assert req_cnt.query.stats[0].group_type == "count"
-    let .Some(range) = req_cnt.query.stats[0].value else { assert false; return }
-    let .Some(min_v) = range.min else { assert false; return }
+    let .Some(range) = req_cnt.query.stats[0].value else {
+        assert false
+        return
+    }
+    let .Some(min_v) = range.min else {
+        assert false
+        return
+    }
     assert std.f64.abs(min_v - target.to_f64()) < 1e-6
     let last_group = req_cnt.query.stats[req_cnt.query.stats.len() - 1]
     assert last_group.group_type == "not"
@@ -77,12 +83,18 @@ test "Match >= N of M emits native trade2 count group for single-ID mods and pre
 test "roll_percentile computes normal, inverted lower-is-better, and None for constant rolls" {
     let m_mid = make_test_mod(.Explicit, "explicit.stat_10", "+50 to Life", 50.0, 40.0, 60.0)
     let row_mid = ModFilterRow.from_parsed(m_mid, ModFilterBuildOptions {}, .None, .None)
-    let .Some(p_mid) = row_mid.roll_percentile else { assert false; return }
+    let .Some(p_mid) = row_mid.roll_percentile else {
+        assert false
+        return
+    }
     assert std.f64.abs(p_mid - 0.5) < 1e-6
 
     let m_max = make_test_mod(.Explicit, "explicit.stat_11", "+60 to Life", 60.0, 40.0, 60.0)
     let row_max = ModFilterRow.from_parsed(m_max, ModFilterBuildOptions {}, .None, .None)
-    let .Some(p_max) = row_max.roll_percentile else { assert false; return }
+    let .Some(p_max) = row_max.roll_percentile else {
+        assert false
+        return
+    }
     assert std.f64.abs(p_max - 1.0) < 1e-6
 
     // Lower-is-better inverted range (like Caged Mammoth Detonation Time: 65(75-25) -> 25 is best).
@@ -94,7 +106,10 @@ test "roll_percentile computes normal, inverted lower-is-better, and None for co
         values: [vein_core.ModValue { value: 65.0, min: .Some(25.0), max: .Some(75.0) }]
     }
     let row_inv = ModFilterRow.from_parsed(m_inv, ModFilterBuildOptions {}, .None, .None)
-    let .Some(p_inv) = row_inv.roll_percentile else { assert false; return }
+    let .Some(p_inv) = row_inv.roll_percentile else {
+        assert false
+        return
+    }
     assert std.f64.abs(p_inv - 0.2) < 1e-6
 
     let m_const = make_test_mod(.Explicit, "explicit.stat_12", "+10 to Strength", 10.0, 10.0, 10.0)
@@ -121,9 +136,15 @@ test "market_analysis normalizes currencies, flags price-fixers, and assigns con
             }
         ]
     }
-    let .Some(div_ex) = currency_to_exalted("divine", 2.0, .Some(snap.clone())) else { assert false; return }
+    let .Some(div_ex) = currency_to_exalted("divine", 2.0, .Some(snap.clone())) else {
+        assert false
+        return
+    }
     assert std.f64.abs(div_ex - 200.0) < 1e-6
-    let .Some(chaos_ex) = currency_to_exalted("chaos", 4.0, .Some(snap.clone())) else { assert false; return }
+    let .Some(chaos_ex) = currency_to_exalted("chaos", 4.0, .Some(snap.clone())) else {
+        assert false
+        return
+    }
     assert std.f64.abs(chaos_ex - 20.0) < 1e-6
 
     let now_unix: u64 = 1_760_000_000
@@ -205,7 +226,10 @@ test "smart_relax suggests prioritized actions only for 0-2 listings and applies
 
 test "item_affix_summary and toggle_open_affix_filter handle Magic, Rare, and Rare Jewel" {
     let rare_item = make_test_rare_item(80, 2, 2, [])
-    let .Some(s1) = vein_core.item_affix_summary(rare_item) else { assert false; return }
+    let .Some(s1) = vein_core.item_affix_summary(rare_item) else {
+        assert false
+        return
+    }
     assert s1.prefixes == 2 && s1.suffixes == 2 && s1.empty_prefixes == 1 && s1.empty_suffixes == 1
 
     let magic_item = vein_core.ParsedItem {
@@ -215,7 +239,10 @@ test "item_affix_summary and toggle_open_affix_filter handle Magic, Rare, and Ra
         prefix_count: .Some(1)
         suffix_count: .Some(1)
     }
-    let .Some(s2) = vein_core.item_affix_summary(magic_item) else { assert false; return }
+    let .Some(s2) = vein_core.item_affix_summary(magic_item) else {
+        assert false
+        return
+    }
     assert s2.empty_prefixes == 0 && s2.empty_suffixes == 0
 
     let jewel_item = vein_core.ParsedItem {
@@ -225,7 +252,10 @@ test "item_affix_summary and toggle_open_affix_filter handle Magic, Rare, and Ra
         prefix_count: .Some(2)
         suffix_count: .Some(2)
     }
-    let .Some(s3) = vein_core.item_affix_summary(jewel_item) else { assert false; return }
+    let .Some(s3) = vein_core.item_affix_summary(jewel_item) else {
+        assert false
+        return
+    }
     assert s3.max_prefixes == 2 && s3.max_suffixes == 2 && s3.empty_prefixes == 0 && s3.empty_suffixes == 0
 
     let check = ActiveCheck.new(

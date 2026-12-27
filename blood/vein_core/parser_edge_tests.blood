@@ -1,0 +1,482 @@
+namespace vein_core
+
+test "normalizes inverted and negative roll ranges on reduced modifiers" {
+    let (_, cap_neg) = extract_numbers_and_template("-15(-20--10)% to Fire Resistance")
+    assert cap_neg.len() == 1
+    assert cap_neg[0].mod_value.min is .Some(lo1) && f64_abs(lo1 - (-20.0)) < 1e-6
+    assert cap_neg[0].mod_value.max is .Some(hi1) && f64_abs(hi1 - (-10.0)) < 1e-6
+
+    let (_, cap_mix) = extract_numbers_and_template("-4(-10-10)% to Cold Resistance")
+    assert cap_mix.len() == 1
+    assert cap_mix[0].mod_value.min is .Some(lo2) && f64_abs(lo2 - (-10.0)) < 1e-6
+    assert cap_mix[0].mod_value.max is .Some(hi2) && f64_abs(hi2 - 10.0) < 1e-6
+
+    let tiny_json = """
+{"result":[{"id":"explicit","entries":[{"id":"explicit.stat_113503923","text":"Melee Skills have #% increased Detonation Time","type":"explicit"}]}]}
+"""
+    let .Some(db) = load_stat_database(tiny_json, "") else {
+        assert false
+        return
+    }
+    let raw = """
+Item Class: Gloves
+Rarity: Unique
+Caged Mammoth
+Titan Mitts
+--------
+Armour: 248 (augmented)
+--------
+Item Level: 77
+--------
+{ Unique Modifier }
+Melee Skills have 65(75-25)% reduced Detonation Time
+"""
+    let .Ok(item) = parse_item(raw, db) else {
+        assert false
+        return
+    }
+    assert item.modifiers.len() == 1
+    let m = item.modifiers[0]
+    assert m.stat_id is .Some("explicit.stat_113503923")
+    assert m.lower_is_better
+    assert m.values.len() == 1
+    assert f64_abs(m.values[0].value - (-65.0)) < 1e-6
+    assert m.values[0].min is .Some(lo3) && f64_abs(lo3 - (-75.0)) < 1e-6
+    assert m.values[0].max is .Some(hi3) && f64_abs(hi3 - (-25.0)) < 1e-6
+}
+
+test "averages multi-value Adds # to # mods, uses symmetrical negative tolerance, and strips local runes from Q20" {
+    let vals = [
+        ModValue { value: 4.0, min: .Some(1.0), max: .Some(4.0) }
+        ModValue { value: 70.0, min: .Some(60.0), max: .Some(71.0) }
+    ]
+    let .Some(avg) = mod_effective_value(vals) else {
+        assert false
+        return
+    }
+    assert f64_abs(avg.value - 37.0) < 1e-6
+    assert avg.min is .Some(lo) && f64_abs(lo - 30.5) < 1e-6
+    assert avg.max is .Some(hi) && f64_abs(hi - 37.5) < 1e-6
+
+    let phys_vals = [ModValue { value: 10.0 }, ModValue { value: 15.0 }]
+    let .Some(phys_avg) = mod_effective_value(phys_vals) else {
+        assert false
+        return
+    }
+    assert f64_abs(phys_avg.value - 12.5) < 1e-6
+
+    assert f64_abs(suggest_min_value(-10.0, 0.9) - (-11.0)) < 1e-6
+    assert f64_abs(suggest_min_value(-10.0, 0.5) - (-15.0)) < 1e-6
+
+    // Base 200 * (1 + 1.00 native + 0.20 rune) * 1.20 Q20 = 528; native without rune = 200 * 2.00 * 1.20 = 480.
+    let item = ParsedItem {
+        item_class: "Body Armours"
+        category: .Some(.BodyArmour)
+        rarity: .Some(.Rare)
+        quality: .Some(20)
+        armour: ArmourStats { armour: .Some(528), evasion: .None, energy_shield: .None, block_chance: .None, spirit: .None }
+        modifiers: [
+            ParsedModifier { origin: .Prefix, text: "100% increased Armour", values: [ModValue { value: 100.0 }] }
+            ParsedModifier { origin: .Rune, text: "20% increased Armour", values: [ModValue { value: 20.0 }] }
+        ]
+    }
+    assert item.armour_q20_native(true) is .Some(480)
+    assert item.armour_q20_native(false) is .Some(528)
+}
+
+priv fn count_lines(s: str) -> u64 {
+    let raw: [u8] = s
+    let n: u64 = 1
+    for i in 0..raw.len() {
+        if raw[i] == '\n' { n += 1 }
+    }
+    n
+}
+
+priv fn count_numeric_tokens(s: str) -> u64 {
+    let raw: [u8] = s
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw[i]
+        if b == '#' {
+            count += 1
+            i += 1
+        } else if is_ascii_digit(b) {
+            count += 1
+            while i < raw.len() && (is_ascii_digit(raw[i]) || raw[i] == '.') {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    count
+}
+
+priv fn has_capitalized_trailing_paren(text: str) -> bool {
+    if !text.ends_with(")") { return false }
+    let .Ok(open) = (try text.rfind(" (")) else { return false }
+    let start = open + 2
+    let end = text.len() - 1
+    if end <= start + 1 { return false }
+    let raw: [u8] = text
+    let first = raw[start]
+    if !(first >= 'A' && first <= 'Z') { return false }
+    for i in start..end {
+        let b = raw[i]
+        let ok = is_ascii_alpha(b) || b == ' '
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn is_known_stat_qualifier(text: str) -> bool {
+    let known: [str; 10] = [
+        " (Local)",
+        " (Global)",
+        " (Charm)",
+        " (Flask)",
+        " (Jewel)",
+        " (Weapons)",
+        " (Armour)",
+        " (Jewellery)",
+        " (Gold Piles)",
+        " (Tablets)",
+    ]
+    for i in 0..known.len() {
+        if text.ends_with(known[i]) { return true }
+    }
+    false
+}
+
+test "trade2_stats corpus audit enforces parser limits and parses 3-4 line stats" {
+    provide { std.sys.SystemFs } {
+        let stats_raw = read_data_file("trade2_stats.json")
+        let aliases_raw = read_data_file("stat_aliases.json")
+        let .Some(db) = load_stat_database(stats_raw, aliases_raw) else {
+            assert false
+            return
+        }
+
+        let root = std.json.Cursor.new(stats_raw)
+        let .Ok(result_cur) = (try root.field("result")) else {
+            assert false
+            return
+        }
+        let total_entries: u64 = 0
+        let multiline_checked: u64 = 0
+        let git = result_cur
+        while (try git.next_elem()) is .Ok(.Some(grp)) {
+            let grp_id = ""
+            let entries: Vec<(str, str)> = []
+            let gfit = grp
+            while (try gfit.next_field()) is .Ok(.Some(gf)) {
+                if gf.key_eq("id") {
+                    grp_id = match (try gf.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
+                } else if gf.key_eq("entries") {
+                    let eit = gf.value
+                    while (try eit.next_elem()) is .Ok(.Some(ent)) {
+                        let eid = ""
+                        let etext = ""
+                        let efit = ent
+                        while (try efit.next_field()) is .Ok(.Some(ef)) {
+                            if ef.key_eq("id") {
+                                eid = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
+                            } else if ef.key_eq("text") {
+                                etext = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
+                            }
+                        }
+                        entries.push((eid, etext))
+                    }
+                }
+            }
+            if grp_id == "pseudo" { continue }
+            for ei in 0..entries.len() {
+                let (eid, etext) = entries[ei]
+                total_entries += 1
+                let lc = count_lines(etext)
+                assert lc <= 4
+                let nt = count_numeric_tokens(etext)
+                assert nt <= 4
+                if grp_id == "skill" {
+                    assert etext.contains("Level #")
+                }
+                if has_capitalized_trailing_paren(etext) {
+                    assert is_known_stat_qualifier(etext)
+                }
+                if lc >= 3 && !etext.starts_with("Glorifying the defilement") {
+                    // Replace '#' with concrete value "10" and parse as a full clipboard item.
+                    let concrete = str_replace_all(etext, "#", "10")
+                    let raw_item = "Item Class: Belts\nRarity: Unique\nTest Unique\nLeather Belt\n--------\nItem Level: 80\n--------\n{ Unique Modifier }\n$concrete"
+                    let .Ok(parsed) = parse_item(raw_item, db) else {
+                        assert false
+                        return
+                    }
+                    assert parsed.modifiers.len() == 1
+                    assert parsed.modifiers[0].stat_id is .Some(_)
+                    multiline_checked += 1
+                }
+            }
+        }
+        assert total_entries >= 9000
+        assert multiline_checked >= 4
+    }
+}
+
+test "structural granted skills, properties, flags, and 4-line unique mods parse cleanly" {
+    provide { std.sys.SystemFs } {
+        let .Some(db) = load_real_stats() else {
+            assert false
+            return
+        }
+
+        // Dunkelhalt Buckler: intrinsic Parry skill goes to granted_skills, not an unmatched EXP mod.
+        let dunkelhalt = """
+Item Class: Bucklers
+Rarity: Unique
+Dunkelhalt
+Leather Buckler
+--------
+Block chance: 25% (augmented)
+Evasion Rating: 31 (augmented)
+--------
+Item Level: 80
+--------
+Grants Skill: Parry
+--------
+{ Unique Modifier }
+27(20-30)% increased Block chance
+{ Unique Modifier — Evasion }
++21(20-30) to Evasion Rating
+{ Unique Modifier }
+You take 50% of damage from Blocked Hits
+{ Unique Modifier }
+50% increased Parried Debuff Magnitude
+--------
+"A thief in the night, Draven did creep,
+families asleep, taken, held on high.
+Clever, he thought, 'til his children paid.
+Nay, villain, a man never bleeds alone."
+"""
+        let .Ok(d) = parse_item(dunkelhalt, db) else {
+            assert false
+            return
+        }
+        assert d.granted_skills.len() == 1 && d.granted_skills[0] == "Parry"
+        assert d.modifiers.len() == 4
+        for i in 0..d.modifiers.len() {
+            assert d.modifiers[i].stat_id is .Some(_)
+        }
+
+        // Shield (Raise Shield) & Spear (Spear Throw): same structural rule, zero hardcoding.
+        let shield = "Item Class: Tower Shields\nRarity: Normal\nSplintered Tower Shield\n--------\nItem Level: 12\n--------\nGrants Skill: Raise Shield"
+        let .Ok(sh) = parse_item(shield, db) else {
+            assert false
+            return
+        }
+        assert sh.granted_skills.len() == 1 && sh.granted_skills[0] == "Raise Shield"
+        assert sh.modifiers.len() == 0
+
+        let spear = "Item Class: Spears\nRarity: Normal\nIronhead Spear\n--------\nItem Level: 12\n--------\nGrants Skill: Spear Throw"
+        let .Ok(sp) = parse_item(spear, db) else {
+            assert false
+            return
+        }
+        assert sp.granted_skills.len() == 1 && sp.granted_skills[0] == "Spear Throw"
+        assert sp.modifiers.len() == 0
+
+        // Leveled skill section (Staff): parsed as ModOrigin.Skill matched against skill.* bucket.
+        let staff = "Item Class: Staves\nRarity: Rare\nTest Staff\nAshen Staff\n--------\nItem Level: 80\n--------\nGrants Skill: Level 18 Firebolt"
+        let .Ok(st) = parse_item(staff, db) else {
+            assert false
+            return
+        }
+        assert st.granted_skills.len() == 0
+        assert st.modifiers.len() == 1
+        assert st.modifiers[0].origin == .Skill
+        assert st.modifiers[0].stat_id is .Some(sid) && sid.starts_with("skill.")
+
+        // Unique explicit levelless skill inside { Unique Modifier }: stays a matched explicit mod.
+        let uniq_skill = "Item Class: Belts\nRarity: Unique\nTest Belt\nUtility Belt\n--------\nItem Level: 80\n--------\n{ Unique Modifier }\nGrants Skill: Unleash"
+        let .Ok(us) = parse_item(uniq_skill, db) else {
+            assert false
+            return
+        }
+        assert us.granted_skills.len() == 0
+        assert us.modifiers.len() == 1
+        assert us.modifiers[0].stat_id is .Some("explicit.stat_4154227677")
+
+        // Belt properties & Unmodifiable flag.
+        let belt = "Item Class: Belts\nRarity: Unique\nIngenious Belt\nUtility Belt\n--------\nCharm Slots: 3\n--------\nItem Level: 80\n--------\nUnmodifiable"
+        let .Ok(bl) = parse_item(belt, db) else {
+            assert false
+            return
+        }
+        assert bl.charm_slots is .Some(3u32)
+        assert bl.flags.unmodifiable
+        assert bl.modifiers.len() == 0
+
+        // Waystone properties & help line + Relic help line.
+        let ws = "Item Class: Waystones\nRarity: Rare\nTest Waystone\nWaystone (Tier 15)\n--------\nWaystone Tier: 15\nMonster Rarity: +45%\nMonster Effectiveness: +22%\n--------\nItem Level: 82\n--------\nCan be used in a Map Device to open a Map."
+        let .Ok(wsi) = parse_item(ws, db) else {
+            assert false
+            return
+        }
+        assert wsi.modifiers.len() == 0 && wsi.unparsed.len() == 0
+
+        let relic = "Item Class: Relics\nRarity: Unique\nTest Relic\nAmphora Relic\n--------\nItem Level: 80\n--------\nPlace this item onto the Relic Altar at the start of the Trial of the Sekhemas."
+        let .Ok(ri) = parse_item(relic, db) else {
+            assert false
+            return
+        }
+        assert ri.modifiers.len() == 0 && ri.unparsed.len() == 0
+
+        // Merged property + Item Level section (without `--------` separator) must parse both.
+        let merged = "Item Class: Body Armours\nRarity: Rare\nBrood Coat\nSlipstrike Vest\n--------\nQuality: +20% (augmented)\nItem Level: 79\n--------\n+112(100-119) to maximum Life"
+        let .Ok(mi) = parse_item(merged, db) else {
+            assert false
+            return
+        }
+        assert mi.item_level is .Some(79u32)
+        assert mi.quality is .Some(20u32)
+    }
+}
+
+test "lineage support gem, skill gem, support gem, and gem JSON round-trip" {
+    provide { std.sys.SystemFs } {
+        let .Some(db) = load_real_stats() else {
+            assert false
+            return
+        }
+
+        let ratha = """
+Item Class: Support Gems
+Rarity: Gem
+Ratha's Assault
+--------
+Support, Lineage, Ammunition, Projectile
+Category: Double Barrel
+Cost Multiplier: 110%
+--------
+Requires: Level 65
+Support Requirements: +5 Dex
+--------
+Supports Crossbow Ammunition Skills, causing them to load multiple extra bolts and Attack faster. Supported Skills cannot Reload normally, instead loading bolts when you Dodge Roll.
+--------
+Supported Crossbow Ammunition Skills cannot Reload
+Supported Skills load 4 bolts when you Dodge
+Supported Skills load 3 additional bolts
+--------
+"No plan. No stealth. I want shock. Awe. I want them to
+know who did it, and I want them telling tales. That's the
+only way for us to earn their respect... and their fear."
+--------
+Place into a Skill's Support Gem socket in the Skills Panel to apply its effects to that Skill. You cannot have multiple Support Gems of the same Category socketed within one Skill.
+"""
+        let .Ok(lg) = parse_item(ratha, db) else {
+            assert false
+            return
+        }
+        assert lg.category is .Some(.SupportGem)
+        assert lg.rarity is .Some(.Gem)
+        assert lg.base_type is .Some("Ratha's Assault")
+        assert lg.gem.is_lineage
+        assert lg.requirements.level is .Some(65u32)
+        assert lg.requirements.dexterity is .Some(5u32)
+        assert lg.modifiers.is_empty()
+        assert lg.unparsed.is_empty()
+
+        // JSON encode/decode round-trip preserves gem.is_lineage (and defaults omitted field to false).
+        let encoded = encode_parsed_item_json(lg)
+        assert encoded.contains("\"is_lineage\":true")
+        let .Some(decoded) = decode_parsed_item_json(encoded) else {
+            assert false
+            return
+        }
+        assert decoded.gem.is_lineage
+        let legacy_json = "{\"item_class\":\"Support Gems\",\"category\":\"SupportGem\",\"rarity\":\"Gem\",\"base_type\":\"Test\",\"gem\":{\"level\":10,\"spirit_cost\":30}}"
+        let .Some(legacy) = decode_parsed_item_json(legacy_json) else {
+            assert false
+            return
+        }
+        assert legacy.gem.level is .Some(10u32)
+        assert legacy.gem.spirit_cost is .Some(30u32)
+        assert !legacy.gem.is_lineage
+
+        // Support Requirements with slash-separated multi-attributes.
+        let multi_req = """
+Item Class: Support Gems
+Rarity: Gem
+Test Multi Support
+--------
+Support, Lineage, Projectile
+Cost Multiplier: 120%
+--------
+Requires: Level 58
+Support Requirements: +5 Str/+5 Dex/+5 Int
+"""
+        let .Ok(mr) = parse_item(multi_req, db) else {
+            assert false
+            return
+        }
+        assert mr.gem.is_lineage
+        assert mr.requirements.level is .Some(58u32)
+        assert mr.requirements.strength is .Some(5u32)
+        assert mr.requirements.dexterity is .Some(5u32)
+        assert mr.requirements.intelligence is .Some(5u32)
+
+        // Regular Skill Gem.
+        let skill_gem = """
+Item Class: Skill Gems
+Rarity: Gem
+Lightning Arrow
+--------
+Level: 20
+Quality: +20%
+Spirit: 30
+Attack Damage: 120%
+Mana Cost: 14
+--------
+Requires: Level 72, 130 Dex
+--------
+Fires a charged arrow at the target, unleashing lightning beams.
+"""
+        let .Ok(sg) = parse_item(skill_gem, db) else {
+            assert false
+            return
+        }
+        assert sg.category is .Some(.SkillGem)
+        assert sg.rarity is .Some(.Gem)
+        assert sg.gem.level is .Some(20u32)
+        assert sg.quality is .Some(20u32)
+        assert sg.gem.spirit_cost is .Some(30u32)
+        assert !sg.gem.is_lineage
+        assert sg.modifiers.is_empty()
+        assert sg.unparsed.is_empty()
+
+        // Regular non-Lineage Support Gem.
+        let support_gem = """
+Item Class: Support Gems
+Rarity: Gem
+Pierce
+--------
+Support, Projectile
+Cost Multiplier: 120%
+--------
+Requires: Level 10
+Support Requirements: +5 Dex
+--------
+Supported Skills pierce an additional target.
+"""
+        let .Ok(sup) = parse_item(support_gem, db) else {
+            assert false
+            return
+        }
+        assert sup.category is .Some(.SupportGem)
+        assert sup.rarity is .Some(.Gem)
+        assert !sup.gem.is_lineage
+        assert sup.modifiers.is_empty()
+        assert sup.unparsed.is_empty()
+    }
+}

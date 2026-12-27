@@ -1,0 +1,426 @@
+namespace vein_app
+
+priv const SIDEBAR_EXPANDED_W: f32 = 220.0
+priv const SIDEBAR_COLLAPSED_W: f32 = 52.0
+
+/// Renders the two-pane Settings window matching `settings.png` and `settings-account.png`.
+pub fn render_settings(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.row("settings_root", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        render_sidebar(model, p, mut v)
+
+        let pane_wrap_pad = ui.Insets {
+            left: if model.sidebar_open { 0.0 } else { 4.0 }
+            top: 10.0
+            right: 10.0
+            bottom: 10.0
+        }
+        v.col("settings_pane_wrap", ui.Box { w: .Fill, h: .Fill, pad: pane_wrap_pad }) { mut v =>
+            let pane_st = v.style(ui.Style {
+                bg: .Some(p.bg_base)
+                border: .Some(p.border_muted)
+                border_w: 1.0
+                radius: 12.0
+                corners: .Squircle
+                color: .Some(p.text_base)
+            })
+            v.stack("settings_pane_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let hover_tip: Option<str> = .None
+                v.col("settings_pane", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: pane_st }) { mut v =>
+                    let metrics = model.scroll_metrics.clone()
+                    model.scroll_key_settings = scroll_box(mut v, "settings_scroll", metrics.view_of(), ui.Box { w: .Fill, h: .Fill }, p) { mut v =>
+                        v.col("settings_content", ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: ui.Insets.all(18.0) }) { mut v =>
+                            let heading = match model.settings_tab {
+                                .General => "General"
+                                .Appearance => "Appearance"
+                                .Shortcuts => "Shortcuts"
+                                .ChatCommands => "Chat Commands"
+                                .RegexHotkeys => "Regex Hotkeys"
+                                .Account => "PoE 2 Account"
+                            }
+                            v.row("tab_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                v.row("tab_drag", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                    attach_window_drag(mut v)
+                                    v.text("tab_title", heading, text_style(mut v, font_title(), p.text_base))
+                                    v.spacer("th_grow", .Fill, .Fixed { pt: 1.0 })
+                                }
+                                render_widgets_button(model, p, mut v)
+                                nav_switcher(mut v, model.screen, p)
+                            }
+
+                            match model.settings_tab {
+                                .General => render_general_tab(model, p, mut v)
+                                .Appearance => render_appearance_tab(model, p, mut v)
+                                .Shortcuts => render_shortcuts_tab(model, p, mut v)
+                                .ChatCommands => { hover_tip = render_chat_commands_tab(model, p, mut v) }
+                                .RegexHotkeys => { hover_tip = render_regex_hotkeys_tab(model, p, mut v) }
+                                .Account => render_account_tab(model, p, mut v)
+                            }
+                        }
+                    }
+                }
+                if hover_tip is .Some(tip_text) {
+                    let tip_st = v.style(ui.Style {
+                        overlay: true
+                        blocks_input: false
+                        bg: .Some(p.float_bg)
+                        border: .Some(p.float_edge)
+                        border_w: 1.0
+                        radius: R_KEY
+                        pad: ui.Insets.xy(11.0, 6.0)
+                        shadow_blur: 14.0
+                        shadow_dy: 4.0
+                        shadow_alpha: if p.dark { 0.42 } else { 0.14 }
+                    })
+                    v.col("settings_tip_layer", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 14.0 } }) { mut v =>
+                        v.row("settings_tip_pill", ui.Box { w: .Hug, h: .Hug, style: tip_st }) { mut v =>
+                            v.text("st_txt", tip_text, text_style(mut v, font_meta(), p.text_base))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn render_sidebar(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let open = model.sidebar_open
+    let w = if open { SIDEBAR_EXPANDED_W } else { SIDEBAR_COLLAPSED_W }
+    let sb_st = v.style(ui.Style { bg: .Some(p.bg_deep) })
+
+    v.col("sidebar", ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 0.0, style: sb_st }) { mut v =>
+        if open {
+            // Expanded header
+            v.row("sb_head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 14.0, top: 18.0, right: 8.0, bottom: 14.0 } }) { mut v =>
+                draw_vein_brand_logo(mut v, "sb_logo", 28.0, model.icons, p)
+                v.col("sb_brand", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    v.text("brand_name", "Vein", text_style(mut v, font_headline(), p.text_base))
+                    v.text("brand_sub", "PoE 2 Price Checker", text_style(mut v, font_meta(), p.text_muted))
+                }
+                let toggle_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(p.hover)
+                    radius: 6.0
+                })
+                v.row("sb_collapse", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: toggle_st }) { mut v =>
+                    v.on_click(.ToggleSidebar)
+                    draw_icon(mut v, "sb_col_ic", .SidebarCollapse, 15.0, p.text_muted)
+                }
+            }
+
+            // Flat ungrouped nav list (no unnecessary uppercase category headings)
+            v.col("sb_nav", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                sidebar_nav_item(mut v, "nav_general", "General", .Sliders, model.settings_tab is .General, p, .SetSettingsTab(.General))
+                sidebar_nav_item(mut v, "nav_appearance", "Appearance", .Palette, model.settings_tab is .Appearance, p, .SetSettingsTab(.Appearance))
+                sidebar_nav_item(mut v, "nav_shortcuts", "Shortcuts", .Keyboard, model.settings_tab is .Shortcuts, p, .SetSettingsTab(.Shortcuts))
+                sidebar_nav_item(mut v, "nav_chat", "Chat Commands", .Message, model.settings_tab is .ChatCommands, p, .SetSettingsTab(.ChatCommands))
+                sidebar_nav_item(mut v, "nav_regex", "Regex Hotkeys", .Search, model.settings_tab is .RegexHotkeys, p, .SetSettingsTab(.RegexHotkeys))
+                sidebar_nav_item(mut v, "nav_account", "PoE 2 Account", .UserShield, model.settings_tab is .Account, p, .SetSettingsTab(.Account))
+            }
+
+            v.spacer("sb_grow", .Fixed { pt: 1.0 }, .Fill)
+
+            v.col("sb_foot", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 10.0, bottom: 14.0 } }) { mut v =>
+                v.text("sb_ver", "v${vein_trade.APP_VERSION}", text_style(mut v, font_meta(), p.text_faint))
+            }
+        } else {
+            // Collapsed icon rail
+            v.col("sb_rail", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(0.0, 14.0) }) { mut v =>
+                let toggle_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(p.hover)
+                    radius: 6.0
+                })
+                v.row("sb_expand", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: toggle_st }) { mut v =>
+                    v.on_click(.ToggleSidebar)
+                    draw_icon(mut v, "sb_exp_ic", .SidebarExpand, 15.0, p.text_muted)
+                }
+                v.spacer("rail_sp_top", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+                rail_nav_item(mut v, "rnav_general", .Sliders, model.settings_tab is .General, p, .SetSettingsTab(.General))
+                rail_nav_item(mut v, "rnav_appearance", .Palette, model.settings_tab is .Appearance, p, .SetSettingsTab(.Appearance))
+                rail_nav_item(mut v, "rnav_shortcuts", .Keyboard, model.settings_tab is .Shortcuts, p, .SetSettingsTab(.Shortcuts))
+                rail_nav_item(mut v, "rnav_chat", .Message, model.settings_tab is .ChatCommands, p, .SetSettingsTab(.ChatCommands))
+                rail_nav_item(mut v, "rnav_regex", .Search, model.settings_tab is .RegexHotkeys, p, .SetSettingsTab(.RegexHotkeys))
+                rail_nav_item(mut v, "rnav_account", .UserShield, model.settings_tab is .Account, p, .SetSettingsTab(.Account))
+                v.spacer("rail_grow", .Fixed { pt: 1.0 }, .Fill)
+            }
+        }
+    }
+}
+
+priv fn sidebar_nav_item(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    icon: IconKind,
+    active: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(if active { p.crimson_wash() } else { ui.Color.clear() })
+        hover_bg: .Some(if active { p.crimson_wash() } else { p.hover })
+        border: .Some(if active { p.crimson_edge() } else { ui.Color.clear() })
+        border_w: if active { 1.0 } else { 0.0 }
+        radius: 7.0
+        corners: .Squircle
+        pad: ui.Insets.xy(10.0, 0.0)
+        transition: detent_spring()
+        focus_for: id
+    })
+    let ink = if active { p.text_base } else { p.text_muted }
+    let ic_ink = if active { p.text_accent } else { p.text_muted }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 9.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        draw_icon(mut v, "ic", icon, 14.0, ic_ink)
+        v.text("lbl", label, text_style(mut v, font_ui(12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Left), ink))
+    }
+}
+
+priv fn rail_nav_item(
+    mut v: ui.View<Msg>,
+    key: str,
+    icon: IconKind,
+    active: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(if active { p.crimson_wash() } else { ui.Color.clear() })
+        hover_bg: .Some(if active { p.crimson_wash() } else { p.hover })
+        border: .Some(if active { p.crimson_edge() } else { ui.Color.clear() })
+        border_w: if active { 1.0 } else { 0.0 }
+        radius: 7.0
+        corners: .Squircle
+        transition: detent_spring()
+        focus_for: id
+    })
+    let ink = if active { p.text_accent } else { p.text_muted }
+    v.row(key, ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        draw_icon(mut v, "ic", icon, 15.0, ink)
+    }
+}
+
+/// Shared Settings section header helper used by both `view_settings` and `view_settings_tabs`.
+pub fn settings_section_header(
+    mut v: ui.View<Msg>,
+    key: str,
+    icon: IconKind,
+    title: str,
+    caption: str,
+    p: Palette,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+        draw_icon(mut v, "ic", icon, 14.0, p.text_accent)
+        v.text("t", title, text_style(mut v, font_section(), p.text_base))
+        v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+        if !caption.is_empty() {
+            v.text("cap", caption, text_style(mut v, font_meta(), p.text_faint))
+        }
+    }
+}
+
+/// Shared Settings row text block helper (left column title + wrapped description).
+pub fn settings_row_copy(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    desc: str,
+    p: Palette,
+) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        v.text("t", title, text_style(mut v, font_row_title(), p.text_base))
+        if !desc.is_empty() {
+            v.text_box("d", desc, .Fill, .Hug, text_style(mut v, font_desc(), p.text_muted))
+        }
+    }
+}
+
+priv fn render_appearance_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let s = model.settings
+
+    v.col("tab_appearance", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        render_signature_palette_card(model.icons, p, mut v)
+
+        v.col("app_opts_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            v.row("r_reduced_motion", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                let rm_desc = if model.os_reduced_motion {
+                    "OS reduced-motion preference is active; vein animations stay paused."
+                } else {
+                    "Disable pulsing and spreading vein animations."
+                }
+                settings_row_copy(mut v, "rrm_c", "Reduce motion", rm_desc, p)
+                themed_switch(mut v, "sw_reduced_motion", s.reduced_motion, p, .ToggleReducedMotion(!s.reduced_motion))
+            }
+            divider_h(mut v, "d_ap_m1", p)
+            v.row("r_curr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rc_c", "Primary base currency", "Preferred currency for price summaries.", p)
+                v.row("seg_curr", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+                    segment_btn(mut v, "cur_ex", "Exalted", s.primary_currency != "chaos", p, .SetCurrency("exalted"))
+                    segment_btn(mut v, "cur_ch", "Chaos", s.primary_currency == "chaos", p, .SetCurrency("chaos"))
+                }
+            }
+            divider_h(mut v, "d_ap_m2", p)
+            v.row("r_links", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rlk_c", "Item header links", "Quick external link buttons in the popup header.", p)
+                v.row("links_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    filter_chip(mut v, "tg_wiki", if s.show_wiki_link { "✓ Wiki" } else { "Wiki" }, if s.show_wiki_link { Tone.Accent } else { Tone.Neutral }, !s.show_wiki_link, p, .ToggleWiki(!s.show_wiki_link))
+                    filter_chip(mut v, "tg_db", if s.show_poe2db_link { "✓ poe2db" } else { "poe2db" }, if s.show_poe2db_link { Tone.Accent } else { Tone.Neutral }, !s.show_poe2db_link, p, .TogglePoe2db(!s.show_poe2db_link))
+                    filter_chip(mut v, "tg_coe", if s.show_coe_link { "✓ CoE" } else { "CoE" }, if s.show_coe_link { Tone.Accent } else { Tone.Neutral }, !s.show_coe_link, p, .ToggleCoe(!s.show_coe_link))
+                }
+            }
+            divider_h(mut v, "d_ap_m3", p)
+            v.row("r_res_pos", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rrp_c", "Trade results position", "Where listings expand when you run a price check (collapsed before search).", p)
+                let cur_pos = vein_platform.normalize_results_position(s.results_position.clone())
+                v.row("seg_res_pos", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+                    segment_btn(mut v, "rp_l", "Left", cur_pos == "left", p, .SetResultsPosition("left"))
+                    segment_btn(mut v, "rp_r", "Right", cur_pos == "right", p, .SetResultsPosition("right"))
+                    segment_btn(mut v, "rp_b", "Bottom", cur_pos == "bottom", p, .SetResultsPosition("bottom"))
+                }
+            }
+        }
+    }
+}
+
+priv fn render_general_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    render_league_section(model, p, mut v)
+    render_language_section(model, p, mut v)
+    render_integration_section(model, p, mut v)
+    render_updates_section(model, p, mut v)
+    if model.current_zone.is_some() || !model.recent_whispers.is_empty() {
+        render_activity_section(model, p, mut v)
+    }
+    render_diagnostics_section(model, p, mut v)
+    render_application_section(p, mut v)
+}
+
+priv fn render_language_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let cur = vein_platform.normalize_game_language(model.settings.game_language)
+    let cur_label = vein_core.lang_label(vein_core.lang_from_code(cur))
+    let langs: [(str, str); 11] = [
+        ("auto", "Auto"),
+        ("en", "EN"),
+        ("de", "DE"),
+        ("fr", "FR"),
+        ("es", "ES"),
+        ("pt", "PT"),
+        ("ru", "RU"),
+        ("ja", "JA"),
+        ("ko", "KO"),
+        ("th", "TH"),
+        ("cmn-Hant", "ZH"),
+    ]
+    v.col("sec_language", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "lngh", .Globe, "Game Language", cur_label, p)
+        v.col("lang_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 14.0, 11.0) }) { mut v =>
+            settings_row_copy(
+                mut v,
+                "lng_copy",
+                "PoE 2 client language",
+                "Auto-detects clipboard item language, or pin one explicitly. Trade queries always map to canonical English IDs.",
+                p,
+            )
+            v.row("lng_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                for i in 0..6u64 {
+                    let (code, short) = langs[i]
+                    let selected = cur == code
+                    filter_chip(
+                        mut v,
+                        "lng_c_$i",
+                        short,
+                        if selected { Tone.Accent } else { Tone.Neutral },
+                        !selected,
+                        p,
+                        .SetGameLanguage(code.clone()),
+                    )
+                }
+            }
+            v.row("lng_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                for i in 6..11u64 {
+                    let (code, short) = langs[i]
+                    let selected = cur == code
+                    filter_chip(
+                        mut v,
+                        "lng_c_$i",
+                        short,
+                        if selected { Tone.Accent } else { Tone.Neutral },
+                        !selected,
+                        p,
+                        .SetGameLanguage(code.clone()),
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn render_league_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.col("sec_league", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "lh", .Globe, "Trade League", "", p)
+        v.col("league_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            // Active league row
+            v.col("row_active_league", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+                v.row("rl_top", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    settings_row_copy(mut v, "rl_copy", "Active league", "Used for trade2 queries and browser links.", p)
+                    v.row("rl_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let lg_id = v.scope_id().child("settings_league")
+                        let lg_st = v.style(ui.Style {
+                            font: font_desc()
+                            bg: .Some(p.well_sheet)
+                            border: .Some(p.well_edge)
+                            border_w: 1.0
+                            radius: R_KEY
+                            color: .Some(p.text_base)
+                            pad: ui.Insets.xy(9.0, 4.0)
+                            focus_for: lg_id
+                        })
+                        v.field(
+                            "settings_league",
+                            "Active league",
+                            model.settings.league,
+                            ui.FieldSpec { w: .Fixed { pt: 196.0 }, h: .Fixed { pt: 28.0 }, style: lg_st },
+                            |move text| .SetLeague(move text),
+                        )
+                        let load_lbl = if model.loading_leagues {
+                            "Loading…"
+                        } else if model.leagues.is_empty() {
+                            "Load Leagues"
+                        } else {
+                            "Reload"
+                        }
+                        btn_neutral(mut v, "btn_load_leagues", load_lbl, p, .LoadLeagues)
+                    }
+                }
+                if !model.leagues.is_empty() {
+                    v.row("league_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let limit: u64 = if model.leagues.len() > 8 { 8u64 } else { model.leagues.len() }
+                        for i in 0..limit {
+                            let lg = model.leagues[i]
+                            let selected = model.settings.league.eq_ignore_ascii_case(lg)
+                            filter_chip(
+                                mut v,
+                                "lg_${i}",
+                                lg.clone(),
+                                if selected { Tone.Accent } else { Tone.Neutral },
+                                false,
+                                p,
+                                .PickLeague(lg.clone()),
+                            )
+                        }
+                    }
+                }
+            }
+
+            divider_h(mut v, "div_l1", p)
+
+            // Economy cache row
+            v.row("row_econ_cache", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+                settings_row_copy(mut v, "ec_copy", "Economy cache", model.economy_status, p)
+                btn_neutral(mut v, "btn_force_econ", "Force Reload", p, .RefreshEconomyNow)
+            }
+        }
+    }
+}

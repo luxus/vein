@@ -1,4 +1,4 @@
-namespace vein_core
+namespace vein_trade
 
 test "validate_url_blood enforces scheme, userinfo, allowlist, and loopback" {
     let trade_hosts: Vec<str> = ["www.pathofexile.com"]
@@ -46,4 +46,36 @@ test "classify_client_error maps PrivateAddress to invalid_url" {
     let (kind, msg) = classify_client_error(err)
     assert kind == "invalid_url"
     assert msg == "blocked private address 10.0.0.1 for host internal.example"
+}
+
+test "http_bridge method validation and redirect header stripping" {
+    assert parse_http_method("GET") is .Ok(http.Method.Get)
+    assert parse_http_method("post") is .Ok(http.Method.Post)
+    assert parse_http_method("DELETE") is .Ok(http.Method.Delete)
+    assert parse_http_method("CONNECT") is .Err(_)
+    assert parse_http_method("FOOBAR") is .Err(_)
+    assert parse_http_method("") is .Err(_)
+
+    let u1 = http.Url { scheme: http.Scheme.Https, host: "www.pathofexile.com", port: 443, target: "/a" }
+    let u2 = http.Url { scheme: http.Scheme.Https, host: "WWW.PATHOFEXILE.COM", port: 443, target: "/b" }
+    let u3 = http.Url { scheme: http.Scheme.Https, host: "cdn.pathofexile.com", port: 443, target: "/b" }
+    let u4 = http.Url { scheme: http.Scheme.Http, host: "www.pathofexile.com", port: 80, target: "/b" }
+    let u5 = http.Url { scheme: http.Scheme.Https, host: "www.pathofexile.com", port: 8443, target: "/b" }
+    assert !redirect_changes_origin(u1, u2)
+    assert redirect_changes_origin(u1, u3)
+    assert redirect_changes_origin(u1, u4)
+    assert redirect_changes_origin(u1, u5)
+
+    let hdrs: Vec<(str, str)> = [
+        ("Cookie", "POESESSID=secret"),
+        ("Authorization", "Bearer tok"),
+        ("proxy-authorization", "Basic abc"),
+        ("HOST", "www.pathofexile.com"),
+        ("User-Agent", "vein/1.0"),
+        ("Accept", "application/json"),
+    ]
+    let stripped = strip_sensitive_redirect_headers(hdrs.view_of())
+    assert stripped.len() == 2
+    assert stripped[0].0 == "User-Agent"
+    assert stripped[1].0 == "Accept"
 }

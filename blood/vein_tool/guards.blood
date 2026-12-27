@@ -1,6 +1,6 @@
 namespace vein_tool
 
-priv const FILE_SIZE_LIMIT: u64 = 1500
+priv const FILE_SIZE_LIMIT: u64 = 800
 priv const MAX_DIR_BLOOD_FILES: u64 = 40
 priv const BLOOD_REPO_URL: str = "https://github.com/anomalyco/blood.git"
 priv const ALLOWED_HOME_USERS: [str; 5] = ["player", "user", "runner", "builder", "example"]
@@ -15,8 +15,8 @@ priv const LIBRARY_PACKAGES: [str; 4] = [
 priv const FORBIDDEN_LIB_DEPS: [str; 5] = [
     "vein_app", "ui", "vein_tool", "vein_chrome_sync", "promo_video",
 ]
-priv const FORBIDDEN_CORE_DEPS: [str; 3] = [
-    "vein_trade", "vein_platform", "vein_overlay",
+priv const FORBIDDEN_CORE_DEPS: [str; 4] = [
+    "vein_trade", "vein_platform", "vein_overlay", "http",
 ]
 priv const FORBIDDEN_LINT_ALLOWS: [str; 6] = [
     "clone_in_loop",
@@ -25,17 +25,6 @@ priv const FORBIDDEN_LINT_ALLOWS: [str; 6] = [
     "empty_catch_swallow",
     "manual_for_else",
     "unwired_export",
-]
-priv const VIEW_BLOCKING_NEEDLES: [str; 9] = [
-    "std.sys.Fs.",
-    "std.sys.Process.",
-    "std.sys.Net.",
-    "http.",
-    "std.sys.Clock.sleep",
-    "std.time.sleep",
-    "vein_platform_fs_",
-    "vein_platform_unix_",
-    "vein_platform_win_pipe_",
 ]
 priv const EXTRA_PRIVATE_SCAN_DIRS: [str; 5] = [
     "site/src",
@@ -181,42 +170,6 @@ priv fn is_hex40(s: str) -> bool {
     true
 }
 
-priv fn strip_comments_and_strings(line: str) -> str {
-    let raw: [u8] = line
-    let limit: u64 = raw.len()
-    let i: u64 = 0
-    while i + 1 < raw.len() {
-        if raw[i] == '/' && raw[i + 1] == '/' {
-            limit = i
-            break
-        }
-        i += 1
-    }
-    let out = std.bytes.Bytes.with_capacity(limit)
-    let j: u64 = 0
-    while j < limit {
-        if raw[j] == '"' {
-            out.push_str("\"\"")
-            j += 1
-            while j < limit {
-                if raw[j] == '\\' && j + 1 < limit {
-                    j += 2
-                    continue
-                }
-                if raw[j] == '"' {
-                    j += 1
-                    break
-                }
-                j += 1
-            }
-        } else {
-            out.push_byte(raw[j])
-            j += 1
-        }
-    }
-    (try out.to_str()).ok() ?? ""
-}
-
 priv fn strip_line_comments(text: str) -> str {
     let lines = text.lines()
     let out = std.bytes.Bytes.with_capacity(text.len())
@@ -309,17 +262,17 @@ priv fn extract_dep_names(text: str) -> Vec<str> {
 
 /// Enforces strict Blood package dependency direction:
 /// library packages never depend on `vein_app`, `ui`, `vein_tool`, `vein_chrome_sync`, or `promo_video`;
-/// `vein_core` never depends on `vein_trade`, `vein_platform`, or `vein_overlay`.
-pub fn check_blood_boundaries(root: str) -> Vec<str> needs { std.sys.Fs } {
+/// `vein_core` never depends on `vein_trade`, `vein_platform`, `vein_overlay`, or `http`.
+pub fn check_blood_boundaries_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
     let errors: Vec<str> = []
     for i in 0..LIBRARY_PACKAGES.len() {
         let pkg = LIBRARY_PACKAGES[i]
-        let rel = "blood/$pkg/package.blood"
-        let full = join_path(root, rel)
+        let full = join_path(blood_root, "$pkg/package.blood")
         let text = match read_text_opt(full) {
             .Some(t) => t
             .None => continue
         }
+        let rel = std.path.relative(root_base, full)
         let deps = extract_dep_names(text)
         for j in 0..deps.len() {
             let dep = deps[j]
@@ -332,6 +285,10 @@ pub fn check_blood_boundaries(root: str) -> Vec<str> needs { std.sys.Fs } {
         }
     }
     errors
+}
+
+pub fn check_blood_boundaries(root: str) -> Vec<str> needs { std.sys.Fs } {
+    check_blood_boundaries_at(join_path(root, "blood"), root)
 }
 
 /// Ensures every `anomalyco/blood.git` `rev:` pin across `blood/*/package.blood`
@@ -462,43 +419,6 @@ pub fn check_blood_lint_config(root: str) -> Vec<str> needs { std.sys.Fs } {
                     }
                 }
                 _ => ()
-            }
-        }
-    }
-    errors
-}
-
-priv fn is_view_event_loop_file(name: str) -> bool {
-    (name.starts_with("view_") && name.ends_with(".blood"))
-        || name == "vein_fx.blood"
-        || name == "widgets.blood"
-        || name == "palette.blood"
-        || name == "scroll_follow.blood"
-}
-
-/// Forbids blocking filesystem, process, network, platform-FFI, HTTP, and sleep calls
-/// in UI view, widget, palette, scroll, and animation modules.
-pub fn check_view_event_loop_guards(root: str) -> Vec<str> needs { std.sys.Fs } {
-    let app_dir = join_path(root, "blood/vein_app")
-    if !is_dir(app_dir) { return [] }
-    let errors: Vec<str> = []
-    let entries = (try std.sys.Fs.list(app_dir)).ok() ?? return []
-    entries.sort_by { a, b => a.name.cmp(b.name) }
-    for entry in entries {
-        if !(entry.kind is .File) { continue }
-        if !is_view_event_loop_file(entry.name) { continue }
-        let path = join_path(app_dir, entry.name)
-        let rel = std.path.relative(root, path)
-        let text = read_text_opt(path) ?? continue
-        let lines = text.lines()
-        for idx in 0..lines.len() {
-            let code = strip_comments_and_strings(lines[idx])
-            for n in 0..VIEW_BLOCKING_NEEDLES.len() {
-                let needle = VIEW_BLOCKING_NEEDLES[n]
-                if code.contains(needle) {
-                    let lineno = idx + 1
-                    errors.push("$rel:$lineno: `$needle` forbidden in UI view/FX module; move off the UI event loop")
-                }
             }
         }
     }
@@ -689,12 +609,12 @@ pub fn check_private_strings(root: str) -> Vec<str> needs { std.sys.Fs } {
     errors
 }
 
-pub fn check_blood_file_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
+pub fn check_blood_file_sizes_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
     let errors: Vec<str> = []
     let blood_c_exts: [str; 2] = [".blood", ".c"]
     let no_skip: [str; 0] = []
     for i in 0..BLOOD_PACKAGES.len() {
-        let pkg_dir = join_path(root, "blood/${BLOOD_PACKAGES[i]}")
+        let pkg_dir = join_path(blood_root, BLOOD_PACKAGES[i])
         if !is_dir(pkg_dir) { continue }
         let files: Vec<str> = []
         collect_files_rec_exts(pkg_dir, blood_c_exts, no_skip, mut files)
@@ -702,7 +622,7 @@ pub fn check_blood_file_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
             let text = read_text_opt(path) ?? continue
             let line_count = count_lines(text)
             if line_count > FILE_SIZE_LIMIT {
-                let rel = std.path.relative(root, path)
+                let rel = std.path.relative(root_base, path)
                 errors.push("$rel: $line_count lines exceeds limit $FILE_SIZE_LIMIT")
             }
         }
@@ -710,10 +630,14 @@ pub fn check_blood_file_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
     errors
 }
 
-pub fn check_blood_folder_shapes(root: str) -> Vec<str> needs { std.sys.Fs } {
+pub fn check_blood_file_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
+    check_blood_file_sizes_at(join_path(root, "blood"), root)
+}
+
+pub fn check_blood_folder_shapes_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
     let errors: Vec<str> = []
     for i in 0..BLOOD_PACKAGES.len() {
-        let pkg_dir = join_path(root, "blood/${BLOOD_PACKAGES[i]}")
+        let pkg_dir = join_path(blood_root, BLOOD_PACKAGES[i])
         if !is_dir(pkg_dir) { continue }
         let dirs: Vec<str> = []
         collect_dirs_rec(pkg_dir, mut dirs)
@@ -726,12 +650,16 @@ pub fn check_blood_folder_shapes(root: str) -> Vec<str> needs { std.sys.Fs } {
                 }
             }
             if count > MAX_DIR_BLOOD_FILES {
-                let rel = std.path.relative(root, dir)
+                let rel = std.path.relative(root_base, dir)
                 errors.push("$rel: $count `.blood` files exceeds limit $MAX_DIR_BLOOD_FILES")
             }
         }
     }
     errors
+}
+
+pub fn check_blood_folder_shapes(root: str) -> Vec<str> needs { std.sys.Fs } {
+    check_blood_folder_shapes_at(join_path(root, "blood"), root)
 }
 
 pub fn run_all_checks(root: str) -> Vec<str> needs { std.sys.Fs } {
@@ -756,6 +684,8 @@ pub fn run_all_checks(root: str) -> Vec<str> needs { std.sys.Fs } {
     Vec.append_move(mut errors, move check_blood_lock_rev_parity(root))
     Vec.append_move(mut errors, move check_blood_lint_config(root))
     Vec.append_move(mut errors, move check_view_event_loop_guards(root))
+    Vec.append_move(mut errors, move check_no_raw_colors(root))
+    Vec.append_move(mut errors, move check_no_packed_semicolons(root))
     Vec.append_move(mut errors, move check_lint_coverage(root))
     Vec.append_move(mut errors, move check_private_strings(root))
     Vec.append_move(mut errors, move check_blood_file_sizes(root))

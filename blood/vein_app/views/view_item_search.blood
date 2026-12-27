@@ -53,7 +53,7 @@ priv fn render_search_top_bar(model: Model, p: Palette, mut v: ui.View<Msg>) {
         pad: ui.Insets.xy(4.0, 4.0)
     })
     let bar_line_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x9E0C18u32, if has_query { 0.72 } else { 0.24 }))
+        bg: .Some(color_alpha(preview_palette().search_glow, if has_query { 0.72 } else { 0.24 }))
     })
 
     v.row("search_top", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center }) { mut v =>
@@ -244,12 +244,12 @@ priv fn render_economy_row(
             v.image("ic_img", ui.Size { w: 24.0, h: 24.0 }, img_id)
         } else {
             let dot_fill = if is_unique {
-                ui.Color.from_rgb(0xDE7833u32, 0.25)
+                color_alpha(preview_palette().unique_accent, 0.25)
             } else {
                 p.layer_03
             }
             let dot_border = if is_unique {
-                ui.Color.from_rgb(0xDE7833u32, 0.65)
+                color_alpha(preview_palette().unique_accent, 0.65)
             } else {
                 p.border_strong
             }
@@ -261,7 +261,7 @@ priv fn render_economy_row(
             })
             v.row("ic_ph", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: dot_st }) { mut v =>
                 let inner_st = v.style(ui.Style {
-                    bg: .Some(if is_unique { ui.Color.from_rgb(0xDE7833u32, 0.85) } else { p.text_faint })
+                    bg: .Some(if is_unique { color_alpha(preview_palette().unique_accent, 0.85) } else { p.text_faint })
                     corners: .Circle
                 })
                 v.rect("ic_dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: inner_st })

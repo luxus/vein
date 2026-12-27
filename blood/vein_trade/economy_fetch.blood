@@ -1,0 +1,532 @@
+namespace vein_trade
+
+priv fn fetch_scout_league_rates(
+    client: EconomyClient,
+    league: str,
+) -> Result<Option<CurrencyRates>, TradeError> needs { http.Client } {
+    let url = "${client.scout_base}/poe2/Leagues"
+    let body = economy_get_limited(client, url, "poe2scout")?
+    let leagues = try {
+        std.json.decode<Vec<ScoutLeagueDto>>(body)?
+    } catch {
+        std.json.Bad { .. } => return .Err(.ApiError {
+            status: 200
+            code: .None
+            message: "invalid poe2scout leagues JSON"
+        })
+    }
+    let needle = league.trim()
+    for i in 0..leagues.len() {
+        let l = leagues[i]
+        if l.value.eq_ignore_ascii_case(needle) {
+            return .Ok(.Some(CurrencyRates {
+                divine_to_exalted: l.divine_price ?? 0.0
+                divine_to_chaos: l.chaos_divine_price ?? 0.0
+            }))
+        }
+    }
+    .Ok(.None)
+}
+
+priv fn unique_dedup_key(name: str, base_type: Option<str>) -> str {
+    let n = std.text.ascii_lower_str(name.trim())
+    let b = match base_type {
+        .Some(bt) => std.text.ascii_lower_str(bt.trim())
+        .None => ""
+    }
+    "$n::$b"
+}
+
+priv fn build_ninja_url(base: str, league: str, category: str) -> str {
+    let b = trim_trailing_slash(base)
+    "$b/poe2/api/economy/exchange/current/overview?league=${encode_path_segment(league)}&type=${encode_path_segment(category)}"
+}
+
+priv fn build_ninja_stash_url(base: str, league: str, category: str) -> str {
+    let b = trim_trailing_slash(base)
+    "$b/poe2/api/economy/stash/current/item/overview?league=${encode_path_segment(league)}&type=${encode_path_segment(category)}"
+}
+
+priv fn build_scout_uniques_url(base: str, league: str, category: str) -> str {
+    let b = trim_trailing_slash(base)
+    "$b/poe2/Leagues/${encode_path_segment(league)}/Uniques/ByCategory?category=${encode_path_segment(category)}&page=1&perPage=250"
+}
+
+@derive(std.Json, std.Default)
+priv struct NinjaCoreDto {
+    @std.Json(omit_empty: true) pub primary: str = ""
+    @std.Json(omit_empty: true) pub rates: Map<str, f64> = Map.new<str, f64>()
+}
+
+@derive(std.Json)
+priv struct NinjaSparklineDto {
+    @std.Json(rename: "totalChange", omit_empty: true) pub total_change: Option<f64> = .None
+    @std.Json(omit_empty: true) pub data: Vec<Option<f64>> = []
+}
+
+@derive(std.Json)
+priv struct NinjaLineDto {
+    pub id: str
+    @std.Json(rename: "primaryValue") pub primary_value: f64 = 0.0
+    @std.Json(rename: "volumePrimaryValue", omit_empty: true) pub volume_primary_value: Option<f64> = .None
+    @std.Json(omit_empty: true) pub sparkline: Option<NinjaSparklineDto> = .None
+}
+
+@derive(std.Json)
+priv struct NinjaItemDto {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub category: Option<str> = .None
+    @std.Json(rename: "detailsId", omit_empty: true) pub details_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub image: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct NinjaOverviewDto {
+    pub core: NinjaCoreDto = NinjaCoreDto {}
+    @std.Json(omit_empty: true) pub lines: Vec<NinjaLineDto> = []
+    @std.Json(omit_empty: true) pub items: Vec<NinjaItemDto> = []
+}
+
+priv fn ninja_rate(core: NinjaCoreDto, currency: str) -> f64 {
+    if core.primary.eq_ignore_ascii_case(currency) {
+        return 1.0
+    }
+    core.rates.lookup(currency) ?? 0.0
+}
+
+/// Parses a `poe.ninja` PoE 2 exchange overview payload into normalized entries.
+pub fn parse_ninja_exchange_overview(
+    body: str,
+    fallback_category: str,
+    league_slug: str,
+) -> Result<(Vec<EconomyEntry>, CurrencyRates), TradeError> {
+    let dto = try {
+        std.json.decode<NinjaOverviewDto>(body)?
+    } catch {
+        std.json.Bad { .. } => return .Err(.ApiError {
+            status: 200
+            code: .None
+            message: "invalid poe.ninja JSON"
+        })
+    }
+
+    let div_rate = finite_pos_or_zero(ninja_rate(dto.core, "divine"))
+    let ex_rate = finite_pos_or_zero(ninja_rate(dto.core, "exalted"))
+    let chaos_rate = finite_pos_or_zero(ninja_rate(dto.core, "chaos"))
+    let rates = CurrencyRates {
+        divine_to_exalted: if div_rate > 0.0 { finite_pos_or_zero(ex_rate / div_rate) } else { 0.0 }
+        divine_to_chaos: if div_rate > 0.0 { finite_pos_or_zero(chaos_rate / div_rate) } else { 0.0 }
+    }
+
+    let item_index = Map.new<str, u64>()
+    for i in 0..dto.items.len() {
+        item_index.insert(dto.items[i].id.clone(), i)
+    }
+
+    let entries: Vec<EconomyEntry> = Vec.with_capacity(dto.lines.len())
+    for i in 0..dto.lines.len() {
+        let line = dto.lines[i]
+        if !std.f64.is_finite(line.primary_value) || line.primary_value <= 0.0 {
+            continue
+        }
+        let meta_idx = item_index.lookup(line.id)
+        let name = match meta_idx {
+            .Some(idx) => dto.items[idx].name.clone()
+            .None => line.id.clone()
+        }
+        let category = if !fallback_category.trim().is_empty() {
+            fallback_category.clone()
+        } else {
+            match meta_idx {
+                .Some(idx) => match dto.items[idx].category {
+                    .Some(cat) if !cat.is_empty() => cat.clone()
+                    _ => fallback_category.clone()
+                }
+                .None => fallback_category.clone()
+            }
+        }
+        let details_url: Option<str> = match meta_idx {
+            .Some(idx) => match dto.items[idx].details_id {
+                .Some(d) if !d.is_empty() => .Some("https://poe.ninja/poe2/economy/$league_slug/$d")
+                _ => .None
+            }
+            .None => .None
+        }
+        let icon_url: Option<str> = match meta_idx {
+            .Some(idx) => match dto.items[idx].image {
+                .Some(img) => normalize_icon_url(img)
+                .None => .None
+            }
+            .None => .None
+        }
+
+        let sparkline: Vec<f64> = []
+        let change_pct: Option<f64> = .None
+        if line.sparkline is .Some(sp) {
+            for j in 0..sp.data.len() {
+                if sp.data[j] is .Some(v) {
+                    if std.f64.is_finite(v) {
+                        sparkline.push(v)
+                    }
+                }
+            }
+            if sp.total_change is .Some(tc) {
+                if std.f64.is_finite(tc) {
+                    change_pct = .Some(tc)
+                }
+            }
+        }
+        let sparkline_days: Option<u16> = if sparkline.len() >= 2 { .Some(7u16) } else { .None }
+        let volume: Option<f64> = match line.volume_primary_value {
+            .Some(v) if std.f64.is_finite(v) => .Some(v)
+            _ => .None
+        }
+        let volume_currency: Option<str> = if dto.core.primary.is_empty() {
+            .None
+        } else {
+            .Some(dto.core.primary.clone())
+        }
+
+        let chaos_value = line.primary_value * chaos_rate
+        let exalted_value = line.primary_value * ex_rate
+        let divine_value = line.primary_value * div_rate
+        if !std.f64.is_finite(chaos_value)
+            || !std.f64.is_finite(exalted_value)
+            || !std.f64.is_finite(divine_value)
+        {
+            continue
+        }
+
+        entries.push(EconomyEntry {
+            name: name
+            base_type: .None
+            category: category
+            source: .PoeNinja
+            chaos_value: chaos_value
+            exalted_value: exalted_value
+            divine_value: divine_value
+            sparkline: sparkline
+            sparkline_days: sparkline_days
+            change_pct: change_pct
+            volume: volume
+            volume_currency: volume_currency
+            details_url: details_url
+            icon_url: icon_url
+        })
+    }
+
+    .Ok((entries, rates))
+}
+
+@derive(std.Json)
+priv struct NinjaStashLineDto {
+    pub name: str = ""
+    @std.Json(rename: "baseType", omit_empty: true) pub base_type: Option<str> = .None
+    @std.Json(rename: "variant", omit_empty: true) pub variant: Option<str> = .None
+    @std.Json(rename: "primaryValue") pub primary_value: f64 = 0.0
+    @std.Json(rename: "listingCount", omit_empty: true) pub listing_count: Option<f64> = .None
+    @std.Json(rename: "detailsId", omit_empty: true) pub details_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub icon: Option<str> = .None
+    pub corrupted: bool = false
+    @std.Json(rename: "sparkLine", omit_empty: true) pub sparkline: Option<NinjaSparklineDto> = .None
+}
+
+@derive(std.Json)
+priv struct NinjaStashOverviewDto {
+    pub core: NinjaCoreDto = NinjaCoreDto {}
+    @std.Json(omit_empty: true) pub lines: Vec<NinjaStashLineDto> = []
+}
+
+/// Parses a `poe.ninja` PoE 2 stash item overview payload (uniques, relics, tablets) into normalized entries.
+pub fn parse_ninja_stash_item_overview(
+    body: str,
+    category_type: str,
+    league_slug: str,
+    fallback_div_ex: f64,
+    fallback_div_chaos: f64,
+) -> Result<Vec<EconomyEntry>, TradeError> {
+    let dto = try {
+        std.json.decode<NinjaStashOverviewDto>(body)?
+    } catch {
+        std.json.Bad { .. } => return .Err(.ApiError {
+            status: 200
+            code: .None
+            message: "invalid poe.ninja stash JSON"
+        })
+    }
+
+    let safe_fb_div_ex = finite_pos_or_zero(fallback_div_ex)
+    let safe_fb_div_chaos = finite_pos_or_zero(fallback_div_chaos)
+    let div_rate = finite_pos_or_zero(ninja_rate(dto.core, "divine"))
+    let ex_rate = finite_pos_or_zero(ninja_rate(dto.core, "exalted"))
+    let chaos_rate = finite_pos_or_zero(ninja_rate(dto.core, "chaos"))
+    if div_rate <= 0.0 && ex_rate <= 0.0 && chaos_rate <= 0.0 {
+        if dto.core.primary.eq_ignore_ascii_case("exalted") {
+            ex_rate = 1.0
+            div_rate = if safe_fb_div_ex > 0.0 { 1.0 / safe_fb_div_ex } else { 0.0 }
+            chaos_rate = div_rate * safe_fb_div_chaos
+        } else if dto.core.primary.eq_ignore_ascii_case("chaos") {
+            chaos_rate = 1.0
+            div_rate = if safe_fb_div_chaos > 0.0 { 1.0 / safe_fb_div_chaos } else { 0.0 }
+            ex_rate = div_rate * safe_fb_div_ex
+        } else {
+            div_rate = 1.0
+            ex_rate = safe_fb_div_ex
+            chaos_rate = safe_fb_div_chaos
+        }
+    } else {
+        if div_rate <= 0.0 {
+            if ex_rate > 0.0 && safe_fb_div_ex > 0.0 {
+                div_rate = ex_rate / safe_fb_div_ex
+            } else if chaos_rate > 0.0 && safe_fb_div_chaos > 0.0 {
+                div_rate = chaos_rate / safe_fb_div_chaos
+            }
+        }
+        if ex_rate <= 0.0 && div_rate > 0.0 {
+            ex_rate = div_rate * safe_fb_div_ex
+        }
+        if chaos_rate <= 0.0 && div_rate > 0.0 {
+            chaos_rate = div_rate * safe_fb_div_chaos
+        }
+    }
+
+    let non_corrupted_keys = Map.new<str, bool>()
+    for i in 0..dto.lines.len() {
+        let line = dto.lines[i]
+        if line.corrupted || !std.f64.is_finite(line.primary_value) || line.primary_value <= 0.0 {
+            continue
+        }
+        if line.name.trim().is_empty() {
+            continue
+        }
+        non_corrupted_keys.insert(unique_dedup_key(line.name, line.base_type), true)
+    }
+
+    let is_precursor = category_type.eq_ignore_ascii_case("PrecursorTablets")
+    let entries: Vec<EconomyEntry> = Vec.with_capacity(dto.lines.len())
+    for i in 0..dto.lines.len() {
+        let line = dto.lines[i]
+        if !std.f64.is_finite(line.primary_value) || line.primary_value <= 0.0 {
+            continue
+        }
+        let raw_name = line.name.trim()
+        if raw_name.is_empty() {
+            continue
+        }
+        if line.corrupted && non_corrupted_keys.lookup(unique_dedup_key(line.name, line.base_type)).is_some() {
+            continue
+        }
+        let display_name = if is_precursor {
+            match line.variant {
+                .Some(v_raw) => {
+                    let v_trim = v_raw.trim()
+                    if !v_trim.is_empty() && !v_trim.eq_ignore_ascii_case("Normal") {
+                        "$raw_name ($v_trim)"
+                    } else {
+                        raw_name.clone()
+                    }
+                }
+                .None => raw_name.clone()
+            }
+        } else {
+            raw_name.clone()
+        }
+        let base_type: Option<str> = match line.base_type {
+            .Some(bt) => {
+                let bt_trim = bt.trim()
+                if !bt_trim.is_empty() { .Some(bt_trim.clone()) } else { .None }
+            }
+            .None => .None
+        }
+        let details_url: Option<str> = match line.details_id {
+            .Some(d) => {
+                let dt = d.trim()
+                if !dt.is_empty() {
+                    .Some("https://poe.ninja/poe2/economy/$league_slug/$dt")
+                } else {
+                    .None
+                }
+            }
+            .None => .None
+        }
+        let icon_url: Option<str> = match line.icon {
+            .Some(img) => normalize_icon_url(img)
+            .None => .None
+        }
+        let sparkline: Vec<f64> = []
+        let change_pct: Option<f64> = .None
+        if line.sparkline is .Some(sp) {
+            for j in 0..sp.data.len() {
+                if sp.data[j] is .Some(v) {
+                    if std.f64.is_finite(v) {
+                        sparkline.push(v)
+                    }
+                }
+            }
+            if sp.total_change is .Some(tc) {
+                if std.f64.is_finite(tc) {
+                    change_pct = .Some(tc)
+                }
+            }
+        }
+        let sparkline_days: Option<u16> = if sparkline.len() >= 2 { .Some(7u16) } else { .None }
+        let volume: Option<f64> = match line.listing_count {
+            .Some(v) if std.f64.is_finite(v) => .Some(v)
+            _ => .None
+        }
+        let chaos_value = line.primary_value * chaos_rate
+        let exalted_value = line.primary_value * ex_rate
+        let divine_value = line.primary_value * div_rate
+        if !std.f64.is_finite(chaos_value)
+            || !std.f64.is_finite(exalted_value)
+            || !std.f64.is_finite(divine_value)
+        {
+            continue
+        }
+
+        entries.push(EconomyEntry {
+            name: display_name
+            base_type: base_type
+            category: category_type.clone()
+            source: .PoeNinja
+            chaos_value: chaos_value
+            exalted_value: exalted_value
+            divine_value: divine_value
+            sparkline: sparkline
+            sparkline_days: sparkline_days
+            change_pct: change_pct
+            volume: volume
+            volume_currency: .None
+            details_url: details_url
+            icon_url: icon_url
+        })
+    }
+
+    .Ok(entries)
+}
+
+@derive(std.Json)
+priv struct ScoutLeagueDto {
+    @std.Json(rename: "Value") pub value: str
+    @std.Json(rename: "DivinePrice", omit_empty: true) pub divine_price: Option<f64> = .None
+    @std.Json(rename: "ChaosDivinePrice", omit_empty: true) pub chaos_divine_price: Option<f64> = .None
+}
+
+@derive(std.Json, Copy)
+priv struct ScoutPriceLogDto {
+    @std.Json(rename: "Price", omit_empty: true) pub price: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ScoutUniqueItemDto {
+    @std.Json(rename: "Name") pub name: str
+    @std.Json(rename: "Type", omit_empty: true) pub base_type: Option<str> = .None
+    @std.Json(rename: "CurrentPrice", omit_empty: true) pub current_price: Option<f64> = .None
+    @std.Json(rename: "CurrentQuantity", omit_empty: true) pub current_quantity: Option<f64> = .None
+    @std.Json(rename: "IconUrl", omit_empty: true) pub icon_url: Option<str> = .None
+    @std.Json(rename: "PriceLogs", omit_empty: true) pub price_logs: Vec<Option<ScoutPriceLogDto>> = []
+}
+
+@derive(std.Json)
+priv struct ScoutUniquesDto {
+    @std.Json(rename: "Items", omit_empty: true) pub items: Vec<ScoutUniqueItemDto> = []
+}
+
+/// Parses a `poe2scout` uniques-by-category JSON payload into normalized entries.
+pub fn parse_scout_uniques(
+    body: str,
+    category_slug: str,
+    divine_to_exalted: f64,
+    divine_to_chaos: f64,
+) -> Result<Vec<EconomyEntry>, TradeError> {
+    let dto = try {
+        std.json.decode<ScoutUniquesDto>(body)?
+    } catch {
+        std.json.Bad { .. } => return .Err(.ApiError {
+            status: 200
+            code: .None
+            message: "invalid poe2scout uniques JSON"
+        })
+    }
+
+    let safe_div_ex = finite_pos_or_zero(divine_to_exalted)
+    let safe_div_chaos = finite_pos_or_zero(divine_to_chaos)
+    let entries: Vec<EconomyEntry> = Vec.with_capacity(dto.items.len())
+    for i in 0..dto.items.len() {
+        let item = dto.items[i]
+        let .Some(ex_val) = item.current_price else { continue }
+        if !std.f64.is_finite(ex_val) || ex_val <= 0.0 {
+            continue
+        }
+        let div_val = if safe_div_ex > 0.0 { ex_val / safe_div_ex } else { 0.0 }
+        let chaos_val = div_val * safe_div_chaos
+        if !std.f64.is_finite(div_val) || !std.f64.is_finite(chaos_val) {
+            continue
+        }
+
+        // PriceLogs arrive newest-first and may include null gaps.
+        let newest_first: Vec<f64> = []
+        for j in 0..item.price_logs.len() {
+            if newest_first.len() >= 7 {
+                break
+            }
+            if item.price_logs[j] is .Some(log) {
+                if log.price is .Some(p) {
+                    if std.f64.is_finite(p) && p > 0.0 {
+                        newest_first.push(p)
+                    }
+                }
+            }
+        }
+        let sparkline: Vec<f64> = Vec.with_capacity(newest_first.len())
+        let k = newest_first.len()
+        while k > 0 {
+            k -= 1
+            sparkline.push(newest_first[k])
+        }
+        let sparkline_days: Option<u16> = if sparkline.len() >= 2 {
+            .Some(sparkline.len().to_u16())
+        } else {
+            .None
+        }
+        let change_pct: Option<f64> = if sparkline.len() >= 2 && sparkline[0] > 0.0 {
+            let first = sparkline[0]
+            let last = sparkline[sparkline.len() - 1]
+            let pct = ((last - first) / first) * 100.0
+            if std.f64.is_finite(pct) { .Some(pct) } else { .None }
+        } else {
+            .None
+        }
+        let base_type: Option<str> = match item.base_type {
+            .Some(b) if !b.trim().is_empty() => .Some(b.clone())
+            _ => .None
+        }
+        let volume: Option<f64> = match item.current_quantity {
+            .Some(v) if std.f64.is_finite(v) => .Some(v)
+            _ => .None
+        }
+        let icon_url: Option<str> = match item.icon_url {
+            .Some(u) => normalize_icon_url(u)
+            .None => .None
+        }
+
+        entries.push(EconomyEntry {
+            name: item.name.clone()
+            base_type: base_type
+            category: "Unique $category_slug"
+            source: .Poe2Scout
+            chaos_value: chaos_val
+            exalted_value: ex_val
+            divine_value: div_val
+            sparkline: sparkline
+            sparkline_days: sparkline_days
+            change_pct: change_pct
+            volume: volume
+            volume_currency: .None
+            details_url: .None
+            icon_url: icon_url
+        })
+    }
+    .Ok(entries)
+}

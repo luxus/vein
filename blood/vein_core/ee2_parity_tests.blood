@@ -4,7 +4,10 @@ test "ee2_parity.json parses as version 2 with expected preset metadata" {
     provide { std.sys.SystemFs } {
         let raw = read_layer_data_file("ee2_parity.json")
         assert raw.len() > 100
-        let .Ok(rs) = load_smart_rules_json(raw) else { assert false; return }
+        let .Ok(rs) = load_smart_rules_json(raw) else {
+            assert false
+            return
+        }
         assert rs.version == 2
         assert rs.id == "ee2_parity"
         assert rs.preset_mode == "ee2_pseudo"
@@ -26,7 +29,10 @@ test "smart_rules.json parses as version 2 scored_smart preset" {
     provide { std.sys.SystemFs } {
         let raw = read_layer_data_file("smart_rules.json")
         assert raw.len() > 100
-        let .Ok(rs) = load_smart_rules_json(raw) else { assert false; return }
+        let .Ok(rs) = load_smart_rules_json(raw) else {
+            assert false
+            return
+        }
         assert rs.version == 2
         assert rs.id == "vein_smart"
         assert rs.preset_mode == "scored_smart"

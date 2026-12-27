@@ -1,4 +1,4 @@
-namespace vein_core
+namespace vein_trade
 
 // HTTP/1.1 + TLS 1.3 client bridge backed by Blood pkg/http and pkg/tls.
 
@@ -86,9 +86,9 @@ pub fn validate_url_blood(
 pub fn encode_http_reply_error_json(kind: str, message: str) -> str {
     let out = std.bytes.Bytes.with_capacity(64 + kind.len() + message.len())
     out.push_str("{\"ok\":false,\"kind\":")
-    json_push_str_val(mut out, kind)
+    vein_core.json_push_str_val(mut out, kind)
     out.push_str(",\"message\":")
-    json_push_str_val(mut out, message)
+    vein_core.json_push_str_val(mut out, message)
     out.push_byte('}')
     (try out.to_str()).ok() ?? "{\"ok\":false,\"kind\":\"network\",\"message\":\"encode error\"}"
 }
@@ -104,13 +104,13 @@ pub fn encode_http_reply_meta_json(
         if i > 0 { out.push_byte(',') }
         let (k, v) = headers[i]
         out.push_byte('[')
-        json_push_str_val(mut out, k)
+        vein_core.json_push_str_val(mut out, k)
         out.push_byte(',')
-        json_push_str_val(mut out, v)
+        vein_core.json_push_str_val(mut out, v)
         out.push_byte(']')
     }
     out.push_str("],\"final_url\":")
-    json_push_str_val(mut out, final_url)
+    vein_core.json_push_str_val(mut out, final_url)
     out.push_byte('}')
     (try out.to_str()).ok() ?? "{\"ok\":false,\"kind\":\"network\",\"message\":\"encode error\"}"
 }

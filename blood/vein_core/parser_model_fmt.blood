@@ -1,0 +1,494 @@
+namespace vein_core
+
+pub fn cat_serde_name(c: ItemCat) -> str {
+    match c {
+        .BodyArmour => "BodyArmour"
+        .Helmet => "Helmet"
+        .Gloves => "Gloves"
+        .Boots => "Boots"
+        .TowerShield => "TowerShield"
+        .Targe => "Targe"
+        .CrestShield => "CrestShield"
+        .Buckler => "Buckler"
+        .Focus => "Focus"
+        .Quiver => "Quiver"
+        .Bow => "Bow"
+        .Crossbow => "Crossbow"
+        .OneHandedMace => "OneHandedMace"
+        .TwoHandedMace => "TwoHandedMace"
+        .Quarterstaff => "Quarterstaff"
+        .Spear => "Spear"
+        .Flail => "Flail"
+        .OneHandedSword => "OneHandedSword"
+        .TwoHandedSword => "TwoHandedSword"
+        .OneHandedAxe => "OneHandedAxe"
+        .TwoHandedAxe => "TwoHandedAxe"
+        .Claw => "Claw"
+        .Dagger => "Dagger"
+        .Wand => "Wand"
+        .Staff => "Staff"
+        .Sceptre => "Sceptre"
+        .Talisman => "Talisman"
+        .Amulet => "Amulet"
+        .Ring => "Ring"
+        .Belt => "Belt"
+        .Jewel => "Jewel"
+        .Flask => "Flask"
+        .Charm => "Charm"
+        .Waystone => "Waystone"
+        .Tablet => "Tablet"
+        .MapFragment => "MapFragment"
+        .SkillGem => "SkillGem"
+        .SupportGem => "SupportGem"
+        .MetaGem => "MetaGem"
+        .UncutGem => "UncutGem"
+        .Relic => "Relic"
+        .Currency => "Currency"
+        .Rune => "Rune"
+        .SoulCore => "SoulCore"
+        .Unknown => "Unknown"
+    }
+}
+
+pub fn cat_from_serde_name(s: str) -> ItemCat {
+    match s {
+        "BodyArmour" => .BodyArmour
+        "Helmet" => .Helmet
+        "Gloves" => .Gloves
+        "Boots" => .Boots
+        "TowerShield" => .TowerShield
+        "Targe" => .Targe
+        "CrestShield" => .CrestShield
+        "Buckler" => .Buckler
+        "Focus" => .Focus
+        "Quiver" => .Quiver
+        "Bow" => .Bow
+        "Crossbow" => .Crossbow
+        "OneHandedMace" => .OneHandedMace
+        "TwoHandedMace" => .TwoHandedMace
+        "Quarterstaff" => .Quarterstaff
+        "Spear" => .Spear
+        "Flail" => .Flail
+        "OneHandedSword" => .OneHandedSword
+        "TwoHandedSword" => .TwoHandedSword
+        "OneHandedAxe" => .OneHandedAxe
+        "TwoHandedAxe" => .TwoHandedAxe
+        "Claw" => .Claw
+        "Dagger" => .Dagger
+        "Wand" => .Wand
+        "Staff" => .Staff
+        "Sceptre" => .Sceptre
+        "Talisman" => .Talisman
+        "Amulet" => .Amulet
+        "Ring" => .Ring
+        "Belt" => .Belt
+        "Jewel" => .Jewel
+        "Flask" => .Flask
+        "Charm" => .Charm
+        "Waystone" => .Waystone
+        "Tablet" => .Tablet
+        "MapFragment" => .MapFragment
+        "SkillGem" => .SkillGem
+        "SupportGem" => .SupportGem
+        "MetaGem" => .MetaGem
+        "UncutGem" => .UncutGem
+        "Relic" => .Relic
+        "Currency" => .Currency
+        "Rune" => .Rune
+        "SoulCore" => .SoulCore
+        _ => .Unknown
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AffixSlot {
+    Prefix
+    Suffix
+}
+
+pub fn affix_serde_name(a: AffixSlot) -> str {
+    match a {
+        .Prefix => "Prefix"
+        .Suffix => "Suffix"
+    }
+}
+
+pub fn affix_from_serde_name(s: str) -> Option<AffixSlot> {
+    match s {
+        "Prefix" => .Some(.Prefix)
+        "Suffix" => .Some(.Suffix)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub enum ModOrigin {
+    Implicit
+    Explicit
+    Prefix
+    Suffix
+    Enchant
+    Rune
+    Fractured
+    Desecrated
+    Crafted
+    Mutated
+    Corrupted
+    Pseudo
+    Skill
+}
+
+@inline
+pub fn origin_stat_bucket(o: ModOrigin) -> str {
+    match o {
+        .Implicit => "implicit"
+        .Enchant | .Corrupted => "enchant"
+        .Rune => "rune"
+        .Fractured => "fractured"
+        .Desecrated => "desecrated"
+        .Pseudo => "pseudo"
+        .Skill => "skill"
+        .Explicit | .Prefix | .Suffix | .Crafted | .Mutated => "explicit"
+    }
+}
+
+pub fn origin_serde_name(o: ModOrigin) -> str {
+    match o {
+        .Implicit => "Implicit"
+        .Explicit => "Explicit"
+        .Prefix => "Prefix"
+        .Suffix => "Suffix"
+        .Enchant => "Enchant"
+        .Rune => "Rune"
+        .Fractured => "Fractured"
+        .Desecrated => "Desecrated"
+        .Crafted => "Crafted"
+        .Mutated => "Mutated"
+        .Corrupted => "Corrupted"
+        .Pseudo => "Pseudo"
+        .Skill => "Skill"
+    }
+}
+
+pub fn origin_from_serde_name(s: str) -> ModOrigin {
+    match s {
+        "Implicit" => .Implicit
+        "Explicit" => .Explicit
+        "Prefix" => .Prefix
+        "Suffix" => .Suffix
+        "Enchant" => .Enchant
+        "Rune" => .Rune
+        "Fractured" => .Fractured
+        "Desecrated" => .Desecrated
+        "Crafted" => .Crafted
+        "Mutated" => .Mutated
+        "Corrupted" => .Corrupted
+        "Pseudo" => .Pseudo
+        "Skill" => .Skill
+        _ => .Explicit
+    }
+}
+
+@derive(Copy)
+pub struct ModValue {
+    pub value: f64 = 0.0
+    pub min: Option<f64> = .None
+    pub max: Option<f64> = .None
+    pub is_decimal: bool = false
+}
+
+pub struct ParsedModifier {
+    pub origin: ModOrigin = .Explicit
+    pub affix_slot: Option<AffixSlot> = .None
+    pub text: str = ""
+    pub template: str = ""
+    pub values: Vec<ModValue> = []
+    pub tier: Option<u32> = .None
+    pub name: Option<str> = .None
+    pub stat_id: Option<str> = .None
+    pub alt_stat_ids: Vec<str> = []
+    pub stat_text: Option<str> = .None
+    pub unscalable: bool = false
+    pub lower_is_better: bool = false
+}
+
+pub fn mod_has_variable_roll(m: ParsedModifier) -> bool {
+    for i in 0..m.values.len() {
+        let v = m.values[i]
+        if v.min is .Some(lo) && v.max is .Some(hi) {
+            if f64_abs(hi - lo) > std.f64.EPSILON {
+                break true
+            }
+        }
+    } else {
+        false
+    }
+}
+
+/// Computes the effective single `ModValue` for filtering (`values[0]` for single-value mods,
+/// arithmetic mean for multi-value mods such as `Adds # to # Damage`, matching GGG `trade2`, EE2, and Sidekick).
+pub fn mod_effective_value(values: [ModValue]) -> Option<ModValue> {
+    let n = values.len()
+    if n == 0 {
+        return .None
+    }
+    if n == 1 {
+        return .Some(values[0])
+    }
+    let sum_val = 0.0
+    let sum_min = 0.0
+    let sum_max = 0.0
+    let all_min = true
+    let all_max = true
+    let any_dec = false
+    for i in 0..n {
+        let v = values[i]
+        sum_val += v.value
+        if v.is_decimal { any_dec = true }
+        match v.min {
+            .Some(lo) => { sum_min += lo }
+            .None => { all_min = false }
+        }
+        match v.max {
+            .Some(hi) => { sum_max += hi }
+            .None => { all_max = false }
+        }
+    }
+    let denom = n.to_f64()
+    let avg_val = sum_val / denom
+    let eff_min: Option<f64> = if all_min { .Some(sum_min / denom) } else { .None }
+    let eff_max: Option<f64> = if all_max { .Some(sum_max / denom) } else { .None }
+    if eff_min is .Some(a) && eff_max is .Some(b) && a > b {
+        eff_min = .Some(b)
+        eff_max = .Some(a)
+    }
+    let is_decimal = any_dec || f64_abs(avg_val - std.f64.round(avg_val)) > 1e-6
+    .Some(ModValue { value: avg_val, min: eff_min, max: eff_max, is_decimal })
+}
+
+pub struct WeaponStats {
+    pub physical_damage: Option<(f64, f64)> = .None
+    pub elemental_damage: Vec<(f64, f64)> = []
+    pub chaos_damage: Option<(f64, f64)> = .None
+    pub crit_chance: Option<f64> = .None
+    pub attacks_per_second: Option<f64> = .None
+    pub reload_time: Option<f64> = .None
+}
+
+pub fn weapon_total_dps(w: WeaponStats) -> Option<f64> {
+    let .Some(aps) = w.attacks_per_second else { return .None }
+    let total = 0.0
+    let any = false
+    if w.physical_damage is .Some((lo, hi)) {
+        total += (lo + hi) * 0.5
+        any = true
+    }
+    for i in 0..w.elemental_damage.len() {
+        let (lo, hi) = w.elemental_damage[i]
+        total += (lo + hi) * 0.5
+        any = true
+    }
+    if w.chaos_damage is .Some((lo, hi)) {
+        total += (lo + hi) * 0.5
+        any = true
+    }
+    if any { .Some(total * aps) } else { .None }
+}
+
+@derive(Copy)
+pub struct ArmourStats {
+    pub armour: Option<u32> = .None
+    pub evasion: Option<u32> = .None
+    pub energy_shield: Option<u32> = .None
+    pub runic_ward: Option<u32> = .None
+    pub block_chance: Option<f64> = .None
+    pub spirit: Option<u32> = .None
+}
+
+pub struct WaystoneStats {
+    pub tier: Option<u32> = .None
+    pub monster_level: Option<u32> = .None
+    pub revives: Option<u32> = .None
+    pub pack_size: Option<u32> = .None
+    pub magic_monsters: Option<u32> = .None
+    pub rare_monsters: Option<u32> = .None
+    pub item_rarity: Option<u32> = .None
+    pub item_quantity: Option<u32> = .None
+    pub waystone_drop_chance: Option<u32> = .None
+}
+
+@derive(Copy)
+pub struct Requirements {
+    pub level: Option<u32> = .None
+    pub strength: Option<u32> = .None
+    pub dexterity: Option<u32> = .None
+    pub intelligence: Option<u32> = .None
+}
+
+@derive(Copy)
+pub struct GemStats {
+    pub level: Option<u32> = .None
+    pub spirit_cost: Option<u32> = .None
+    pub is_lineage: bool = false
+}
+
+@derive(Copy)
+pub struct StackSize {
+    pub current: u32 = 0
+    pub max: u32 = 0
+}
+
+@derive(Copy)
+pub struct ItemFlags {
+    pub corrupted: bool = false
+    pub twice_corrupted: bool = false
+    pub mirrored: bool = false
+    pub sanctified: bool = false
+    pub unidentified: bool = false
+    pub fractured: bool = false
+    pub desecrated: bool = false
+    pub foil: bool = false
+    pub unmodifiable: bool = false
+}
+
+pub struct ParsedItem {
+    pub item_class: str = ""
+    pub category: Option<ItemCat> = .None
+    pub rarity: Option<Rarity> = .None
+    pub name: Option<str> = .None
+    pub base_type: Option<str> = .None
+    pub quality: Option<u32> = .None
+    pub item_level: Option<u32> = .None
+    pub area_level: Option<u32> = .None
+    pub unidentified_tier: Option<u32> = .None
+    pub augment_sockets: Option<u32> = .None
+    pub charm_slots: Option<u32> = .None
+    pub granted_skills: Vec<str> = []
+    pub price_note: Option<str> = .None
+    pub requirements: Requirements = Requirements {}
+    pub weapon: WeaponStats = WeaponStats {}
+    pub armour: ArmourStats = ArmourStats {}
+    pub waystone: WaystoneStats = WaystoneStats {}
+    pub gem: GemStats = GemStats {}
+    pub stack_size: Option<StackSize> = .None
+    pub flags: ItemFlags = ItemFlags {}
+    pub has_advanced_mods: bool = false
+    pub prefix_count: Option<u32> = .None
+    pub suffix_count: Option<u32> = .None
+    pub modifiers: Vec<ParsedModifier> = []
+    pub unparsed: Vec<str> = []
+    pub sections: Vec<str> = []
+    pub detected_lang: str = "en"
+    pub localized_name: Option<str> = .None
+}
+
+pub fn item_max_affix_slots(item: ParsedItem) -> Option<(u32, u32)> {
+    let base: Option<(u32, u32)> = match item.rarity {
+        .Some(.Magic) => .Some((1u32, 1u32))
+        .Some(.Rare) => match item.category {
+            .Some(.Jewel) | .Some(.Tablet) | .Some(.Relic) => .Some((2u32, 2u32))
+            _ => .Some((3u32, 3u32))
+        }
+        _ => .None
+    }
+    let .Some((max_pre, max_suf)) = base else { return .None }
+    for i in 0..item.modifiers.len() {
+        let m = item.modifiers[i]
+        let tb: [u8] = m.text
+        if tb.len() < 23 || !contains_ascii_ci(tb, "allowed") {
+            continue
+        }
+        let v: i32 = if m.values.len() > 0 {
+            std.f64.round(m.values[0].value).to_i32()
+        } else {
+            0
+        }
+        if v != 0 {
+            if contains_ascii_ci(tb, "prefix modifier allowed") || contains_ascii_ci(tb, "prefix modifiers allowed") {
+                let adj = max_pre.to_i32() + v
+                max_pre = if adj > 0 { adj.to_u32() } else { 0u32 }
+            }
+            if contains_ascii_ci(tb, "suffix modifier allowed") || contains_ascii_ci(tb, "suffix modifiers allowed") {
+                let adj = max_suf.to_i32() + v
+                max_suf = if adj > 0 { adj.to_u32() } else { 0u32 }
+            }
+        }
+    }
+    .Some((max_pre, max_suf))
+}
+
+pub fn item_empty_prefix_count(item: ParsedItem) -> Option<u32> {
+    let .Some((max_pre, _)) = item_max_affix_slots(item) else { return .None }
+    let .Some(used) = item.prefix_count else { return .None }
+    .Some(if max_pre > used { max_pre - used } else { 0u32 })
+}
+
+pub fn item_empty_suffix_count(item: ParsedItem) -> Option<u32> {
+    let .Some((_, max_suf)) = item_max_affix_slots(item) else { return .None }
+    let .Some(used) = item.suffix_count else { return .None }
+    .Some(if max_suf > used { max_suf - used } else { 0u32 })
+}
+
+/// Summary of occupied and open prefix/suffix affix slots on Magic/Rare items.
+@derive(Copy)
+pub struct AffixSlotSummary {
+    pub prefixes: u32
+    pub suffixes: u32
+    pub max_prefixes: u32
+    pub max_suffixes: u32
+    pub empty_prefixes: u32
+    pub empty_suffixes: u32
+}
+
+/// Computes occupied and open prefix/suffix slots using the shared `item_max_affix_slots` rule.
+/// Returns `.None` for items where prefix/suffix counts are absent or not applicable.
+pub fn item_affix_summary(item: ParsedItem) -> Option<AffixSlotSummary> {
+    let .Some((max_pre, max_suf)) = item_max_affix_slots(item) else { return .None }
+    let .Some(pre) = item.prefix_count else { return .None }
+    let .Some(suf) = item.suffix_count else { return .None }
+    .Some(AffixSlotSummary {
+        prefixes: pre
+        suffixes: suf
+        max_prefixes: max_pre
+        max_suffixes: max_suf
+        empty_prefixes: if max_pre > pre { max_pre - pre } else { 0u32 }
+        empty_suffixes: if max_suf > suf { max_suf - suf } else { 0u32 }
+    })
+}
+
+pub struct StatMatch {
+    pub id: str
+    pub alt_ids: Vec<str>
+    pub text: str
+    pub template: str
+    pub values: Vec<ModValue>
+    pub unscalable: bool
+    pub lower_is_better: bool = false
+}
+
+pub struct PseudoModCandidate {
+    pub stat_id: str
+    pub text: str
+    pub value: f64
+    pub preselected: bool
+    pub affix_slot: Option<AffixSlot>
+    pub exact_value: bool
+    pub hidden: bool = false
+}
+
+pub struct PreselectPlan {
+    pub selected_indices: Vec<bool>
+    pub pseudo_mods: Vec<PseudoModCandidate>
+    pub preselect_ilvl: bool
+    pub preselect_base_type: bool = false
+    pub filter_badge: Option<str> = .None
+    pub chase_mod_indices: Vec<bool> = []
+    pub hidden_indices: Vec<bool> = []
+    pub exact_origin_indices: Vec<bool> = []
+    pub use_exact_mode: bool = false
+}
+
+pub struct PreselectOverrides {
+    pub always_include: Vec<str> = []
+    pub always_ignore: Vec<str> = []
+}

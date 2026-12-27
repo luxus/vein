@@ -1,6 +1,6 @@
 namespace vein_trade
 
-/// Reply metadata written by `vein_core.encode_http_reply_meta_json`.
+/// Reply metadata written by `encode_http_reply_meta_json`.
 priv struct ReplyMeta {
     pub ok: bool
     pub status: u16
@@ -66,7 +66,7 @@ pub struct Request {
 
 /// Validates `url` against the scheme, userinfo, and host allowlist boundaries.
 pub fn validate_url(raw: str, allowed_hosts: Vec<str>, allow_loopback_http: bool) -> Result<str, TradeError> {
-    match vein_core.validate_url_blood(raw, allowed_hosts, allow_loopback_http) {
+    match validate_url_blood(raw, allowed_hosts, allow_loopback_http) {
         .Ok(valid) => .Ok(valid)
         .Err(detail) => .Err(.InvalidUrl(detail))
     }
@@ -126,11 +126,11 @@ priv fn map_reply_error(kind: str, message: str, max_bytes: u64) -> TradeError {
     .Network(message.clone())
 }
 
-/// Sends `req` through `vein_core`'s HTTP/1.1 + TLS 1.3 bridge.
+/// Sends `req` through the HTTP/1.1 + TLS 1.3 bridge.
 pub fn send(move req: Request) -> Result<Response, TradeError> needs { http.Client } {
     let url = validate_url(req.url, req.allowed_hosts, req.allow_loopback_http)?
     let max_bytes = req.max_bytes
-    let spec = vein_core.HttpReqSpec {
+    let spec = HttpReqSpec {
         method: req.method
         url: url.clone()
         headers: req.headers
@@ -146,7 +146,7 @@ pub fn send(move req: Request) -> Result<Response, TradeError> needs { http.Clie
         allowed_hosts: req.allowed_hosts
         allow_loopback_http: req.allow_loopback_http
     }
-    let reply = vein_core.http_execute_request_spec(spec, url)
+    let reply = http_execute_request_spec(spec, url)
     let meta = parse_reply_meta(reply.meta_json) ?? {
         return .Err(.Network("HTTP bridge wrote unreadable metadata"))
     }

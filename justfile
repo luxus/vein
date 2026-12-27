@@ -4,8 +4,8 @@ set positional-arguments := true
 # Run every static check and test.
 ci: scripts
 
-# Blood checks, tests (including pkg/verify proofs), guards, and the app build.
-scripts: blood-check blood-test blood-guards
+# Blood checks, tests (including pkg/verify proofs), C shim tests, and guards.
+scripts: blood-check blood-test blood-c-tests blood-guards
 
 # Type-check and lint the Blood workspace.
 blood-check:
@@ -18,6 +18,10 @@ blood-dead:
 # Run all Blood workspace tests (including pkg/verify model proofs).
 blood-test:
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood test
+
+# Run C11 shim tests (ASan/UBSan when supported) and strict Linux C syntax checks.
+blood-c-tests:
+    bash blood/scripts/test-c-shims.sh
 
 # Build and run the Blood repository guardrails and dependency budget.
 blood-guards:

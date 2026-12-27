@@ -6,19 +6,22 @@ enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
 
 | Rule | Enforcer |
 |---|---|
-| Type safety, ownership, and zero lint warnings/suppressions | `blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video vein_web_ui` (`just blood-check`) + `blood/blood-lint.json` (`allow: []`, affine handle structs; Wave 2 `guards-hardener`) |
-| Dead-code / unused export hygiene | `just blood-dead` (Wave 2 `guards-hardener`) |
+| Type safety, ownership, and zero lint warnings/suppressions | `blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video vein_web_ui` (`just blood-check`) + `blood/blood-lint.json` (`allow: []`, affine handle structs) |
+| Dead-code / unused export hygiene | `just blood-dead` |
 | Pure Blood repository (no `Cargo.toml`, no `crates/`) | `run_all_checks` in `blood/vein_tool/guards.blood` (`just blood-guards`) |
-| Strict package boundaries (`vein_core`, `vein_trade`, `vein_platform`, `vein_overlay` never depend on `vein_app`, `ui`, `vein_tool`, `vein_chrome_sync`, or `promo_video`; `vein_core` never depends on `vein_trade`, `vein_platform`, or `vein_overlay`) | `check_blood_boundaries` in `blood/vein_tool/guards.blood` |
-| Single 40-char `anomalyco/blood.git` revision pin across all manifests and `blood/package.lock` parity | `check_blood_rev_pin` (+ lockfile rev parity guard in Wave 2 `guards-hardener`) in `blood/vein_tool/guards.blood` |
-| `blood/blood-lint.json` allowlist stays empty (no silent suppressions) | Lint allowlist guard in `blood/vein_tool/guards.blood` (Wave 2 `guards-hardener`) |
-| No blocking filesystem, process, HTTP, FFI/net, or `sleep` calls in UI view/FX/widget/palette/scroll modules (`view_*.blood`, `vein_fx.blood`, plus `widgets.blood`, `palette.blood`, `scroll_follow.blood` in Wave 2) | `check_view_event_loop_guards` in `blood/vein_tool/guards.blood` |
-| CI & `justfile` lint coverage covers every workspace first-party package (incl. `vein_web_ui`) | CI/justfile lint coverage guard in `blood/vein_tool/guards.blood` (Wave 2 `guards-hardener`) |
+| Strict package boundaries (`vein_core`, `vein_trade`, `vein_platform`, `vein_overlay` never depend on `vein_app`, `ui`, `vein_tool`, `vein_chrome_sync`, or `promo_video`; `vein_core` never depends on `vein_trade`, `vein_platform`, `vein_overlay`, or `http`, and stays `caps: [.Fs]`) | `check_blood_boundaries` in `blood/vein_tool/guards.blood` + `purity_tests.blood` |
+| Single 40-char `anomalyco/blood.git` revision pin across all manifests and `blood/package.lock` parity | `check_blood_rev_pin` + `check_blood_lock_rev_parity` in `blood/vein_tool/guards.blood` |
+| `blood/blood-lint.json` allowlist stays empty (no silent suppressions) | `check_blood_lint_config` in `blood/vein_tool/guards.blood` |
+| No blocking filesystem, process, HTTP, FFI/net, or `sleep` calls in UI view/FX/widget/palette/scroll modules (recursive, tokenizer-aware across `"""..."""`, `r#"..."#`, and `${...}`) | `check_view_event_loop_guards` in `blood/vein_tool/guards_purity.blood` + `purity_tests.blood` |
+| No raw `ui.Color.(from_rgb\|srgb\|rgb\|rgba\|hex)(` outside `blood/vein_app/fx/palette.blood` (excl. `*_tests.blood`) | `check_no_raw_colors` in `blood/vein_tool/guards_purity.blood` + `purity_tests.blood` |
+| Zero semicolon-packed statements across all 9 first-party packages | `check_no_packed_semicolons` in `blood/vein_tool/guards_purity.blood` + `purity_tests.blood` |
+| CI & `justfile` lint coverage covers every workspace first-party package (incl. `vein_web_ui`) | `check_lint_coverage` in `blood/vein_tool/guards.blood` |
 | No WebView/Electron/CEF/OpenSSL packages or untrusted git URLs in `blood/package.lock` | `check_blood_lock_text` in `blood/vein_tool/dep_budget.blood` (`vein-tool dep-budget` and `just blood-guards`) |
-| File size (`<= 1500` lines on `.blood` & `.c`) and folder shape (`<= 40` `.blood` files/dir) | `check_blood_file_sizes` and `check_blood_folder_shapes` in `blood/vein_tool/guards.blood` |
-| No private hostnames, CGNAT IPs, or personal `/home/<user>` paths (`blood/`, `scripts/`, plus `site/src/`, `site/wasm/`, `extensions/chrome-sync/`, `packaging/`, `.github/workflows/` in Wave 2) | `check_private_strings` in `blood/vein_tool/guards.blood` |
+| File size (`<= 800` lines on `.blood` & `.c`) and folder shape (`<= 40` `.blood` files/dir) | `check_blood_file_sizes` and `check_blood_folder_shapes` in `blood/vein_tool/guards.blood` + `purity_tests.blood` |
+| C11 shim safety (`fs_private.c`, `unix_ipc.c`, `linux_*.c`) under ASan/UBSan + `-Wall -Wextra -Werror` | `just blood-c-tests` (`blood/scripts/test-c-shims.sh` + `blood/vein_platform/tests/test_c_shims.c`) |
+| No private hostnames, CGNAT IPs, or personal `/home/<user>` paths (`blood/`, `scripts/`, `site/src/`, `site/wasm/`, `extensions/chrome-sync/`, `packaging/`, `.github/workflows/`) | `check_private_strings` in `blood/vein_tool/guards.blood` |
 | Zero heap allocation on hot core, overlay, and app paths | `@budget(max_heap_allocs: 0)` suites in `blood/vein_core/verify_tests.blood`, `blood/vein_overlay/budget_tests.blood`, and `blood/vein_app/onboarding_tests.blood` |
-| Hermetic `trade2` / `poe2scout` HTTP error & retry semantics | `blood/vein_trade/mock_http_tests.blood` (401/403 CF/429 `Retry-After`/302/400/500/cache TTL) |
+| Hermetic `trade2` / `poe2scout` HTTP error & retry semantics | `blood/vein_trade/mock_http_tests.blood` + `blood/vein_trade/http_bridge_tests.blood` |
 | WCAG contrast floors across Vein's obsidian-crimson palette | `pkg/color` contrast test in `blood/vein_app/model_tests.blood` |
 | Overlay lifecycle, rate-limiter, and Smart Preselect v2 invariants | `blood/vein_core/*_verify_tests.blood` (`pkg/verify` BFS models, mutation gates, and shrinking property tests) |
 | Declarative rules over hardcoded pricing/filter hotfixes | `SmartRuleSet` (`smart_rules.json` / `ee2_parity.json`) + `blood/vein_core/smart_rules*.blood` + rule tests in `ee2_parity_tests.blood` & `filter_state_tests.blood` |
@@ -67,6 +70,29 @@ Error types must name the real cause rather than collapsing distinct failures:
   `@budget(max_heap_allocs: 0)` test wrappers across `vein_core`,
   `vein_overlay`, and `vein_app`, and headless GPU `--preview` screenshot
   inspection.
+
+## Known Regressions
+
+- **Triple-quoted string tokenization:** Scanners in `guards_purity.blood` must
+  check `"""..."""` before single `"`, handle raw strings `r#"..."#` and char
+  literals `';'`, and keep `${...}` interpolation expressions visible so
+  multi-line fixtures never invert string state.
+- **Nix sandbox test roots (`src = ./blood`):** `blood test` runs inside
+  `blood/` during `nix build path:.#default`. Workspace invariant tests such as
+  `blood/vein_tool/purity_tests.blood` must scan `"."` and `"vein_app"`, never
+  `".."`.
+- **Web host/renderer parity:** Whenever `blood/vendor/ui/web/js/{host,render}.js`
+  changes, keep `site/src/ui-web/{host,render}.js` byte-for-byte aligned (for
+  example `sizeMilli / 16` at official `v0.0.24` / `v0.0.25`).
+- **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
+  `text_linux.c` / `wgpu_linux.c` fixes, preserve `int8_t fb_idx = -1`,
+  `resolve_fallback_glyph`, and `ui_measure_resolve_fallback_adv_locked`.
+- **Blood `0.0.25` capability propagation & `priv` dot-methods:** `Dep` grants
+  must propagate callee `caps` (`vein_core` is `[.Fs]`; `vein_platform` is
+  `[.Clock, .Env, .Fs]`; `vein_app`/`vein_web_ui` keep `.Tty` via
+  `std.sys.Host`). Across split sibling files in the same namespace, `priv fn
+  Type.method` is not resolved by dot-call; use free `priv fn` helpers instead
+  of widening visibility to `pub`.
 
 ## Declarative Rules vs. Engine Boundary
 

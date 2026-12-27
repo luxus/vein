@@ -931,7 +931,9 @@ void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
         ui_text_set_scale(g->text, next_sc);
     }
     g->surface_ok = false;
-    configure_targets(g);
+    // Windowed surfaces reconfigure once in ui_gpu_render_scene so bursts of resize events
+    // coalesce instead of recreating the swapchain on every configure.
+    if (g->headless) configure_targets(g);
 }
 
 void ui_gpu_retire_swapchain(UiGpu *g) {
@@ -2678,6 +2680,7 @@ float ui_text_measure(
     }
 
     hb_buffer_clear_contents(g_measure.buf);
+    hb_buffer_set_cluster_level(g_measure.buf, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
     hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
     hb_buffer_guess_segment_properties(g_measure.buf);
     hb_shape(f->hb, g_measure.buf, NULL, 0);
@@ -2686,6 +2689,22 @@ float ui_text_measure(
     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
     double w_px = 0.0;
     for (unsigned int i = 0; i < count; i++) {
+        uint32_t cl = info[i].cluster;
+        uint8_t ch = cl < text_len ? text[cl] : 0u;
+        if (ch == '\t' || ch == '\r' || ch == '\n') {
+            if (ch == '\t') {
+                hb_codepoint_t sg = 0;
+                if (hb_font_get_nominal_glyph(f->hb, ' ', &sg) && sg != 0) {
+                    w_px += (double)hb_font_get_glyph_h_advance(f->hb, sg) / 64.0;
+                } else {
+                    double sp_adv = 0.0;
+                    if (ui_measure_resolve_fallback_adv_locked(' ', px_q4, &sp_adv)) {
+                        w_px += sp_adv;
+                    }
+                }
+            }
+            continue;
+        }
         if (info[i].codepoint == 0u) {
             double fb_adv = 0.0;
             if (ui_measure_resolve_fallback_adv_locked(

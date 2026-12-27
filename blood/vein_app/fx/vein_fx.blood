@@ -1,0 +1,561 @@
+namespace vein_app
+
+/// Duration of the pressurized incandescent fissure surge after double-clicking Refresh.
+pub const REFRESH_VEIN_DURATION_MS: u64 = 650
+/// Timeout after which an armed Refresh confirmation automatically resets.
+pub const REFRESH_CONFIRM_TIMEOUT_MS: u64 = 3000
+/// Period of the subtle cardiac pulse while a price check is in flight.
+pub const PULSE_PERIOD_MS: u64 = 2200
+/// Period of the organic double-beat (`lub-dub`) cardiac rhythm for Awakening & ambient FX.
+pub const CARDIAC_PERIOD_MS: u64 = 1600
+
+priv const PI_F32: f32 = 3.1415927
+priv const TWO_PI: f32 = 6.2831853
+
+/// Returns `true` when animations should be suppressed by user preference or OS setting.
+pub fn effective_reduced_motion(model: Model) -> bool {
+    model.settings.reduced_motion || model.os_reduced_motion
+}
+
+/// Returns `true` while the price-check popup has an in-flight `trade2` request.
+pub fn is_popup_searching(model: Model) -> bool {
+    if !(model.screen is .Popup) {
+        return false
+    }
+    if model.phase is .Active { check } {
+        return check.outcome is .Searching { .. }
+    }
+    false
+}
+
+/// Returns `true` while the onboarding ritual modal or Guide screen is actively displayed.
+pub fn is_onboarding_visible(model: Model) -> bool {
+    model.screen is .Guide || (model.screen is .Settings && model.onboarding_open)
+}
+
+priv fn clamp01_fx(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn raised_bell(phase: f32, center: f32, half_width: f32) -> f32 {
+    let dist = if phase >= center { phase - center } else { center - phase }
+    if dist >= half_width {
+        return 0.0
+    }
+    let u = dist / half_width
+    let c = 0.5 + 0.5 * std.f32.cos(PI_F32 * u)
+    c * c
+}
+
+/// Organic double-beat (`lub-dub`) cardiac pulse intensity in `[0.0, 1.0]` over `CARDIAC_PERIOD_MS`.
+/// Primary systolic peak (`lub`) crests at ~`0.20` (`1.0`); secondary diastolic beat (`dub`) crests at ~`0.39` (`0.56`).
+pub fn cardiac_pulse_intensity(elapsed_ms: u64) -> f32 {
+    let phase = (elapsed_ms % CARDIAC_PERIOD_MS).to_f32() / CARDIAC_PERIOD_MS.to_f32()
+    let lub = raised_bell(phase, 0.20, 0.11)
+    let dub = 0.56 * raised_bell(phase, 0.39, 0.09)
+    let beat = if lub > dub { lub } else { dub }
+    clamp01_fx(beat)
+}
+
+/// Organic cardiac double-beat intensity in `[0.0, 1.0]` for the searching fissure line.
+/// Systolic peak (`lub`) crests at `PULSE_PERIOD_MS / 2` (`1.0`), followed by a softer diastolic beat (`dub`).
+pub fn search_pulse_intensity(elapsed_ms: u64) -> f32 {
+    let phase = (elapsed_ms % PULSE_PERIOD_MS).to_f32() / PULSE_PERIOD_MS.to_f32()
+    let lub = raised_bell(phase, 0.50, 0.14)
+    let dub = 0.52 * raised_bell(phase, 0.70, 0.11)
+    let beat = if lub > dub { lub } else { dub }
+    clamp01_fx(beat)
+}
+
+/// Normalized `[0.0, 1.0)` progress of the refresh fissure surge, or `.None` when inactive/finished.
+pub fn refresh_vein_progress(start_ms: u64, now_ms: u64) -> Option<f32> {
+    if start_ms == 0 || now_ms < start_ms {
+        return .None
+    }
+    let elapsed = now_ms - start_ms
+    if elapsed >= REFRESH_VEIN_DURATION_MS {
+        return .None
+    }
+    .Some(elapsed.to_f32() / REFRESH_VEIN_DURATION_MS.to_f32())
+}
+
+/// Returns `true` ONLY when an active hover/fissure/drip/onboarding animation is actually running.
+pub fn has_ambient_ui_animation(model: Model, is_visible: bool) -> bool {
+    if !is_visible || effective_reduced_motion(model) {
+        return false
+    }
+    model.hovered_fx_active
+}
+
+/// Returns `true` when the UI loop should schedule animated frames (~60fps).
+pub fn has_active_vein_animation(model: Model, now_ms: u64) -> bool {
+    if effective_reduced_motion(model) {
+        return false
+    }
+    if is_popup_searching(model) {
+        return true
+    }
+    if model.screen is .Search && refresh_vein_progress(model.refresh_vein_start_ms, now_ms).is_some() {
+        return true
+    }
+    if is_onboarding_visible(model) {
+        if model.onboarding_stage is .Awakening { .. } {
+            return true
+        }
+        if model.onboarding_progress_anim_start_ms > 0 {
+            if now_ms < model.onboarding_progress_anim_start_ms + ONBOARDING_PROGRESS_DURATION_MS {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Advances search-pulse, refresh-confirm timeout, refresh-surge, and onboarding ritual timers.
+/// Returns `true` when the scene should redraw on this tick.
+pub fn tick_vein_timers(mut model: Model, now_ms: u64) -> bool {
+    let changed = false
+    let reduced = effective_reduced_motion(model)
+    model.anim_now_ms = now_ms
+
+    if is_onboarding_visible(model) {
+        match model.onboarding_stage {
+            .Awakening { started_ms } => {
+                if reduced {
+                    model.onboarding_stage = .StepSession
+                    model.onboarding_progress_from = onboarding_stage_progress(.StepSession)
+                    model.onboarding_progress_to = model.onboarding_progress_from
+                    model.onboarding_progress_anim_start_ms = 0
+                    changed = true
+                } else if started_ms == 0 {
+                    model.onboarding_stage = .Awakening { started_ms: now_ms }
+                    changed = true
+                } else if onboarding_should_auto_advance(model.onboarding_stage, now_ms, false) {
+                    model.onboarding_stage = .StepSession
+                    model.onboarding_progress_from = 0.0
+                    model.onboarding_progress_to = onboarding_stage_progress(.StepSession)
+                    model.onboarding_progress_anim_start_ms = now_ms
+                    changed = true
+                } else {
+                    changed = true
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if model.onboarding_progress_anim_start_ms > 0 {
+        if reduced || now_ms >= model.onboarding_progress_anim_start_ms + ONBOARDING_PROGRESS_DURATION_MS {
+            model.onboarding_progress_from = model.onboarding_progress_to
+            model.onboarding_progress_anim_start_ms = 0
+            changed = true
+        } else {
+            changed = true
+        }
+    }
+
+    if is_popup_searching(model) {
+        if model.search_anim_start_ms == 0 {
+            model.search_anim_start_ms = now_ms
+            changed = true
+        }
+        if !reduced {
+            changed = true
+        }
+    } else if model.search_anim_start_ms > 0 {
+        model.search_anim_start_ms = 0
+        changed = true
+    }
+
+    if model.refresh_confirm_armed {
+        if model.refresh_confirm_until_ms == 0 {
+            model.refresh_confirm_until_ms = now_ms + REFRESH_CONFIRM_TIMEOUT_MS
+            changed = true
+        } else if now_ms >= model.refresh_confirm_until_ms {
+            model.refresh_confirm_armed = false
+            model.refresh_confirm_until_ms = 0
+            changed = true
+        }
+    }
+
+    if model.pending_start_refresh_vein {
+        model.pending_start_refresh_vein = false
+        if !reduced {
+            model.refresh_vein_start_ms = now_ms
+            changed = true
+        }
+    }
+
+    if model.refresh_vein_start_ms > 0 {
+        if reduced || now_ms >= model.refresh_vein_start_ms + REFRESH_VEIN_DURATION_MS {
+            model.refresh_vein_start_ms = 0
+            changed = true
+        } else {
+            changed = true
+        }
+    }
+
+    changed
+}
+
+priv fn fx_rgb(slot: FxColor, alpha: f32) -> ui.Color {
+    fx_color(slot, alpha)
+}
+
+priv fn fx_stroke(color: ui.Color, width: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle {
+        width
+        ink: color
+        caps: ui.CAP_ROUND
+    }
+}
+
+priv fn fx_pt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+priv fn ease_snap(t: f32) -> f32 {
+    motion.ease_at(motion.Ease.snap(), clamp01_fx(t))
+}
+
+priv fn ease_crisp(t: f32) -> f32 {
+    motion.ease_at(motion.Ease.crisp(), clamp01_fx(t))
+}
+
+priv fn sub_progress(elapsed: f32, start: f32, end: f32) -> f32 {
+    if end <= start { return 1.0 }
+    clamp01_fx((elapsed - start) / (end - start))
+}
+
+/// Emits a Gouraud-shaded quad as 2 triangles with consistent clockwise winding.
+priv fn draw_gouraud_quad(
+    mut c: ui.canvas.Ctx,
+    tl: ui.canvas.Pt,
+    tr: ui.canvas.Pt,
+    br: ui.canvas.Pt,
+    bl: ui.canvas.Pt,
+    c_tl: ui.Color,
+    c_tr: ui.Color,
+    c_br: ui.Color,
+    c_bl: ui.Color,
+) {
+    c.tri(tl, tr, br, c_tl, c_tr, c_br, 0u32)
+    c.tri(tl, br, bl, c_tl, c_br, c_bl, 0u32)
+}
+
+/// Top-edge organic branching arterial vessel seam while a price check is in flight.
+pub fn render_searching_vein_bg(
+    mut v: ui.View<Msg>,
+    key: str,
+    w: f32,
+    h: f32,
+    intensity: f32,
+    reduced_motion: bool,
+    p: Palette,
+) {
+    let _ = p
+    let strip_h: f32 = if h < 34.0 { h } else { 34.0 }
+    let pulse = if reduced_motion { 0.25 } else { clamp01_fx(intensity) }
+    let surge_u = if reduced_motion { 0.38 } else { clamp01_fx(intensity) }
+    let alpha: f32 = if reduced_motion { 0.62 } else { 0.82 + pulse * 0.18 }
+    let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+
+    v.canvas_styled(key, ui.Size { w, h: strip_h }, ov_st) { mut c, _t =>
+        draw_vascular_trunk(mut c, 0.0, w, 4.5, surge_u, pulse, 1.0, 12.0, 1.9, alpha, reduced_motion, 31u32, false)
+        draw_vascular_branches(mut c, 0.0, w, 4.5, surge_u, pulse, 1.0, 1.9, alpha * 0.88, reduced_motion, 31u32, false)
+        if !reduced_motion && w > 40.0 {
+            let offsets: [f32; 5] = [-0.08, -0.03, 0.01, 0.05, 0.11]
+            let r_offs: [f32; 5] = [0.2, 0.65, 0.4, 0.8, 0.1]
+            for i in 0..5 {
+                let u = surge_u + offsets[i]
+                if u > 0.02 && u < 0.98 {
+                    let phase = (pulse + r_offs[i])
+                    let lf = phase - phase.to_i64().to_f32()
+                    let sa = alpha * clamp01_fx(std.f32.sin(lf * PI_F32))
+                    if sa > 0.05 {
+                        let px = w * u
+                        let py = 5.5 + lf * 14.0
+                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Caustic, sa * 0.56), 3.4))
+                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Spark, sa * 0.88), 1.25))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Full-width continuous left-to-right organic branching arterial pulse vessel
+/// inside the Searching tray directly beneath `"Searching GGG trade2…"`.
+/// Includes 3 glossy micro-drips hanging from vessel nodes and crimson motes (all 0 tris).
+pub fn render_searching_pulse_line(
+    mut v: ui.View<Msg>,
+    key: str,
+    w: f32,
+    elapsed_ms: u64,
+    reduced_motion: bool,
+    p: Palette,
+) {
+    let _ = p
+    let line_h: f32 = 54.0
+    let base_y: f32 = 18.0
+    let period: u64 = PULSE_PERIOD_MS
+    let surge_u = if reduced_motion { 0.44 } else { (elapsed_ms % period).to_f32() / period.to_f32() }
+    let pulse = if reduced_motion { 0.28 } else { search_pulse_intensity(elapsed_ms) }
+    let alpha: f32 = if reduced_motion { 0.84 } else { 0.98 }
+    let bg_st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    let e_f = elapsed_ms.to_f32()
+
+    v.canvas_styled(key, ui.Size { w, h: line_h }, bg_st) { mut c, _t =>
+        draw_vascular_trunk(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 14.0, 3.0, alpha, reduced_motion, 71u32, false)
+        draw_vascular_branches(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 3.0, alpha, reduced_motion, 71u32, false)
+
+        // 3 glossy crimson micro-drips swelling and releasing tiny drops along the vessel
+        let drip_us: [f32; 3] = [0.24, 0.52, 0.78]
+        let drip_off: [f32; 3] = [0.0, 680.0, 1340.0]
+        let drip_r: [f32; 3] = [2.6, 3.1, 2.4]
+        for i in 0..3 {
+            let dx = w * drip_us[i]
+            let cyc = if reduced_motion {
+                0.35 + i.to_f32() * 0.1
+            } else {
+                let sh = e_f + drip_off[i]
+                let dp: f32 = 2100.0
+                clamp01_fx((sh - (sh / dp).to_i64().to_f32() * dp) / dp)
+            }
+            let hang_len = if cyc <= 0.62 { 4.0 + ease_crisp(cyc / 0.62) * 8.0 } else { 4.0 }
+            let dr = drip_r[i]
+            draw_blood_drop(mut c, dx, base_y + hang_len, dr * (0.72 + (if cyc <= 0.62 { cyc * 0.45 } else { 0.0 })), hang_len, alpha * 0.95)
+            if !reduced_motion && cyc >= 0.58 {
+                let ft = clamp01_fx((cyc - 0.58) / 0.42)
+                let drop_y = base_y + 12.0 + 26.0 * ft * ft
+                let fade = 1.0 - sub_progress(drop_y, 38.0, 52.0)
+                if fade > 0.03 {
+                    draw_blood_drop(mut c, dx, drop_y, dr * (0.86 - ft * 0.14), dr * (1.8 + ft * 1.4), alpha * fade)
+                }
+            }
+        }
+
+        // 6 subtle glowing crimson motes lifting off the systolic crest
+        if !reduced_motion && w > 40.0 {
+            let sp_off: [f32; 6] = [-0.14, -0.08, -0.02, 0.03, 0.09, 0.15]
+            let sp_ph: [f32; 6] = [0.15, 0.45, 0.72, 0.28, 0.60, 0.88]
+            for i in 0..6 {
+                let su = surge_u + sp_off[i]
+                if su > 0.02 && su < 0.98 {
+                    let raw = (e_f / 900.0) + sp_ph[i]
+                    let lf = raw - raw.to_i64().to_f32()
+                    let sa = alpha * clamp01_fx(std.f32.sin(lf * PI_F32))
+                    if sa > 0.05 {
+                        let px = w * su + std.f32.sin(lf * TWO_PI) * 3.0
+                        let py = base_y - 2.0 - lf * 14.0
+                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Caustic, sa * 0.56), 3.4))
+                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Spark, sa * 0.90), 1.25))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pressurized horizontal organic arterial surge racing along the top border of the Search
+/// results card (`y = 90.0`) when Refresh is double-clicked, with radiating crimson motes and blood droplets.
+pub fn render_refresh_vein_burst(
+    mut v: ui.View<Msg>,
+    w: f32,
+    h: f32,
+    origin_x: f32,
+    origin_y: f32,
+    progress: f32,
+    p: Palette,
+) {
+    let _ = origin_x
+    let _ = origin_y
+    let _ = p
+    let clamped = clamp01_fx(progress)
+    let expand = ease_snap(clamped)
+    let fade = 1.0 - motion.ease_at(motion.Ease.exit(), sub_progress(clamped, 0.56, 1.0))
+    let alpha = fade * 0.98
+    let pad_x: f32 = 14.0
+    let span = w - pad_x * 2.0
+    let seam_y: f32 = if h > 160.0 { 90.0 } else { 8.0 }
+    let band_h: f32 = seam_y + 64.0
+    let cx = w * 0.5
+    let half_w = (span * 0.5) * expand
+    let left_x = cx - half_w
+    let cur_w = half_w * 2.0
+    let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+
+    v.canvas_styled("refresh_vein_burst", ui.Size { w, h: band_h }, ov_st) { mut c, _t =>
+        draw_vascular_trunk(mut c, left_x, cur_w, seam_y, expand, 1.0 - clamped * 0.28, 1.0, 16.5, 2.8, alpha, false, 97u32, true)
+        draw_vascular_branches(mut c, pad_x, span, seam_y, expand, 1.0 - clamped * 0.24, expand, 2.8, alpha * 0.95, false, 97u32, true)
+
+        // 10 arterial crimson motes bursting outward from the vessel surge
+        let spark_dir: [f32; 10] = [-0.42, -0.30, -0.19, -0.09, -0.03, 0.04, 0.11, 0.22, 0.31, 0.43]
+        let spark_vy: [f32; 10] = [-16.0, -28.0, -19.0, -34.0, -22.0, -30.0, -18.0, -26.0, -15.0, -24.0]
+        for i in 0..10 {
+            let sx = cx + spark_dir[i] * span * (0.55 + expand * 0.55)
+            let sy = seam_y + spark_vy[i] * ease_crisp(clamped)
+            if sx > pad_x && sx < w - pad_x && sy > 2.0 {
+                let sa = alpha * (1.0 - clamped * 0.45)
+                c.line(fx_pt(sx, sy), fx_pt(sx, sy + 0.1), fx_stroke(fx_rgb(.Caustic, sa * 0.62), 4.0))
+                c.line(fx_pt(sx, sy), fx_pt(sx, sy + 0.1), fx_stroke(fx_rgb(.Spark, sa * 0.94), 1.4))
+            }
+        }
+
+        // 5 glossy crimson droplets arcing gently downward below `seam_y`
+        let drop_us: [f32; 5] = [-0.30, -0.14, 0.0, 0.16, 0.32]
+        let drop_rs: [f32; 5] = [2.8, 3.2, 3.8, 3.0, 2.6]
+        let drop_g: [f32; 5] = [34.0, 44.0, 52.0, 40.0, 30.0]
+        for i in 0..5 {
+            let dx = cx + drop_us[i] * span * (0.65 + clamped * 0.25)
+            let dy = seam_y + 4.0 + drop_g[i] * clamped * clamped
+            let tail = drop_rs[i] * (1.2 + clamped * 2.1)
+            draw_blood_drop(mut c, dx, dy, drop_rs[i] * (1.0 - clamped * 0.20), tail, alpha * 0.94)
+        }
+    }
+}
+
+/// Organic breathing curve in `[0.0, 1.0]` over a `3400ms` cycle (shared by splash and awakening).
+pub fn splash_slow_breath(elapsed_ms: u64, reduced_motion: bool) -> f32 {
+    if reduced_motion {
+        0.35
+    } else {
+        0.5 - 0.5 * std.f32.cos(((elapsed_ms % 3400u64).to_f32() / 3400.0) * TWO_PI)
+    }
+}
+
+/// Inner V-fissure `brand:vein_glow` overlay opacity (exact shared formula for splash & awakening).
+pub fn logo_v_pulse_alpha(elapsed_ms: u64, env: f32, reduced_motion: bool) -> f32 {
+    if reduced_motion {
+        clamp01_fx(env * 0.14)
+    } else {
+        let slow_breath = splash_slow_breath(elapsed_ms, false)
+        let beat = cardiac_pulse_intensity(elapsed_ms)
+        clamp01_fx(env * (0.08 + slow_breath * 0.18 + beat * 0.36))
+    }
+}
+
+/// Shared "heart-in-stone" obsidian emblem renderer used by Startup Splash and Awakening.
+/// Layers base `vein-logo.png`, a sub-surface crimson heart-core bloom over `(0.50, 0.72)`,
+/// and the 3 radially lagged glow masks (`outer` 175 ms -> `mid` 85 ms -> `core` 0 ms) with
+/// tactile stone heartbeat throb (`1 + 0.026 * beat`).
+pub fn render_heart_in_stone_emblem(
+    mut v: ui.View<Msg>,
+    key: str,
+    size: f32,
+    logo: Option<ui.ImageId>,
+    logo_glow: Option<ui.ImageId>,
+    logo_glow_core: Option<ui.ImageId>,
+    logo_glow_mid: Option<ui.ImageId>,
+    logo_glow_outer: Option<ui.ImageId>,
+    elapsed_ms: u64,
+    env: f32,
+    entry_scale: f32,
+    reduced_motion: bool,
+    p: Palette,
+) {
+    let beat = if reduced_motion { 0.0 } else { cardiac_pulse_intensity(elapsed_ms) }
+    let core_a = logo_heart_zone_alpha(elapsed_ms, 0u8, env, reduced_motion)
+    let mid_a = logo_heart_zone_alpha(elapsed_ms, 1u8, env, reduced_motion)
+    let outer_a = logo_heart_zone_alpha(elapsed_ms, 2u8, env, reduced_motion)
+    let throb_scale = entry_scale * (if reduced_motion { 1.0 } else { 1.0 + 0.026 * beat })
+    let rim_col = ui.Color.mix_srgb(
+        fx_color(.WarmAsh, env * 0.38),
+        fx_color(.GlowMid, env * 0.48),
+        if reduced_motion { 0.10 } else { beat * 0.45 },
+    )
+    let logo_st = v.style(ui.Style {
+        bg: .Some(fx_color(.Obsidian, env))
+        border: .Some(rim_col)
+        border_w: 0.75
+        radius: size * 0.21
+        corners: .Squircle
+        clip_children: true
+        scale: throb_scale
+        opacity: env
+    })
+    let ov_clear = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(ui.Color.clear())
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: logo_st }) { mut v =>
+        if logo is .Some(img_id) {
+            v.image("${key}_img", ui.Size { w: size, h: size }, img_id)
+        } else {
+            draw_vein_logo(mut v, "${key}_fb", size, p)
+        }
+        v.canvas_styled("${key}_subsurf", ui.Size { w: size, h: size }, ov_clear) { mut c, _t =>
+            draw_heart_subsurface_glow(mut c, size, core_a, env)
+        }
+        if logo_glow_core is .Some(cid) && logo_glow_mid is .Some(mid_id) && logo_glow_outer is .Some(oid) {
+            let outer_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), opacity: outer_a })
+            let mid_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), opacity: mid_a })
+            let core_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), opacity: core_a })
+            v.row("${key}_go_w", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: outer_st }) { mut v =>
+                v.image("${key}_go", ui.Size { w: size, h: size }, oid)
+            }
+            v.row("${key}_gm_w", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: mid_st }) { mut v =>
+                v.image("${key}_gm", ui.Size { w: size, h: size }, mid_id)
+            }
+            v.row("${key}_gc_w", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: core_st }) { mut v =>
+                v.image("${key}_gc", ui.Size { w: size, h: size }, cid)
+            }
+        } else if logo_glow is .Some(glow_id) {
+            let v_pulse_alpha = logo_v_pulse_alpha(elapsed_ms, env, reduced_motion)
+            let glow_ov_st = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                bg: .Some(ui.Color.clear())
+                opacity: v_pulse_alpha
+            })
+            v.row("${key}_gf_w", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: glow_ov_st }) { mut v =>
+                v.image("${key}_gf", ui.Size { w: size, h: size }, glow_id)
+            }
+        }
+    }
+}
+
+/// Fractured obsidian Awakening backdrop layered beneath the real `112×112` `vein-logo.png` emblem:
+///   Layer 1: Inside-out arterial crimson aura (85 ms lag) + capillary wisps (175 ms lag)
+///   Layer 2: Heartbeat-synced 3-beat blood drop swelling & pinching off from bottom root fissure
+///   Layer 3: Carved fractured-obsidian bottom vein loading channel (`22 pt` band, 56 tris)
+pub fn render_awakening_canvas(
+    mut v: ui.View<Msg>,
+    key: str,
+    w: f32,
+    h: f32,
+    elapsed_ms: u64,
+    reduced_motion: bool,
+    p: Palette,
+) {
+    let _ = p
+    let e = elapsed_ms.to_f32()
+    let overall = awakening_progress(.Awakening { started_ms: 1u64 }, elapsed_ms + 1u64)
+    let env = if reduced_motion { 1.0 } else { ease_crisp(sub_progress(e, 0.0, 420.0)) }
+    let mid_pulse = logo_heart_zone_alpha(elapsed_ms, 1u8, 1.0, reduced_motion)
+    let outer_pulse = logo_heart_zone_alpha(elapsed_ms, 2u8, 1.0, reduced_motion)
+    let beat = if reduced_motion { 0.30 } else { cardiac_pulse_intensity(elapsed_ms) }
+    let surge_u = if reduced_motion { 0.35 } else { (elapsed_ms % 1800u64).to_f32() / 1800.0 }
+
+    let cx = w * 0.5
+    let cy = h * 0.36
+    let line_w: f32 = 340.0
+    let line_x = cx - line_w * 0.5
+    let line_y = h - 30.0
+    let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clear_st }) { mut v =>
+        v.canvas_styled("${key}_glow", ui.Size { w, h }, clear_st) { mut c, _t =>
+            draw_splash_aura_at(mut c, cx, cy + 12.0, 102.0, 92.0, mid_pulse, env, reduced_motion)
+            draw_ambient_capillary_wisps(mut c, cx, cy + 6.0, 52.0, 58.0, outer_pulse, env, reduced_motion)
+        }
+        v.canvas_styled("${key}_drips", ui.Size { w, h }, ov_st) { mut c, _t =>
+            draw_splash_drips_at(mut c, cx, cy + 55.8, 36.6, cy + 126.0, elapsed_ms, env, reduced_motion)
+        }
+        v.canvas_styled("${key}_line", ui.Size { w, h }, ov_st) { mut c, _t =>
+            draw_stone_vein_channel(mut c, line_x, line_w, line_y, overall, beat, surge_u, env, reduced_motion, 1.5, 41u32)
+        }
+    }
+}

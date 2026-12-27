@@ -1,6 +1,7 @@
 Package {
     name: "vein_platform"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random]
+    caps: [.Clock, .Env, .Fs]
+    test_caps: [.Clock, .Env, .Fs]
     ffi: Ffi {
         symbols: [
             "vein_platform_fs_mkdir_private",
@@ -67,10 +68,10 @@ Package {
             "vein_platform_win_cleanup_old_exe",
         ]
         linux: Link {
-            c_sources: ["fs_private.c", "linux_native.c", "linux_tray.c"]
+            c_sources: ["fs_private.c", "linux_native.c", "linux_evdev.c", "linux_tray.c", "linux_tray_dbus.c"]
         }
         windows: Link {
-            c_sources: ["win_native.c", "win_hotkeys.c"]
+            c_sources: ["win_native.c", "win_tray_clip.c", "win_hotkeys.c"]
             libs: ["user32", "gdi32", "advapi32", "shell32"]
         }
     }

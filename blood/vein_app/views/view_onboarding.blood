@@ -1,0 +1,473 @@
+namespace vein_app
+
+/// Default logical dimensions for the Arc-style onboarding ritual card.
+pub const ONBOARDING_CARD_W: f32 = 680.0
+pub const ONBOARDING_CARD_H: f32 = 540.0
+
+priv fn ob_col(hex_field: OnboardingSlot, alpha: f32) -> ui.Color {
+    let ob = onboarding_palette(vein_bloody_palette())
+    let base = match hex_field {
+        .BackdropDeep => ob.backdrop_deep
+        .ObsidianWell => ob.obsidian_well
+        .ObsidianCard => ob.obsidian_card
+        .ObsidianCardAlt => ob.obsidian_card_alt
+        .ObsidianPanel => ob.obsidian_panel
+        .ObsidianEdge => ob.obsidian_edge
+        .CrimsonAccent => ob.crimson_accent
+        .CrimsonBright => ob.crimson_bright
+        .CrimsonGlow => ob.crimson_glow
+        .CrimsonDeep => ob.crimson_deep
+        .EmeraldPulse => ob.emerald_pulse
+        .GoldTier => ob.gold_tier
+        .BoneText => ob.bone_text
+        .RoseAsh => ob.rose_ash
+    }
+    color_alpha(base, alpha)
+}
+
+@derive(Copy, Eq)
+priv enum OnboardingSlot {
+    BackdropDeep
+    ObsidianWell
+    ObsidianCard
+    ObsidianCardAlt
+    ObsidianPanel
+    ObsidianEdge
+    CrimsonAccent
+    CrimsonBright
+    CrimsonGlow
+    CrimsonDeep
+    EmeraldPulse
+    GoldTier
+    BoneText
+    RoseAsh
+}
+
+/// Renders the Arc-browser-inspired staged onboarding ritual.
+/// Used both in the `.Guide` screen and inside the modal overlay over `.Settings`.
+pub fn render_onboarding_content(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let reduced = effective_reduced_motion(model)
+    let elapsed = awakening_elapsed_ms(model.onboarding_stage, model.anim_now_ms)
+    let pulse = if reduced { 0.35 } else { cardiac_pulse_intensity(model.anim_now_ms) }
+
+    if model.onboarding_stage is .Awakening { .. } {
+        render_awakening_view(model.icons, elapsed, reduced, p, mut v)
+        return
+    }
+
+    let progress = displayed_onboarding_progress(model)
+    let step_lbl = onboarding_step_label(model.onboarding_stage)
+    let title = onboarding_stage_title(model.onboarding_stage)
+    let subtitle = onboarding_stage_subtitle(model.onboarding_stage)
+
+    v.stack("onboarding_dialog", ui.Box { w: .Fill, h: .Fixed { pt: ONBOARDING_CARD_H } }) { mut v =>
+        // Calm obsidian ambient glow framing the ritual card
+        render_onboarding_backdrop(mut v, "ob_backdrop", ONBOARDING_CARD_W, ONBOARDING_CARD_H, progress, pulse, reduced, p)
+
+        v.col("ob_chrome", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            // Hairline crimson top glint
+            let glint_st = v.style(ui.Style { bg: .Some(ob_col(.CrimsonAccent, 0.72)) })
+            v.rect("ob_top_glint", ui.Box { w: .Fill, h: .Fixed { pt: 1.5 }, style: glint_st })
+
+            // Top header bar: emblem + step pill + close button
+            v.row("ob_head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(22.0, 14.0) }) { mut v =>
+                draw_vein_brand_logo(mut v, "ob_logo", 28.0, model.icons, p)
+                v.text("ob_brand", "VEIN", text_style(mut v, font_ui(13.0, ui.FACE_BOLD, .Left), ob_col(.BoneText, 1.0)))
+                let pill_st = v.style(ui.Style {
+                    bg: .Some(ob_col(.CrimsonAccent, 0.16))
+                    border: .Some(ob_col(.CrimsonAccent, 0.42))
+                    border_w: 1.0
+                    corners: .Capsule
+                    pad: ui.Insets.xy(8.0, 2.0)
+                })
+                v.row("ob_step_pill", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: pill_st }) { mut v =>
+                    v.text("st", step_lbl, text_style(mut v, font_ui(10.0, ui.FACE_SEMIBOLD, .Center), ob_col(.CrimsonBright, 0.96)))
+                }
+                v.spacer("ob_hg", .Fill, .Fixed { pt: 1.0 })
+                let close_st = v.style(ui.Style {
+                    bg: .Some(ob_col(.ObsidianCard, 0.9))
+                    hover_bg: .Some(p.layer_03)
+                    border: .Some(ob_col(.ObsidianEdge, 1.0))
+                    border_w: 1.0
+                    radius: 6.0
+                })
+                v.row("ob_close_x", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: close_st }) { mut v =>
+                    v.on_click(.CloseOnboarding)
+                    draw_icon(mut v, "ob_x_ic", .Close, 12.0, ob_col(.RoseAsh, 1.0))
+                }
+            }
+
+            // Carved fractured-obsidian vein progress track with milestone sockets (25% -> 50% -> 75% -> 100%)
+            v.row("ob_vessel_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, pad: ui.Insets.xy(22.0, 0.0), align: .Center }) { mut v =>
+                render_onboarding_progress_vessel(
+                    mut v,
+                    "ob_progress_vessel",
+                    ONBOARDING_CARD_W - 44.0,
+                    26.0,
+                    progress,
+                    pulse,
+                    reduced,
+                    p,
+                )
+            }
+
+            // Stage hero title & subtitle
+            v.col("ob_hero_head", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets { left: 22.0, top: 14.0, right: 22.0, bottom: 10.0 } }) { mut v =>
+                v.text("ob_title", title, text_style(mut v, font_ui(21.0, ui.FACE_SEMIBOLD, .Left), ob_col(.BoneText, 1.0)))
+                v.text_box("ob_sub", subtitle, .Fill, .Hug, text_style(mut v, font_desc(), ob_col(.RoseAsh, 0.96)))
+            }
+
+            // Stage body
+            v.col("ob_stage_body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.xy(22.0, 4.0) }) { mut v =>
+                match model.onboarding_stage {
+                    .StepSession => render_stage_session(model, pulse, reduced, p, mut v)
+                    .StepLeague => render_stage_league(model, p, mut v)
+                    .StepBehavior => render_stage_behavior(model, p, mut v)
+                    .StepShortcuts => render_stage_shortcuts(model, p, mut v)
+                    .Awakening { .. } => {}
+                }
+            }
+
+            // Crisp bottom navigation footer
+            divider_h(mut v, "ob_div_foot", p)
+            render_onboarding_footer(model, p, mut v)
+        }
+    }
+}
+
+priv fn render_awakening_view(icons: IconGpuStore, elapsed_ms: u64, reduced_motion: bool, p: Palette, mut v: ui.View<Msg>) {
+    let e = elapsed_ms.to_f32()
+    let env_t = if e <= 0.0 { 0.0 } else if e >= 420.0 { 1.0 } else { e / 420.0 }
+    let env = if reduced_motion { 1.0 } else { motion.ease_at(motion.Ease.crisp(), env_t) }
+    let title_alpha = if reduced_motion { 1.0 } else { ob_fade(e, 260.0, 760.0) }
+    let sub_alpha = if reduced_motion { 1.0 } else { ob_fade(e, 520.0, 1080.0) }
+    let status_alpha = if reduced_motion { 1.0 } else { ob_fade(e, 740.0, 1220.0) }
+    let hint_alpha = if reduced_motion { 0.8 } else { ob_fade(e, 920.0, 1460.0) * 0.85 }
+    let beat = if reduced_motion { 0.30 } else { cardiac_pulse_intensity(elapsed_ms) }
+    let slow_breath = splash_slow_breath(elapsed_ms, reduced_motion)
+    let status_line = awakening_status_line(elapsed_ms)
+    let scale_t = if e <= 0.0 { 0.0 } else if e >= 480.0 { 1.0 } else { e / 480.0 }
+    let entry_scale = if reduced_motion { 1.0 } else { 0.90 + 0.10 * motion.ease_at(motion.Ease.crisp(), scale_t) }
+
+    let bg_st = v.style(ui.Style { bg: .Some(ob_col(.BackdropDeep, 1.0)) })
+    let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+    v.stack("ob_awakening", ui.Box { w: .Fill, h: .Fixed { pt: ONBOARDING_CARD_H }, style: bg_st }) { mut v =>
+        v.on_click(.SkipAwakening)
+        render_awakening_canvas(mut v, "aw_canvas", ONBOARDING_CARD_W, ONBOARDING_CARD_H, elapsed_ms, reduced_motion, p)
+
+        // Centered obsidian `vein-logo.png` emblem matching startup splash (heart-in-stone inside-out pulse)
+        let emblem_top = (ONBOARDING_CARD_H * 0.36) - 56.0
+        v.col("aw_emblem_wrap", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Center
+            justify: .Start
+            pad: ui.Insets { left: 0.0, top: emblem_top, right: 0.0, bottom: 0.0 }
+        }) { mut v =>
+            render_heart_in_stone_emblem(
+                mut v,
+                "aw_emblem",
+                112.0,
+                icons.get("brand:vein"),
+                icons.get("brand:vein_glow"),
+                icons.get("brand:vein_glow_core"),
+                icons.get("brand:vein_glow_mid"),
+                icons.get("brand:vein_glow_outer"),
+                elapsed_ms,
+                env,
+                entry_scale,
+                reduced_motion,
+                p,
+            )
+        }
+
+        // 18 tumbling gold/black volcanic ash flakes matching startup splash z-order
+        v.canvas_styled("aw_ash", ui.Size { w: ONBOARDING_CARD_W, h: ONBOARDING_CARD_H }, ov_st) { mut c, _t =>
+            draw_volcanic_ash_flakes(mut c, ONBOARDING_CARD_W * 0.5, ONBOARDING_CARD_H * 0.36 + 68.0, 165.0, 66.0, elapsed_ms, beat, env, reduced_motion)
+        }
+
+        // Subtle smoldering crimson top glint
+        let glint_st = v.style(ui.Style {
+            overlay: true
+            blocks_input: false
+            bg: .Some(ob_col(.CrimsonGlow, 0.24 + slow_breath * 0.16))
+        })
+        v.rect("aw_glint", ui.Box { w: .Fill, h: .Fixed { pt: 1.5 }, style: glint_st })
+
+        // Staggered typography reveal anchored beneath the obsidian emblem
+        v.col("aw_copy", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Center
+            justify: .End
+            gap: 8.0
+            pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 52.0 }
+        }) { mut v =>
+            v.text(
+                "aw_title",
+                "V E I N",
+                text_style(mut v, font_ui(32.0, ui.FACE_BOLD, .Center), ob_col(.BoneText, title_alpha)),
+            )
+            v.text(
+                "aw_sub",
+                "Path of Exile 2 Price Checker",
+                text_style(mut v, font_ui(13.5, ui.FACE_MEDIUM, .Center), ob_col(.RoseAsh, sub_alpha)),
+            )
+            v.row("aw_status_row", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 7.0, align: .Center, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let dot_st = v.style(ui.Style {
+                    bg: .Some(ob_col(.CrimsonBright, status_alpha * (0.45 + beat * 0.55)))
+                    corners: .Circle
+                })
+                v.rect("aw_dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
+                v.text(
+                    "aw_status",
+                    status_line,
+                    text_style(mut v, font_meta(), ob_col(.RoseAsh, status_alpha)),
+                )
+            }
+            v.row("aw_skip_row", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 18.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.text("sk_l", "Click or press", text_style(mut v, font_meta(), ob_col(.RoseAsh, hint_alpha)))
+                ob_keycap(mut v, "sk_k", "Enter", hint_alpha)
+                v.text("sk_r", "to begin", text_style(mut v, font_meta(), ob_col(.RoseAsh, hint_alpha)))
+            }
+        }
+    }
+}
+
+priv fn render_stage_session(model: Model, pulse: f32, reduced_motion: bool, p: Palette, mut v: ui.View<Msg>) {
+    let connected = model.has_poesessid
+    let dot_col = if connected {
+        ob_col(.EmeraldPulse, if reduced_motion { 0.95 } else { 0.65 + pulse * 0.35 })
+    } else {
+        ob_col(.CrimsonBright, if reduced_motion { 0.90 } else { 0.50 + pulse * 0.50 })
+    }
+    let hero_border = if connected {
+        ob_col(.EmeraldPulse, 0.55)
+    } else {
+        ob_col(.CrimsonAccent, 0.52)
+    }
+    let hero_bg = if connected {
+        ui.Color.mix_srgb(ob_col(.ObsidianCard, 1.0), ob_col(.EmeraldPulse, 1.0), 0.06)
+    } else {
+        ui.Color.mix_srgb(ob_col(.ObsidianCard, 1.0), ob_col(.CrimsonAccent, 1.0), 0.05)
+    }
+
+    // Hero Chrome Sync card
+    let hero_st = v.style(ui.Style {
+        bg: .Some(hero_bg)
+        border: .Some(hero_border)
+        border_w: 1.0
+        radius: R_CARD
+        corners: .Squircle
+        clip_children: true
+        pad: ui.Insets.all(0.0)
+    })
+    v.col("s1_hero", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: hero_st }) { mut v =>
+        let edge_st = v.style(ui.Style {
+            bg: .Some(if connected { ob_col(.EmeraldPulse, 0.72) } else { ob_col(.CrimsonAccent, 0.72) })
+        })
+        v.rect("s1_hero_glint", ui.Box { w: .Fill, h: .Fixed { pt: 1.5 }, style: edge_st })
+        v.col("s1_hero_inner", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.row("s1_h_top", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                let ic_well = v.style(ui.Style {
+                    bg: .Some(ob_col(.ObsidianWell, 1.0))
+                    border: .Some(hero_border)
+                    border_w: 1.0
+                    radius: 8.0
+                })
+                v.row("s1_ic_box", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center, style: ic_well }) { mut v =>
+                    draw_icon(mut v, "s1_ic", if connected { .Check } else { .Puzzle }, 18.0, if connected { ob_col(.EmeraldPulse, 1.0) } else { ob_col(.CrimsonBright, 1.0) })
+                }
+                v.col("s1_h_txt", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("t", "Chrome Sync", text_style(mut v, font_ui(15.0, ui.FACE_SEMIBOLD, .Left), ob_col(.BoneText, 1.0)))
+                    v.text("s", "Recommended · Automatic POESESSID refresh", text_style(mut v, font_meta(), ob_col(.RoseAsh, 1.0)))
+                }
+                let live_st = v.style(ui.Style {
+                    bg: .Some(if connected { ob_col(.EmeraldPulse, 0.14) } else { ob_col(.CrimsonAccent, 0.16) })
+                    border: .Some(hero_border)
+                    border_w: 1.0
+                    corners: .Capsule
+                    pad: ui.Insets.xy(9.0, 3.0)
+                })
+                v.row("s1_live", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center, style: live_st }) { mut v =>
+                    let dot_st = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
+                    v.rect("ld", ui.Box { w: .Fixed { pt: 6.5 }, h: .Fixed { pt: 6.5 }, style: dot_st })
+                    v.text("ll", if connected { "Connected" } else { "Awaiting session" }, text_style(mut v, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), if connected { ob_col(.EmeraldPulse, 1.0) } else { ob_col(.CrimsonBright, 1.0) }))
+                }
+            }
+            v.text_box(
+                "s1_h_desc",
+                "Installs a lightweight local Chrome/Chromium extension that securely relays your PoE 2 session cookie over Native Messaging — zero manual pasting when sessions expire.",
+                .Fill,
+                .Hug,
+                text_style(mut v, font_desc(), ob_col(.RoseAsh, 0.96)),
+            )
+            v.row("s1_h_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if connected {
+                    btn_neutral(mut v, "ob_dl", "Open Extension Page", p, .OpenChromeDownload)
+                } else {
+                    btn_crimson(mut v, "ob_dl", "Download Chrome Sync", .OpenChromeDownload)
+                }
+                btn_ghost(mut v, "ob_guide", "Extension Guide →", p, .OpenChromeGuide)
+                v.spacer("s1_ag", .Fill, .Fixed { pt: 1.0 })
+                btn_ghost(mut v, "ob_acct_link", "Account Settings →", p, .SetSettingsTab(.Account))
+            }
+        }
+    }
+
+    // Collapsible Manual cURL fallback drawer
+    let curl_st = v.style(ui.Style {
+        bg: .Some(ob_col(.ObsidianWell, 1.0))
+        border: .Some(ob_col(.ObsidianEdge, 1.0))
+        border_w: 1.0
+        radius: R_WELL
+        corners: .Squircle
+        pad: ui.Insets.xy(14.0, 10.0)
+    })
+    v.col("s1_curl_box", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: curl_st }) { mut v =>
+        v.row("s1_curl_hdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.on_click(.ToggleOnboardingCurl)
+            draw_icon(mut v, "s1_cc", if model.onboarding_curl_expanded { .ChevronDown } else { .ChevronRight }, 13.0, ob_col(.RoseAsh, 1.0))
+            v.text("ct", "Manual cURL fallback", text_style(mut v, font_row_title(), ob_col(.BoneText, 0.92)))
+            v.text("cs", "For Firefox or manual setup", text_style(mut v, font_meta(), p.text_faint))
+            v.spacer("cg", .Fill, .Fixed { pt: 1.0 })
+            v.text("cl", if model.onboarding_curl_expanded { "Hide" } else { "Show" }, text_style(mut v, font_meta(), ob_col(.CrimsonBright, 0.9)))
+        }
+        if model.onboarding_curl_expanded {
+            v.text_box(
+                "s1_curl_desc",
+                "Sign in at pathofexile.com/trade2, open DevTools (F12) → Network, right-click a trade2 request → Copy as cURL, then paste below.",
+                .Fill,
+                .Hug,
+                text_style(mut v, font_meta(), ob_col(.RoseAsh, 0.95)),
+            )
+            v.row("s1_curl_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                btn_neutral(mut v, "ob_trade", "Open trade2", p, .OpenTradeSite)
+                btn_neutral(mut v, "ob_paste", "Paste cURL", p, .PasteCurl)
+            }
+        }
+    }
+}
+
+priv fn render_stage_league(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let raw = model.settings.league.trim()
+    let active_league = if raw.is_empty() { "Standard" } else { raw.clone() }
+    let is_standard = active_league.eq_ignore_ascii_case("Standard")
+
+    let panel_st = v.style(ui.Style {
+        bg: .Some(ob_col(.ObsidianCard, 1.0))
+        border: .Some(ob_col(.ObsidianEdge, 1.0))
+        border_w: 1.0
+        radius: R_CARD
+        corners: .Squircle
+        pad: ui.Insets.all(16.0)
+    })
+    v.col("s2_panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: panel_st }) { mut v =>
+        v.row("s2_top", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.col("s2_meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("s2_lbl", "Active League", text_style(mut v, font_meta(), ob_col(.RoseAsh, 1.0)))
+                v.text("s2_cur", active_league.clone(), text_style(mut v, font_ui(16.5, ui.FACE_SEMIBOLD, .Left), ob_col(.BoneText, 1.0)))
+            }
+            let load_lbl = if model.loading_leagues {
+                "Fetching leagues…"
+            } else if model.leagues.is_empty() {
+                "Auto-Fetch Leagues"
+            } else {
+                "Refresh List"
+            }
+            btn_crimson(mut v, "ob_load_lg", load_lbl, .LoadLeagues)
+        }
+
+        divider_h(mut v, "s2_div", p)
+
+        v.text("s2_chips_lbl", if model.leagues.is_empty() { "Quick select" } else { "Live GGG leagues" }, text_style(mut v, font_meta(), ob_col(.RoseAsh, 0.92)))
+
+        let choices: Vec<str> = if !model.leagues.is_empty() {
+            model.leagues.clone()
+        } else {
+            ["Standard", "Hardcore", "Dawn of the Hunt", "Rise of the Abyssal"]
+        }
+        let max_chips: u64 = if choices.len() > 6 { 6u64 } else { choices.len() }
+        // Arrange large tactile league chips across two balanced rows
+        v.row("s2_chips_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let r1_end: u64 = if max_chips > 3 { 3u64 } else { max_chips }
+            for i in 0..r1_end {
+                let lg = choices[i]
+                let selected = active_league.eq_ignore_ascii_case(lg)
+                ob_league_chip(mut v, "ob_lg_$i", lg.clone(), selected, p)
+            }
+        }
+        if max_chips > 3 {
+            v.row("s2_chips_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                for i in 3..max_chips {
+                    let lg = choices[i]
+                    let selected = active_league.eq_ignore_ascii_case(lg)
+                    ob_league_chip(mut v, "ob_lg_$i", lg.clone(), selected, p)
+                }
+            }
+        }
+    }
+
+    // Game Language selector (auto-detect or pin any of the 10 PoE 2 locales)
+    let cur_lang = vein_platform.normalize_game_language(model.settings.game_language)
+    let cur_lang_lbl = vein_core.lang_label(vein_core.lang_from_code(cur_lang))
+    let lang_opts: [(str, str); 6] = [
+        ("auto", "Auto"),
+        ("en", "EN"),
+        ("de", "DE"),
+        ("fr", "FR"),
+        ("es", "ES"),
+        ("pt", "PT"),
+    ]
+    let lang_opts2: [(str, str); 5] = [
+        ("ru", "RU"),
+        ("ja", "JA"),
+        ("ko", "KO"),
+        ("th", "TH"),
+        ("cmn-Hant", "ZH"),
+    ]
+    let lang_st = v.style(ui.Style {
+        bg: .Some(ob_col(.ObsidianCard, 1.0))
+        border: .Some(ob_col(.ObsidianEdge, 1.0))
+        border_w: 1.0
+        radius: R_WELL
+        corners: .Squircle
+        pad: ui.Insets.xy(14.0, 9.0)
+    })
+    v.col("s2_lang", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: lang_st }) { mut v =>
+        v.row("s2_lang_hdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text("lbl", "Game Language", text_style(mut v, font_meta(), ob_col(.RoseAsh, 1.0)))
+            v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("cur", cur_lang_lbl, text_style(mut v, font_meta(), ob_col(.BoneText, 0.92)))
+        }
+        v.row("s2_lang_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            for i in 0..6u64 {
+                let (code, short) = lang_opts[i]
+                let selected = cur_lang == code
+                filter_chip(mut v, "ob_ln1_$i", short, if selected { Tone.Accent } else { Tone.Neutral }, !selected, p, .SetGameLanguage(code.clone()))
+            }
+            for j in 0..5u64 {
+                let (code, short) = lang_opts2[j]
+                let selected = cur_lang == code
+                filter_chip(mut v, "ob_ln2_$j", short, if selected { Tone.Accent } else { Tone.Neutral }, !selected, p, .SetGameLanguage(code.clone()))
+            }
+        }
+    }
+
+    // Ready-state summary well
+    let ready_st = v.style(ui.Style {
+        bg: .Some(ob_col(.ObsidianWell, 1.0))
+        border: .Some(ob_col(.ObsidianEdge, 1.0))
+        border_w: 1.0
+        radius: R_WELL
+        corners: .Squircle
+        pad: ui.Insets.xy(14.0, 11.0)
+    })
+    v.row("s2_ready", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: ready_st }) { mut v =>
+        ob_ready_item(mut v, "rd_sess", "Session", model.has_poesessid, if model.has_poesessid { "Connected" } else { "Pending" })
+        divider_v(mut v, "rd_dv", 18.0, p)
+        ob_ready_item(mut v, "rd_lg", "League", !is_standard, active_league)
+        v.spacer("rd_sp", .Fill, .Fixed { pt: 1.0 })
+        v.text("rd_hint", "Change anytime in Settings", text_style(mut v, font_meta(), p.text_faint))
+    }
+}

@@ -1,0 +1,459 @@
+namespace vein_app
+
+test "scene routes Left and Right to switch Search categories and Enter to confirm" {
+    let snap = vein_overlay.sample_item_search_snapshot("Standard", 1_760_000_000u64)
+    let w = ui.Scene.open<Msg>(1024u64, 900.0, 640.0)
+    let m = Model { screen: .Search, economy_snapshot: .Some(snap.clone()), search_row_cursor: 2 }
+
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 1
+    assert m.search_row_cursor == 0
+
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 2
+
+    let m = step_scene_key(mut w, m, ui.KeyIn.Left, ui.Mods {})
+    assert m.item_search.category_index == 1
+    let m = step_scene_key(mut w, m, ui.KeyIn.Left, ui.Mods {})
+    assert m.item_search.category_index == 0
+    let m = step_scene_key(mut w, m, ui.KeyIn.Left, ui.Mods {})
+    assert m.item_search.category_index == vein_overlay.ITEM_SEARCH_CATEGORIES.len() - 1
+    assert vein_overlay.ITEM_SEARCH_CATEGORIES.len() == 18
+    assert m.item_search.category_index == 17
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 0
+    for step in 1..18u64 {
+        m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+        assert m.item_search.category_index == step
+    }
+    let m = step_scene_key(mut w, m, ui.KeyIn.Right, ui.Mods {})
+    assert m.item_search.category_index == 0
+
+    // Empty focused search input still allows Left/Right category switching and Enter confirm.
+    let m_empty = Model {
+        screen: .Search
+        economy_snapshot: .Some(snap.clone())
+        typing_field: true
+        item_search: vein_overlay.ItemSearchState { league: "Standard", category_index: 0, query: "" }
+    }
+    let m_empty = step_scene_key(mut w, m_empty, ui.KeyIn.Right, ui.Mods {})
+    assert m_empty.item_search.category_index == 1
+    let m_empty = step_scene_key(mut w, m_empty, ui.KeyIn.Enter, ui.Mods {})
+    assert m_empty.pending_effects.len() == 1
+    assert m_empty.pending_effects[0] is .OpenUrl { .. }
+
+    // Non-empty focused search input reserves plain Left/Right for caret movement, while Alt+Right switches category.
+    let m_typed = Model {
+        screen: .Search
+        economy_snapshot: .Some(snap)
+        typing_field: true
+        item_search: vein_overlay.ItemSearchState { league: "Standard", category_index: 0, query: "div" }
+    }
+    let m_plain = step_scene_key(mut w, m_typed.clone(), ui.KeyIn.Right, ui.Mods {})
+    assert m_plain.item_search.category_index == 0
+    let m_alt = step_scene_key(mut w, m_typed, ui.KeyIn.Right, ui.Mods { opt: true })
+    assert m_alt.item_search.category_index == 1
+}
+
+test "scene routes B and S on Popup and Search including Shift and active overlays" {
+    let chk = vein_overlay.ActiveCheck.new(
+        vein_core.ParsedItem { item_class: "Rings", rarity: .Some(.Rare), base_type: .Some("Gold Ring") },
+        "", "Standard", 0, 0.9, "securable", "exalted", .Smart, vein_core.PreselectOverrides {}, .None, .None,
+    )
+    chk.outcome = .Searching { browser_url: "https://www.pathofexile.com/trade2/search/poe2/Standard" }
+    let w = ui.Scene.open<Msg>(1024u64, 960.0, 620.0)
+
+    // Lowercase 'b' via EV_TEXT while searching seam + toast overlay are visible
+    let m_b = Model { screen: .Popup, phase: .Active { check: chk.clone() }, toast: "Searching", anim_now_ms: 1000, search_anim_start_ms: 800 }
+    let m_b = step_scene_host_event(mut w, m_b, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 98, t_ns: 1u64 })
+    assert m_b.pending_effects.len() == 1
+    assert m_b.pending_effects[0] is .OpenUrl { .. }
+
+    // Shift+B via EV_TEXT
+    let m_sb = Model { screen: .Popup, phase: .Active { check: chk.clone() } }
+    let m_sb = step_scene_host_event(mut w, m_sb, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 2u32, a: 0, b: 66, t_ns: 2u64 })
+    assert m_sb.pending_effects.len() == 1
+    assert m_sb.pending_effects[0] is .OpenUrl { .. }
+
+    // Lowercase 's' and Shift+S trigger search
+    let m_s = Model { screen: .Popup, phase: .Active { check: chk.clone() } }
+    let m_s = step_scene_host_event(mut w, m_s, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 115, t_ns: 3u64 })
+    assert m_s.pending_effects.len() == 1
+    assert m_s.pending_effects[0] is .RunPriceSearch { .. }
+
+    let m_ss = Model { screen: .Popup, phase: .Active { check: chk } }
+    let m_ss = step_scene_host_event(mut w, m_ss, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 2u32, a: 0, b: 83, t_ns: 4u64 })
+    assert m_ss.pending_effects.len() == 1
+    assert m_ss.pending_effects[0] is .RunPriceSearch { .. }
+
+    // Hidden popup 'b' opens the league trade2 URL instead of doing nothing.
+    let m_hid = Model { screen: .Popup, phase: .Hidden }
+    let m_hid = step_scene_host_event(mut w, m_hid, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 98, t_ns: 5u64 })
+    assert m_hid.pending_effects.len() == 1
+    assert m_hid.pending_effects[0] is .OpenUrl { .. }
+
+    // Search screen 'b' and Shift+B open highlighted item URL.
+    let snap = vein_overlay.sample_item_search_snapshot("Standard", 1_760_000_000u64)
+    let m_srch = Model { screen: .Search, economy_snapshot: .Some(snap.clone()) }
+    let m_srch = step_scene_host_event(mut w, m_srch, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 98, t_ns: 6u64 })
+    assert m_srch.pending_effects.len() == 1
+    assert m_srch.pending_effects[0] is .OpenUrl { .. }
+
+    let m_srch_sh = Model { screen: .Search, economy_snapshot: .Some(snap) }
+    let m_srch_sh = step_scene_host_event(mut w, m_srch_sh, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 2u32, a: 0, b: 66, t_ns: 7u64 })
+    assert m_srch_sh.pending_effects.len() == 1
+    assert m_srch_sh.pending_effects[0] is .OpenUrl { .. }
+}
+
+test "scene keeps onboarding modal keys active and records Linux/Windows Ctrl hotkey chords" {
+    let w = ui.Scene.open<Msg>(1024u64, 880.0, 640.0)
+    let m_ob = Model {
+        screen: .Settings
+        onboarding_open: true
+        onboarding_stage: .StepSession
+    }
+    let m_ob = step_scene_key(mut w, m_ob, ui.KeyIn.Right, ui.Mods {})
+    assert m_ob.onboarding_stage is .StepLeague
+    let m_ob = step_scene_key(mut w, m_ob, ui.KeyIn.Left, ui.Mods {})
+    assert m_ob.onboarding_stage is .StepSession
+    let m_ob = step_scene_key(mut w, m_ob, ui.KeyIn.Escape, ui.Mods {})
+    assert !m_ob.onboarding_open
+
+    // Linux & Windows map Control to ui.Mods { cmd: true }.
+    let m_rec = Model {
+        screen: .Settings
+        settings_tab: .Shortcuts
+        recording_hotkey: .Some(.Locked)
+    }
+    let m_rec = step_scene_key(mut w, m_rec, ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true })
+    assert m_rec.recording_hotkey.is_none()
+    assert m_rec.settings.hotkey_locked is .Some("ctrl+d")
+}
+
+test "opening Search auto-focuses item_search_input so typing b enters text immediately" {
+    let snap = vein_overlay.sample_item_search_snapshot("Standard", 1_760_000_000u64)
+    let w = ui.Scene.open<Msg>(1024u64, 900.0, 640.0)
+
+    let m = apply(Model { screen: .Popup, economy_snapshot: .Some(snap) }, .Go(.Search))
+    assert m.screen is .Search
+    assert m.focus_search_field
+
+    // First frame builds Search fields; apply_pending_field_focus focuses the search input and marks typing_field.
+    let handle = match std.hot.try_box_new<Model>(move m) {
+        .Ok(h) => h
+        .Err(_) => {
+            assert false
+            return
+        }
+    }
+    let state = AppState { model: handle }
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw_live)
+    let m1 = std.hot.try_box_take<Model>(handle) ?? Model {}
+    assert apply_pending_field_focus(mut m1, mut w)
+    assert !m1.focus_search_field
+    assert m1.typing_field
+
+    // Restep so view_shell binds shortcuts with typing_field = true.
+    let h2 = match std.hot.try_box_new<Model>(move m1) {
+        .Ok(h) => h
+        .Err(_) => {
+            assert false
+            return
+        }
+    }
+    let s2 = AppState { model: h2 }
+    w.invalidate()
+    let _ = w.step_with(s2, mut sh, ui.OutlineText {}, draw_live)
+
+    // Empty search input still allows Right arrow to switch category.
+    let _ = ui.engine.dispatch_host_event_with(
+        ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: ui.engine.HOST_KEY_RIGHT, b: 0, t_ns: 1u64 },
+        mut w,
+        mut s2,
+        draw_live,
+        on_live,
+    )
+    let after_right = std.hot.try_box_take<Model>(h2) ?? Model {}
+    assert after_right.item_search.category_index == 1
+
+    // Typing 'b' enters text into item_search.query instead of firing OpenBrowser.
+    let h3 = match std.hot.try_box_new<Model>(move after_right) {
+        .Ok(h) => h
+        .Err(_) => {
+            assert false
+            return
+        }
+    }
+    let s3 = AppState { model: h3 }
+    let _ = ui.engine.dispatch_host_event_with(
+        ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 98, t_ns: 2u64 },
+        mut w,
+        mut s3,
+        draw_live,
+        on_live,
+    )
+    let after_b = std.hot.try_box_take<Model>(h3) ?? Model {}
+    assert after_b.item_search.query == "b"
+    assert after_b.pending_effects.is_empty()
+}
+
+test "CORE_ICON_URLS covers Regal Orb and all 14 core trade currencies with valid URLs" {
+    assert CORE_ICON_URLS.len() == 14
+    assert currency_store_key_for_name("Regal Orb") is .Some("currency:regal")
+    let required: [str; 14] = [
+        "currency:exalted", "currency:chaos", "currency:divine", "currency:regal",
+        "currency:alchemy", "currency:vaal", "currency:annul", "currency:artificer",
+        "currency:mirror", "currency:transmute", "currency:aug", "currency:chance",
+        "currency:gcp", "currency:bauble",
+    ]
+    let store = IconGpuStore.new()
+    for i in 0..CORE_ICON_URLS.len() {
+        let (key, url) = CORE_ICON_URLS[i]
+        assert vein_trade.normalize_icon_url(url).is_some()
+        store.insert(key, ui.ImageId { raw: (i + 1).to_u32() })
+    }
+    for ri in 0..required.len() {
+        let found = false
+        for i in 0..CORE_ICON_URLS.len() {
+            if CORE_ICON_URLS[i].0 == required[ri] {
+                found = true
+                break
+            }
+        }
+        assert found
+    }
+    assert store.currency_image("regal").is_some()
+    assert store.currency_image("Regal Orb").is_some()
+    assert store.currency_image("ex").is_some()
+    assert store.currency_image("div").is_some()
+    assert store.currency_image("gcp").is_some()
+    assert store.currency_image("bauble").is_some()
+}
+
+test "active_listing_preview_index prioritizes hover and falls back to keyboard cursor" {
+    let m = Model { screen: .Popup, popup_focus_pane: 0u8, popup_listing_cursor: 0 }
+    assert active_listing_preview_index(m, 0) is .None
+    assert active_listing_preview_index(m, 4) is .None
+
+    // Hovering a listing shows preview even when keyboard focus is still on the left modifier pane.
+    let mh = apply(m.clone(), .HoverPopupListing(.Some(2)))
+    assert active_listing_preview_index(mh, 4) is .Some(2)
+    assert active_listing_preview_index(mh, 2) is .None
+
+    // Selecting listing via keyboard/click switches to right pane and shows preview.
+    let ms = apply(m, .SelectPopupListing(1))
+    assert ms.popup_focus_pane == 1u8
+    assert active_listing_preview_index(ms, 4) is .Some(1)
+
+    // Hover overrides keyboard cursor; leaving hover falls back to keyboard cursor.
+    let msh = apply(ms, .HoverPopupListing(.Some(3)))
+    assert active_listing_preview_index(msh, 4) is .Some(3)
+    let msl = apply(msh, .HoverPopupListing(.None))
+    assert active_listing_preview_index(msl, 4) is .Some(1)
+
+    // Dismissing clears hover state cleanly.
+    let md = apply(mh, .DismissPopup)
+    assert md.popup_hovered_listing is .None
+}
+
+test "check history records, deduplicates, caps at 15, and restores with zero network effects" {
+    let m = Model { screen: .Popup }
+    for i in 0..17 {
+        let item = vein_core.ParsedItem {
+            item_class: "Rings"
+            rarity: .Some(.Rare)
+            name: .Some("Ring $i")
+            base_type: .Some("Gold Ring")
+        }
+        let chk = vein_overlay.ActiveCheck.new(
+            item, "raw-$i", "Standard", 10, 0.9, "securable", "exalted",
+            .Smart, vein_core.PreselectOverrides {}, .None, .None,
+        )
+        record_check_history(mut m, chk)
+    }
+    assert m.check_history.len() == 15
+    assert m.check_history[0].title == "Ring 16"
+    let newest_id = m.check_history[0].id
+    let older_id = m.check_history[3].id
+    let older_title = m.check_history[3].title.clone()
+
+    // Deduplicate existing entry and promote to front.
+    let dup_chk = m.check_history[3].check.clone()
+    record_check_history(mut m, dup_chk)
+    assert m.check_history.len() == 15
+    assert m.check_history[0].id == older_id
+    assert m.check_history[0].title == older_title
+
+    // Update active history price label from completed search result.
+    let updated = m.check_history[0].check.clone()
+    updated.outcome = .Results {
+        result: vein_trade.PriceCheckResult {
+            query_id: "qh"
+            total: 1
+            browser_url: ""
+            listings: [
+                vein_trade.TradeListing { id: "1", account_name: "s1", amount: 18.0, currency: "exalted", indexed: .None, listed_times: 1 }
+            ]
+            distribution: .None
+        }
+    }
+    update_active_history(mut m, updated)
+    assert m.check_history[0].price_label == "18 ex"
+
+    // Selecting an older history entry restores it immediately with zero pending effects.
+    m.pending_effects = []
+    let restored = apply(m, .SelectHistory(newest_id))
+    assert restored.pending_effects.is_empty()
+    assert restored.active_history_id == newest_id
+    let .Active { check: rchk } = restored.phase else {
+        assert false
+        return
+    }
+    assert rchk.item.name is .Some("Ring 16")
+}
+
+test "Msg.ApplyRelax updates filter state and immediately triggers a fresh RunPriceSearch" {
+    let item = vein_core.ParsedItem {
+        item_class: "Helmets"
+        rarity: .Some(.Rare)
+        name: .Some("Test Mask")
+        base_type: .Some("Faridun Mask")
+        item_level: .Some(82)
+    }
+    let chk = vein_overlay.ActiveCheck.new(
+        item, "raw-rx-msg", "Standard", 10, 0.9, "securable", "exalted",
+        .Smart, vein_core.PreselectOverrides {}, .None, .None,
+    )
+    chk.item_filters.match_base_type = true
+    let m = Model { screen: .Popup, phase: .Active { check: chk } }
+    let next = apply(m, .ApplyRelax(.DropBaseType))
+    assert next.pending_effects.len() == 1
+    assert next.pending_effects[0] is .RunPriceSearch { .. }
+    let .Active { check: after } = next.phase else {
+        assert false
+        return
+    }
+    assert !after.item_filters.match_base_type
+    assert after.outcome is .Searching { .. }
+}
+
+test "vein-logo.png resolves via data_search_roots and decodes cleanly" {
+    provide { std.sys.Host } {
+        let roots = data_search_roots()
+        assert !roots.is_empty()
+        let found = false
+        for i in 0..roots.len() {
+            if roots[i].is_empty() { continue }
+            let path = std.path.join(roots[i].clone(), "vein-logo.png")
+            if (try std.sys.Fs.read_regular_bounded(path, 2 * 1024 * 1024)) is .Ok(bytes) {
+                if decode_icon_rgba(bytes.view_of()) is .Some((px, w, h)) {
+                    assert w > 0 && h > 0 && px.len() >= w * h * 4
+                    found = true
+                    break
+                }
+            }
+        }
+        assert found
+    }
+}
+
+test "diagnostics ring buffer redacts secrets safely with UTF-8 and caps at 80" {
+    let log = DiagnosticLog.new()
+    log.push("Ring Größe POESESSID=supersecret123; cf_clearance=cfsecret456; ok=true — äöü")
+    assert log.entries.len() == 1
+    assert !log.entries[0].contains("supersecret123")
+    assert !log.entries[0].contains("cfsecret456")
+    assert log.entries[0].contains("[REDACTED]")
+    assert log.entries[0].contains("Größe")
+    for i in 0..95u64 {
+        log.push("entry-$i")
+    }
+    assert log.entries.len() == DIAG_LOG_CAP
+    assert log.entries[log.entries.len() - 1] == "entry-94"
+}
+
+test "has_ambient_ui_animation is false when idle and true only on active hover" {
+    let m = Model { screen: .Popup }
+    assert !has_ambient_ui_animation(m, true)
+    m.hovered_fx_active = true
+    assert has_ambient_ui_animation(m, true)
+    assert !has_ambient_ui_animation(m, false)
+    m.settings.reduced_motion = true
+    assert !has_ambient_ui_animation(m, true)
+}
+
+test "whisper_hud_templates cleans guild tag and includes Thanks and Busy" {
+    let tpls = whisper_hud_templates("<GUILD> SomeTrader")
+    assert tpls.len() >= 5
+    let has_thanks = false
+    let has_busy = false
+    for i in 0..tpls.len() {
+        let (lbl, body) = tpls[i]
+        assert !body.contains("<GUILD>")
+        if lbl == "Thanks" { has_thanks = true }
+        if lbl == "Busy" { has_busy = true }
+    }
+    assert has_thanks
+    assert has_busy
+    assert format_duration_mmss(125) == "2:05"
+    assert format_duration_mmss(3665) == "1:01:05"
+}
+
+test "NavUp and NavDown skip hidden modifiers and search clamps at 60" {
+    let chk = vein_overlay.ActiveCheck.new(
+        vein_core.ParsedItem { item_class: "Rings", rarity: .Some(.Rare) },
+        "", "Standard", 0, 0.9, "securable", "exalted", .Smart, vein_core.PreselectOverrides {}, .None, .None,
+    )
+    chk.mods = [
+        vein_overlay.ModFilterRow { text: "m0", stat_id: .Some("s0"), hidden: false },
+        vein_overlay.ModFilterRow { text: "m1", stat_id: .Some("s1"), hidden: true },
+        vein_overlay.ModFilterRow { text: "m2", stat_id: .Some("s2"), hidden: false },
+    ]
+    let m = Model { screen: .Popup, popup_focus_pane: 0u8, popup_mod_cursor: 0, phase: .Active { check: chk } }
+    let m = apply(m, .NavDown)
+    assert m.popup_mod_cursor == 2
+    let m = apply(m, .NavUp)
+    assert m.popup_mod_cursor == 0
+
+    let entries: Vec<vein_trade.EconomyEntry> = []
+    for i in 0..75u64 {
+        entries.push(vein_trade.EconomyEntry {
+            name: "Orb $i"
+            category: "Currency"
+            source: .PoeNinja
+            chaos_value: 1.0
+            exalted_value: 1.0
+            divine_value: 0.01
+        })
+    }
+    let snap = vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: 100
+        divine_to_exalted: 100.0
+        divine_to_chaos: 100.0
+        ninja_count: 75
+        scout_count: 0
+        entries: entries
+    }
+    let sm = Model { screen: .Search, economy_snapshot: .Some(snap), economy_rev: 1, search_row_cursor: 59 }
+    let sm = apply(sm, .NavDown)
+    assert sm.search_row_cursor == 59
+}
+
+test "SetAutoSearch delay_500 sets delay mode and json_escape_str escapes quotes" {
+    let m = apply(Model {}, .SetAutoSearch("delay_500"))
+    assert m.settings.auto_search_mode == "delay"
+    assert m.settings.auto_search_delay_ms == 500
+    assert json_escape_str("/a/\"b\"\\c") == "/a/\\\"b\\\"\\\\c"
+}
+
+test "compute_idle_wait_ms relaxes Linux hidden-resident tray idle to 500 ms" {
+    assert compute_idle_wait_ms(true, true, false, true) == 16u64
+    assert compute_idle_wait_ms(true, false, true, false) == 16u64
+    assert compute_idle_wait_ms(false, true, false, true) == 500u64
+    assert compute_idle_wait_ms(false, true, true, true) == 100u64
+    assert compute_idle_wait_ms(false, false, false, true) == 100u64
+    assert compute_idle_wait_ms(false, true, false, false) == 100u64
+}

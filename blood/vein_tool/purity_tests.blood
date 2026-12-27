@@ -1,0 +1,66 @@
+namespace vein_tool
+
+test "triple-quoted, raw strings, char literals, and array types skip packed semicolon checks" {
+    let tq = "\"\"\""
+    let sample = "fn ok_sample() {\n    let a = ${tq}first; second\nthird; fourth$tq\n    let b = r#\"alpha; beta\"#\n    let c = ';'\n    let arr: [u8; 4] = [0u8; 4]\n    let _ = (a, b, c, arr)\n}\n"
+    let errs = find_packed_semicolons_in_text("sample.blood", sample)
+    assert errs.len() == 0
+}
+
+test "packed semicolon is flagged in code and inside string interpolation" {
+    let plain = "fn f() {\n    let a = 1; let b = 2\n}\n"
+    let plain_errs = find_packed_semicolons_in_text("plain.blood", plain)
+    assert plain_errs.len() == 1
+    assert plain_errs[0].contains("plain.blood:2:")
+
+    let interp = r#"fn g() -> str {
+    "${if true { a(); b() } else { 0 }}"
+}
+"#
+    let interp_errs = find_packed_semicolons_in_text("interp.blood", interp)
+    assert interp_errs.len() == 1
+    assert interp_errs[0].contains("interp.blood:2:")
+}
+
+test "event-loop guard catches blocking call inside interpolation and ignores comments" {
+    let src = r#"// std.sys.Fs.read_text("x")
+let _ = "ok std.sys.Fs.read_text"
+let _ = "${std.sys.Fs.read_text("x")}"
+"#
+    let errs = find_view_blocking_in_text("views/view_demo.blood", src)
+    assert errs.len() == 1
+    assert errs[0].contains("views/view_demo.blood:3:")
+    assert errs[0].contains("std.sys.Fs.")
+}
+
+test "raw color guard flags code call and ignores comments and strings" {
+    let prefix = "ui.Color."
+    let needle = "${prefix}from_rgb(1, 2, 3)"
+    let src = "// $needle\nlet s = \"$needle\"\nlet c = $needle\n"
+    let errs = find_raw_colors_in_text("views/view_demo.blood", src)
+    assert errs.len() == 1
+    assert errs[0].contains("views/view_demo.blood:3:")
+}
+
+test "live workspace obeys boundaries, file sizes, folder shapes, and purity guards" {
+    // Scan "." (the blood/ directory) so this passes inside nix build path:.#default where src = ./blood.
+    provide { std.sys.SystemFs } {
+        let boundary_errs = check_blood_boundaries_at(".", ".")
+        assert boundary_errs.len() == 0
+
+        let size_errs = check_blood_file_sizes_at(".", ".")
+        assert size_errs.len() == 0
+
+        let shape_errs = check_blood_folder_shapes_at(".", ".")
+        assert shape_errs.len() == 0
+
+        let loop_errs = check_view_event_loop_guards_at("vein_app", ".")
+        assert loop_errs.len() == 0
+
+        let color_errs = check_no_raw_colors_at("vein_app", ".")
+        assert color_errs.len() == 0
+
+        let semi_errs = check_no_packed_semicolons_at(".", ".")
+        assert semi_errs.len() == 0
+    }
+}

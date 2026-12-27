@@ -8,8 +8,8 @@ priv fn clamp01_v(x: f32) -> f32 {
     if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
 }
 
-priv fn v_rgb(hex: u32, alpha: f32) -> ui.Color {
-    ui.Color.from_rgb(hex, clamp01_v(alpha))
+priv fn v_rgb(slot: FxColor, alpha: f32) -> ui.Color {
+    fx_color(slot, alpha)
 }
 
 priv fn v_mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
@@ -143,14 +143,14 @@ priv fn draw_vascular_trunk(
     let n_src = noise.Noise { seed }
     let drawn_w = span_w * fill
 
-    let halo_zero = v_rgb(0x1C0104u32, 0.0)
-    let halo_rest = v_rgb(0x52030Au32, alpha * 0.22)
-    let halo_peak = v_rgb(0xBE0E1Eu32, alpha * 0.46)
-    let wall_oxblood = v_rgb(0x4A0208u32, alpha * 0.94)
-    let body_venous = v_rgb(0x740510u32, alpha * 0.96)
-    let body_arterial = v_rgb(0xA80B18u32, alpha * 0.98)
-    let core_dim = v_rgb(0xB80E1Eu32, alpha * 0.88)
-    let core_arterial = v_rgb(0xE81C30u32, alpha * 0.99)
+    let halo_zero = v_rgb(.HaloZero, 0.0)
+    let halo_rest = v_rgb(.HaloRest, alpha * 0.22)
+    let halo_peak = v_rgb(.HaloPeak, alpha * 0.46)
+    let wall_oxblood = v_rgb(.Oxblood, alpha * 0.94)
+    let body_venous = v_rgb(.Venous, alpha * 0.96)
+    let body_arterial = v_rgb(.Arterial, alpha * 0.98)
+    let core_dim = v_rgb(.CoreDim, alpha * 0.88)
+    let core_arterial = v_rgb(.Caustic, alpha * 0.99)
 
     let prev_x = start_x
     let prev_y = base_y + vascular_meander(n_src, 0.0, meander_amp) * 0.14
@@ -217,7 +217,7 @@ priv fn draw_vascular_trunk(
             // Delicate wet crimson specular glint along upper vessel wall (peaks on systole)
             let ga = alpha * (0.28 + seg_heat * 0.58)
             if ga > 0.08 && core_w > 0.35 {
-                let gl = v_rgb(0xFF6B78u32, ga)
+                let gl = v_rgb(.Spark, ga)
                 c.line(
                     v_pt(prev_x, prev_y - glint_off),
                     v_pt(x, y - glint_off),
@@ -301,14 +301,14 @@ priv fn draw_vascular_branches(
             let nxt_y = cur_y + dir_y * std.f32.sin(cur_ang) * seg_l
             let heat = clamp01_v(wave * 0.92 + pulse * 0.18)
 
-            c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(v_rgb(0x4A0208u32, alpha * 0.72 * seg_fade), seg_w + 0.55))
+            c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(v_rgb(.Oxblood, alpha * 0.72 * seg_fade), seg_w + 0.55))
             c.line(
                 v_pt(cur_x, cur_y),
                 v_pt(nxt_x, nxt_y),
-                v_stroke(v_mix(v_rgb(0x700510u32, alpha * 0.78 * seg_fade), v_rgb(0xE81C30u32, alpha * 0.92 * seg_fade), heat), seg_w),
+                v_stroke(v_mix(v_rgb(.VenousDim, alpha * 0.78 * seg_fade), v_rgb(.Caustic, alpha * 0.92 * seg_fade), heat), seg_w),
             )
             if heat > 0.28 && seg_w > 0.55 {
-                let gl = v_rgb(0xFF6B78u32, alpha * (heat - 0.20) * 0.66 * seg_fade)
+                let gl = v_rgb(.Spark, alpha * (heat - 0.20) * 0.66 * seg_fade)
                 c.line(
                     v_pt(cur_x, cur_y - seg_w * 0.18),
                     v_pt(nxt_x, nxt_y - seg_w * 0.18),
@@ -364,8 +364,8 @@ priv fn draw_ambient_capillary_wisps(
             let nxt_x = cur_x + std.f32.cos(cur_ang) * seg_l
             let nxt_y = cur_y + std.f32.sin(cur_ang) * seg_l
             let col = v_mix(
-                v_rgb(0x4A0208u32, base_a * fade * 0.95),
-                v_rgb(0xB80E1Eu32, base_a * fade * (0.65 + pulse * 0.35)),
+                v_rgb(.Oxblood, base_a * fade * 0.95),
+                v_rgb(.CoreDim, base_a * fade * (0.65 + pulse * 0.35)),
                 u * 0.55 + pulse * 0.35,
             )
             if base_a * fade > 0.015 {
@@ -379,8 +379,8 @@ priv fn draw_ambient_capillary_wisps(
                 let f2x = f1x + std.f32.cos(fa + bends[i] * 0.6) * (seg_l * 0.9)
                 let f2y = f1y + std.f32.sin(fa + bends[i] * 0.6) * (seg_l * 0.9)
                 let tw = vascular_murray_width(seg_w, 0.24)
-                c.line(v_pt(nxt_x, nxt_y), v_pt(f1x, f1y), v_stroke(v_rgb(0x880814u32, base_a * 0.42), tw))
-                c.line(v_pt(f1x, f1y), v_pt(f2x, f2y), v_stroke(v_rgb(0xE81C30u32, base_a * 0.16), tw * 0.55))
+                c.line(v_pt(nxt_x, nxt_y), v_pt(f1x, f1y), v_stroke(v_rgb(.DeepBlood, base_a * 0.42), tw))
+                c.line(v_pt(f1x, f1y), v_pt(f2x, f2y), v_stroke(v_rgb(.Caustic, base_a * 0.16), tw * 0.55))
             }
             cur_x = nxt_x
             cur_y = nxt_y
@@ -432,9 +432,9 @@ pub fn draw_heart_subsurface_glow(
     let rx = size * 0.24 * (0.86 + a * 0.28)
     let ry = size * 0.22 * (0.86 + a * 0.28)
     let slices: u64 = 20
-    let inner_col = v_rgb(0xFF3B4Eu32, a * 0.28)
-    let mid_col = v_rgb(0xB80E1Eu32, a * 0.14)
-    let outer_col = v_rgb(0x300106u32, 0.0)
+    let inner_col = v_rgb(.BrightCore, a * 0.28)
+    let mid_col = v_rgb(.CoreDim, a * 0.14)
+    let outer_col = v_rgb(.VeinZero, 0.0)
     let center_pt = v_pt(cx, cy)
     let first_pt = v_pt(cx + rx, cy)
     let prev_pt = first_pt
@@ -496,12 +496,12 @@ pub fn draw_stone_vein_channel(
         let ny = stone_channel_y(n_src, cy, u, me_amp)
         let ch_off = 5.4 + 0.85 * std.f32.sin(u * VASC_TWO_PI * 3.0 + 0.4)
         // Outer continuous chiseled cool-slate basalt bevels
-        c.line(v_pt(pbx, pby - prev_off), v_pt(nx, ny - ch_off), v_stroke(v_rgb(0x3B3945u32, 0.90 * e_cl), 2.2))
-        c.line(v_pt(pbx, pby - prev_off + 1.4), v_pt(nx, ny - ch_off + 1.4), v_stroke(v_rgb(0x55545Eu32, 0.46 * e_cl), 0.75))
-        c.line(v_pt(pbx, pby + prev_off), v_pt(nx, ny + ch_off), v_stroke(v_rgb(0x22202Au32, 0.94 * e_cl), 2.3))
+        c.line(v_pt(pbx, pby - prev_off), v_pt(nx, ny - ch_off), v_stroke(v_rgb(.AshRidge, 0.90 * e_cl), 2.2))
+        c.line(v_pt(pbx, pby - prev_off + 1.4), v_pt(nx, ny - ch_off + 1.4), v_stroke(v_rgb(.AshHigh, 0.46 * e_cl), 0.75))
+        c.line(v_pt(pbx, pby + prev_off), v_pt(nx, ny + ch_off), v_stroke(v_rgb(.AshLit, 0.94 * e_cl), 2.3))
         // Deep dark recessed rock groove
-        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(0x16141Au32, 0.96 * e_cl), 8.2))
-        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(0x060305u32, 0.98 * e_cl), 4.8))
+        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.AshMid, 0.96 * e_cl), 8.2))
+        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.98 * e_cl), 4.8))
         pbx = nx
         pby = ny
         prev_off = ch_off
@@ -532,16 +532,16 @@ pub fn draw_stone_vein_channel(
             let ny = cur_y + dy_sign * std.f32.sin(ang) * seg_l
             let taper: f32 = if s == 0 { 1.0 } else if s == 1 { 0.56 } else { 0.22 }
             // Dry dark stone crack groove (always etched into the basalt)
-            c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(0x060305u32, 0.92 * e_cl), 1.45 * taper + 0.35))
-            c.line(v_pt(cur_x, cur_y - dy_sign * 0.55), v_pt(nx, ny - dy_sign * 0.55), v_stroke(v_rgb(0x3B3945u32, 0.36 * e_cl), 0.55))
+            c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.92 * e_cl), 1.45 * taper + 0.35))
+            c.line(v_pt(cur_x, cur_y - dy_sign * 0.55), v_pt(nx, ny - dy_sign * 0.55), v_stroke(v_rgb(.AshRidge, 0.36 * e_cl), 0.55))
             if flood > 0.02 {
                 let sw = vascular_murray_width(root_w, taper) * c_dil
                 let seg_a = flood * (if s == 0 { 0.94 } else if s == 1 { 0.72 } else { 0.42 }) * e_cl
-                c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(0x4A0208u32, seg_a * 0.88), sw + 0.55))
+                c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.Oxblood, seg_a * 0.88), sw + 0.55))
                 c.line(
                     v_pt(cur_x, cur_y),
                     v_pt(nx, ny),
-                    v_stroke(v_mix(v_rgb(0xB80E1Eu32, seg_a), v_rgb(0xFF283Cu32, seg_a), clamp01_v(c_wave * 0.90 + p_val * 0.16)), sw),
+                    v_stroke(v_mix(v_rgb(.CoreDim, seg_a), v_rgb(.Flare, seg_a), clamp01_v(c_wave * 0.90 + p_val * 0.16)), sw),
                 )
             }
             cur_x = nx
@@ -555,9 +555,9 @@ pub fn draw_stone_vein_channel(
     // 3. Flowing arterial blood vein inside the carved rock channel (14 * 4 = 56 tris)
     if fill > 0.005 {
         let segs: u64 = 14
-        let halo_zero = v_rgb(0x1E0104u32, 0.0)
-        let halo_rest = v_rgb(0x700510u32, 0.20 * e_cl)
-        let halo_hot = v_rgb(0xD81426u32, 0.42 * e_cl)
+        let halo_zero = v_rgb(.PulseZero, 0.0)
+        let halo_rest = v_rgb(.VenousDim, 0.20 * e_cl)
+        let halo_hot = v_rgb(.Heart, 0.42 * e_cl)
         let px = start_x
         let py = stone_channel_y(n_src, cy, 0.0, me_amp)
         for si in 1..=segs {
@@ -573,16 +573,16 @@ pub fn draw_stone_vein_channel(
             v_quad(mut c, v_pt(px, py), v_pt(nx, ny), v_pt(nx, ny + h_r), v_pt(px, py + h_r), hc, hc, halo_zero, halo_zero)
 
             let seg_w = 2.75 * dil
-            c.line(v_pt(px, py), v_pt(nx, ny), v_stroke(v_rgb(0x4A0208u32, 0.96 * e_cl), seg_w + 1.15))
+            c.line(v_pt(px, py), v_pt(nx, ny), v_stroke(v_rgb(.Oxblood, 0.96 * e_cl), seg_w + 1.15))
             c.line(
                 v_pt(px, py),
                 v_pt(nx, ny),
-                v_stroke(v_mix(v_rgb(0xA80B18u32, 0.96 * e_cl), v_rgb(0xE81C30u32, 0.99 * e_cl), clamp01_v(wave * 0.92 + p_val * 0.14)), seg_w),
+                v_stroke(v_mix(v_rgb(.Arterial, 0.96 * e_cl), v_rgb(.Caustic, 0.99 * e_cl), clamp01_v(wave * 0.92 + p_val * 0.14)), seg_w),
             )
             c.line(
                 v_pt(px, py - seg_w * 0.24),
                 v_pt(nx, ny - seg_w * 0.24),
-                v_stroke(v_rgb(0xFF7884u32, (0.32 + wave * 0.56) * e_cl), 0.58 + wave * 0.42),
+                v_stroke(v_rgb(.SparkMid, (0.32 + wave * 0.56) * e_cl), 0.58 + wave * 0.42),
             )
             px = nx
             py = ny
@@ -591,8 +591,8 @@ pub fn draw_stone_vein_channel(
         if fill < 0.992 {
             let fx = start_x + span_w * fill
             let fy = stone_channel_y(n_src, cy, fill, me_amp)
-            c.line(v_pt(fx, fy), v_pt(fx, fy + 0.1), v_stroke(v_rgb(0xE81C30u32, 0.50 * e_cl), 5.6))
-            c.line(v_pt(fx, fy), v_pt(fx, fy + 0.1), v_stroke(v_rgb(0xFF7A86u32, 0.92 * e_cl), 2.1))
+            c.line(v_pt(fx, fy), v_pt(fx, fy + 0.1), v_stroke(v_rgb(.Caustic, 0.50 * e_cl), 5.6))
+            c.line(v_pt(fx, fy), v_pt(fx, fy + 0.1), v_stroke(v_rgb(.SparkHigh, 0.92 * e_cl), 2.1))
         }
     }
 }
@@ -625,22 +625,22 @@ pub fn draw_stone_milestone_sockets(
         let right = v_pt(mx + r + 1.2, my)
         let bot = v_pt(mx, my + r + 1.2)
         let left = v_pt(mx - r - 1.2, my)
-        let bevel_col = if lit { v_rgb(0x55545Eu32, 0.95) } else { v_rgb(0x3B3945u32, 0.88) }
-        c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(0x060305u32, 0.98), 11.4))
+        let bevel_col = if lit { v_rgb(.AshHigh, 0.95) } else { v_rgb(.AshRidge, 0.88) }
+        c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(.DeepVoid, 0.98), 11.4))
         c.line(left, top, v_stroke(bevel_col, 1.35))
         c.line(top, right, v_stroke(bevel_col, 1.25))
-        c.line(right, bot, v_stroke(v_rgb(0x22202Au32, 0.96), 1.35))
-        c.line(bot, left, v_stroke(v_rgb(0x22202Au32, 0.96), 1.35))
+        c.line(right, bot, v_stroke(v_rgb(.AshLit, 0.96), 1.35))
+        c.line(bot, left, v_stroke(v_rgb(.AshLit, 0.96), 1.35))
         if lit {
             let ga = if reduced_motion { 0.26 } else { 0.20 + p_val * 0.24 }
             let nd = if reduced_motion { 1.0 } else { 1.0 + p_val * 0.18 }
-            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(0xE81C30u32, ga), 13.0 * nd))
-            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(0x4A0208u32, 0.98), 8.2 * nd))
-            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(0xB80E1Eu32, 0.98), 6.2 * nd))
-            c.line(v_pt(mx - 0.8, my - 0.8), v_pt(mx - 0.8, my - 0.7), v_stroke(v_rgb(0xE81C30u32, 0.98), 3.6))
-            c.line(v_pt(mx - 1.2, my - 1.2), v_pt(mx - 1.2, my - 1.1), v_stroke(v_rgb(0xFFD8DCu32, 0.92), 1.5))
+            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(.Caustic, ga), 13.0 * nd))
+            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(.Oxblood, 0.98), 8.2 * nd))
+            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(.CoreDim, 0.98), 6.2 * nd))
+            c.line(v_pt(mx - 0.8, my - 0.8), v_pt(mx - 0.8, my - 0.7), v_stroke(v_rgb(.Caustic, 0.98), 3.6))
+            c.line(v_pt(mx - 1.2, my - 1.2), v_pt(mx - 1.2, my - 1.1), v_stroke(v_rgb(.Specular, 0.92), 1.5))
         } else {
-            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(0x141218u32, 0.98), 5.4))
+            c.line(v_pt(mx, my), v_pt(mx, my + 0.1), v_stroke(v_rgb(.AshDark, 0.98), 5.4))
         }
     }
 }

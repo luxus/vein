@@ -194,9 +194,18 @@ pub fn build_aggregate_pseudos_with_rules(
         if sfx_opt is .Some(sfx) {
             match sfx {
                 "stat_2901986750" => { all_ele_total += val }
-                "stat_2915988346" => { fire_total += val; cold_total += val }
-                "stat_3441501978" => { fire_total += val; light_total += val }
-                "stat_4277795662" => { cold_total += val; light_total += val }
+                "stat_2915988346" => {
+                    fire_total += val
+                    cold_total += val
+                }
+                "stat_3441501978" => {
+                    fire_total += val
+                    light_total += val
+                }
+                "stat_4277795662" => {
+                    cold_total += val
+                    light_total += val
+                }
                 "stat_3372524247" => { fire_total += val }
                 "stat_4220027924" => { cold_total += val }
                 "stat_1671376347" => { light_total += val }
@@ -206,9 +215,18 @@ pub fn build_aggregate_pseudos_with_rules(
                 "stat_4080418644" => { str_total += val }
                 "stat_3261801346" => { dex_total += val }
                 "stat_328541901" => { int_total += val }
-                "stat_538848803" => { str_total += val; dex_total += val }
-                "stat_1535626285" => { str_total += val; int_total += val }
-                "stat_2300185227" => { dex_total += val; int_total += val }
+                "stat_538848803" => {
+                    str_total += val
+                    dex_total += val
+                }
+                "stat_1535626285" => {
+                    str_total += val
+                    int_total += val
+                }
+                "stat_2300185227" => {
+                    dex_total += val
+                    int_total += val
+                }
                 "stat_1379411836" | "stat_2897413282" => {
                     all_attrs_total += val
                     str_total += val

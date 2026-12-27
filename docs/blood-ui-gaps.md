@@ -121,13 +121,42 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 > `blood/vendor/ui/web/js/render.js`). The `1/64 pt` change (`50211dde6`) is
 > post-`v0.0.24` `dev` and tracked as a `v0.0.26` candidate below.
 
-**Post-`v0.0.24` `dev` Items — Next Release (`v0.0.26`) Candidates:**
+### Backported `dev` `pkg/ui` bugfixes (post-`v0.0.25`)
 
+6 surgical fixes from `anomalyco/blood` `dev` applied into `blood/vendor/ui/`:
+
+- **`#6017` + `#4731`** (`blood/vendor/ui/web/js/host.js`, synced byte-identically
+  to `site/src/ui-web/host.js`): web host event/focus parity fixes.
+- **`#7161`** (`blood/vendor/ui/linux/text_linux.c`, `wgpu_linux.c`): glyph
+  fallback measurement/rendering fixes preserving Vein's local 16-slot dynamic
+  Fontconfig fallback (`int8_t fb_idx = -1`, `resolve_fallback_glyph`,
+  `ui_measure_resolve_fallback_adv_locked`).
+- **`#6619`** (`blood/vendor/ui/linux/wgpu_linux.c`): configure headless
+  targets when `g->headless` is set.
+- **`#8935`** (`blood/vendor/ui/host/text.blood`): cap-trim guard
+  `(tr.align & ui.engine.RUN_TRIM_CAP) == 0u8 || !(ink.cap > 0.0)`.
+- **`#7103`** (`blood/vendor/ui/win/d3d12_win.c`): `UI_IID_IDXGIFactory6` and
+  `STDMETHODCALLTYPE` `void *` vtable casts.
+
+**Post-`v0.0.24` `dev` Items — Next Release (`v0.0.26`) Watchlist:**
+
+- `#5317` — D3D12 upload ring rewrite (`+604/-134`; deferred to `v0.0.26` sync).
 - `50211dde6` — `1/64 pt` `size_milli` quantization (`sizeMilli / 64`; re-sync `site/src/ui-web/render.js` alongside all backends when it ships).
+- `#8654` — tracked `dev` `pkg/ui` fix for `v0.0.26`.
+- `#8325` — tracked `dev` `pkg/ui` fix for `v0.0.26`.
 - `3582db74e` — `ui/app`: route `ui.QUIT_APP` once past `on_close` and `ClosePolicy`.
 - `d6822a0b1` — `ui`: remove 1023-byte IME cap and 16-slot commit queue drop.
 - `f7dfc9372` — `ui`: block controls behind a modal when they cross window edge.
 - `e60038ddd` — `ui`: clear stale non-Scroll vertical stretch and guard scroll edges.
+
+## Verified vs. Unverified Platform Status
+
+| Surface | Automated / Verified | Pending Live Desktop Verification |
+|---|---|---|
+| Linux core/trade/overlay/app/tool/web_ui | `just blood-check`, `just blood-dead`, `just blood-test` (incl. `purity_tests.blood` & `http_bridge_tests.blood`), `just blood-c-tests` (ASan/UBSan + `-Wall -Wextra -Werror`), `just blood-guards`, `vein-app`, `vein-chrome-sync`, `ldd`, `nix build path:.#default` | Live Wayland/Hyprland interactive overlay, layer-shell positioning, startup splash HUD, SNI tray menu, evdev hotkeys/gamepad |
+| Linux headless GPU preview | `--preview popup` and `--preview search` non-empty PNG renders | Live multi-monitor scaling & fractional DPI inspection |
+| Web / WASM (`vein.luxus.ai`) | `bash site/wasm/build.sh` (zero host imports for `vein-web.wasm` & `vein-ui.wasm`), `host.js` byte-for-byte parity, `cd site && npm run typecheck` | Live browser visual smoke check after deploys |
+| Windows D3D12 / Win32 | GitHub Actions `windows` job compiles `vein.exe` & `vein-chrome-sync.exe` and smoke-tests `dumpbin` + `VersionInfo` + `parse` | Interactive desktop test of `WH_KEYBOARD_LL`, `SendInput`, Named Pipe IPC, XInput gamepad, DPI scaling, Chrome HKCU sync |
 
 **Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
 

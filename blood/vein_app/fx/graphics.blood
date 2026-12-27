@@ -619,16 +619,28 @@ pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
                                 }
                             } else {
                                 if need_full {
-                                    glow_full.push(0u8); glow_full.push(0u8); glow_full.push(0u8); glow_full.push(0u8)
+                                    glow_full.push(0u8)
+                                    glow_full.push(0u8)
+                                    glow_full.push(0u8)
+                                    glow_full.push(0u8)
                                 }
                                 if need_core {
-                                    glow_core.push(0u8); glow_core.push(0u8); glow_core.push(0u8); glow_core.push(0u8)
+                                    glow_core.push(0u8)
+                                    glow_core.push(0u8)
+                                    glow_core.push(0u8)
+                                    glow_core.push(0u8)
                                 }
                                 if need_mid {
-                                    glow_mid.push(0u8); glow_mid.push(0u8); glow_mid.push(0u8); glow_mid.push(0u8)
+                                    glow_mid.push(0u8)
+                                    glow_mid.push(0u8)
+                                    glow_mid.push(0u8)
+                                    glow_mid.push(0u8)
                                 }
                                 if need_outer {
-                                    glow_outer.push(0u8); glow_outer.push(0u8); glow_outer.push(0u8); glow_outer.push(0u8)
+                                    glow_outer.push(0u8)
+                                    glow_outer.push(0u8)
+                                    glow_outer.push(0u8)
+                                    glow_outer.push(0u8)
                                 }
                             }
                         }
@@ -655,10 +667,11 @@ pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
 /// Renders the real fractured-obsidian `packaging/vein.png` emblem when uploaded,
 /// falling back to the compact vector `draw_vein_logo` glyph if absent.
 pub fn draw_vein_brand_logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, icons: IconGpuStore, p: Palette) {
+    let bp = brand_palette()
     if icons.get("brand:vein") is .Some(img_id) {
         let rim = v.style(ui.Style {
-            bg: .Some(ui.Color.from_rgb(0x0B0809u32, 1.0))
-            border: .Some(ui.Color.from_rgb(0x8A1826u32, 0.80))
+            bg: .Some(bp.logo_bg)
+            border: .Some(color_alpha(bp.logo_edge, 0.80))
             border_w: 1.0
             radius: size * 0.21
             corners: .Squircle
@@ -674,20 +687,21 @@ pub fn draw_vein_brand_logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, icons
 
 /// Draws the Vein obsidian-and-crimson V-fissure brand emblem fallback at `(size x size)` points.
 pub fn draw_vein_logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, p: Palette) {
+    let bp = brand_palette()
     let s = size / 24.0
     let bg_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x120B0Eu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x7A1826u32, 0.9))
+        bg: .Some(bp.fallback_bg)
+        border: .Some(color_alpha(bp.fallback_edge, 0.9))
         border_w: 1.0
         radius: size * 0.24
         corners: .Squircle
     })
     v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: bg_st }) { mut v =>
         v.canvas_static("vl_c", ui.Size { w: size, h: size }) { mut c =>
-            let glow = stroke(ui.Color.from_rgb(0x9E1122u32, 0.65), 4.0, s)
-            let mid = stroke(ui.Color.from_rgb(0xE52338u32, 1.0), 2.35, s)
-            let core = stroke(ui.Color.from_rgb(0xFF7A86u32, 0.96), 0.95, s)
-            let crack = stroke(ui.Color.from_rgb(0xC81D2Eu32, 0.68), 0.65, s)
+            let glow = stroke(color_alpha(bp.glow, 0.65), 4.0, s)
+            let mid = stroke(bp.mid, 2.35, s)
+            let core = stroke(color_alpha(bp.core, 0.96), 0.95, s)
+            let crack = stroke(color_alpha(bp.crack, 0.68), 0.65, s)
             // Outer abyssal crimson glow
             c.line(pt(5.8, 6.2, s), pt(12.0, 18.6, s), glow)
             c.line(pt(18.2, 6.2, s), pt(12.0, 18.6, s), glow)

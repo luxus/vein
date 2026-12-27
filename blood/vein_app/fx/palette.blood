@@ -252,3 +252,265 @@ pub fn tier_ink(tier: u8, p: Palette) -> ui.Color {
 pub fn gold_ink(p: Palette) -> ui.Color {
     if p.dark { rgb(0xE8C15Au32) } else { rgb(0xA67512u32) }
 }
+
+/// Returns `c` with alpha clamped into `0.0..=1.0` (zero-allocation helper).
+pub fn color_alpha(c: ui.Color, alpha: f32) -> ui.Color {
+    let a = if alpha < 0.0 { 0.0 } else if alpha > 1.0 { 1.0 } else { alpha }
+    ui.Color.with_alpha(c, a)
+}
+
+/// Semantic tokens for the Arc-style onboarding ritual (`view_onboarding.blood`).
+pub struct OnboardingPalette {
+    pub backdrop_deep: ui.Color
+    pub obsidian_well: ui.Color
+    pub obsidian_card: ui.Color
+    pub obsidian_card_alt: ui.Color
+    pub obsidian_panel: ui.Color
+    pub obsidian_edge: ui.Color
+    pub crimson_accent: ui.Color
+    pub crimson_bright: ui.Color
+    pub crimson_glow: ui.Color
+    pub crimson_deep: ui.Color
+    pub emerald_pulse: ui.Color
+    pub gold_tier: ui.Color
+    pub bone_text: ui.Color
+    pub rose_ash: ui.Color
+}
+
+pub fn onboarding_palette(p: Palette) -> OnboardingPalette {
+    OnboardingPalette {
+        backdrop_deep: rgb(0x070506u32)
+        obsidian_well: rgb(0x0A0608u32)
+        obsidian_card: rgb(0x100A0Du32)
+        obsidian_card_alt: rgb(0x160E12u32)
+        obsidian_panel: rgb(0x191015u32)
+        obsidian_edge: rgb(0x2E1A22u32)
+        crimson_accent: p.bg_accent
+        crimson_bright: p.text_accent
+        crimson_glow: rgb(0xB81420u32)
+        crimson_deep: rgb(0xB0162Au32)
+        emerald_pulse: p.success
+        gold_tier: gold_ink(p)
+        bone_text: p.text_base
+        rose_ash: rgb(0xA8929Au32)
+    }
+}
+
+/// Semantic tokens for the Vein brand emblem (`graphics.blood`).
+pub struct BrandPalette {
+    pub logo_bg: ui.Color
+    pub logo_edge: ui.Color
+    pub fallback_bg: ui.Color
+    pub fallback_edge: ui.Color
+    pub glow: ui.Color
+    pub mid: ui.Color
+    pub core: ui.Color
+    pub crack: ui.Color
+}
+
+pub fn brand_palette() -> BrandPalette {
+    BrandPalette {
+        logo_bg: rgb(0x0B0809u32)
+        logo_edge: rgb(0x8A1826u32)
+        fallback_bg: rgb(0x120B0Eu32)
+        fallback_edge: rgb(0x7A1826u32)
+        glow: rgb(0x9E1122u32)
+        mid: rgb(0xE52338u32)
+        core: rgb(0xFF7A86u32)
+        crack: rgb(0xC81D2Eu32)
+    }
+}
+
+/// Semantic tokens for interactive widgets, switches, buttons, and mod origins (`widgets.blood`).
+pub struct WidgetPalette {
+    pub action_hover: ui.Color
+    pub action_press: ui.Color
+    pub action_border: ui.Color
+    pub action_hover_border: ui.Color
+    pub primary_tint: ui.Color
+    pub primary_border: ui.Color
+    pub primary_hover_border: ui.Color
+    pub primary_ink: ui.Color
+    pub primary_shadow_tint: ui.Color
+    pub primary_glint: ui.Color
+    pub primary_cap_ink: ui.Color
+    pub thumb_checked_dark: ui.Color
+    pub thumb_light: ui.Color
+    pub origin_enchant: ui.Color
+    pub origin_implicit: ui.Color
+    pub origin_rune: ui.Color
+    pub origin_skill: ui.Color
+}
+
+pub fn widget_palette() -> WidgetPalette {
+    WidgetPalette {
+        action_hover: rgb(0xEC2942u32)
+        action_press: rgb(0xA61527u32)
+        action_border: rgb(0xFF5A6Eu32)
+        action_hover_border: rgb(0xFF7A8Bu32)
+        primary_tint: rgb(0x160407u32)
+        primary_border: rgb(0xD83848u32)
+        primary_hover_border: rgb(0xEB4E5Eu32)
+        primary_ink: rgb(0xF5E9EBu32)
+        primary_shadow_tint: rgb(0x0B0406u32)
+        primary_glint: rgb(0xE85A68u32)
+        primary_cap_ink: rgb(0xE8D2D6u32)
+        thumb_checked_dark: rgb(0xF5F7FFu32)
+        thumb_light: rgb(0xFFFFFFu32)
+        origin_enchant: rgb(0xDEC286u32)
+        origin_implicit: rgb(0xCBA8A8u32)
+        origin_rune: rgb(0x5BD4C9u32)
+        origin_skill: rgb(0x88B4E8u32)
+    }
+}
+
+/// Semantic tokens for listing preview cards, item search, and popup dots.
+pub struct PreviewPalette {
+    pub card_deep: ui.Color
+    pub card_surface: ui.Color
+    pub extra_accent: ui.Color
+    pub search_glow: ui.Color
+    pub unique_accent: ui.Color
+    pub searching_dot: ui.Color
+    pub enchant_badge: ui.Color
+    pub enchant_ink: ui.Color
+    pub rune_badge: ui.Color
+    pub rune_ink: ui.Color
+    pub implicit_ink: ui.Color
+    pub fractured_badge: ui.Color
+    pub fractured_ink: ui.Color
+    pub desecrated_ink: ui.Color
+    pub crafted_badge: ui.Color
+    pub crafted_ink: ui.Color
+}
+
+pub fn preview_palette() -> PreviewPalette {
+    PreviewPalette {
+        card_deep: rgb(0x0B0709u32)
+        card_surface: rgb(0x120B0Fu32)
+        extra_accent: rgb(0xF0B24Au32)
+        search_glow: rgb(0x9E0C18u32)
+        unique_accent: rgb(0xDE7833u32)
+        searching_dot: rgb(0xE8172Fu32)
+        enchant_badge: rgb(0x7DA7F2u32)
+        enchant_ink: rgb(0xB8CEFFu32)
+        rune_badge: rgb(0x52D1E0u32)
+        rune_ink: rgb(0x9AE8F0u32)
+        implicit_ink: rgb(0xEED898u32)
+        fractured_badge: rgb(0xE8A642u32)
+        fractured_ink: rgb(0xF5D08Eu32)
+        desecrated_ink: rgb(0xA4F0C8u32)
+        crafted_badge: rgb(0x7DA7F2u32)
+        crafted_ink: rgb(0xC2D4FAu32)
+    }
+}
+
+/// Resolves an FX blood/ember/stone color by hex constant strictly inside `palette.blood`.
+/// Keeps `vein_fx.blood` and `vein_fx_vascular.blood` free of raw `ui.Color.from_rgb` literals.
+pub fn fx_color(slot: FxColor, alpha: f32) -> ui.Color {
+    let base = match slot {
+        .Void => rgb(0x050203u32)
+        .DeepVoid => rgb(0x060305u32)
+        .Obsidian => rgb(0x0B0608u32)
+        .ClotClear => rgb(0x100204u32)
+        .Abyss => rgb(0x140103u32)
+        .StoneDark => rgb(0x141011u32)
+        .AshDark => rgb(0x141218u32)
+        .AshMid => rgb(0x16141Au32)
+        .Rim => rgb(0x1A0103u32)
+        .HaloZero => rgb(0x1C0104u32)
+        .WarmAsh => rgb(0x1C1012u32)
+        .PulseZero => rgb(0x1E0104u32)
+        .AshLit => rgb(0x22202Au32)
+        .StoneMid => rgb(0x241D1Bu32)
+        .VeinZero => rgb(0x300106u32)
+        .AshRidge => rgb(0x3B3945u32)
+        .EdgeGlow => rgb(0x46050Bu32)
+        .Shadow => rgb(0x48030Au32)
+        .Oxblood => rgb(0x4A0208u32)
+        .HaloRest => rgb(0x52030Au32)
+        .GlowMid => rgb(0x52101Au32)
+        .AshHigh => rgb(0x55545Eu32)
+        .Trail => rgb(0x6E040Cu32)
+        .Peak => rgb(0x6E0810u32)
+        .Bronze => rgb(0x6E5434u32)
+        .VenousDim => rgb(0x700510u32)
+        .Venous => rgb(0x740510u32)
+        .Body => rgb(0x7A040Cu32)
+        .DeepBlood => rgb(0x880814u32)
+        .InnerGlow => rgb(0x9E0B1Au32)
+        .Arterial => rgb(0xA80B18u32)
+        .RimGlow => rgb(0xA80C18u32)
+        .CoreDim => rgb(0xB80E1Eu32)
+        .HaloPeak => rgb(0xBE0E1Eu32)
+        .Crest => rgb(0xC81222u32)
+        .Heart => rgb(0xD81426u32)
+        .Gold => rgb(0xD99A36u32)
+        .Caustic => rgb(0xE81C30u32)
+        .Hot => rgb(0xE83B48u32)
+        .TitleBone => rgb(0xF2D6DAu32)
+        .Flare => rgb(0xFF283Cu32)
+        .BrightCore => rgb(0xFF3B4Eu32)
+        .Flash => rgb(0xFF4456u32)
+        .RimHot => rgb(0xFF4854u32)
+        .Spark => rgb(0xFF6B78u32)
+        .SparkMid => rgb(0xFF7884u32)
+        .SparkHigh => rgb(0xFF7A86u32)
+        .Specular => rgb(0xFFD8DCu32)
+        .GoldBright => rgb(0xFFE08Cu32)
+    }
+    color_alpha(base, alpha)
+}
+
+@derive(Copy, Eq)
+pub enum FxColor {
+    Void
+    DeepVoid
+    Obsidian
+    ClotClear
+    Abyss
+    StoneDark
+    AshDark
+    AshMid
+    Rim
+    HaloZero
+    WarmAsh
+    PulseZero
+    AshLit
+    StoneMid
+    VeinZero
+    AshRidge
+    EdgeGlow
+    Shadow
+    Oxblood
+    HaloRest
+    GlowMid
+    AshHigh
+    Trail
+    Peak
+    Bronze
+    VenousDim
+    Venous
+    Body
+    DeepBlood
+    InnerGlow
+    Arterial
+    RimGlow
+    CoreDim
+    HaloPeak
+    Crest
+    Heart
+    Gold
+    Caustic
+    Hot
+    TitleBone
+    Flare
+    BrightCore
+    Flash
+    RimHot
+    Spark
+    SparkMid
+    SparkHigh
+    Specular
+    GoldBright
+}

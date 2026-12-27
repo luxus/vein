@@ -41,7 +41,10 @@ test "mock-http: 401 returns SessionExpired even with non-UTF-8 body" {
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let res = client.fetch_leagues()
         assert res is .Err(.SessionExpired)
     }
@@ -60,7 +63,10 @@ test "mock-http: 403 distinguishes Cloudflare header, body, and plain API error"
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_hdr) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let req = TradeSearchRequest.by_price_asc(TradeQuery {
             status: TradeStatusFilter { option: "securable" }
         })
@@ -81,7 +87,10 @@ test "mock-http: 403 distinguishes Cloudflare header, body, and plain API error"
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_body) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         assert client.fetch_leagues() is .Err(.CloudflareChallenge { .. })
     }
 
@@ -94,7 +103,10 @@ test "mock-http: 403 distinguishes Cloudflare header, body, and plain API error"
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_plain) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         match client.fetch_leagues() {
             .Err(.ApiError { status: 403, code: .Some(7), message }) => {
                 assert message == "forbidden"
@@ -120,7 +132,10 @@ test "mock-http: 429 reports RateLimited with Retry-After and updates policy ali
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         match client.fetch_leagues() {
             .Err(.RateLimited { retry_after_secs: 7, rule: .Some(r) }) => {
                 assert r == "trade-search-request-limit"
@@ -146,7 +161,10 @@ test "mock-http: 429 auto_retry_429 retries once via Clock.Test before failing h
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
-        let .Ok(client) = make_loopback_trade_client(true) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(true) else {
+            assert false
+            return
+        }
         let before = std.sys.Clock.Test.reading()
         match client.fetch_leagues() {
             .Err(.RateLimited { retry_after_secs: 2, rule: .Some(r) }) => {
@@ -172,7 +190,10 @@ test "mock-http: 302 redirect, 400 API envelope, and transport error stay distin
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_redir) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         assert client.fetch_leagues() is .Err(.InvalidUrl(_))
     }
 
@@ -185,7 +206,10 @@ test "mock-http: 302 redirect, 400 API envelope, and transport error stay distin
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_400) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let req = TradeSearchRequest.by_price_asc(TradeQuery {
             status: TradeStatusFilter { option: "securable" }
         })
@@ -205,7 +229,10 @@ test "mock-http: 302 redirect, 400 API envelope, and transport error stay distin
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg_net) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         match client.fetch_leagues() {
             .Err(.Network(msg)) => assert msg.contains("connection refused")
             _ => assert false
@@ -233,7 +260,10 @@ test "mock-http: search_and_fetch_with_currency succeeds end-to-end and detects 
         ),
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let req = TradeSearchRequest.by_price_asc(TradeQuery {
             status: TradeStatusFilter { option: "securable" }
         })
@@ -245,7 +275,10 @@ test "mock-http: search_and_fetch_with_currency succeeds end-to-end and detects 
         assert res.total == 2
         assert res.listings.len() == 2
         assert res.session_authenticated
-        let .Some(dist) = res.distribution else { assert false; return }
+        let .Some(dist) = res.distribution else {
+            assert false
+            return
+        }
         assert dist.currency == "exalted"
         assert dist.min == 10.0
         assert dist.max == 20.0
@@ -340,7 +373,10 @@ test "mock-http: legacy cookie get-characters excludes PoE 1 chars and flags OAu
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
         let creds = TradeCredentials { poesessid: .Some("test_sess") }
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let .Ok(res) = fetch_poe2_characters_detailed(mut client, creds, .None) else {
             assert false
             return
@@ -374,7 +410,10 @@ test "mock-http: legacy cookie get-characters keeps only explicit poe2 character
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
         let creds = TradeCredentials { poesessid: .Some("test_sess") }
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let .Ok(res) = fetch_poe2_characters_detailed(mut client, creds, .Some("   ")) else {
             assert false
             return
@@ -443,7 +482,10 @@ test "mock-http: account filters exclude pc and omitted realm and keep poe2" {
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
         let creds = TradeCredentials { poesessid: .Some("test_sess") }
-        let .Ok(client) = make_loopback_trade_client(false) else { assert false; return }
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
         let .Ok(res) = fetch_account_filters_detailed(mut client, creds, .None) else {
             assert false
             return

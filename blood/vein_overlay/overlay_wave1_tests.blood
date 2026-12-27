@@ -17,24 +17,42 @@ test "P0 req_lvl invert_include_as_max emits max bound even when is_range is tru
 
     // Turning it on must emit max: 60 (never min: 60).
     toggles.req_lvl.mode = .Include
-    let .Some(r_inc) = toggles.req_lvl.to_filter_range() else { assert false; return }
+    let .Some(r_inc) = toggles.req_lvl.to_filter_range() else {
+        assert false
+        return
+    }
     assert r_inc.min.is_none()
-    let .Some(max_v) = r_inc.max else { assert false; return }
+    let .Some(max_v) = r_inc.max else {
+        assert false
+        return
+    }
     assert std.f64.abs(max_v - 60.0) < 1e-6
 
     // Explicit max_text overrides fallback min_text when included.
     toggles.req_lvl.max_text = "55"
-    let .Some(r_override) = toggles.req_lvl.to_filter_range() else { assert false; return }
+    let .Some(r_override) = toggles.req_lvl.to_filter_range() else {
+        assert false
+        return
+    }
     assert r_override.min.is_none()
-    let .Some(max_ov) = r_override.max else { assert false; return }
+    let .Some(max_ov) = r_override.max else {
+        assert false
+        return
+    }
     assert std.f64.abs(max_ov - 55.0) < 1e-6
 
     // Exclude flips back to min bound.
     toggles.req_lvl.mode = .Exclude
     toggles.req_lvl.max_text = ""
-    let .Some(r_exc) = toggles.req_lvl.to_filter_range() else { assert false; return }
+    let .Some(r_exc) = toggles.req_lvl.to_filter_range() else {
+        assert false
+        return
+    }
     assert r_exc.max.is_none()
-    let .Some(min_e) = r_exc.min else { assert false; return }
+    let .Some(min_e) = r_exc.min else {
+        assert false
+        return
+    }
     assert std.f64.abs(min_e - 60.0) < 1e-6
 }
 
@@ -53,8 +71,14 @@ test "P0 single-bound NumericFilterField.step_bound(false, ...) writes min_text 
     assert reload.step_bound(false, 1)
     assert reload.min_text == "1.35"
     assert reload.max_text.is_empty()
-    let .Some(r) = reload.to_filter_range() else { assert false; return }
-    let .Some(max_v) = r.max else { assert false; return }
+    let .Some(r) = reload.to_filter_range() else {
+        assert false
+        return
+    }
+    let .Some(max_v) = r.max else {
+        assert false
+        return
+    }
     assert std.f64.abs(max_v - 1.35) < 1e-6
 }
 
@@ -159,7 +183,10 @@ test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exac
     assert merged[0].text.contains("(local)")
     assert merged[0].text.contains("+25")
     // Summed value 25 within [20, 40] -> percentile 0.25.
-    let .Some(pct) = merged[0].roll_percentile else { assert false; return }
+    let .Some(pct) = merged[0].roll_percentile else {
+        assert false
+        return
+    }
     assert std.f64.abs(pct - 0.25) < 1e-6
 }
 
@@ -283,11 +310,17 @@ test "extract_find_term and extract_anoint_find_term handle unique, currency, lo
         rarity: .Some(.Unique)
         name: .Some(long_name)
     }
-    let .Some(capped) = extract_find_term(long_item, .None) else { assert false; return }
+    let .Some(capped) = extract_find_term(long_item, .None) else {
+        assert false
+        return
+    }
     assert capped.len() <= MAX_FIND_TERM_CHARS
 
     let anoint_json = "{\"test notable\": [0, 3, 7]}"
-    let .Some(db) = vein_core.load_anointment_db(anoint_json) else { assert false; return }
+    let .Some(db) = vein_core.load_anointment_db(anoint_json) else {
+        assert false
+        return
+    }
     let amu = vein_core.ParsedItem {
         rarity: .Some(.Rare)
         category: .Some(.Amulet)

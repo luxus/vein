@@ -64,7 +64,9 @@ strictly lean and zero-allocation where practical.
   `O_CLOEXEC` / `pipe2`, retry `EINTR`, verify `lstat` / `S_ISDIR` before
   touching paths, `fsync` parent directories on atomic writes, free D-Bus
   errors (`sd_bus_error_free`), avoid returning stack pointers across
-  timeouts, and handle large (>64 KiB) clipboard payloads safely.
+  timeouts, and handle large (>64 KiB) clipboard payloads safely. Keep every
+  `.blood` and `.c` file `<= 800` lines and verify C shims with
+  `just blood-c-tests`.
 - **WASM zero-import invariant.** Both `site/public/vein-web.wasm` and
   `site/public/vein-ui.wasm` must compile with zero WebAssembly host imports,
   enforced automatically by `site/wasm/build.sh`.

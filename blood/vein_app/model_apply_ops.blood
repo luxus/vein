@@ -1,0 +1,293 @@
+namespace vein_app
+
+/// Handles search, settings, loot-filter, updater, and widget messages delegated by `apply`.
+priv fn apply_secondary(move model: Model, move msg: Msg) -> Model {
+    match move msg {
+        // Item search
+        .SetSearchQuery(text) => {
+            model.item_search.query = text
+            model.search_row_cursor = 0
+            model.pending_scroll_follow = .Some(.SearchRow(0))
+        }
+        .SetSearchCategory(index) => {
+            model.item_search.category_index = index
+            model.search_row_cursor = 0
+            model.pending_scroll_follow = .Some(.SearchRow(0))
+        }
+        .ClearSearchQuery => {
+            model.item_search.query = ""
+            model.search_row_cursor = 0
+            model.focus_search_field = true
+            model.pending_scroll_follow = .Some(.SearchRow(0))
+        }
+        .RefreshEconomyNow => {
+            model.economy_status = "Refreshing economy..."
+            model.pending_effects.push(.RefreshEconomy { league: model.settings.league.clone(), force: true })
+        }
+        .ClickSearchRefresh => {
+            if model.refresh_confirm_armed {
+                model.refresh_confirm_armed = false
+                model.refresh_confirm_until_ms = 0
+                if !effective_reduced_motion(model) {
+                    if model.anim_now_ms > 0 {
+                        model.refresh_vein_start_ms = model.anim_now_ms
+                    } else {
+                        model.pending_start_refresh_vein = true
+                    }
+                }
+                model.economy_status = "Refreshing economy..."
+                model.pending_effects.push(.RefreshEconomy { league: model.settings.league.clone(), force: true })
+            } else {
+                model.refresh_confirm_armed = true
+                model.refresh_confirm_until_ms = if model.anim_now_ms > 0 {
+                    model.anim_now_ms + REFRESH_CONFIRM_TIMEOUT_MS
+                } else {
+                    0
+                }
+            }
+        }
+        .OpenUniqueTrade(entry_idx) => {
+            if model.economy_snapshot is .Some(snap) {
+                if entry_idx < snap.entries.len() {
+                    let url = vein_overlay.unique_trade_url(snap.entries[entry_idx], model.settings.league.clone())
+                    model.pending_effects.push(.OpenUrl { url })
+                }
+            }
+        }
+        .OpenItemWiki(entry_idx) => {
+            if model.economy_snapshot is .Some(snap) {
+                if entry_idx < snap.entries.len() {
+                    model.pending_effects.push(.OpenUrl { url: vein_trade.poe2wiki_url(snap.entries[entry_idx].name.clone()) })
+                }
+            }
+        }
+        .OpenItemDb(entry_idx) => {
+            if model.economy_snapshot is .Some(snap) {
+                if entry_idx < snap.entries.len() {
+                    model.pending_effects.push(.OpenUrl { url: vein_trade.poe2db_url(snap.entries[entry_idx].name.clone()) })
+                }
+            }
+        }
+
+        // Settings — General
+        .SetLeague(text) => {
+            model.settings.league = text
+            model.item_search.league = model.settings.league.clone()
+        }
+        .PickLeague(league) => {
+            model.settings.league = league.clone()
+            model.item_search.league = league.clone()
+            model.pending_effects.push(.SaveSettings)
+            model.pending_effects.push(.RefreshEconomy { league, force: false })
+        }
+        .LoadLeagues => {
+            model.loading_leagues = true
+            model.pending_effects.push(.FetchLeagues)
+        }
+        .SetListing(value) => {
+            model.settings.listing_status = vein_platform.normalize_listing_status(value)
+            model.listing_dropdown_open = false
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetAutoSearch(value) => {
+            match value {
+                "instant" => {
+                    model.settings.auto_search_mode = "instant"
+                }
+                "delay_500" => {
+                    model.settings.auto_search_mode = "delay"
+                    model.settings.auto_search_delay_ms = 500
+                }
+                "delay_1000" => {
+                    model.settings.auto_search_mode = "delay"
+                    model.settings.auto_search_delay_ms = 1000
+                }
+                _ => {
+                    model.settings.auto_search_mode = "manual"
+                }
+            }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetStatFillMode(value) => {
+            model.settings.stat_fill_mode = vein_platform.normalize_stat_fill_mode(value)
+            let exact = model.settings.stat_fill_mode == "exact"
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.set_tolerance(exact, model.settings.stat_fill_percent)
+                model.phase = .Active { check: next }
+            }
+            model.settings.min_roll_tolerance = model.settings.effective_min_tolerance()
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetStatFillPercent(text) => {
+            let parsed = (try std.num.parse_u64(text.trim())).ok() ?? 10u64
+            let clamped = if parsed > 50u64 { 50u64 } else { parsed }
+            model.settings.stat_fill_percent = clamped.to_u32()
+            model.settings.min_roll_tolerance = model.settings.effective_min_tolerance()
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetPreselect(value) => {
+            model.settings.preselect_mode = vein_platform.normalize_preselect_mode(value)
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetRulesPreset(value) => {
+            let norm = vein_platform.normalize_rules_preset(value)
+            model.settings.rules_preset = norm.clone()
+            model.smart_rules_status = if norm == "ee2" { "ee2_parity.json" } else { "smart_rules.json" }
+            model.toast = if norm == "ee2" { "Rules: Exiled Exchange 2" } else { "Rules: Vein Smart" }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleHiddenMods => {
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.show_hidden_mods = !next.show_hidden_mods
+                model.phase = .Active { check: next }
+            }
+        }
+        .SetAlwaysSelect(text) => model.settings.always_select_mods = text
+        .SetAlwaysIgnore(text) => model.settings.always_ignore_mods = text
+        .SetCurrency(value) => {
+            model.settings.primary_currency = vein_platform.normalize_primary_currency(value)
+            model.item_search.primary_currency = model.settings.primary_currency.clone()
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.primary_currency = model.settings.primary_currency.clone()
+                model.phase = .Active { check: next }
+            }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleRestore(on) => {
+            model.settings.restore_clipboard = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleDark(on) => {
+            model.settings.dark_mode = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleReducedMotion(on) => {
+            model.settings.reduced_motion = on
+            if on {
+                model.refresh_vein_start_ms = 0
+                model.pending_start_refresh_vein = false
+                model.onboarding_progress_anim_start_ms = 0
+                if model.onboarding_stage is .Awakening { .. } {
+                    model.onboarding_stage = .StepSession
+                    let p = onboarding_stage_progress(.StepSession)
+                    model.onboarding_progress_from = p
+                    model.onboarding_progress_to = p
+                }
+            }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleWiki(on) => {
+            model.settings.show_wiki_link = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .TogglePoe2db(on) => {
+            model.settings.show_poe2db_link = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleCoe(on) => {
+            model.settings.show_coe_link = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleUpdates(on) => {
+            model.settings.auto_check_updates = on
+            model.settings.update_mode = if on { "ask" } else { "off" }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetUpdateMode(mode) => {
+            let norm = vein_platform.normalize_update_mode(mode)
+            model.settings.update_mode = norm.clone()
+            model.settings.auto_check_updates = norm != "off"
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetClientPath(text) => model.settings.client_txt_path = opt_text(text)
+        .DetectClientPath => {
+            if model.detected_client_txt is .Some(found) {
+                model.settings.client_txt_path = .Some(found.clone())
+                model.toast = "Detected Client.txt path"
+                model.pending_effects.push(.SaveSettings)
+            } else {
+                model.toast = "Client.txt not found automatically"
+            }
+        }
+        .SetResultsPosition(pos) => {
+            model.settings.results_position = vein_platform.normalize_results_position(pos)
+            model.toast = "Saved"
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetGameLanguage(code) => {
+            model.settings.game_language = vein_platform.normalize_game_language(code)
+            model.toast = "Saved"
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetLootFilterPath(text) => model.settings.loot_filter_path = opt_text(text)
+        .PickLootFilter(path) => {
+            let trimmed = path.trim().clone()
+            if !trimmed.is_empty() {
+                model.settings.loot_filter_path = .Some(trimmed.clone())
+                model.pending_effects.push(.SaveSettings)
+                model.pending_effects.push(.ReloadLootFilter { path: .Some(trimmed) })
+            }
+        }
+        .DetectLootFilter => {
+            if model.detected_loot_filter is .Some(found) {
+                let path = found.clone()
+                model.settings.loot_filter_path = .Some(path.clone())
+                model.pending_effects.push(.SaveSettings)
+                model.pending_effects.push(.ReloadLootFilter { path: .Some(path) })
+            } else {
+                model.toast = "No .filter file found in PoE 2 folder"
+            }
+        }
+        .ReloadLootFilter => {
+            model.pending_effects.push(.SaveSettings)
+            model.pending_effects.push(.ReloadLootFilter { path: model.settings.loot_filter_path.clone() })
+        }
+        .ClearLootFilter => {
+            model.settings.loot_filter_path = .None
+            model.loot_filter_status = "Not configured"
+            model.pending_effects.push(.SaveSettings)
+            model.pending_effects.push(.ReloadLootFilter { path: .None })
+        }
+        .CheckUpdatesNow => {
+            model.update_status = .Checking
+            model.pending_effects.push(.CheckUpdates { auto_download: model.settings.update_mode == "auto" })
+        }
+        .DownloadUpdateNow => {
+            if model.update_status is .Available { version, notes_url, can_install, asset_name, download_url, sha256_url, sig_url } {
+                if can_install {
+                    let v = version.clone()
+                    let asset = vein_trade.ReleaseAssetInfo {
+                        name: asset_name.clone()
+                        download_url: download_url.clone()
+                        sha256_url: sha256_url.clone()
+                        sig_url: sig_url.clone()
+                    }
+                    let notes = notes_url.clone()
+                    model.update_status = .Downloading { version: v.clone() }
+                    model.pending_effects.push(.DownloadUpdate { version: v, asset, notes_url: notes })
+                } else {
+                    model.pending_effects.push(.OpenUrl { url: notes_url.clone() })
+                }
+            }
+        }
+        .InstallUpdateNow => {
+            if model.update_status is .ReadyToRestart { staged_path, asset_name, .. } {
+                model.pending_effects.push(.InstallUpdate {
+                    staged_path: staged_path.clone()
+                    asset_name: asset_name.clone()
+                })
+            }
+        }
+        .OpenUpdateNotes(url) => {
+            model.pending_effects.push(.OpenUrl { url })
+        }
+
+        .Widget(wmsg) => apply_widget_msg(mut model, move wmsg)
+
+        other => apply_settings_msg(mut model, move other)
+    }
+    model
+}

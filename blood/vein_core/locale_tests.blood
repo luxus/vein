@@ -40,7 +40,10 @@ priv fn assert_rare_ring(
         assert ldb is .Some(_)
     }
     let parsed = parse_item_with_locale(raw, stats, items_opt, ldb, "auto")
-    let .Ok(item) = parsed else { assert false; return }
+    let .Ok(item) = parsed else {
+        assert false
+        return
+    }
     assert item.detected_lang == lang_code(expected_lang)
     assert item.rarity is .Some(.Rare)
     assert item.category is .Some(.Ring)
@@ -103,7 +106,10 @@ test "all 9 generated locale dbs load with items and stats" {
         for i in 0..langs.len() {
             let l = langs[i]
             let db_opt = load_locale_db_from_dir(dir, l)
-            let .Some(db) = db_opt else { assert false; return }
+            let .Some(db) = db_opt else {
+                assert false
+                return
+            }
             assert db.item_count() >= 500
             assert db.stat_template_count() >= 1000
         }
@@ -114,7 +120,10 @@ test "all 9 generated locale dbs load with items and stats" {
 
 test "rare ring parses and normalizes across all 10 languages" {
     provide { std.sys.SystemFs } {
-        let .Some((stats, items_raw, dir)) = load_test_dbs() else { assert false; return }
+        let .Some((stats, items_raw, dir)) = load_test_dbs() else {
+            assert false
+            return
+        }
         let items: Option<ItemDatabase> = .Some(items_raw)
 
         assert_rare_ring(
@@ -162,14 +171,20 @@ test "rare ring parses and normalizes across all 10 languages" {
 
 test "unique item currency and waystone parse across multiple locales" {
     provide { std.sys.SystemFs } {
-        let .Some((stats, items_raw, dir)) = load_test_dbs() else { assert false; return }
+        let .Some((stats, items_raw, dir)) = load_test_dbs() else {
+            assert false
+            return
+        }
         let items: Option<ItemDatabase> = .Some(items_raw)
 
         // German Unique: Goldkranz -> Goldrim
         let de_db = load_locale_db_from_dir(dir, .De)
         let de_unique = "Gegenstandsklasse: Helme\nSeltenheit: Einzigartig\nGoldkranz\nLederkappe\n--------\nGegenstandsstufe: 45\n--------\n+35% zu allen Elementarwiderständen"
         let res_u = parse_item_with_locale(de_unique, stats, items, de_db, "auto")
-        let .Ok(u) = res_u else { assert false; return }
+        let .Ok(u) = res_u else {
+            assert false
+            return
+        }
         assert u.detected_lang == "de"
         assert u.rarity is .Some(.Unique)
         assert u.category is .Some(.Helmet)
@@ -181,7 +196,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let ja_db = load_locale_db_from_dir(dir, .Ja)
         let ja_cur = "アイテムクラス: スタック可能カレンシー\nレアリティ: カレンシー\n高貴なオーブ\n--------\nスタック数: 10/20"
         let res_c = parse_item_with_locale(ja_cur, stats, items, ja_db, "auto")
-        let .Ok(c) = res_c else { assert false; return }
+        let .Ok(c) = res_c else {
+            assert false
+            return
+        }
         assert c.detected_lang == "ja"
         assert c.rarity is .Some(.Currency)
         assert c.base_type is .Some(bt) && bt == "Exalted Orb"
@@ -192,7 +210,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let ko_db = load_locale_db_from_dir(dir, .Ko)
         let ko_ws = "아이템 종류: 경로석\n아이템 희귀도: 희귀\n광기의 길\n경로석 (15등급)\n--------\n경로석 등급: 15\n아이템 희귀도: +45%\n무리 규모: +18%\n--------\n아이템 레벨: 82\n--------\n두 번 타락"
         let res_w = parse_item_with_locale(ko_ws, stats, items, ko_db, "auto")
-        let .Ok(w) = res_w else { assert false; return }
+        let .Ok(w) = res_w else {
+            assert false
+            return
+        }
         assert w.detected_lang == "ko"
         assert w.category is .Some(.Waystone)
         assert w.base_type is .Some(bt) && bt == "Waystone (Tier 15)"
@@ -205,7 +226,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let zh_db = load_locale_db_from_dir(dir, .CmnHant)
         let zh_cur = "物品種類: 可堆疊通貨\n稀有度: 通貨\n崇高石\n--------\n堆疊數量: 5/20"
         let res_z = parse_item_with_locale(zh_cur, stats, items, zh_db, "auto")
-        let .Ok(z) = res_z else { assert false; return }
+        let .Ok(z) = res_z else {
+            assert false
+            return
+        }
         assert z.detected_lang == "cmn-Hant"
         assert z.rarity is .Some(.Currency)
         assert z.base_type is .Some(bt) && bt == "Exalted Orb"
@@ -215,7 +239,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let fr_db = load_locale_db_from_dir(dir, .Fr)
         let fr_ws = "Classe d'objet: Pierres de téléportation\nRareté: Rare\nChemin Sombre\nPierre de téléportation (Palier 15)\n--------\nPalier de Pierre de téléportation: 15\nNiveau des monstres\u{00A0}: 79\n--------\nCommentaire: ~price 10 exalted"
         let res_fw = parse_item_with_locale(fr_ws, stats, items, fr_db, "auto")
-        let .Ok(fw) = res_fw else { assert false; return }
+        let .Ok(fw) = res_fw else {
+            assert false
+            return
+        }
         assert fw.detected_lang == "fr"
         assert fw.category is .Some(.Waystone)
         assert fw.base_type is .Some(bt) && bt == "Waystone (Tier 15)"
@@ -227,7 +254,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let ru_db = load_locale_db_from_dir(dir, .Ru)
         let ru_u = "Класс предмета: Шлемы\nРедкость: Уникальный\nЗолотой колпак\nКожаный колпак\n--------\nУровень предмета: 40\n--------\n+32% к сопротивлению всем стихиям"
         let res_ru = parse_item_with_locale(ru_u, stats, items, ru_db, "auto")
-        let .Ok(ru) = res_ru else { assert false; return }
+        let .Ok(ru) = res_ru else {
+            assert false
+            return
+        }
         assert ru.detected_lang == "ru"
         assert ru.name is .Some(n) && n == "Goldrim"
         assert ru.localized_name is .Some(ln) && ln == "Золотой колпак"
@@ -237,7 +267,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let es_db = load_locale_db_from_dir(dir, .Es)
         let es_cur = "Clase de objeto: Objetos monetarios apilables\nRareza: Objetos monetarios\nOrbe exaltado\n--------\nTamaño de la pila: 3/20"
         let res_es = parse_item_with_locale(es_cur, stats, items, es_db, "auto")
-        let .Ok(es) = res_es else { assert false; return }
+        let .Ok(es) = res_es else {
+            assert false
+            return
+        }
         assert es.detected_lang == "es"
         assert es.base_type is .Some(bt) && bt == "Exalted Orb"
 
@@ -245,7 +278,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let pt_db = load_locale_db_from_dir(dir, .Pt)
         let pt_cur = "Classe do Item: Moedas Empilháveis\nRaridade: Moeda\nOrbe Exaltado\n--------\nTamanho da Pilha: 7/20"
         let res_pt = parse_item_with_locale(pt_cur, stats, items, pt_db, "auto")
-        let .Ok(pt) = res_pt else { assert false; return }
+        let .Ok(pt) = res_pt else {
+            assert false
+            return
+        }
         assert pt.detected_lang == "pt"
         assert pt.base_type is .Some(bt) && bt == "Exalted Orb"
 
@@ -253,7 +289,10 @@ test "unique item currency and waystone parse across multiple locales" {
         let th_db = load_locale_db_from_dir(dir, .Th)
         let th_ws = "ชนิดไอเทม: ศิลานำทาง\nความหายาก: ปกติ\nศิลานำทาง (ระดับ 15)\n--------\nระดับศิลานำทาง: 15\n--------\nเลเวลไอเทม: 82"
         let res_th = parse_item_with_locale(th_ws, stats, items, th_db, "auto")
-        let .Ok(th) = res_th else { assert false; return }
+        let .Ok(th) = res_th else {
+            assert false
+            return
+        }
         assert th.detected_lang == "th"
         assert th.category is .Some(.Waystone)
         assert th.base_type is .Some(bt) && bt == "Waystone (Tier 15)"
@@ -272,23 +311,35 @@ test "parsed item json round trips detected lang and localized name" {
     }
     let encoded = encode_parsed_item_json(item)
     let decoded = decode_parsed_item_json(encoded)
-    let .Some(d) = decoded else { assert false; return }
+    let .Some(d) = decoded else {
+        assert false
+        return
+    }
     assert d.detected_lang == "de"
     assert d.localized_name is .Some(ln) && ln == "Rubinring"
 
     // Legacy JSON without new fields defaults cleanly.
     let legacy = decode_parsed_item_json("{\"item_class\":\"Rings\",\"base_type\":\"Ruby Ring\"}")
-    let .Some(ld) = legacy else { assert false; return }
+    let .Some(ld) = legacy else {
+        assert false
+        return
+    }
     assert ld.detected_lang == "en"
     assert ld.localized_name is .None
 }
 
 test "german buckler parses granted skill and unmodifiable flag structurally" {
     provide { std.sys.SystemFs } {
-        let .Some((stats, items_raw, dir)) = load_test_dbs() else { assert false; return }
+        let .Some((stats, items_raw, dir)) = load_test_dbs() else {
+            assert false
+            return
+        }
         let de_db = load_locale_db_from_dir(dir, .De)
         let raw = "Gegenstandsklasse: Faustschilde\nSeltenheit: Einzigartig\nDunkelhalt\nLederfaustschild\n--------\nGegenstandsstufe: 80\n--------\nGewährt Fertigkeit: Parieren\n--------\nNicht modifizierbar"
-        let .Ok(item) = parse_item_with_locale(raw, stats, .Some(items_raw), de_db, "auto") else { assert false; return }
+        let .Ok(item) = parse_item_with_locale(raw, stats, .Some(items_raw), de_db, "auto") else {
+            assert false
+            return
+        }
         assert item.detected_lang == "de"
         assert item.granted_skills.len() == 1 && item.granted_skills[0] == "Parieren"
         assert item.flags.unmodifiable

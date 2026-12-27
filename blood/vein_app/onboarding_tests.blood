@@ -342,3 +342,25 @@ test "logo_heart_zone_alpha propagates strictly inside-out with zero heap allocs
     assert cz > mz && mz > oz
     assert sy >= 10.0 && sy <= 16.0
 }
+
+@budget(max_heap_allocs: 0)
+priv fn sample_palettes_zero_alloc() -> (f32, f32, f32, f32) {
+    let p = vein_bloody_palette()
+    let ob = onboarding_palette(p)
+    let tc = p.tone(.Accent)
+    let rc = p.rarity_color(.Some(.Unique))
+    let fx = fx_color(.Caustic, 0.75)
+    (ob.crimson_accent.r, tc.ink.r, rc.r, fx.a)
+}
+
+test "palette helpers and FX colors run with zero heap allocs" {
+    let (ob_r, tc_r, rc_r, fx_a) = sample_palettes_zero_alloc()
+    assert ob_r > 0.0 && tc_r > 0.0 && rc_r > 0.0
+    assert fx_a >= 0.74 && fx_a <= 0.76
+    let bp = brand_palette()
+    let wp = widget_palette()
+    let pp = preview_palette()
+    assert bp.mid.a == 1.0 && wp.primary_ink.a == 1.0 && pp.rune_ink.a == 1.0
+    assert color_alpha(bp.mid, -1.0).a == 0.0
+    assert color_alpha(bp.mid, 2.0).a == 1.0
+}

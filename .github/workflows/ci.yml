@@ -151,6 +151,9 @@ jobs:
         working-directory: blood
         run: BLOOD_HOST_CC=clang BLOOD_CC="$PWD/cc.sh" blood test
 
+      - name: Run C shim tests (ASan/UBSan + strict syntax)
+        run: BLOOD_HOST_CC=clang bash blood/scripts/test-c-shims.sh
+
       - name: Build and run guardrails
         run: |
           mkdir -p blood/target
@@ -166,11 +169,17 @@ jobs:
 
       - name: Smoke-test Linux binary and headless preview
         run: |
+          readelf -d blood/target/vein >/dev/null
+          LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ldd blood/target/vein | tee /dev/stderr | (! grep "not found")
           ./blood/target/vein --help
           printf 'Item Class: Body Armours\nRarity: Rare\nBrood Coat\nSlipstrike Vest\n--------\nQuality: +20%% (augmented)\nItem Level: 79\n--------\n+112(100-119) to maximum Life\n' | ./blood/target/vein parse
           LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             ./blood/target/vein --preview popup --out "$RUNNER_TEMP/popup.png"
+          LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ./blood/target/vein --preview search --out "$RUNNER_TEMP/search.png"
           test -s "$RUNNER_TEMP/popup.png"
+          test -s "$RUNNER_TEMP/search.png"
           # Out-of-tree smoke test simulating installed layout
           stage="$RUNNER_TEMP/smoke-linux"
           mkdir -p "$stage/bin" "$stage/share/vein/data" "$stage/share/vein/fonts"
@@ -290,6 +299,14 @@ jobs:
       - name: Smoke-test Windows binary
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not (dumpbin /headers blood\target\vein.exe | Select-String -Quiet 'machine \(x64\)')) {
+            throw "Expected x64 PE binary for blood\target\vein.exe"
+          }
+          dumpbin /dependents blood\target\vein.exe | Out-Null
+          $productName = (Get-Item blood\target\vein.exe).VersionInfo.ProductName
+          if ($productName -ne 'Vein') {
+            throw "Expected VersionInfo.ProductName 'Vein', got '$productName'"
+          }
           .\blood\target\vein.exe --help
           "Item Class: Body Armours`nRarity: Rare`nBrood Coat`nSlipstrike Vest`n--------`nQuality: +20% (augmented)`nItem Level: 79`n--------`n+112(100-119) to maximum Life`n" | .\blood\target\vein.exe parse
           $stage = Join-Path $env:RUNNER_TEMP "smoke-win"
