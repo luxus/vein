@@ -352,9 +352,7 @@ pub fn tick_widgets(mut model: Model, now_unix: u64, now_ms: u64) -> bool {
     }
 
     if model.widgets.stopwatch.tick(now_unix) {
-        if model.widgets_open {
-            changed = true
-        }
+        changed = true
     }
 
     if model.widgets.notes_dirty && model.widgets.notes_last_edit_ms > 0 {

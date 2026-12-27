@@ -67,8 +67,9 @@ test "stopwatch controls and tick_widgets auto-split on zone change including bo
     assert m.widgets.stopwatch.running
 
     m.now_unix = 1045
-    assert !tick_widgets(mut m, 1045, 55_000) // modal closed => no redraw
+    assert tick_widgets(mut m, 1045, 55_000) // modal closed, running => redraw header clock
     assert m.widgets.stopwatch.elapsed_secs == 45
+    assert !tick_widgets(mut m, 1045, 55_100) // same second => no unnecessary redraw
 
     m.widgets_open = true
     m.now_unix = 1046
@@ -93,10 +94,14 @@ test "stopwatch controls and tick_widgets auto-split on zone change including bo
     assert m.widgets.stopwatch.splits[1].duration_secs == 35
     assert m.widgets.stopwatch.splits[1].is_boss
 
-    // Manual split and reset
+    // Manual split, pause (no redraw on advance), and reset
     m.now_unix = 1095
     m = apply(move m, .Widget(.StopwatchSplit))
     assert m.widgets.stopwatch.splits.len() == 3
+    m = apply(move m, .Widget(.StopwatchToggle))
+    assert !m.widgets.stopwatch.running
+    assert !tick_widgets(mut m, 1099, 109_000) // paused => no redraw
+    assert m.widgets.stopwatch.elapsed_secs == 95
     m = apply(move m, .Widget(.StopwatchReset))
     assert !m.widgets.stopwatch.running
     assert m.widgets.stopwatch.elapsed_secs == 0

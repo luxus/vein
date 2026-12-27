@@ -7,48 +7,77 @@ priv const WIDGETS_MODAL_H: f32 = 520.0
 pub fn render_widgets_button(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let running = model.widgets.stopwatch.running
     let active = model.widgets_open
-    let label = if running {
-        "Tools · ${vein_core.format_stopwatch_hms(model.widgets.stopwatch.elapsed_secs)}"
+    let id = v.scope_id().child("btn_widgets_hub")
+    let hovered = v.is_hovered(id)
+    let ink = if active || running {
+        p.text_accent
+    } else if hovered {
+        p.text_base
     } else {
-        "Tools"
+        p.text_muted
     }
     let st = v.style(ui.Style {
-        font: font_ui(10.5, if active || running { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
         bg: .Some(if active { p.crimson_wash() } else if running { ui.Color.over_srgb(p.bg_base, p.text_accent, 0.12) } else { p.well_canvas })
         hover_bg: .Some(p.hover)
         pressed_bg: .Some(p.pressed)
         border: .Some(if active || running { p.crimson_edge() } else { p.well_edge })
         border_w: 1.0
-        color: .Some(if active || running { p.text_accent } else { p.text_muted })
-        hover_color: .Some(p.text_base)
         radius: R_WELL
         corners: .Squircle
-        pad: ui.Insets.xy(8.0, 0.0)
+        pad: ui.Insets.xy(10.0, 0.0)
         transition: detent_spring()
+        focus_for: id
     })
-    v.button_box("btn_widgets_hub", label, .Hug, .Fixed { pt: 26.0 }, st, .Widget(.ToggleModal))
+    v.row("btn_widgets_hub", ui.Box { w: .Hug, h: .Fixed { pt: 29.0 }, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(.Widget(.ToggleModal))
+        v.describe(if active { ui.SELECTED } else { ui.SELECTABLE }, "Widgets Hub (Shift+Space / F7)")
+        if running {
+            v.text("lbl", "Tools", text_style(mut v, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), ink))
+            v.text("sep", "·", text_style(mut v, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), ink))
+            v.text("clock", vein_core.format_stopwatch_hms(model.widgets.stopwatch.elapsed_secs), text_style(mut v, font_tabular(11.0, .Center), ink))
+        } else {
+            v.text("lbl", "Tools", text_style(mut v, font_ui(11.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center), ink))
+        }
+    }
 }
 
 /// Quiet compact trigger tucked beneath `nav_switcher` inside the narrow price-check header.
 pub fn render_widgets_link(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let running = model.widgets.stopwatch.running
+    let active = model.widgets_open
+    let id = v.scope_id().child("hdr_widgets_link")
+    let hovered = v.is_hovered(id)
+    let ink = if running || active {
+        p.text_accent
+    } else if hovered {
+        p.text_base
+    } else {
+        p.text_faint
+    }
     let label = if running {
         vein_core.format_stopwatch_hms(model.widgets.stopwatch.elapsed_secs)
     } else {
         "Tools"
     }
+    let font = if running {
+        font_tabular(10.0, .Center)
+    } else {
+        font_ui(10.0, ui.FACE_MEDIUM, .Center)
+    }
     let st = v.style(ui.Style {
-        font: font_ui(10.0, if running { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
         bg: .Some(if running { p.crimson_wash() } else { ui.Color.clear() })
         hover_bg: .Some(p.hover)
         pressed_bg: .Some(p.pressed)
-        color: .Some(if running || model.widgets_open { p.text_accent } else { p.text_faint })
-        hover_color: .Some(p.text_base)
         radius: 4.0
-        pad: ui.Insets.xy(4.0, 1.0)
+        pad: ui.Insets.xy(5.0, 0.0)
         transition: detent_spring()
+        focus_for: id
     })
-    v.button_box("hdr_widgets_link", label, .Hug, .Fixed { pt: 17.0 }, st, .Widget(.ToggleModal))
+    v.row("hdr_widgets_link", ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(.Widget(.ToggleModal))
+        v.describe(if active { ui.SELECTED } else { ui.SELECTABLE }, "Widgets Hub (Shift+Space / F7)")
+        v.text("lbl", label, text_style(mut v, font, ink))
+    }
 }
 
 /// Renders the floating obsidian-crimson Widget Hub modal over the active screen.
