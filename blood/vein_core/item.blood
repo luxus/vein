@@ -65,7 +65,13 @@ priv fn parse_item_core(
         if !in_modifiers && parse_property_locale(lines, ls, mut item) {
             continue
         }
-        if item.rarity is .Some(.Currency) && !is_modifier_section(lines) {
+        let is_non_affix_item = item.rarity is .Some(.Currency)
+            || item.rarity is .Some(.Gem)
+            || item.category is .Some(.SkillGem)
+            || item.category is .Some(.SupportGem)
+            || item.category is .Some(.MetaGem)
+            || item.category is .Some(.UncutGem)
+        if is_non_affix_item && !is_modifier_section(lines) {
             continue
         }
         if is_modifier_section(lines) || in_modifiers || item.rarity is .Some(_) {

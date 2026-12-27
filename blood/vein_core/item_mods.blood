@@ -29,13 +29,13 @@ priv fn has_ascii_digit(s: str) -> bool {
 }
 
 priv fn is_flavor_text_section(lines: Vec<str>, item: ParsedItem) -> bool {
-    if !(item.rarity is .Some(.Unique)) { return false }
+    if !(item.rarity is .Some(.Unique) || item.rarity is .Some(.Gem)) { return false }
     let has_non_implicit = for i in 0..item.modifiers.len() {
         if item.modifiers[i].origin != .Implicit { break true }
     } else {
         false
     }
-    if !has_non_implicit { return false }
+    if item.rarity is .Some(.Unique) && !has_non_implicit { return false }
     for i in 0..lines.len() {
         let l = lines[i]
         if l.starts_with("{") || l.contains("%") || has_ascii_digit(l) || l.starts_with("Adds ") || l.starts_with("Grants ") {

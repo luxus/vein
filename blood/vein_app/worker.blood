@@ -421,6 +421,20 @@ pub fn execute_trade_search(
     let result = client.search_and_fetch_with_currency(league, request, max_fetch, .Some(preferred_currency.clone()))
     match result {
         .Ok(res) => {
+            if res.total == 0
+                && request.query.status.option == "securable"
+                && request.query.stats.is_empty()
+                && request.query.item_type is .Some(_)
+            {
+                let retry_req = request.clone()
+                retry_req.query.status.option = "available"
+                if client.search_and_fetch_with_currency(league, retry_req, max_fetch, .Some(preferred_currency.clone())) is .Ok(retry_res) {
+                    if retry_res.total > 0 {
+                        let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
+                        return (.Results { result: retry_res }, elapsed)
+                    }
+                }
+            }
             let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
             (.Results { result: res }, elapsed)
         }

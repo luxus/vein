@@ -213,5 +213,16 @@ pub fn ItemFilterToggles.from_item_with_rules(
         base.fractured_false = true
     }
 
+    // Lineage Support Gems are exchange-traded items: live GGG trade2 returns
+    // total=0 for `securable` while `available` returns live listings.
+    if item.gem.is_lineage {
+        if base.listing_status == "securable" {
+            base.listing_status = "available"
+        }
+        if !item.flags.corrupted {
+            base.corrupted_filter = .Any
+        }
+    }
+
     base
 }

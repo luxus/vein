@@ -783,6 +783,7 @@ pub struct Requirements {
 pub struct GemStats {
     pub level: Option<u32> = .None
     pub spirit_cost: Option<u32> = .None
+    pub is_lineage: bool = false
 }
 
 @derive(Copy)

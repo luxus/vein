@@ -179,8 +179,12 @@ pub fn ActiveCheck.is_pure_currency(a: ActiveCheck) -> bool {
     if a.item.rarity is .Some(.Currency) {
         return true
     }
+    if a.item.gem.is_lineage && !a.item.flags.corrupted && a.item.modifiers.is_empty() {
+        return true
+    }
     match a.item.category {
         .Some(.Currency) | .Some(.Rune) | .Some(.SoulCore) => a.item.modifiers.is_empty()
+        .Some(.SupportGem) => !a.item.flags.corrupted && a.item.modifiers.is_empty() && a.economy is .Some(_)
         _ => false
     }
 }

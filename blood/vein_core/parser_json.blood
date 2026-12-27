@@ -210,6 +210,8 @@ pub fn encode_parsed_item_json(item: ParsedItem) -> str {
     json_push_opt_u32(mut out, item.gem.level)
     out.push_str(",\"spirit_cost\":")
     json_push_opt_u32(mut out, item.gem.spirit_cost)
+    out.push_str(",\"is_lineage\":")
+    json_push_bool(mut out, item.gem.is_lineage)
     out.push_byte('}')
 
     out.push_str(",\"stack_size\":")
@@ -396,6 +398,17 @@ pub fn decode_parsed_item_json(raw: [u8]) -> Option<ParsedItem> {
             let wit = f.value
             while (try wit.next_field()) is .Ok(.Some(wf)) {
                 if wf.key_eq("tier") { item.waystone.tier = cur_opt_u32(wf.value) }
+            }
+        } else if f.key_eq("gem") {
+            let git = f.value
+            while (try git.next_field()) is .Ok(.Some(gf)) {
+                if gf.key_eq("level") {
+                    item.gem.level = cur_opt_u32(gf.value)
+                } else if gf.key_eq("spirit_cost") {
+                    item.gem.spirit_cost = cur_opt_u32(gf.value)
+                } else if gf.key_eq("is_lineage") {
+                    item.gem.is_lineage = match (try gf.value.as_bool()) { .Ok(v) => v, .Err(_) => false }
+                }
             }
         } else if f.key_eq("flags") {
             let fit = f.value

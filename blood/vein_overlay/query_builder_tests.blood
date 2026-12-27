@@ -169,3 +169,56 @@ test "waystones set tier range and map filters" {
     let .Some(pack_min) = pack.min else { assert false }
     assert pack_min == 25.0
 }
+
+test "lineage support gem defaults to available status and pure currency mode" {
+    let raw = """
+Item Class: Support Gems
+Rarity: Gem
+Ratha's Assault
+--------
+Support, Lineage, Ammunition, Projectile
+Category: Double Barrel
+Cost Multiplier: 110%
+--------
+Requires: Level 65
+Support Requirements: +5 Dex
+--------
+Supports Crossbow Ammunition Skills, causing them to load multiple extra bolts and Attack faster. Supported Skills cannot Reload normally, instead loading bolts when you Dodge Roll.
+--------
+Supported Crossbow Ammunition Skills cannot Reload
+Supported Skills load 4 bolts when you Dodge
+Supported Skills load 3 additional bolts
+"""
+    let item = vein_core.ParsedItem {
+        item_class: "Support Gems"
+        category: .Some(.SupportGem)
+        rarity: .Some(.Gem)
+        base_type: .Some("Ratha's Assault")
+        requirements: vein_core.Requirements { level: .Some(65u32), dexterity: .Some(5u32) }
+        gem: vein_core.GemStats { is_lineage: true }
+    }
+    let check = ActiveCheck.new_with_layers(
+        item,
+        raw,
+        "Standard",
+        0,
+        0.9,
+        "securable",
+        "exalted",
+        .Smart,
+        vein_core.PreselectOverrides {},
+        .None,
+        .None,
+        vein_core.SmartRuleSet.default_rules(),
+        .None,
+        .None,
+    )
+    assert check.mods.is_empty()
+    assert check.is_pure_currency()
+    assert check.item_filters.listing_status == "available"
+    assert check.item_filters.corrupted_filter is .Any
+    let req = check.build_request()
+    assert req.query.item_type is .Some("Ratha's Assault")
+    assert req.query.status.option == "available"
+    assert req.query.stats.is_empty()
+}

@@ -653,11 +653,16 @@ priv fn render_outcome_tray(
                         .Some(entry) => entry.details_url.clone()
                         .None => .None
                     }
+                    let ange_note = if check.item.gem.is_lineage || check.item.category is .Some(.SupportGem) {
+                        "Trade Lineage Support Gems via Ange's Currency Exchange in-game, or search live trade2 listings."
+                    } else {
+                        "Trade currency via Ange's Currency Exchange in-game (instant market rates)."
+                    }
                     v.col("curr_ready", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
                         label_muted(
                             mut v,
                             "ange_note",
-                            "Trade currency via Ange's Currency Exchange in-game (instant market rates).",
+                            ange_note,
                             p,
                         )
                         v.row("curr_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>

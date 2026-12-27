@@ -76,6 +76,19 @@ priv fn line_contains_any_token(s: str, toks: Vec<str>) -> bool {
     false
 }
 
+priv fn parse_req_segment(seg: str, ls: LocaleStrings, mut item: ParsedItem) {
+    let trimmed = seg.trim()
+    if line_contains_any_token(trimmed, ls.req_level_tokens) {
+        item.requirements.level = parse_first_u32(trimmed)
+    } else if line_contains_any_token(trimmed, ls.req_str_tokens) {
+        item.requirements.strength = parse_first_u32(trimmed)
+    } else if line_contains_any_token(trimmed, ls.req_dex_tokens) {
+        item.requirements.dexterity = parse_first_u32(trimmed)
+    } else if line_contains_any_token(trimmed, ls.req_int_tokens) {
+        item.requirements.intelligence = parse_first_u32(trimmed)
+    }
+}
+
 priv fn parse_requirements_locale(lines: Vec<str>, ls: LocaleStrings, mut item: ParsedItem) -> bool {
     let first = lines[0]
     let is_hdr = for i in 0..ls.requirements_headers.len() {
@@ -96,15 +109,23 @@ priv fn parse_requirements_locale(lines: Vec<str>, ls: LocaleStrings, mut item: 
     if strip_label_prefix(first, ls.requires_labels) is .Some(rest) {
         let parts = rest.split(",")
         for i in 0..parts.len() {
-            let trimmed = parts[i].trim()
-            if line_contains_any_token(trimmed, ls.req_level_tokens) {
-                item.requirements.level = parse_first_u32(trimmed)
-            } else if line_contains_any_token(trimmed, ls.req_str_tokens) {
-                item.requirements.strength = parse_first_u32(trimmed)
-            } else if line_contains_any_token(trimmed, ls.req_dex_tokens) {
-                item.requirements.dexterity = parse_first_u32(trimmed)
-            } else if line_contains_any_token(trimmed, ls.req_int_tokens) {
-                item.requirements.intelligence = parse_first_u32(trimmed)
+            parse_req_segment(parts[i], ls, mut item)
+        }
+        for li in 1..lines.len() {
+            let line = lines[li]
+            let body = if strip_label_prefix(line, ls.requires_labels) is .Some(r) {
+                r
+            } else if str_strip_prefix(line, "Support Requirements:") is .Some(r) {
+                r
+            } else {
+                line
+            }
+            let lparts = body.split(",")
+            for pi in 0..lparts.len() {
+                let subparts = lparts[pi].split("/")
+                for si in 0..subparts.len() {
+                    parse_req_segment(subparts[si], ls, mut item)
+                }
             }
         }
         return true
@@ -129,6 +150,30 @@ priv fn parse_quality_locale(line: str, ls: LocaleStrings) -> Option<u32> {
         }
     }
     .None
+}
+
+priv fn has_csv_token_ci(line: str, needle: str) -> bool {
+    let parts = line.split(",")
+    for i in 0..parts.len() {
+        if ascii_eq_ci(parts[i].trim(), needle) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_gem_property_line(line: str) -> bool {
+    line.starts_with("Category:")
+        || line.starts_with("Cost Multiplier:")
+        || line.starts_with("Reservation Multiplier:")
+        || line.starts_with("Cooldown Time:")
+        || line.starts_with("Mana Cost:")
+        || line.starts_with("Attack Speed:")
+        || line.starts_with("Cast Time:")
+        || line.starts_with("Attack Time:")
+        || line.starts_with("Attack Damage:")
+        || line.starts_with("Effectiveness of Added Damage:")
+        || (line.contains(",") && line.starts_with("Support,"))
 }
 
 priv fn parse_flask_or_charm_property(line: str, item: ParsedItem) -> bool {
@@ -259,6 +304,11 @@ priv fn parse_property_locale(lines: Vec<str>, ls: LocaleStrings, mut item: Pars
             && (strip_label_prefix(line, ls.limited_to_labels) is .Some(_)
                 || strip_label_prefix(line, ls.radius_labels) is .Some(_))
         {
+            parsed_any = true
+        } else if is_gem && line.contains(",") && has_csv_token_ci(line, "lineage") {
+            item.gem.is_lineage = true
+            parsed_any = true
+        } else if is_gem && is_gem_property_line(line) {
             parsed_any = true
         } else if parse_flask_or_charm_property(line, item) {
             parsed_any = true
