@@ -715,36 +715,36 @@ pub fn score_modifier_with_rules(
     m: view ModInput,
     category: ItemCat,
     has_weapon_dps: bool,
-    cfg: view SmartScoringConfig,
+    config: view SmartScoringConfig,
 ) -> i32 {
     if m.origin == .Rune {
-        return cfg.rune_penalty
+        return config.rune_penalty
     }
     if m.origin == .Implicit && cat_is_jewellery(category) {
-        return cfg.jewellery_implicit_penalty
+        return config.jewellery_implicit_penalty
     }
     let lower = ascii_lower_str(m.text)
-    for ji in 0..cfg.junk_patterns.len() {
-        if lower.contains(cfg.junk_patterns[ji]) {
-            return cfg.junk_penalty
+    for ji in 0..config.junk_patterns.len() {
+        if lower.contains(config.junk_patterns[ji]) {
+            return config.junk_penalty
         }
     }
     if cat_is_armour_or_shield(category) && is_local_defence_mod(lower) {
-        return cfg.local_defence_penalty
+        return config.local_defence_penalty
     }
     if has_weapon_dps && is_local_weapon_mod(lower) {
-        return cfg.local_weapon_penalty
+        return config.local_weapon_penalty
     }
     if lower.starts_with("grants skill:") || m.is_skill {
-        return if m.has_values && m.first_val >= cfg.skill_grant_min_level {
-            cfg.skill_grant_score
+        return if m.has_values && m.first_val >= config.skill_grant_min_level {
+            config.skill_grant_score
         } else {
             0
         }
     }
     let base_score: i32 = 0
-    for ri in 0..cfg.rules.len() {
-        let r = cfg.rules[ri]
+    for ri in 0..config.rules.len() {
+        let r = config.rules[ri]
         if r.weight > base_score && rule_matches_mod(r, lower, m.stat_suffix, category) {
             base_score = r.weight
         }
@@ -758,13 +758,13 @@ pub fn score_modifier_with_rules(
         return 0
     }
     let tier_delta: i32 = match m.tier {
-        .Some(1) => cfg.tier_deltas[0]
-        .Some(2) => cfg.tier_deltas[1]
-        .Some(3) | .None => cfg.tier_deltas[2]
-        .Some(4) => cfg.tier_deltas[3]
-        .Some(_) => cfg.tier_deltas[4]
+        .Some(1) => config.tier_deltas[0]
+        .Some(2) => config.tier_deltas[1]
+        .Some(3) | .None => config.tier_deltas[2]
+        .Some(4) => config.tier_deltas[3]
+        .Some(_) => config.tier_deltas[4]
     }
-    let fractured_bonus: i32 = if is_fractured { cfg.fractured_bonus } else { 0 }
-    let chase_bonus: i32 = if m.filter_chase { cfg.chase_mod_bonus } else { 0 }
+    let fractured_bonus: i32 = if is_fractured { config.fractured_bonus } else { 0 }
+    let chase_bonus: i32 = if m.filter_chase { config.chase_mod_bonus } else { 0 }
     base_score + tier_delta + fractured_bonus + chase_bonus
 }

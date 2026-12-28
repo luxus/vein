@@ -342,7 +342,7 @@ test "log tailer starts at EOF and follows rewrites, rotation, and truncation" {
 }
 
 test "sentinel formatting and PoE 2 item detection" {
-    let sentinel = make_sentinel(42)
+    let sentinel = new_sentinel(42)
     assert sentinel == "__VEIN_SENTINEL_42__"
     assert looks_like_poe2_item("Item Class: Rings\nRarity: Rare\n")
     assert looks_like_poe2_item("Rarity: Unique\nHeadhunter")
@@ -357,7 +357,7 @@ struct MockClipboard {
     current: Option<str> = .None
 }
 
-impl ClipboardBackend for MockClipboard {
+impl Clipboard for MockClipboard {
     fn write_text(mut b: Self, text: str) -> Result<(), PlatformError> {
         b.writes.push(text.clone())
         b.current = .Some(text.clone())

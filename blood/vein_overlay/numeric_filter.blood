@@ -122,12 +122,12 @@ pub struct NumericFieldOptions {
 /// Creates a generic numeric filter chip with optional auto-enable, decimal formatting, or inverted bound.
 pub fn NumericFilterField.new_numeric(
     item_value: Option<f64>,
-    opts: NumericFieldOptions,
+    options: NumericFieldOptions,
 ) -> NumericFilterField {
-    let tolerance = opts.tolerance
-    let start_enabled = opts.start_enabled
-    let is_decimal = opts.is_decimal
-    let invert_include_as_max = opts.invert_include_as_max
+    let tolerance = options.tolerance
+    let start_enabled = options.start_enabled
+    let is_decimal = options.is_decimal
+    let invert_include_as_max = options.invert_include_as_max
     let nonzero = nonzero_pos_f64(item_value)
     let include_default = if invert_include_as_max {
         numeric_inverted_default(nonzero, tolerance, is_decimal)

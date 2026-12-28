@@ -1,0 +1,499 @@
+namespace vein_site_app
+
+pub struct ReleaseAsset {
+    pub platform: str
+    pub name: str
+    pub url: str
+    pub size: u64
+}
+
+pub struct ReleaseState {
+    pub tag: str
+    pub linux_flatpak_url: str
+    pub linux_flatpak_meta: str
+    pub linux_tarball_url: str
+    pub linux_tarball_meta: str
+    pub windows_installer_url: str
+    pub windows_installer_meta: str
+    pub windows_zip_url: str
+    pub windows_zip_meta: str
+    pub chrome_ext_url: str
+    pub chrome_ext_meta: str
+}
+
+@derive(Copy)
+pub enum ReleaseMsg {
+    Noop
+}
+
+priv const FALLBACK_RELEASES_URL: str = "https://github.com/luxus/vein/releases"
+
+pub fn release_new(_init: str) -> ReleaseState {
+    ReleaseState {
+        tag: "v0.9.1",
+        linux_flatpak_url: FALLBACK_RELEASES_URL,
+        linux_flatpak_meta: "vein-0.9.1-x86_64.flatpak · Sandboxed bundle",
+        linux_tarball_url: FALLBACK_RELEASES_URL,
+        linux_tarball_meta: "x86_64 · .tar.gz · Extract & run",
+        windows_installer_url: FALLBACK_RELEASES_URL,
+        windows_installer_meta: "Start Menu & Desktop icon · No admin needed",
+        windows_zip_url: FALLBACK_RELEASES_URL,
+        windows_zip_meta: "",
+        chrome_ext_url: FALLBACK_RELEASES_URL,
+        chrome_ext_meta: "Auto-syncs POESESSID via io.vein.sync",
+    }
+}
+
+pub fn release_init(_s: ReleaseState, mut cmds: web.Cmds<ReleaseMsg>) {
+    cmds.fetch_get(1u32, "/api/latest-release")
+}
+
+pub fn is_valid_github_url(url: str) -> bool {
+    url.starts_with("https://github.com/")
+}
+
+pub fn format_bytes(bytes: u64) -> str {
+    if bytes == 0u64 {
+        return ""
+    }
+    if bytes >= 1048576u64 {
+        let tenths = (bytes * 10u64 + 524288u64) / 1048576u64
+        let whole = tenths / 10u64
+        let frac = tenths % 10u64
+        return "$whole.$frac MB"
+    }
+    let kb = (bytes + 512u64) / 1024u64
+    "$kb KB"
+}
+
+priv fn format_asset_meta(name: str, size: u64) -> str {
+    let sz = format_bytes(size)
+    if sz.is_empty() {
+        name.clone()
+    } else {
+        "$name · $sz"
+    }
+}
+
+priv fn release_take_line(s: str) -> (str, str) {
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' {
+            return (s[0u64..i].clone(), s[(i + 1u64)..s.len()].clone())
+        }
+    }
+    (s.clone(), "")
+}
+
+priv fn find_asset(assets: [ReleaseAsset], platform: str) -> Option<ReleaseAsset> {
+    for i in 0..assets.len() {
+        if assets[i].platform == platform {
+            return .Some(assets[i].clone())
+        }
+    }
+    .None
+}
+
+pub fn parse_release_update(body: str, mut s: ReleaseState) -> bool {
+    let doc = match (try std.json.decode_value_bytes(body, 32)) {
+        .Ok(d) => d
+        .Err(_) => return false
+    }
+    let changed = false
+    match doc.get_view("tag") {
+        .Some(std.json.Value.Str { value }) if !value.is_empty() => {
+            if value != s.tag {
+                s.tag = value.clone()
+                changed = true
+            }
+        }
+        _ => ()
+    }
+    let parsed: Vec<ReleaseAsset> = []
+    if doc.get_view("assets") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            let url = match item.get_view("url") {
+                .Some(std.json.Value.Str { value }) => value.clone()
+                _ => ""
+            }
+            if !is_valid_github_url(url) {
+                continue
+            }
+            let platform = match item.get_view("platform") {
+                .Some(std.json.Value.Str { value }) => value.clone()
+                _ => ""
+            }
+            let name = match item.get_view("name") {
+                .Some(std.json.Value.Str { value }) => value.clone()
+                _ => ""
+            }
+            let size = match item.get_view("size") {
+                .Some(std.json.Value.Number { value }) => std.num.parse_u64(value.text) ?? 0u64
+                _ => 0u64
+            }
+            parsed.push(ReleaseAsset { platform, name, url, size })
+        }
+    }
+
+    let flatpak = find_asset(parsed.view_of(), "linux-flatpak")
+    let tarball = find_asset(parsed.view_of(), "linux-tarball")
+    let win_exe = find_asset(parsed.view_of(), "windows-installer")
+    let win_zip = find_asset(parsed.view_of(), "windows-zip")
+    let chrome = find_asset(parsed.view_of(), "chrome-extension")
+
+    let chosen_flatpak: Option<ReleaseAsset> = match flatpak {
+        .Some(a) => .Some(a)
+        .None => tarball.clone()
+    }
+    if chosen_flatpak is .Some(a) {
+        s.linux_flatpak_url = a.url
+        if a.size > 0u64 { s.linux_flatpak_meta = format_asset_meta(a.name, a.size) }
+        changed = true
+    }
+    if tarball is .Some(a) {
+        s.linux_tarball_url = a.url
+        if a.size > 0u64 { s.linux_tarball_meta = format_asset_meta(a.name, a.size) }
+        changed = true
+    }
+    let chosen_win: Option<ReleaseAsset> = match win_exe {
+        .Some(a) => .Some(a)
+        .None => win_zip.clone()
+    }
+    if chosen_win is .Some(a) {
+        s.windows_installer_url = a.url
+        if a.size > 0u64 { s.windows_installer_meta = format_asset_meta(a.name, a.size) }
+        changed = true
+    }
+    if win_zip is .Some(a) {
+        s.windows_zip_url = a.url
+        if a.size > 0u64 { s.windows_zip_meta = format_asset_meta(a.name, a.size) }
+        changed = true
+    }
+    if chrome is .Some(a) {
+        s.chrome_ext_url = a.url
+        if a.size > 0u64 { s.chrome_ext_meta = format_asset_meta(a.name, a.size) }
+        changed = true
+    }
+    changed
+}
+
+priv fn draw_cmd_item(mut v: web.View<ReleaseMsg>, label: str, cmd: str) {
+    v.div { v =>
+        v.class("cmd-item")
+        v.span { v =>
+            v.class("cmd-label")
+            v.text(label)
+        }
+        v.div { v =>
+            v.class("cmd-box")
+            v.code { v =>
+                v.text(cmd)
+            }
+            v.button { v =>
+                v.type_attr("button")
+                v.client_copy(cmd, "Copied")
+                v.text("Copy")
+            }
+        }
+    }
+}
+
+priv fn draw_linux_icon(mut v: web.View<ReleaseMsg>) {
+    v.div { v =>
+        v.class("os-badge os-linux")
+        v.aria_hidden()
+        v.svg("0 0 24 24") { v =>
+            v.width_attr("22")
+            v.height_attr("22")
+            v.attr("fill", "currentColor")
+            v.svg_path("M12.5 2c-1.7 0-2.9 1.4-2.9 3.6 0 .8.1 1.6.1 2.2 0 .9-.7 1.7-1.4 2.5C7 11.7 5.7 13.4 5.7 15.8c0 1.4.4 2.5 1 3.4-.7.3-1.4.7-1.4 1.4 0 .9 1.3 1.4 2.9 1.4 1.1 0 1.9-.3 2.5-.7.4.1.9.2 1.3.2s.9-.1 1.3-.2c.6.4 1.4.7 2.5.7 1.6 0 2.9-.5 2.9-1.4 0-.7-.7-1.1-1.4-1.4.6-.9 1-2 1-3.4 0-2.4-1.3-4.1-2.6-5.5-.7-.8-1.4-1.6-1.4-2.5 0-.6.1-1.4.1-2.2C15.4 3.4 14.2 2 12.5 2zm-1 3.5c.3 0 .6.4.6.9s-.3.9-.6.9-.6-.4-.6-.9.3-.9.6-.9zm2 0c.3 0 .6.4.6.9s-.3.9-.6.9-.6-.4-.6-.9.3-.9.6-.9zm-1 2.2c.9 0 1.7.4 1.7.9s-.8.9-1.7.9-1.7-.4-1.7-.9.8-.9 1.7-.9zm-.5 3.1c1.8 0 3.3 2.1 3.3 4.7 0 2.1-.9 3.8-2.2 4.3-.3-.6-1-.9-1.1-.9s-.8.3-1.1.9c-1.3-.5-2.2-2.2-2.2-4.3 0-2.6 1.5-4.7 3.3-4.7z")
+        }
+    }
+}
+
+priv fn draw_windows_icon(mut v: web.View<ReleaseMsg>) {
+    v.div { v =>
+        v.class("os-badge os-windows")
+        v.aria_hidden()
+        v.svg("0 0 24 24") { v =>
+            v.width_attr("20")
+            v.height_attr("20")
+            v.attr("fill", "currentColor")
+            v.svg_path("M3 4.5l7.5-1v7.7H3V4.5zm8.7-1.2L21 2v9.2h-9.3V3.3zM3 12.6h7.5v7.7L3 19.2v-6.6zm8.7 0H21v9.4l-9.3-1.3v-8.1z")
+        }
+    }
+}
+
+priv fn draw_chrome_icon(mut v: web.View<ReleaseMsg>) {
+    v.div { v =>
+        v.class("os-badge os-chrome")
+        v.aria_hidden()
+        v.svg("0 0 24 24") { v =>
+            v.width_attr("20")
+            v.height_attr("20")
+            v.attr("fill", "none")
+            v.attr("stroke", "currentColor")
+            v.attr("stroke-width", "1.8")
+            v.svg_circle { v =>
+                v.attr("cx", "12")
+                v.attr("cy", "12")
+                v.attr("r", "9")
+            }
+            v.svg_circle { v =>
+                v.attr("cx", "12")
+                v.attr("cy", "12")
+                v.attr("r", "3.5")
+            }
+            v.svg_line { v =>
+                v.attr("x1", "12")
+                v.attr("y1", "8.5")
+                v.attr("x2", "20.4")
+                v.attr("y2", "8.5")
+            }
+            v.svg_line { v =>
+                v.attr("x1", "9")
+                v.attr("y1", "13.8")
+                v.attr("x2", "4.8")
+                v.attr("y2", "6.5")
+            }
+            v.svg_line { v =>
+                v.attr("x1", "15")
+                v.attr("y1", "13.8")
+                v.attr("x2", "10.8")
+                v.attr("y2", "20.9")
+            }
+        }
+    }
+}
+
+pub fn release_draw(s: ReleaseState, mut v: web.View<ReleaseMsg>) {
+    v.div { v =>
+        v.class("install-layout")
+        v.div { v =>
+            v.class("install-card install-linux")
+            v.div { v =>
+                v.class("install-card-head")
+                draw_linux_icon(mut v)
+                v.div { v =>
+                    v.h3 { v => v.text("Linux") }
+                    v.p { v =>
+                        v.class("install-sub")
+                        v.text("Wayland · Hyprland · Steam Deck · X11")
+                    }
+                }
+                v.span { v =>
+                    v.class("install-tag")
+                    v.text("Primary")
+                }
+            }
+            v.div { v =>
+                v.class("linux-actions")
+                v.a(s.linux_flatpak_url) { v =>
+                    v.class("dl-btn dl-btn-primary")
+                    v.target_blank()
+                    v.attr("data-dl", "linux-flatpak")
+                    v.span { v =>
+                        v.class("dl-btn-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("20")
+                            v.height_attr("20")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.8")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_path("M12 2L3 7v10l9 5 9-5V7l-9-5z")
+                            v.svg_path("M12 22V12M21 7l-9 5-9-5")
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-btn-copy")
+                        v.span { v =>
+                            v.class("dl-title")
+                            v.text("Download Flatpak")
+                        }
+                        v.span { v =>
+                            v.class("dl-meta")
+                            v.attr("data-dl-meta", "")
+                            v.text(s.linux_flatpak_meta)
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-arrow")
+                        v.text("↓")
+                    }
+                }
+                v.a(s.linux_tarball_url) { v =>
+                    v.class("dl-btn dl-btn-secondary")
+                    v.target_blank()
+                    v.attr("data-dl", "linux-tarball")
+                    v.span { v =>
+                        v.class("dl-btn-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("20")
+                            v.height_attr("20")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.8")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_path("M21 8v13H3V8")
+                            v.svg_path("M1 3h22v5H1z")
+                            v.svg_path("M10 12h4")
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-btn-copy")
+                        v.span { v =>
+                            v.class("dl-title")
+                            v.text("Portable Tarball")
+                        }
+                        v.span { v =>
+                            v.class("dl-meta")
+                            v.attr("data-dl-meta", "")
+                            v.text(s.linux_tarball_meta)
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-arrow")
+                        v.text("↓")
+                    }
+                }
+            }
+            v.details { v =>
+                v.class("install-details")
+                v.summary { v =>
+                    v.span { v => v.text("Optional: Terminal, Tarball & Nix Flake instructions") }
+                    v.span { v =>
+                        v.class("details-chev")
+                        v.aria_hidden()
+                        v.text("▾")
+                    }
+                }
+                v.div { v =>
+                    v.class("cmd-grid")
+                    draw_cmd_item(mut v, "Nix Flake (run directly)", "nix run github:luxus/vein")
+                    draw_cmd_item(mut v, "Nix Profile (install)", "nix profile install github:luxus/vein")
+                    draw_cmd_item(mut v, "Flatpak CLI", "flatpak install --user vein-*-x86_64.flatpak && flatpak run ai.luxus.vein")
+                    draw_cmd_item(mut v, "Portable Tarball CLI", "tar -xzf vein-*-linux-gnu.tar.gz && ./vein-*/vein")
+                }
+            }
+        }
+        v.div { v =>
+            v.class("install-row-2")
+            v.div { v =>
+                v.class("install-card")
+                v.div { v =>
+                    v.class("install-card-head")
+                    draw_windows_icon(mut v)
+                    v.div { v =>
+                        v.h3 { v => v.text("Windows") }
+                        v.p { v =>
+                            v.class("install-sub")
+                            v.text("Windows 10 / 11 · x64")
+                        }
+                    }
+                }
+                v.a(s.windows_installer_url) { v =>
+                    v.class("dl-btn dl-btn-secondary")
+                    v.target_blank()
+                    v.attr("data-dl", "windows-installer")
+                    v.span { v =>
+                        v.class("dl-btn-copy")
+                        v.span { v =>
+                            v.class("dl-title")
+                            v.text("Windows Installer (.exe)")
+                        }
+                        v.span { v =>
+                            v.class("dl-meta")
+                            v.attr("data-dl-meta", "")
+                            v.text(s.windows_installer_meta)
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-arrow")
+                        v.text("↓")
+                    }
+                }
+                v.a(s.windows_zip_url) { v =>
+                    v.class("dl-inline-link")
+                    v.target_blank()
+                    v.attr("data-dl", "windows-zip")
+                    v.text("Or download Portable .zip ")
+                    v.span { v =>
+                        v.class("dl-meta")
+                        v.attr("data-dl-meta", "")
+                        v.text(s.windows_zip_meta)
+                    }
+                    v.text(" →")
+                }
+            }
+            v.div { v =>
+                v.class("install-card")
+                v.div { v =>
+                    v.class("install-card-head")
+                    draw_chrome_icon(mut v)
+                    v.div { v =>
+                        v.h3 { v => v.text("Chrome Sync") }
+                        v.p { v =>
+                            v.class("install-sub")
+                            v.text("Optional helper extension")
+                        }
+                    }
+                }
+                v.a(s.chrome_ext_url) { v =>
+                    v.class("dl-btn dl-btn-secondary")
+                    v.target_blank()
+                    v.attr("data-dl", "chrome-extension")
+                    v.span { v =>
+                        v.class("dl-btn-copy")
+                        v.span { v =>
+                            v.class("dl-title")
+                            v.text("Chrome Extension (.zip)")
+                        }
+                        v.span { v =>
+                            v.class("dl-meta")
+                            v.attr("data-dl-meta", "")
+                            v.text(s.chrome_ext_meta)
+                        }
+                    }
+                    v.span { v =>
+                        v.class("dl-arrow")
+                        v.text("↓")
+                    }
+                }
+                v.p { v =>
+                    v.class("install-note")
+                    v.text("Optional — unauthenticated trade links work without it.")
+                }
+            }
+        }
+    }
+}
+
+pub fn release_on(mut _s: ReleaseState, move _msg: ReleaseMsg, _ev: web.Event, mut _cmds: web.Cmds<ReleaseMsg>) -> bool {
+    false
+}
+
+pub fn release_notify(
+    mut s: ReleaseState,
+    kind: u32,
+    req_id: u32,
+    payload: str,
+    mut cmds: web.Cmds<ReleaseMsg>,
+) -> bool {
+    if kind != web.HOST_FETCH_OK.to_u32() || req_id != 1u32 {
+        return false
+    }
+    let (status_str, body) = release_take_line(payload)
+    let status = (std.num.parse_u64(status_str.trim()) ?? 0u64)
+    if status < 200u64 || status >= 300u64 {
+        return false
+    }
+    let changed = parse_release_update(body, mut s)
+    if changed {
+        cmds.broadcast_sticky("release_tag", s.tag)
+    }
+    changed
+}

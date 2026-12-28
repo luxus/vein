@@ -115,7 +115,7 @@ pub fn encode_http_reply_meta_json(
     (try out.to_str()).ok() ?? "{\"ok\":false,\"kind\":\"network\",\"message\":\"encode error\"}"
 }
 
-pub fn make_error_reply(kind: str, message: str) -> BloodHttpReply {
+pub fn new_error_reply(kind: str, message: str) -> BloodHttpReply {
     BloodHttpReply {
         meta_json: encode_http_reply_error_json(kind, message),
         body: [],
@@ -248,7 +248,7 @@ pub fn http_execute_request_spec(spec: HttpReqSpec, initial_url: str) -> BloodHt
     let current_url = initial_url.clone()
     let initial_method = match parse_http_method(spec.method) {
         .Ok(m) => m
-        .Err(msg) => return make_error_reply("network", msg)
+        .Err(msg) => return new_error_reply("network", msg)
     }
     let redirects_done: u64 = 0
     let active_method = initial_method
@@ -258,27 +258,27 @@ pub fn http_execute_request_spec(spec: HttpReqSpec, initial_url: str) -> BloodHt
     loop {
         let req = match build_client_request(active_method, current_url, spec, active_headers.view_of(), send_body) {
             .Ok(r) => move r
-            .Err(msg) => return make_error_reply("network", msg)
+            .Err(msg) => return new_error_reply("network", msg)
         }
         let resp = match (try http.Client.execute(req)) {
             .Ok(r) => move r
             .Err(err) => {
                 let (kind, msg) = classify_client_error(err)
-                return make_error_reply(kind, msg)
+                return new_error_reply(kind, msg)
             }
         }
         if spec.max_redirects > 0 && http.is_redirect(resp.status) {
             if resp.headers.get("location") is .Some(location) {
                 if redirects_done >= spec.max_redirects {
-                    return make_error_reply("network", "too many redirects")
+                    return new_error_reply("network", "too many redirects")
                 }
                 let base_u = match (try http.parse_url(current_url)) {
                     .Ok(u) => u
-                    .Err(_) => return make_error_reply("invalid_url", "invalid base URL during redirect")
+                    .Err(_) => return new_error_reply("invalid_url", "invalid base URL during redirect")
                 }
                 let next_u = match (try http.resolve_location(base_u, location)) {
                     .Ok(u) => u
-                    .Err(err) => return make_error_reply("invalid_url", "bad redirect: ${std.text.show(err)}")
+                    .Err(err) => return new_error_reply("invalid_url", "bad redirect: ${std.text.show(err)}")
                 }
                 let next_text = http.url_text(next_u)
                 match validate_url_blood(next_text, spec.allowed_hosts, spec.allow_loopback_http) {
@@ -294,7 +294,7 @@ pub fn http_execute_request_spec(spec: HttpReqSpec, initial_url: str) -> BloodHt
                         redirects_done += 1
                         continue
                     }
-                    .Err(msg) => return make_error_reply("invalid_url", "redirect rejected: $msg")
+                    .Err(msg) => return new_error_reply("invalid_url", "redirect rejected: $msg")
                 }
             }
         }

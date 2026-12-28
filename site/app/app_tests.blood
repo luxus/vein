@@ -1,0 +1,55 @@
+namespace vein_site_app
+
+test "format_bytes formats KB and MB cleanly" {
+    assert format_bytes(0u64) == ""
+    assert format_bytes(2048u64) == "2 KB"
+    assert format_bytes(5242880u64) == "5.0 MB"
+    assert format_bytes(1572864u64) == "1.5 MB"
+}
+
+test "parse_economy_ticker extracts live and snapshot payloads" {
+    let live = "{\"ok\":true,\"league\":\"Dawn\",\"source\":\"poe2scout\",\"divineInExalts\":373.5}"
+    assert parse_economy_ticker(live) == .Some("1 Divine ≈ 373.5 Ex · Dawn (live)")
+    let snap = "{\"ok\":true,\"league\":\"Dawn\",\"source\":\"fallback\",\"divineInExalts\":373}"
+    assert parse_economy_ticker(snap) == .Some("1 Divine ≈ 373 Ex · Dawn (snapshot)")
+    assert parse_economy_ticker("{\"ok\":false}") == .None
+    assert parse_economy_ticker("not-json") == .None
+}
+
+test "parse_release_update validates github URLs and updates assets" {
+    let s = release_new("")
+    let payload = "{\"tag\":\"v1.0.0\",\"assets\":[{\"platform\":\"linux-flatpak\",\"name\":\"vein-1.0.0.flatpak\",\"size\":10485760,\"url\":\"https://github.com/luxus/vein/releases/download/v1.0.0/vein-1.0.0.flatpak\"},{\"platform\":\"windows-installer\",\"name\":\"evil.exe\",\"size\":1024,\"url\":\"https://evil.example/evil.exe\"}]}"
+    assert parse_release_update(payload, mut s)
+    assert s.tag == "v1.0.0"
+    assert s.linux_flatpak_url == "https://github.com/luxus/vein/releases/download/v1.0.0/vein-1.0.0.flatpak"
+    assert s.linux_flatpak_meta == "vein-1.0.0.flatpak · 10.0 MB"
+    assert s.windows_installer_url == "https://github.com/luxus/vein/releases"
+}
+
+test "ver_notify updates tag from sticky broadcast" {
+    let s = ver_new("")
+    let cmds = web.Cmds.new<VerMsg>()
+    assert s.tag == "v0.9.1"
+    assert ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "release_tag\nv1.2.3", mut cmds)
+    assert s.tag == "v1.2.3"
+    assert !ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "other\nv9.9.9", mut cmds)
+    assert s.tag == "v1.2.3"
+}
+
+test "islands render valid SSR HTML" {
+    let ev = web.View.new<EconomyMsg>()
+    economy_draw(economy_new(""), mut ev)
+    let ehtml = ev.render_html(.Resumable)
+    assert ehtml.contains("data-econ-ticker")
+
+    let rv = web.View.new<ReleaseMsg>()
+    release_draw(release_new(""), mut rv)
+    let rhtml = rv.render_html(.Resumable)
+    assert rhtml.contains("data-bw-copy")
+    assert rhtml.contains("linux-flatpak")
+
+    let vv = web.View.new<VerMsg>()
+    ver_draw(ver_new("v0.9.1"), mut vv)
+    let vhtml = vv.render_html(.Resumable)
+    assert vhtml.contains("v0.9.1")
+}

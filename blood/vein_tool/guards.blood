@@ -26,16 +26,19 @@ priv const FORBIDDEN_LINT_ALLOWS: [str; 6] = [
     "manual_for_else",
     "unwired_export",
 ]
-priv const EXTRA_PRIVATE_SCAN_DIRS: [str; 5] = [
+priv const EXTRA_PRIVATE_SCAN_DIRS: [str; 7] = [
+    "site/app",
+    "site/builder",
     "site/src",
     "site/wasm",
     "extensions/chrome-sync",
     "packaging",
     ".github/workflows",
 ]
-priv const SKIP_SCAN_DIRS: [str; 5] = [
+priv const SKIP_SCAN_DIRS: [str; 6] = [
     "node_modules",
     ".cloudflare",
+    ".blood-web",
     "dist",
     "target",
     "icons",

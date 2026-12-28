@@ -6,7 +6,7 @@ enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
 
 | Rule | Enforcer |
 |---|---|
-| Type safety, ownership, and zero lint warnings/suppressions | `blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video vein_web_ui` (`just blood-check`) + `blood/blood-lint.json` (`allow: []`, affine handle structs) |
+| Type safety, ownership, lexicon naming, and zero lint warnings/suppressions | `blood check && blood lint vein_tool vein_core vein_trade vein_platform vein_overlay vein_app vein_chrome_sync promo_video vein_web_ui` (`just blood-check`) + `blood/blood-lint.json` (`lexicon: true`, `allow: []`, affine handle structs) |
 | Dead-code / unused export hygiene | `just blood-dead` |
 | Pure Blood repository (no `Cargo.toml`, no `crates/`) | `run_all_checks` in `blood/vein_tool/guards.blood` (`just blood-guards`) |
 | Strict package boundaries (`vein_core`, `vein_trade`, `vein_platform`, `vein_overlay` never depend on `vein_app`, `ui`, `vein_tool`, `vein_chrome_sync`, or `promo_video`; `vein_core` never depends on `vein_trade`, `vein_platform`, `vein_overlay`, or `http`, and stays `caps: [.Fs]`) | `check_blood_boundaries` in `blood/vein_tool/guards.blood` + `purity_tests.blood` |
@@ -19,13 +19,13 @@ enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
 | No WebView/Electron/CEF/OpenSSL packages or untrusted git URLs in `blood/package.lock` | `check_blood_lock_text` in `blood/vein_tool/dep_budget.blood` (`vein-tool dep-budget` and `just blood-guards`) |
 | File size (`<= 800` lines on `.blood` & `.c`) and folder shape (`<= 40` `.blood` files/dir) | `check_blood_file_sizes` and `check_blood_folder_shapes` in `blood/vein_tool/guards.blood` + `purity_tests.blood` |
 | C11 shim safety (`fs_private.c`, `unix_ipc.c`, `linux_*.c`) under ASan/UBSan + `-Wall -Wextra -Werror` | `just blood-c-tests` (`blood/scripts/test-c-shims.sh` + `blood/vein_platform/tests/test_c_shims.c`) |
-| No private hostnames, CGNAT IPs, or personal `/home/<user>` paths (`blood/`, `scripts/`, `site/src/`, `site/wasm/`, `extensions/chrome-sync/`, `packaging/`, `.github/workflows/`) | `check_private_strings` in `blood/vein_tool/guards.blood` |
+| No private hostnames, CGNAT IPs, or personal `/home/<user>` paths (`blood/`, `scripts/`, `site/app/`, `site/builder/`, `site/src/`, `site/wasm/`, `extensions/chrome-sync/`, `packaging/`, `.github/workflows/`) | `check_private_strings` in `blood/vein_tool/guards.blood` |
 | Zero heap allocation on hot core, overlay, and app paths | `@budget(max_heap_allocs: 0)` suites in `blood/vein_core/verify_tests.blood`, `blood/vein_overlay/budget_tests.blood`, and `blood/vein_app/onboarding_tests.blood` |
 | Hermetic `trade2` / `poe2scout` HTTP error & retry semantics | `blood/vein_trade/mock_http_tests.blood` + `blood/vein_trade/http_bridge_tests.blood` |
 | WCAG contrast floors across Vein's obsidian-crimson palette | `pkg/color` contrast test in `blood/vein_app/model_tests.blood` |
 | Overlay lifecycle, rate-limiter, and Smart Preselect v2 invariants | `blood/vein_core/*_verify_tests.blood` (`pkg/verify` BFS models, mutation gates, and shrinking property tests) |
 | Declarative rules over hardcoded pricing/filter hotfixes | `SmartRuleSet` (`smart_rules.json` / `ee2_parity.json`) + `blood/vein_core/smart_rules*.blood` + rule tests in `ee2_parity_tests.blood` & `filter_state_tests.blood` |
-| Zero-import Blood-WASM artifacts (`vein-web.wasm`, `vein-ui.wasm`) & frontend type safety | `site/wasm/build.sh` (`WebAssembly.Module.imports` check) + `cd site && npm run typecheck` |
+| Zero-import Blood-WASM artifacts (`vein-web.wasm`, `vein-ui.wasm`, `site/target/page.wasm`), `blood-web` static build & frontend type safety | `site/wasm/build.sh` + `site/build.sh` (`WebAssembly.Module.imports` check) + `cd site && npm run typecheck && npx cf build` |
 | Reproducible dependency resolution | Committed `blood/package.lock` (`blood pkg lock` / `blood pkg fetch`) + `flake.lock` |
 
 ## Honest Error Variants

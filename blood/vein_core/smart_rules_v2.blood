@@ -230,13 +230,13 @@ pub fn normal_augment_sockets(category: ItemCat, name: Option<str>) -> u32 {
 
 /// Returns the EE2 `maxUsefulItemLevel` cap for a category (`1` means ilvl is excluded).
 @inline
-pub fn ee2_ilvl_cap(category: ItemCat, cfg: view Ee2ItemFilterRules) -> u32 {
+pub fn ee2_ilvl_cap(category: ItemCat, config: view Ee2ItemFilterRules) -> u32 {
     match category {
-        .Wand => cfg.ilvl_wand_cap
-        .Staff => cfg.ilvl_staff_cap
-        .Relic => cfg.ilvl_relic_cap
+        .Wand => config.ilvl_wand_cap
+        .Staff => config.ilvl_staff_cap
+        .Relic => config.ilvl_relic_cap
         .Tablet | .Jewel | .Waystone => 1
-        _ => cfg.ilvl_default_cap
+        _ => config.ilvl_default_cap
     }
 }
 

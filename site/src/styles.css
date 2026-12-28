@@ -1716,3 +1716,8 @@ footer a:hover {
     grid-column: 1 / -1;
   }
 }
+
+.bw-inline,
+.bw-block {
+  display: contents;
+}

@@ -9,7 +9,7 @@ export default defineConfig({
     domains: ["vein.luxus.ai"],
     assets: {
       htmlHandling: "auto-trailing-slash",
-      notFoundHandling: "none",
+      notFoundHandling: "404-page",
       runWorkerFirst: ["/api/*"],
     },
     observability: {

@@ -119,14 +119,14 @@ pub struct ModFilterBuildOptions {
 /// Builds a filter row from a parsed modifier using the default `count_groups` rules.
 pub fn ModFilterRow.from_parsed(
     modifier: vein_core.ParsedModifier,
-    opts: ModFilterBuildOptions,
+    options: ModFilterBuildOptions,
     danger_tag: Option<(str, vein_core.WaystoneDanger)>,
     anoint_summary: Option<str>,
 ) -> ModFilterRow {
     let defaults = vein_core.default_count_groups()
     ModFilterRow.from_parsed_with_groups(
         modifier,
-        opts,
+        options,
         danger_tag,
         anoint_summary,
         defaults.view_of(),
@@ -136,15 +136,15 @@ pub fn ModFilterRow.from_parsed(
 /// Builds a filter row from a parsed modifier using caller-supplied declarative `count_groups`.
 pub fn ModFilterRow.from_parsed_with_groups(
     modifier: vein_core.ParsedModifier,
-    opts: ModFilterBuildOptions,
+    options: ModFilterBuildOptions,
     danger_tag: Option<(str, vein_core.WaystoneDanger)>,
     anoint_summary: Option<str>,
     count_groups: [vein_core.CountGroupRuleDef],
 ) -> ModFilterRow {
-    let is_unique = opts.is_unique
-    let has_advanced_mods = opts.has_advanced_mods
-    let tolerance = opts.tolerance
-    let initial_selected = opts.initial_selected
+    let is_unique = options.is_unique
+    let has_advanced_mods = options.has_advanced_mods
+    let tolerance = options.tolerance
+    let initial_selected = options.initial_selected
     let eff_opt = vein_core.mod_effective_value(modifier.values.view_of())
     let has_value = eff_opt is .Some(_)
     let fixed_roll = is_unique

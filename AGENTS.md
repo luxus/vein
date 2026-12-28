@@ -33,7 +33,7 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 | `vein_web_ui` | First-Party (`strict`) | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports). |
 | `promo_video` | First-Party (`strict`) | Deterministic 10s 1080p60 showcase video generator. |
 | `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.24` (`41b020de0`, unchanged in `v0.0.25` / `427981f4d`) plus documented local patches. Do not edit unless backporting an upstream fix or patching `wgpu_linux.c`. |
-| `site/` (`vein_web`) | First-Party (`strict`) | Pure Blood-WASM FX/parser engine (`site/wasm/build.sh` → `site/public/vein-web.wasm` + `vein-ui.wasm`) and Cloudflare Workers showcase (`vein.luxus.ai`, `cf` CLI + `cloudflare.config.ts`). |
+| `site/` (`vein_site_app`, `vein_site_builder`, `vein_web`) | First-Party (`strict`) | `blood-web` SSR + lazy WASM islands (`site/build.sh` → `site/dist/assets/`), pure Blood-WASM FX/parser engine (`site/wasm/build.sh` → `site/public/vein-web.wasm` + `vein-ui.wasm`), thin ES-module bridges (`site/src/bridge/`), and Cloudflare Workers API (`site/src/worker.ts`, `cf` CLI + `cloudflare.config.ts`). |
 
 Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 `vein_platform`, `vein_core`. Library packages never depend on `vein_app`, `ui`,
@@ -42,9 +42,7 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 
 ## Common Mistakes & Anti-Bug Rules
 
-- **Zero lint suppressions.** Keep `blood/blood-lint.json` clean (`"allow": []`);
-  fix findings at the root instead of adding allowlist entries or widening
-  visibility. Mark affine handle structs properly.
+- **Zero lint suppressions & lexicon style.** Keep `blood/blood-lint.json` clean (`"lexicon": true`, `"allow": []`); follow Blood's `docs/style.md` (`f61f274e`: exact nouns for single-service/trait packages, no `*.Provider`, `*.Backend`, or `*Service`, no `opts`/`cfg` abbreviations). Fix findings at the root instead of adding allowlist entries or widening visibility. Mark affine handle structs properly.
 - **Zero-copy & value types on hot paths.** Prefer `[u8]` views, `get_view`,
   `Bytes`, and `@derive(Copy)` for small PODs over cloning strings or `Vec`s in
   loops. Guard hot helpers with `@budget(max_heap_allocs: 0)` tests where
@@ -106,7 +104,8 @@ Run inside `nix develop path:.` before reporting a change complete:
 - `nix develop path:. -c just vein-app` — native overlay binary (`blood/target/vein`)
 - `nix develop path:. -c just vein-chrome-sync` — Chrome Native Messaging host (`blood/target/vein-chrome-sync`)
 - `bash site/wasm/build.sh` — rebuilds & zero-import-checks `vein-web.wasm` and `vein-ui.wasm` inside `nix develop`
-- `cd site && npm run typecheck` — TypeScript check for the `vein.luxus.ai` showcase
+- `bash site/build.sh` — builds & zero-import-checks `site/target/page.wasm`, runs `vein_site_app` tests, and emits `site/dist/assets/` via `blood-web`
+- `cd site && npm run typecheck && npx cf build` — TypeScript check and Cloudflare Workers bundle for `vein.luxus.ai`
 - `nix build path:.#default` — full hermetic Nix package build
 
 UI host changes must additionally be verified live on a real Wayland (Hyprland)

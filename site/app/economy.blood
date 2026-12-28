@@ -1,0 +1,118 @@
+namespace vein_site_app
+
+pub struct EconomyState {
+    pub ticker: str
+}
+
+@derive(Copy)
+pub enum EconomyMsg {
+    Noop
+}
+
+pub fn economy_new(_init: str) -> EconomyState {
+    EconomyState { ticker: "Fetching live PoE 2 rates…" }
+}
+
+pub fn economy_init(_s: EconomyState, mut cmds: web.Cmds<EconomyMsg>) {
+    cmds.fetch_get(1u32, "/api/economy")
+}
+
+pub fn economy_draw(s: EconomyState, mut v: web.View<EconomyMsg>) {
+    v.span { v =>
+        v.class("status-pill")
+        v.attr("data-econ-ticker", "")
+        v.text(s.ticker)
+    }
+}
+
+pub fn economy_on(mut _s: EconomyState, move _msg: EconomyMsg, _ev: web.Event, mut _cmds: web.Cmds<EconomyMsg>) -> bool {
+    false
+}
+
+pub fn format_decimal_trim(val: f64) -> str {
+    let scaled_i = (val * 10.0 + if val >= 0.0 { 0.5 } else { -0.5 }).to_i64()
+    let whole = scaled_i / 10i64
+    let frac = scaled_i % 10i64
+    let abs_frac = if frac < 0i64 { -frac } else { frac }
+    if abs_frac == 0i64 {
+        "$whole"
+    } else {
+        "$whole.$abs_frac"
+    }
+}
+
+priv fn take_first_line(s: str) -> (str, str) {
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' {
+            return (s[0u64..i].clone(), s[(i + 1u64)..s.len()].clone())
+        }
+    }
+    (s.clone(), "")
+}
+
+priv fn parse_json_number_str(v: view std.json.Value) -> Option<str> {
+    match v {
+        std.json.Value.Number { value } => {
+            match (try std.num.parse_f64(value.text)) {
+                .Ok(n) if n > 0.0 && n == n => .Some(format_decimal_trim(n))
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+pub fn parse_economy_ticker(body: str) -> Option<str> {
+    let doc = match (try std.json.decode_value_bytes(body, 16)) {
+        .Ok(d) => d
+        .Err(_) => return .None
+    }
+    let ok = match doc.get_view("ok") {
+        .Some(std.json.Value.Bool { value }) => value
+        _ => false
+    }
+    if !ok {
+        return .None
+    }
+    let divine = match doc.get_view("divineInExalts") {
+        .Some(v) => match parse_json_number_str(v) {
+            .Some(s) => s
+            .None => return .None
+        }
+        .None => return .None
+    }
+    let league = match doc.get_view("league") {
+        .Some(std.json.Value.Str { value }) if !value.is_empty() => value.clone()
+        _ => return .None
+    }
+    let source = match doc.get_view("source") {
+        .Some(std.json.Value.Str { value }) => value.clone()
+        _ => ""
+    }
+    let src_tag = if source == "poe2scout" { "live" } else { "snapshot" }
+    .Some("1 Divine ≈ $divine Ex · $league ($src_tag)")
+}
+
+pub fn economy_notify(
+    mut s: EconomyState,
+    kind: u32,
+    req_id: u32,
+    payload: str,
+    mut _cmds: web.Cmds<EconomyMsg>,
+) -> bool {
+    if kind != web.HOST_FETCH_OK.to_u32() || req_id != 1u32 {
+        return false
+    }
+    let (status_str, body) = take_first_line(payload)
+    let status = (std.num.parse_u64(status_str.trim()) ?? 0u64)
+    if status < 200u64 || status >= 300u64 {
+        return false
+    }
+    match parse_economy_ticker(body) {
+        .Some(next) if next != s.ticker => {
+            s.ticker = next
+            true
+        }
+        _ => false
+    }
+}

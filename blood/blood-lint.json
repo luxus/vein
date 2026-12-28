@@ -1,4 +1,5 @@
 {
+  "lexicon": true,
   "allow": [],
   "affine": [
     "vein_platform.SystemTray",

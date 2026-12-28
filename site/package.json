@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "build:wasm": "bash wasm/build.sh",
-    "dev": "cf dev",
-    "build": "cf build",
+    "build:site": "bash build.sh",
+    "dev": "bash build.sh && cf dev",
+    "build": "bash build.sh && cf build",
     "deploy": "cf deploy",
     "typecheck": "tsc --noEmit"
   },

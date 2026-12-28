@@ -1,0 +1,9 @@
+Package {
+    name: "vein_site_app"
+    src: "."
+    entry: "vein_site_app.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*"] }
+}

@@ -1,0 +1,62 @@
+namespace vein_site_app
+
+pub struct VerState {
+    pub tag: str
+}
+
+@derive(Copy)
+pub enum VerMsg {
+    Noop
+}
+
+pub fn ver_new(init: str) -> VerState {
+    let trimmed = init.trim()
+    let tag = if trimmed.is_empty() { "v0.9.1" } else { trimmed.clone() }
+    VerState { tag }
+}
+
+pub fn ver_init(_s: VerState, mut _cmds: web.Cmds<VerMsg>) {
+    ()
+}
+
+pub fn ver_draw(s: VerState, mut v: web.View<VerMsg>) {
+    v.span { v =>
+        v.attr("data-release-tag", "")
+        v.text(s.tag)
+    }
+}
+
+pub fn ver_on(mut _s: VerState, move _msg: VerMsg, _ev: web.Event, mut _cmds: web.Cmds<VerMsg>) -> bool {
+    false
+}
+
+priv fn split_topic(payload: str) -> (str, str) {
+    for i in 0..payload.len() {
+        if payload.byte(i) == '\n' {
+            return (payload[0u64..i].clone(), payload[(i + 1u64)..payload.len()].clone())
+        }
+    }
+    (payload.clone(), "")
+}
+
+pub fn ver_notify(
+    mut s: VerState,
+    kind: u32,
+    _req_id: u32,
+    payload: str,
+    mut _cmds: web.Cmds<VerMsg>,
+) -> bool {
+    if kind != web.HOST_CUSTOM.to_u32() {
+        return false
+    }
+    let (topic, data) = split_topic(payload)
+    if topic != "release_tag" {
+        return false
+    }
+    let trimmed = data.trim()
+    if trimmed.is_empty() || trimmed == s.tag {
+        return false
+    }
+    s.tag = trimmed.clone()
+    true
+}

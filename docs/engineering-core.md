@@ -26,8 +26,11 @@ strictly lean and zero-allocation where practical.
    UTF-8 boundaries, and permissions before arithmetic or disk/state mutations.
    Propagate failures explicitly with `Result`/`Option`, `?`, `try`/`catch`, and
    `fails` (no blind panics or swallowed catches in production code). Keep
-   `blood/blood-lint.json` at zero allowlist suppressions (`"allow": []`); fix
-   root causes instead of silencing lints.
+   `blood/blood-lint.json` at `"lexicon": true` with zero allowlist
+   suppressions (`"allow": []`); follow Blood's `docs/style.md` (including
+   single-service exact nouns: no `*.Provider`, `*.Backend`, or `*Service`
+   names, and no `opts`/`cfg` abbreviations on public APIs). Fix root causes
+   instead of silencing lints.
 5. **Enforce rules in build config and CI.** Prefer the type system, compiler
    lints, static guards, `@budget` proofs, and invariant tests over prose
    reminders. Static gates must fail closed on missing data or parse errors.

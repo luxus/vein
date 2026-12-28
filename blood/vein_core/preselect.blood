@@ -115,9 +115,9 @@ pub fn plan_preselect(inp: view PreselectInput, mode: PreselectMode) -> Preselec
 pub fn plan_preselect_with_rules(
     inp: view PreselectInput,
     mode: PreselectMode,
-    cfg: view SmartScoringConfig,
+    config: view SmartScoringConfig,
 ) -> PreselectResult {
-    plan_preselect_impl(inp, mode, PreselectBugFlags {}, cfg)
+    plan_preselect_impl(inp, mode, PreselectBugFlags {}, config)
 }
 
 pub fn plan_preselect_with_flags(

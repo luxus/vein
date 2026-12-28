@@ -13,7 +13,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["@cloudflare/workers-types", "vite/client"]
+    "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/**/*.ts", "cloudflare.config.ts", "vite.config.ts"]
+  "include": ["src/worker.ts", "cloudflare.config.ts", "vite.config.ts"]
 }

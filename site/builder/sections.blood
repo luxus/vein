@@ -1,0 +1,440 @@
+namespace vein_site_builder
+
+priv fn ver_badge_spec(page_wasm: str) -> web.IslandSpec {
+    web.IslandSpec {
+        name: "ver_badge",
+        src: page_wasm.clone(),
+        trigger: .Load,
+        entry: "ver_badge",
+        class_name: "bw-inline",
+        resume: true,
+    }
+}
+
+priv fn economy_spec(page_wasm: str) -> web.IslandSpec {
+    web.IslandSpec {
+        name: "economy",
+        src: page_wasm.clone(),
+        trigger: .Load,
+        entry: "economy",
+        class_name: "bw-inline",
+        resume: true,
+    }
+}
+
+priv fn release_spec(page_wasm: str) -> web.IslandSpec {
+    web.IslandSpec {
+        name: "release",
+        src: page_wasm.clone(),
+        trigger: .Load,
+        entry: "release",
+        class_name: "bw-block",
+        resume: true,
+    }
+}
+
+pub fn draw_topbar(page_wasm: str, mut v: web.View<web.NoMsg>) {
+    v.header { v =>
+        v.class("topbar")
+        v.a("#top") { v =>
+            v.class("brand")
+            v.img("/vein-logo.png", "Vein logo") { v =>
+                v.width_attr("24")
+                v.height_attr("24")
+            }
+            v.span { v => v.text("VEIN") }
+        }
+        v.nav { v =>
+            v.class("topnav")
+            v.a("#trailer") { v => v.text("Film") }
+            v.a("#demo") { v => v.text("Demo") }
+            v.a("#features") { v => v.text("Features") }
+            v.a("#install") { v => v.text("Install") }
+            v.a("https://github.com/luxus/vein") { v =>
+                v.target_blank()
+                v.text("GitHub")
+            }
+            v.span { v =>
+                v.class("ver-badge")
+                v.island_of<web.NoMsg, vein_site_app.VerState, vein_site_app.VerMsg>(
+                    ver_badge_spec(page_wasm.clone()),
+                    vein_site_app.ver_new,
+                    vein_site_app.ver_draw,
+                )
+            }
+        }
+    }
+}
+
+pub fn draw_hero(page_wasm: str, web_wasm_url: str, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("hero")
+        v.div { v =>
+            v.class("hero-canvas-wrap")
+            v.canvas { v =>
+                v.id("hero-splash-canvas")
+                v.width_attr("300")
+                v.height_attr("340")
+                v.attr("data-web-wasm", web_wasm_url)
+                v.aria_label("Vein animated obsidian emblem with pulsing red fissure and dripping blood")
+            }
+        }
+        v.h1 { v => v.text("Price-check Path of Exile 2 at native speed.") }
+        v.p { v =>
+            v.class("hero-sub")
+            v.text("Vein is a native GPU overlay for Linux (Hyprland/Wayland) and Windows. Zero Electron, zero WebView — written in the Blood language with Smart Preselect v2, 10-language parsing, and live economy data.")
+        }
+        v.div { v =>
+            v.class("hero-ctas")
+            v.a("#install") { v =>
+                v.class("btn-vein btn-primary")
+                v.attr("data-drip-btn", "primary")
+                v.span { v =>
+                    v.text("Download ")
+                    v.island_of<web.NoMsg, vein_site_app.VerState, vein_site_app.VerMsg>(
+                        ver_badge_spec(page_wasm.clone()),
+                        vein_site_app.ver_new,
+                        vein_site_app.ver_draw,
+                    )
+                }
+            }
+            v.a("#demo") { v =>
+                v.class("btn-vein btn-secondary")
+                v.attr("data-drip-btn", "secondary")
+                v.span { v => v.text("Try Live Demo") }
+            }
+        }
+        v.div { v =>
+            v.class("nix-pill")
+            v.code { v => v.text("nix run github:luxus/vein") }
+            v.button { v =>
+                v.type_attr("button")
+                v.client_copy("nix run github:luxus/vein", "Copied")
+                v.text("Copy")
+            }
+        }
+        v.div { v =>
+            v.class("status-strip")
+            v.span { v =>
+                v.class("status-pill")
+                v.span { v => v.class("dot-live") }
+                v.span { v =>
+                    v.attr("data-wasm-pill", "")
+                    v.text("Loading WebAssembly…")
+                }
+            }
+            v.island_of<web.NoMsg, vein_site_app.EconomyState, vein_site_app.EconomyMsg>(
+                economy_spec(page_wasm),
+                vein_site_app.economy_new,
+                vein_site_app.economy_draw,
+            )
+        }
+    }
+}
+
+priv fn draw_pillar(mut v: web.View<web.NoMsg>, title: str, sub: str) {
+    v.div { v =>
+        v.class("trailer-pillar")
+        v.strong { v => v.text(title) }
+        v.span { v => v.text(sub) }
+    }
+}
+
+pub fn draw_trailer(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("section")
+        v.id("trailer")
+        v.div { v =>
+            v.class("section-head")
+            v.span { v =>
+                v.class("trailer-kicker")
+                v.text("1080p60 · Rendered in Blood")
+            }
+            v.h2 { v => v.text("See Vein in Action") }
+            v.p { v =>
+                v.text("Built in Blood for Path of Exile 2 — perfect Linux & Windows support, native GPU performance, full feature parity, and always free.")
+            }
+        }
+        v.div { v =>
+            v.class("trailer-shell")
+            v.div { v =>
+                v.class("trailer-frame")
+                v.video { v =>
+                    v.id("vein-trailer-video")
+                    v.bool_attr("controls", true)
+                    v.bool_attr("playsinline", true)
+                    v.attr("preload", "metadata")
+                    v.attr("poster", "/vein-trailer-poster.jpg")
+                    v.width_attr("1920")
+                    v.height_attr("1080")
+                    v.source { v =>
+                        v.src("/vein-trailer.mp4")
+                        v.type_attr("video/mp4")
+                    }
+                }
+            }
+            v.div { v =>
+                v.class("trailer-pillars")
+                draw_pillar(mut v, "Perfect Linux Support", "Hyprland · Wayland · Deck · Nix · Win")
+                draw_pillar(mut v, "6.5 MiB · 0 Electron", "Native GPU · 38 ms check")
+                draw_pillar(mut v, "Full Feature Parity", "EE2 · Sidekick · 10 languages")
+                draw_pillar(mut v, "Always Free · MIT", "Zero paywalls · Open source")
+            }
+        }
+    }
+}
+
+pub fn draw_demo(
+    ui_wasm_url: str,
+    econ_json_url: str,
+    stats_json_url: str,
+    aliases_json_url: str,
+    lb_json_url: str,
+    mut v: web.View<web.NoMsg>,
+) {
+    v.section { v =>
+        v.class("section")
+        v.id("demo")
+        v.div { v =>
+            v.class("section-head")
+            v.h2 { v => v.text("Try Vein in Your Browser") }
+            v.p { v =>
+                v.text("This is the real Vein desktop overlay compiled to WebAssembly (")
+                v.code { v => v.text("vein-ui.wasm") }
+                v.text("). Switch presets, explore Price Check, Search, Settings, and the 4-step Guide, or paste any PoE 2 ")
+                v.code { v => v.text("Ctrl+C") }
+                v.text(" item directly into the overlay.")
+            }
+        }
+        v.div { v =>
+            v.id("playground-root")
+            v.attr("data-ui-wasm", ui_wasm_url)
+            v.attr("data-econ-json", econ_json_url)
+            v.attr("data-stats-json", stats_json_url)
+            v.attr("data-aliases-json", aliases_json_url)
+            v.attr("data-lb-json", lb_json_url)
+        }
+    }
+}
+
+pub fn draw_features(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("section")
+        v.id("features")
+        v.div { v =>
+            v.class("section-head")
+            v.h2 { v => v.text("Built to price-check faster — and smarter.") }
+            v.p { v => v.text("Everything you need mid-map, without the bloat, guesswork, or bait listings.") }
+        }
+        v.div { v =>
+            v.class("bento")
+            v.article { v =>
+                v.class("card feature-card")
+                v.div { v =>
+                    v.class("feature-top")
+                    v.span { v =>
+                        v.class("feature-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("18")
+                            v.height_attr("18")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.9")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_path("M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z")
+                            v.svg_path("M9 12l2 2 4-4")
+                        }
+                    }
+                    v.span { v =>
+                        v.class("card-kicker")
+                        v.text("Price Intelligence")
+                    }
+                }
+                v.h3 { v => v.text("Beat Price-Fixers & Guesswork") }
+                v.p { v =>
+                    v.text("Automatically flags bait lowballs, normalizes currencies, matches flexible rare mods (")
+                    v.code { v => v.text("≥ 3 of 5") }
+                    v.text("), and relaxes dry searches in one click.")
+                }
+                v.div { v =>
+                    v.class("mini-preview")
+                    v.span { v => v.class("mp-price"); v.text("30 ex") }
+                    v.span { v => v.class("mp-pill mp-amber"); v.text("Moderate") }
+                    v.span { v => v.class("mp-pill mp-fixer"); v.text("1 fixer?") }
+                    v.span { v => v.class("mp-muted"); v.text("Clean ≈ 38 ex") }
+                    v.span { v => v.class("mp-chip"); v.text("Match 3/5") }
+                }
+            }
+            v.article { v =>
+                v.class("card feature-card")
+                v.div { v =>
+                    v.class("feature-top")
+                    v.span { v =>
+                        v.class("feature-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("18")
+                            v.height_attr("18")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.9")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_polygon { v =>
+                                v.attr("points", "12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2")
+                            }
+                        }
+                    }
+                    v.span { v =>
+                        v.class("card-kicker")
+                        v.text("Affix & Roll Radar")
+                    }
+                }
+                v.h3 { v => v.text("Spot Craftable Drops Instantly") }
+                v.p { v =>
+                    v.text("See open prefix/suffix slots at a glance, inline roll-quality bars with gold ")
+                    v.code { v => v.text("MAX") }
+                    v.text(" badges, Magic base checks, and auto-detected loot filters.")
+                }
+                v.div { v =>
+                    v.class("mini-preview")
+                    v.span { v => v.class("mp-pill mp-green"); v.text("2P/2S · 2 open") }
+                    v.span { v =>
+                        v.class("mp-bar-wrap")
+                        v.aria_hidden()
+                        v.span { v => v.class("mp-bar-fill") }
+                    }
+                    v.span { v => v.class("mp-pill mp-gold"); v.text("MAX") }
+                    v.span { v => v.class("mp-muted"); v.text("NeverSink") }
+                }
+            }
+            v.article { v =>
+                v.class("card feature-card")
+                v.div { v =>
+                    v.class("feature-top")
+                    v.span { v =>
+                        v.class("feature-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("18")
+                            v.height_attr("18")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.9")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_polygon { v =>
+                                v.attr("points", "13 2 3 14 12 14 11 22 21 10 12 10 13 2")
+                            }
+                        }
+                    }
+                    v.span { v =>
+                        v.class("card-kicker")
+                        v.text("Built for Gaming")
+                    }
+                }
+                v.h3 { v => v.text("Instant Overlay, Zero FPS Tax") }
+                v.p { v =>
+                    v.text("No Electron or Chromium draining RAM behind PoE 2. Opens in milliseconds with a 15-item instant history strip and full 10-language item parsing.")
+                }
+                v.div { v =>
+                    v.class("mini-preview")
+                    v.span { v => v.class("mp-stat"); v.text("Native GPU") }
+                    v.span { v => v.class("mp-stat"); v.text("0% Electron") }
+                    v.span { v => v.class("mp-stat"); v.text("10 Languages") }
+                    v.span { v => v.class("mp-stat"); v.text("15 History") }
+                }
+            }
+            v.article { v =>
+                v.class("card feature-card")
+                v.div { v =>
+                    v.class("feature-top")
+                    v.span { v =>
+                        v.class("feature-icon")
+                        v.aria_hidden()
+                        v.svg("0 0 24 24") { v =>
+                            v.width_attr("18")
+                            v.height_attr("18")
+                            v.attr("fill", "none")
+                            v.attr("stroke", "currentColor")
+                            v.attr("stroke-width", "1.9")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.svg_polyline { v => v.attr("points", "22 7 13.5 15.5 8.5 10.5 2 17") }
+                            v.svg_polyline { v => v.attr("points", "16 7 22 7 22 13") }
+                        }
+                    }
+                    v.span { v =>
+                        v.class("card-kicker")
+                        v.text("Connected to Wraeclast")
+                    }
+                }
+                v.h3 { v => v.text("Live Economy & Hover Diffs") }
+                v.p { v =>
+                    v.text("Real ")
+                    v.code { v => v.text("poe2scout") }
+                    v.text(" & ")
+                    v.code { v => v.text("poe.ninja") }
+                    v.text(" price curves, listing hover previews showing mods your item is missing, and optional Chrome session sync.")
+                }
+                v.div { v =>
+                    v.class("mini-preview")
+                    v.svg("0 0 54 16") { v =>
+                        v.class("mp-spark")
+                        v.width_attr("54")
+                        v.height_attr("16")
+                        v.aria_hidden()
+                        v.svg_polyline { v =>
+                            v.attr("fill", "none")
+                            v.attr("stroke", "#2ee58d")
+                            v.attr("stroke-width", "1.8")
+                            v.attr("stroke-linecap", "round")
+                            v.attr("stroke-linejoin", "round")
+                            v.attr("points", "1,13 11,11 20,12 31,7 41,8 53,2")
+                        }
+                    }
+                    v.span { v => v.class("mp-pill mp-green"); v.text("+15% 7d") }
+                    v.span { v => v.class("mp-chip"); v.text("Hover Diff") }
+                    v.span { v => v.class("mp-chip"); v.text("Trade (B)") }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_install(page_wasm: str, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("section")
+        v.id("install")
+        v.div { v =>
+            v.class("section-head")
+            v.h2 { v => v.text("Install Vein") }
+            v.p { v => v.text("Choose your platform. Free, open source, zero installers you don’t trust.") }
+        }
+        v.island_of<web.NoMsg, vein_site_app.ReleaseState, vein_site_app.ReleaseMsg>(
+            release_spec(page_wasm),
+            vein_site_app.release_new,
+            vein_site_app.release_draw,
+        )
+    }
+}
+
+pub fn draw_footer(mut v: web.View<web.NoMsg>) {
+    v.footer { v =>
+        v.span { v => v.text("Vein · Native Path of Exile 2 Price Checker · Built with Blood") }
+        v.span { v =>
+            v.a("https://github.com/luxus/vein") { v =>
+                v.target_blank()
+                v.text("GitHub")
+            }
+            v.text(" · ")
+            v.a("https://github.com/anomalyco/blood") { v =>
+                v.target_blank()
+                v.text("Blood Language")
+            }
+            v.text(" · Served from Cloudflare Workers")
+        }
+    }
+}
