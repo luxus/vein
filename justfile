@@ -29,11 +29,15 @@ blood-guards:
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_tool.main -o target/vein-tool
     ./blood/target/vein-tool guards .
 
-# Build the native Blood overlay (`pkg/ui`). Needs Clang 19+, wgpu-native v29, and
-# the Wayland/XCB/xkbcommon/FreeType/Fontconfig development packages.
+# Build the native Blood overlay (`pkg/ui` direct-dlopen EGL 1.5 + GLES 3.0). Needs Clang 19+
+# and the Wayland/XCB/xkbcommon/FreeType/Fontconfig/HarfBuzz development packages.
 vein-app:
     mkdir -p blood/target
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/scripts/ui-cc.sh" blood build vein_app.main -o target/vein
+
+# Render and validate canonical preview screenshots (set LIBGL_ALWAYS_SOFTWARE=1 in headless CI).
+screenshot-check:
+    python3 scripts/check_screenshots.py --render --bin blood/target/vein --out-dir blood/target/shots-verify
 
 # Build and run the overlay.
 run: vein-app
@@ -54,7 +58,7 @@ vein-chrome-sync:
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_chrome_sync.main -o target/vein-chrome-sync
 
 # Build the Linux x86_64 single-file Flatpak bundle in dist/.
-flatpak version="0.9.2":
+flatpak version="0.9.3":
     bash packaging/build-flatpak.sh "{{version}}"
 
 # Build the Chrome Web Store upload ZIP (strips pinned dev "key" and README.md).

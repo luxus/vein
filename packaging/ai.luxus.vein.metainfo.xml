@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.3" date="2026-12-28">
+      <description>
+        <p>Replaced Linux wgpu-native/Vulkan with a direct-dlopen EGL 1.5 + OpenGL ES 3.0 backend (zero GPU DT_NEEDED), ~10 ms wl_shm first-frame boot, persistent shader program binary cache, packed 1024x1024 sRGB icon atlas, isolated Linux splash child for 0 MiB hidden tray VRAM, lazy Fontconfig, foreground scratch trim and blur/hidden VRAM suspend, zero-idle eventfd event loop, and automated HW + llvmpipe screenshot verification.</p>
+      </description>
+    </release>
     <release version="0.9.2" date="2026-12-28">
       <description>
         <p>Aligned Linux wgpu adapter guard to Vulkan-only (matching upstream anomalyco/blood#4085 / #4250), enabled strict Blood lexicon lints across library packages, and migrated vein.luxus.ai to blood-web SSR and zero-import WASM islands.</p>

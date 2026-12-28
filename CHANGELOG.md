@@ -4,6 +4,25 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-28
+
+### Added
+
+- **Direct-`dlopen` EGL 1.5 + OpenGL ES 3.0 Linux Backend:** Replaced `wgpu-native` / Vulkan on Linux with direct `dlopen(..., RTLD_LAZY | RTLD_LOCAL)` loading of `libEGL.so.1`, `libGLESv2.so.2`, and `libwayland-egl.so.1` (`blood/vendor/ui/linux/gles_linux.c`, `gles_shaders.h`, `gles_prog_cache.h`, `gles_icon_atlas.h`, `gles_text_measure.c`). Zero GPU libraries remain in `DT_NEEDED`.
+- **Instant `wl_shm` First-Frame Boot & Persistent Shader Binary Cache:** Commits a static `wl_shm` frame before EGL/Fontconfig initialization (including `defer_show` and re-show paths) for ~10 ms time-to-first-frame on Wayland, caches linked GLES3 programs in `$XDG_CACHE_HOME/vein/gles-progs-v1.bin` (`glProgramBinary`), and calls `glReleaseShaderCompiler()` after linking.
+- **Packed 1024×1024 `GL_SRGB8_ALPHA8` Icon Atlas:** Packs small PoE 2 currency/item icons (`<= 128×128`) into shared 8×8 atlas pages (up to 4 pages / 256 icons) with 1 px edge replication.
+- **Active VRAM Management & Zero-Idle `eventfd` Event Loop:** Added 2 s foreground scratch FBO/RBO trim, 3 s blur/hidden `eglTerminate()` suspend with pre-swap FB0 `wl_shm` snapshot + lossless texture restore (`saved_rgba`), isolated Linux `--splash` child process (`posix_spawn` + `pidfd`) so hidden tray mode never loads `libEGL` (`0 MiB` VRAM), deferred heavy DB/economy/icon startup work off the UI thread, and full `eventfd` FD-driven `poll(..., -1)` wakes (`blood/vein_platform/linux_runtime.{c,blood}`, `blood/vein_app/idle_lifecycle.blood`).
+- **Automated Headless Screenshot Gate (`just screenshot-check`):** Added `scripts/check_screenshots.py` (pure Python stdlib PNG decoder) checking dimensions, luma, stddev, alpha, and optional baseline pixel-diff across `popup`, `search`, `settings`, and `startup-splash`, including `LIBGL_ALWAYS_SOFTWARE=1` verification in CI.
+
+### Changed
+
+- **Lazy Fontconfig & Clean Software EGL Headless Selection:** Deferred `FcInit()` and system `FcFontMatch()` calls in `text_linux.c` / `gles_text_measure.c` until a system/fallback slot is actually needed (Inter TTF paths never trigger Fontconfig), and prioritized `EGL_PLATFORM_SURFACELESS_MESA` under `LIBGL_ALWAYS_SOFTWARE=1` to eliminate Mesa warnings on GPU hosts.
+- **Release Packaging & CI:** Enabled `--release` + `strip` and a `DT_NEEDED` guard in `.github/workflows/release.yml`, added `scripts/` to the CI binary filter, updated `flake.nix` (`libglvnd` + `wayland` runtime `dlopen` wrapper), and refreshed `README.md` and `docs/blood-ui-gaps.md`.
+
+### Removed
+
+- **Linux `wgpu-native` / Vulkan Dependency:** Removed `blood/vendor/ui/linux/wgpu_linux.c`, `blood-ui` Nix dependency, and bundled `libwgpu_native.so` (~9.21 MiB saved; Windows D3D12 and macOS Metal remain untouched).
+
 ## [0.9.2] - 2026-12-28
 
 ### Changed

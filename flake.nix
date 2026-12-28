@@ -20,17 +20,28 @@
   outputs =
     { self, blood-nix, nixpkgs }:
     let
-      version = "0.9.2";
+      version = "0.9.3";
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f:
         nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
+
+      runtimeDeps = pkgs: with pkgs; [
+        fontconfig
+        freetype
+        harfbuzz
+        libxcb
+        libxkbcommon
+        wayland
+        dbus.lib
+        libglvnd
+      ];
 
       mkVein =
         system: pkgs:
         let
           bloodLib = blood-nix.lib.${system};
-          bloodUi = blood-nix.packages.${system}.blood-ui;
           binPath = pkgs.lib.makeBinPath [ pkgs.wl-clipboard pkgs.xclip pkgs.xdg-utils ];
+          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland ];
         in
         bloodLib.buildBloodPackage {
           pname = "vein";
@@ -40,8 +51,18 @@
           release = true;
           doCheck = true;
 
-          nativeBuildInputs = [ pkgs.makeWrapper ];
-          buildInputs = [ bloodUi pkgs.dbus ];
+          nativeBuildInputs = [ pkgs.makeWrapper pkgs.pkg-config ];
+          buildInputs = runtimeDeps pkgs;
+
+          env = {
+            NIX_CFLAGS_COMPILE = builtins.concatStringsSep " " [
+              "-isystem ${pkgs.lib.getDev pkgs.harfbuzz}/include/harfbuzz"
+              "-isystem ${pkgs.lib.getDev pkgs.freetype}/include/freetype2"
+              "-DUI_LINUX_HAS_SHELL=1"
+              "-DUI_LINUX_HAS_TEXT=1"
+              "-DUI_LINUX_HAS_GLES=1"
+            ];
+          };
 
           postBuild = ''
             blood build vein_chrome_sync.main --release -o "$TMPDIR/blood-out/bin/vein-chrome-sync"
@@ -72,6 +93,7 @@
 
             wrapProgram "$out/bin/vein" \
               --set-default VEIN_DATA "$out/share/vein/data" \
+              --prefix LD_LIBRARY_PATH : "${dlopenPath}" \
               --suffix PATH : "${binPath}"
           '';
 
@@ -103,14 +125,15 @@
 
       devShells = forAllSystems (system: pkgs:
         let
-          bloodUi = blood-nix.packages.${system}.blood-ui;
+          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland ];
         in
         {
           default = blood-nix.lib.${system}.mkDevShell {
             src = ./blood;
-            buildInputs = [ bloodUi pkgs.dbus ];
+            buildInputs = runtimeDeps pkgs;
             packages = [
               pkgs.just
+              pkgs.python3
               pkgs.wl-clipboard
               pkgs.xclip
               pkgs.xdg-utils
@@ -118,11 +141,10 @@
               pkgs.file
             ];
             shellHook = ''
-              export VEIN_WGPU_INCLUDE="${bloodUi.dev}/include"
-              export VEIN_WGPU_LIB="${bloodUi}/lib"
+              export LD_LIBRARY_PATH="${dlopenPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               echo "Vein — PoE 2 Price Checker written in Blood"
               echo "just ci        — check, test, guards"
-              echo "just vein-app  — build the overlay"
+              echo "just vein-app  — build the overlay (EGL 1.5 + GLES 3.0)"
             '';
           };
         });

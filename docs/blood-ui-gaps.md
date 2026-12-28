@@ -1,6 +1,6 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.2`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.3`** +
 Blood **`v0.0.25`** (`427981f4d5a53da52eaa1f70b75170bd23c2de46`) +
 `grisetio/blood-nix` **`v0.6.0`** (`ce933903670d402ed4b2dcd1040fa4c2501c8c09`)
 (2026-12-26): signature Vein Bloody obsidian-crimson UI, transparent
@@ -46,9 +46,10 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
   still disallows `Cap.Unsafe` for external `.blood/pkgs/*` dependencies, so local
   vendoring remains required).
 - `blood/cc.sh` expands Blood's `@response-file` link invocations for wrapped compilers.
-- `blood/scripts/ui-cc.sh` builds the native Linux `pkg/ui` host against Clang,
-  `wgpu-native` **`v29.0.1.1`** (via `VEIN_WGPU_INCLUDE`/`VEIN_WGPU_LIB` from `blood-ui`
-  or `VEIN_WGPU_PREFIX` fallback), and Wayland/XCB/xkbcommon/FreeType/Fontconfig/HarfBuzz.
+- `blood/scripts/ui-cc.sh` builds the native Linux `pkg/ui` host against Clang
+  and Wayland/XCB/xkbcommon/FreeType/Fontconfig/HarfBuzz with `-DUI_LINUX_HAS_GLES=1`.
+  `libEGL.so.1`, `libGLESv2.so.2`, and `libwayland-egl.so.1` are loaded lazily via
+  `dlopen(..., RTLD_LAZY | RTLD_LOCAL)` at runtime (zero `wgpu`/Vulkan/EGL `DT_NEEDED`).
 - `site/wasm/build.sh` runs `blood check`/`blood test` inside `nix develop path:.`
   (`0.0.25`) and compiles two zero-import WASM modules:
   - `site/public/vein-web.wasm` (~131 KB, FX & parser engine from `site/wasm/`),
@@ -74,10 +75,15 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 
 ## Local `vendor/ui` patches
 
-- **`blood/vendor/ui/linux/wgpu_linux.c`**: explicitly pass `WGPUInstanceExtras`
-  (`Vulkan`-only backend, matching `aopts.backendType = WGPUBackendType_Vulkan` and
-  upstream `#4250`) and wire `wgpuSetLogCallback` / `BLOODCHECK_WGPU_LOG`
-  (default `Off`) for NixOS/wgpu-native v29 compatibility.
+- **`blood/vendor/ui/linux/gles_{linux.c,shaders.h,prog_cache.h,icon_atlas.h,text_measure.c}`**:
+  replaces `wgpu-native` / Vulkan on Linux with direct-`dlopen` EGL 1.5 + GLES 3.0
+  (zero GPU libs in `DT_NEEDED`), sRGB FBO (`GL_RENDERBUFFER` `GL_SRGB8_ALPHA8`)
+  with NVIDIA Wayland double-gamma guard (`GL_FRAMEBUFFER_SRGB_EXT` disabled before
+  `glBlitFramebuffer`) and `RGBA16F` `lin2srgb` fallback, `$XDG_CACHE_HOME/vein/gles-progs-v1.bin`
+  program binary cache (`GL_NUM_PROGRAM_BINARY_FORMATS > 0`, keyed by vendor/renderer/version/app-version/sources),
+  1024×1024 8×8 `GL_SRGB8_ALPHA8` icon atlas with 1px edge clamp replication,
+  `wl_shm` CPU first-frame boot, 2s foreground scratch FBO/RBO trim, 3s blur/hidden
+  `wl_shm` snapshot + `eglTerminate()` VRAM suspend, and `eventfd`-driven zero-idle `poll(-1)`.
 - **`blood/vendor/ui/linux/text_linux.c` & `wgpu_linux.c`**: replace the single
   static fallback face (`DejaVu Sans` / `Noto Sans`) with a 16-slot dynamic
   Fontconfig fallback chain (`FC_CHARSET` + `FC_COLOR = FcFalse`) so CJK, Thai,
@@ -159,9 +165,9 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 | Web / WASM (`vein.luxus.ai`) | `bash site/wasm/build.sh` (zero host imports for `vein-web.wasm` & `vein-ui.wasm`), `host.js` byte-for-byte parity, `cd site && npm run typecheck` | Live browser visual smoke check after deploys |
 | Windows D3D12 / Win32 | GitHub Actions `windows` job compiles `vein.exe` & `vein-chrome-sync.exe` and smoke-tests `dumpbin` + `VersionInfo` + `parse` | Interactive desktop test of `WH_KEYBOARD_LL`, `SendInput`, Named Pipe IPC, XInput gamepad, DPI scaling, Chrome HKCU sync |
 
-**Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` Vulkan-only + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
+**Note when syncing `v0.0.26`:** Re-apply our Linux EGL 1.5 + GLES 3.0 backend patches (`gles_linux.c`, `gles_shaders.h`, `gles_prog_cache.h`, `gles_icon_atlas.h`, `gles_text_measure.c`, lazy Fontconfig in `text_linux.c`, `wl_shm` boot/suspend in `wayland_linux.c`, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
 
-## Progress (`v0.9.2`)
+## Progress (`v0.9.3`)
 
 | Area | Target | Status | Notes |
 |---|---|---|---|
@@ -198,7 +204,7 @@ Also preserved from `v0.0.23` (`f3fc22cb`) + Wave 1/2:
 3. **Wayland IME** — routed through `EV_PREEDIT` / `EV_COMMIT`.
 4. **Symbol / file / emoji icons & shaped glyphs on Linux** — `linux_lower_icons` works without a BGRA8 atlas; glyph atlas allows up to 2048px (`#4627`) and shaped-glyph scratch buffer grows past 4096 (`#4603`).
 5. **Single-line text fields, focused-key priority & Linux scroll** — `033f14b0`, `100ed29d`, `#4975` (focus-owned `View.on_key` bindings in `view_item_search.blood`), and `#4477`.
-6. **`grisetio/blood-nix` hermetic Nix builds** — `v0.6.0` (`ce933903`) supplies `blood` `0.0.25` + `blood-ui` (`wgpu-native 29.0.1.1`).
+6. **`grisetio/blood-nix` hermetic Nix builds** — `v0.6.0` (`ce933903`) supplies `blood` `0.0.25` + `libglvnd`/`wayland` runtime deps for direct-`dlopen` EGL 1.5 + GLES 3.0.
 7. **Right/middle-click delivery** (`5e1ab940b`, `#299`) across Wayland, X11, and Win32; opt-in via `right_click_exclude_mod`.
 8. **Wayland clipboard polling (`a70fa8c62`), wgpu adapter guard (`a6cfff92a`), and dynamic image buffers (`a79a023c6`)**.
 

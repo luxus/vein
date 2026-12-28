@@ -3,20 +3,14 @@
 #   - vein-<version>-x86_64.AppImage (+ .sha256)
 #
 # Expects blood/target/vein, blood/target/vein-chrome-sync,
-# VEIN_WGPU_PREFIX (default: ~/.local/wgpu-native), linuxdeploy, and
-# linuxdeploy-plugin-appimage on PATH.
+# linuxdeploy, and linuxdeploy-plugin-appimage on PATH.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-0.9.2}"
-wgpu="${VEIN_WGPU_PREFIX:-$HOME/.local/wgpu-native}"
+version="${1:-0.9.3}"
 
 if [[ ! -f "$root/blood/target/vein" ]]; then
   echo "error: blood/target/vein not found" >&2
-  exit 1
-fi
-if [[ ! -f "$wgpu/lib/libwgpu_native.so" ]]; then
-  echo "error: $wgpu/lib/libwgpu_native.so not found" >&2
   exit 1
 fi
 
@@ -35,7 +29,6 @@ install -Dm755 "$root/blood/target/vein" "$appdir/usr/bin/vein"
 if [[ -f "$root/blood/target/vein-chrome-sync" ]]; then
   install -Dm755 "$root/blood/target/vein-chrome-sync" "$appdir/usr/bin/vein-chrome-sync"
 fi
-install -Dm755 "$wgpu/lib/libwgpu_native.so" "$appdir/usr/lib/libwgpu_native.so"
 install -m644 "$root/blood/vein_app/data/"*.json "$root/blood/vein_app/data/"*.ndjson "$root/blood/vein_app/data/"*.png \
   "$appdir/usr/share/vein/data/"
 install -m644 "$root/blood/vein_app/data/locales/"*.json \
@@ -52,7 +45,6 @@ fi
 cd "$work"
 linuxdeploy_args=(
   --appdir "$appdir"
-  --library "$wgpu/lib/libwgpu_native.so"
   --desktop-file "$root/packaging/vein.desktop"
   --icon-file "$root/packaging/vein.png"
   --output appimage

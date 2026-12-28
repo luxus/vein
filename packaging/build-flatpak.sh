@@ -3,27 +3,16 @@
 #   - vein-<version>-x86_64.flatpak (+ .sha256)
 #
 # Uses only the standard `flatpak` CLI (no heavy SDK download needed).
-# Expects blood/target/vein and libwgpu_native.so via VEIN_WGPU_LIB or
-# VEIN_WGPU_PREFIX (default: ~/.local/wgpu-native).
+# Expects blood/target/vein (EGL 1.5 + GLES 3.0 loaded via dlopen at runtime).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-0.9.2}"
+version="${1:-0.9.3}"
 app_id="ai.luxus.vein"
 runtime="org.freedesktop.Platform/x86_64/24.08"
 
 if [[ ! -f "$root/blood/target/vein" ]]; then
   echo "error: blood/target/vein not found" >&2
-  exit 1
-fi
-
-wgpu_lib=""
-if [[ -n "${VEIN_WGPU_LIB:-}" && -f "${VEIN_WGPU_LIB}/libwgpu_native.so" ]]; then
-  wgpu_lib="${VEIN_WGPU_LIB}/libwgpu_native.so"
-elif [[ -f "${VEIN_WGPU_PREFIX:-$HOME/.local/wgpu-native}/lib/libwgpu_native.so" ]]; then
-  wgpu_lib="${VEIN_WGPU_PREFIX:-$HOME/.local/wgpu-native}/lib/libwgpu_native.so"
-else
-  echo "error: libwgpu_native.so not found (set VEIN_WGPU_LIB or VEIN_WGPU_PREFIX)" >&2
   exit 1
 fi
 
@@ -59,10 +48,6 @@ mkdir -p \
 install -Dm755 "$root/blood/target/vein" "$app/bin/vein"
 if [[ -f "$root/blood/target/vein-chrome-sync" ]]; then
   install -Dm755 "$root/blood/target/vein-chrome-sync" "$app/bin/vein-chrome-sync"
-fi
-install -Dm755 "$wgpu_lib" "$app/lib/libwgpu_native.so"
-if command -v patchelf >/dev/null 2>&1; then
-  patchelf --set-rpath '$ORIGIN/../lib' "$app/bin/vein"
 fi
 
 install -m644 "$root/blood/vein_app/data/"*.json "$root/blood/vein_app/data/"*.ndjson "$root/blood/vein_app/data/"*.png \

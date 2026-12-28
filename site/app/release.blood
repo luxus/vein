@@ -30,9 +30,9 @@ priv const FALLBACK_RELEASES_URL: str = "https://github.com/luxus/vein/releases"
 
 pub fn release_new(_init: str) -> ReleaseState {
     ReleaseState {
-        tag: "v0.9.2",
+        tag: "v0.9.3",
         linux_flatpak_url: FALLBACK_RELEASES_URL,
-        linux_flatpak_meta: "vein-0.9.2-x86_64.flatpak · Sandboxed bundle",
+        linux_flatpak_meta: "vein-0.9.3-x86_64.flatpak · Sandboxed bundle",
         linux_tarball_url: FALLBACK_RELEASES_URL,
         linux_tarball_meta: "x86_64 · .tar.gz · Extract & run",
         windows_installer_url: FALLBACK_RELEASES_URL,

@@ -13,7 +13,7 @@ Live Blood-WASM demo & downloads: **https://vein.luxus.ai**
 conservative `trade2` query, fetches listings, and shows a compact overlay HUD
 with the price distribution and the cheapest sellers.
 
-## Status (`v0.9.2`)
+## Status (`v0.9.3`)
 
 Vein is a native overlay HUD with:
 
@@ -37,10 +37,11 @@ Vein is a native overlay HUD with:
 - global hotkeys and native system tray on both Windows (`WH_KEYBOARD_LL` + Win32 tray) and Linux (Hyprland `zwlr_layer_shell_v1` overlay + `StatusNotifierItem` tray),
 - companion Chrome MV3 extension (`extensions/chrome-sync/`) and native messaging host (`vein-chrome-sync`, `io.vein.sync`) for local-only session cookie sync.
 
-Footprint on the reference Hyprland/NVIDIA host: **~6.5 MiB** release binary
-(incl. bundled UI host), **~135–140 MiB** RSS with the NVIDIA Vulkan ICD selected.
-Default Vulkan discovery loads every Mesa ICD (llvmpipe/LLVM) and lands higher; set
-`VK_ICD_FILENAMES` to the NVIDIA ICD in the launcher if that matters.
+Footprint on the reference Hyprland/NVIDIA host: **~6.9 MiB** stripped `--release`
+binary with **zero** bundled GPU libraries (`libEGL`/`libGLESv2`/`libwayland-egl`
+loaded on demand via `dlopen`), **~10 ms** Wayland `wl_shm` first-frame boot,
+**0 MiB** VRAM in hidden tray mode (isolated `--splash` child), and **~0.0 %**
+idle CPU via blocking `eventfd` `poll(..., -1)`.
 
 Remaining upstream `pkg/ui` platform gaps (Wayland horizontal scroll,
 per-rect click-through, `UI_CAP_ICONS`, AT-SPI2, and `pkg/ui/desktop` on Linux)
@@ -61,7 +62,7 @@ A portable `vein-<version>-windows-x86_64.zip` archive is also published on ever
 
 ```nix
 # In your NixOS flake inputs:
-vein.url = "github:luxus/vein/v0.9.2";
+vein.url = "github:luxus/vein/v0.9.3";
 
 # In environment.systemPackages or home.packages:
 inputs.vein.packages.${pkgs.system}.default
@@ -104,17 +105,15 @@ Requirements:
 
 - **Using Nix (recommended):** run `nix develop path:.` (powered by
   [`grisetio/blood-nix`](https://github.com/grisetio/blood-nix) pinned to
-  `v0.5.0` / `57c3a3ce`), which supplies Blood **`v0.0.24`**, `blood-ui` (`wgpu-native`
-  `v29.0.1.1`), Clang, `lld`, and all Linux GUI development libraries
-  automatically.
+  `v0.6.0` / `ce933903`), which supplies Blood **`v0.0.25`**, Clang, `lld`,
+  `libglvnd`, `wayland`, and all Linux GUI development libraries automatically.
   - Note: if your host `PATH` has an older `blood` (e.g. `0.0.22`/`0.0.23`), always run
     builds and checks inside `nix develop path:.`.
 - Without Nix:
-  - Blood **`v0.0.24`** compiler (`pkg/ui` is vendored under `blood/vendor/ui`),
+  - Blood **`v0.0.25`** compiler (`pkg/ui` is vendored under `blood/vendor/ui`),
   - Clang 19+ and the development packages for Wayland, XCB (xcb + xcb-randr),
-    xkbcommon, FreeType, Fontconfig (and HarfBuzz for text),
-  - `wgpu-native` v29 headers and library via `VEIN_WGPU_PREFIX` (default
-    `~/.local/wgpu-native`) or split `VEIN_WGPU_INCLUDE` / `VEIN_WGPU_LIB`.
+    xkbcommon, FreeType, Fontconfig, and HarfBuzz (plus runtime `libEGL.so.1`,
+    `libGLESv2.so.2`, and `libwayland-egl.so.1` loaded via `dlopen`).
 
 ```sh
 nix develop path:.
@@ -139,9 +138,9 @@ wl-paste | ./blood/target/vein --headless
 ```
 
 `blood/scripts/ui-cc.sh` wraps the host compiler: it expands Blood's response
-files, replays `NIX_CFLAGS_COMPILE` on Nix, and locates `wgpu-native` (either
-`blood-ui`'s split `VEIN_WGPU_INCLUDE`/`VEIN_WGPU_LIB` or `VEIN_WGPU_PREFIX`)
-and XCB. On a regular Linux distribution with headers in the system paths,
+files, replays `NIX_CFLAGS_COMPILE` on Nix, and compiles the vendored Linux
+EGL 1.5 + GLES 3.0 backend (`-DUI_LINUX_HAS_GLES=1`) with XCB/Wayland/text
+headers. On a regular Linux distribution with headers in the system paths,
 `BLOOD_CC=clang` also works.
 
 Data files (`blood/vein_app/data/*.json`, `*.ndjson`, `*.png`, `locales/*.json`)
@@ -158,6 +157,7 @@ just blood-check       # type-check + strict lint (incl. vein_web_ui)
 just blood-dead        # dead-code audit (Wave 2 guards-hardener)
 just blood-test        # unit tests, pkg/verify proofs, mock-HTTP & @budget suites
 just blood-guards      # repo guardrails + dependency budget
+just screenshot-check  # headless PNG luma/stddev/alpha gate (use LIBGL_ALWAYS_SOFTWARE=1 in CI)
 just ci                # all of the above
 bash site/wasm/build.sh        # rebuild + zero-import verify vein-web.wasm & vein-ui.wasm
 (cd site && npm run typecheck) # TypeScript check for vein.luxus.ai
@@ -177,7 +177,7 @@ nix build path:.#default       # full hermetic Nix package build
 | `blood/vein_chrome_sync` | standalone Chrome Native Messaging host (`io.vein.sync`) for Linux Unix socket / Windows Named Pipe IPC |
 | `blood/vein_web_ui` | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports) |
 | `blood/promo_video` | deterministic 10s 1080p60 showcase video generator |
-| `blood/vendor/ui`, `blood/vendor/abi` | vendored `pkg/ui` (retained UI, Wayland/X11/Win32/web host, wgpu) and `abi` from Blood `v0.0.24` (`41b020de0`) + local patches |
+| `blood/vendor/ui`, `blood/vendor/abi` | vendored `pkg/ui` (retained UI, Wayland/X11/Win32/web host, Linux direct-`dlopen` EGL 1.5 + GLES 3.0) and `abi` from Blood `v0.0.24` (`41b020de0`) + local patches |
 | `extensions/chrome-sync` | Manifest V3 companion Chrome extension for local cookie sync |
 | `site/` | Blood-WASM engines (`site/wasm` → `vein-web.wasm`, `vein_web_ui` → `vein-ui.wasm`) and Cloudflare Workers showcase (`vein.luxus.ai`) |
 | `docs/blood-ui-gaps.md` | migration ledger, backport log, and remaining `pkg/ui` platform gaps |

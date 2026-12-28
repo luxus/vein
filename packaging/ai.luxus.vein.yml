@@ -23,7 +23,6 @@ modules:
     build-commands:
       - install -Dm755 vein /app/bin/vein
       - install -Dm755 vein-chrome-sync /app/bin/vein-chrome-sync
-      - install -Dm755 lib/libwgpu_native.so /app/lib/libwgpu_native.so
       - install -d /app/share/vein/data/locales /app/share/vein/fonts /app/share/vein/extensions/chrome-sync
       - install -m644 data/*.json data/*.ndjson data/*.png /app/share/vein/data/
       - install -m644 data/locales/*.json /app/share/vein/data/locales/
@@ -34,7 +33,7 @@ modules:
       - install -Dm644 vein.png /app/share/icons/hicolor/256x256/apps/ai.luxus.vein.png
     sources:
       - type: archive
-        url: https://github.com/luxus/vein/releases/download/v0.9.2/vein-0.9.2-x86_64-unknown-linux-gnu.tar.gz
+        url: https://github.com/luxus/vein/releases/download/v0.9.3/vein-0.9.3-x86_64-unknown-linux-gnu.tar.gz
         sha256: REPLACE_WITH_RELEASE_TARBALL_SHA256
       - type: file
         path: ai.luxus.vein.desktop
