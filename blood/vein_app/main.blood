@@ -33,6 +33,8 @@ pub fn main() -> u8 {
             code
         } else if wants_headless() {
             headless()
+        } else if has_arg("--splash") {
+            run_splash_only()
         } else {
             run_app()
         }
@@ -104,7 +106,10 @@ priv fn run_app() -> u8 needs {
     }
     defer sh.close()
     let use_canvas = sh.uses_layer_shell()
-    fonts_install(mut sh)
+    let ui_assets_loaded = !start_hidden
+    if ui_assets_loaded {
+        fonts_install(mut sh)
+    }
     if !use_canvas {
         let _ = sh.set_window_level(ui.WindowLevel.Floating)
         let _ = sh.set_min_size(240.0, 40.0)
@@ -121,7 +126,9 @@ priv fn run_app() -> u8 needs {
     }
     let is_visible = !start_hidden
 
-    // On Linux, watch trigger socket and evdev keyboard descriptors directly via `Window.watch_fd`.
+    let worker_wake_tok = vein_platform.wake_open()
+    let watcher_wake_tok = vein_platform.wake_open()
+    let worker_wake = watch_wake_fd(sh, worker_wake_tok)
     let linux_server: Option<vein_platform.TriggerServer> = if std.os.target() is .Linux {
         vein_platform.TriggerServer.bind().ok()
     } else {
@@ -145,7 +152,7 @@ priv fn run_app() -> u8 needs {
         .None
     }
     let splash = StartupSplashHolder {}
-    splash_init_if_hidden(mut splash, start_hidden, settings, system_tray)
+    splash_init_if_hidden(mut splash, sh, start_hidden, settings, system_tray)
     defer { splash_close_and_reset(mut splash) }
     let last_tray_league = settings.league.clone()
     let last_tray_zone: Option<str> = .None
@@ -158,48 +165,27 @@ priv fn run_app() -> u8 needs {
     } else {
         .None
     }
-    let evdev_wakes: Vec<ui.FdWake> = []
-    if linux_evdev is .Some(ev) {
-        let fds = ev.raw_fds()
-        for fi in 0..fds.len() {
-            if fds[fi] >= 0 {
-                if sh.watch_fd(fds[fi], 0u32) is .Some(w) {
-                    evdev_wakes.push(move w)
-                }
-            }
-        }
+    let evdev_wakes = match linux_evdev {
+        .Some(ev) => watch_fd_list(sh, ev.raw_fds().view_of())
+        .None => []
     }
     let linux_wheel: Option<vein_platform.EvdevWheelListener> = if std.os.target() is .Linux && settings.stash_scroll_enabled {
         vein_platform.EvdevWheelListener.open().ok()
     } else {
         .None
     }
-    let wheel_wakes: Vec<ui.FdWake> = []
-    if linux_wheel is .Some(wl) {
-        let wfds = wl.raw_fds()
-        for fi in 0..wfds.len() {
-            if wfds[fi] >= 0 {
-                if sh.watch_fd(wfds[fi], 0u32) is .Some(w) {
-                    wheel_wakes.push(move w)
-                }
-            }
-        }
+    let wheel_wakes = match linux_wheel {
+        .Some(wl) => watch_fd_list(sh, wl.raw_fds().view_of())
+        .None => []
     }
     let linux_gamepad: Option<vein_platform.LinuxGamepadListener> = if std.os.target() is .Linux && settings.gamepad_enabled {
         vein_platform.LinuxGamepadListener.open(settings.gamepad_deadzone, settings.gamepad_chord).ok()
     } else {
         .None
     }
-    let gamepad_wakes: Vec<ui.FdWake> = []
-    if linux_gamepad is .Some(gp) {
-        let gfds = gp.raw_fds()
-        for fi in 0..gfds.len() {
-            if gfds[fi] >= 0 {
-                if sh.watch_fd(gfds[fi], 0u32) is .Some(w) {
-                    gamepad_wakes.push(move w)
-                }
-            }
-        }
+    let gamepad_wakes = match linux_gamepad {
+        .Some(gp) => watch_fd_list(sh, gp.raw_fds().view_of())
+        .None => []
     }
     let win_gamepad: Option<vein_platform.WindowsGamepadListener> = if std.os.target() is .Windows && settings.gamepad_enabled {
         .Some(vein_platform.WindowsGamepadListener.new(settings.gamepad_deadzone, settings.gamepad_chord))
@@ -211,40 +197,28 @@ priv fn run_app() -> u8 needs {
         .None => false
     }
     defer {
-        if std.mem.replace(mut win_hotkeys, .None) is .Some(wh) {
-            wh.stop()
-        }
-        if std.mem.replace(mut server_wake, .None) is .Some(w) {
-            w.close()
-        }
-        if std.mem.replace(mut tray_wake, .None) is .Some(w) {
-            w.close()
-        }
-        let wakes = std.mem.replace(mut evdev_wakes, [])
-        for w in move wakes { w.close() }
-        let wwakes = std.mem.replace(mut wheel_wakes, [])
-        for w in move wwakes { w.close() }
-        let gwakes = std.mem.replace(mut gamepad_wakes, [])
-        for w in move gwakes { w.close() }
-        if std.mem.replace(mut system_tray, .None) is .Some(tr) {
-            tr.close()
-        }
-        if std.mem.replace(mut linux_server, .None) is .Some(srv) {
-            srv.close()
-        }
-        if std.mem.replace(mut linux_evdev, .None) is .Some(ev) {
-            ev.close()
-        }
-        if std.mem.replace(mut linux_wheel, .None) is .Some(wl) {
-            wl.close()
-        }
-        if std.mem.replace(mut linux_gamepad, .None) is .Some(gp) {
-            gp.close()
-        }
+        if std.mem.replace(mut win_hotkeys, .None) is .Some(wh) { wh.stop() }
+        if std.mem.replace(mut server_wake, .None) is .Some(w) { w.close() }
+        if std.mem.replace(mut tray_wake, .None) is .Some(w) { w.close() }
+        if std.mem.replace(mut worker_wake, .None) is .Some(w) { w.close() }
+        vein_platform.wake_close(worker_wake_tok)
+        vein_platform.wake_close(watcher_wake_tok)
+        for w in move std.mem.replace(mut evdev_wakes, []) { w.close() }
+        for w in move std.mem.replace(mut wheel_wakes, []) { w.close() }
+        for w in move std.mem.replace(mut gamepad_wakes, []) { w.close() }
+        if std.mem.replace(mut system_tray, .None) is .Some(tr) { tr.close() }
+        if std.mem.replace(mut linux_server, .None) is .Some(srv) { srv.close() }
+        if std.mem.replace(mut linux_evdev, .None) is .Some(ev) { ev.close() }
+        if std.mem.replace(mut linux_wheel, .None) is .Some(wl) { wl.close() }
+        if std.mem.replace(mut linux_gamepad, .None) is .Some(gp) { gp.close() }
     }
 
     let now = vein_trade.now_unix_secs()
-    let cached_economy = vein_trade.economy_cache_load_for_league(settings.league).ok() ?? .None
+    let cached_economy: Option<vein_trade.EconomySnapshot> = if !start_hidden && (screen is .Search || screen is .Popup) {
+        vein_trade.economy_cache_load_for_league(settings.league).ok() ?? .None
+    } else {
+        .None
+    }
     let econ_status = if cached_economy is .Some(snap) {
         format_economy_status(snap, now)
     } else {
@@ -312,9 +286,13 @@ priv fn run_app() -> u8 needs {
         .Some(snap) => collect_economy_icon_urls(snap)
         .None => []
     }
-    seed_cached_icons(mut sh, mut model.icons, startup_urls.view_of())
-    if cached_economy.clone() is .Some(snap) {
-        alias_economy_currency_icons(mut model.icons, snap)
+    // Decode only procedural orbs, brand logo, and core currency icons before Frame 1;
+    // defer completely while hidden in tray so EGL/Fontconfig stay unloaded (0 MiB VRAM).
+    if ui_assets_loaded {
+        seed_cached_icons(mut sh, mut model.icons, [])
+        if cached_economy.clone() is .Some(snap) {
+            alias_economy_currency_icons(mut model.icons, snap)
+        }
     }
 
     let initial_text_opt: Option<str> = if has_arg("--demo") {
@@ -327,27 +305,35 @@ priv fn run_app() -> u8 needs {
             }
             .Err(_) => .None
         }
-    } else {
+    } else if !start_hidden && screen is .Popup {
         let clip = sh.clipboard_read() ?? ""
         if vein_platform.looks_like_poe2_item(clip) {
             .Some(clip)
         } else {
             .None
         }
+    } else {
+        .None
     }
-    // Load Stat/Item/Anointment/Rules/Filter DBs ONCE at startup and pass into the interactive worker.
-    let init_stat_db: Option<vein_core.StatDatabase> = match load_stat_database() {
-        .Some(d) => .Some(d)
-        .None => empty_stat_database()
-    }
-    let init_item_db = load_item_database()
-    let init_anoint = load_anointment_database()
     let (init_rules, init_rules_status) = load_smart_rules_for_preset(settings.rules_preset)
     model.smart_rules_status = init_rules_status
     model.market_rules = init_rules.market_analysis
-    let (init_filter, init_filter_status) = load_loot_filter(settings.loot_filter_path)
-    model.loot_filter_status = init_filter_status
+    // Load heavy Stat/Item/Anointment/Filter DBs synchronously only when an initial item needs
+    // immediate parsing; otherwise defer them to the interactive worker thread.
+    let init_stat_db: Option<vein_core.StatDatabase> = .None
+    let init_item_db: Option<vein_core.ItemDatabase> = .None
+    let init_anoint: Option<vein_core.AnointmentDb> = .None
+    let init_filter: Option<vein_core.LootFilterProfile> = .None
     if initial_text_opt is .Some(initial_text) {
+        init_stat_db = match load_stat_database() {
+            .Some(d) => .Some(d)
+            .None => empty_stat_database()
+        }
+        init_item_db = load_item_database()
+        init_anoint = load_anointment_database()
+        let (loaded_filter, loaded_status) = load_loot_filter(settings.loot_filter_path)
+        init_filter = loaded_filter
+        model.loot_filter_status = loaded_status
         if init_stat_db is .Some(db) {
             let init_loc_cache: Map<str, vein_core.LocaleDb> = Map.new()
             let init_loc_db = resolve_locale_db(initial_text, settings.game_language, mut init_loc_cache)
@@ -357,6 +343,9 @@ priv fn run_app() -> u8 needs {
                 record_check_history(mut model, hist_chk)
             }
         }
+    } else {
+        let has_fp = settings.loot_filter_path is .Some(fp) && !fp.trim().is_empty()
+        model.loot_filter_status = if has_fp { "Loading filter..." } else { "Not configured" }
     }
     let startup_dbs = StartupDbs {
         stat_db: init_stat_db
@@ -364,6 +353,7 @@ priv fn run_app() -> u8 needs {
         anoint_db: init_anoint
         smart_rules: init_rules
         loot_filter: init_filter
+        loot_filter_path: settings.loot_filter_path.clone()
     }
     let (init_w, init_h) = desired_window_size(model)
     model.canvas_overlay = use_canvas
@@ -415,29 +405,18 @@ priv fn run_app() -> u8 needs {
     provide { std.sys.Env.Snapshot } {
         scope {
             let worker_task = fork {
-                run_worker_loop(cmd_ch, ev_tx, creds.clone(), cached_economy, startup_dbs)
+                run_worker_loop(cmd_ch, ev_tx, worker_wake_tok, creds.clone(), cached_economy, startup_dbs)
             }
             let bg_worker_task = fork {
-                run_bg_worker_loop(bg_ch, bg_ev_tx, hotkey_tx, creds, init_preset)
+                run_bg_worker_loop(bg_ch, bg_ev_tx, hotkey_tx, worker_wake_tok, watcher_wake_tok, creds, init_preset)
             }
             let watcher_task = fork {
-                run_watcher_loop(stop_ch, hotkey_ch, watcher_ev_tx, watcher_settings)
+                run_watcher_loop(stop_ch, hotkey_ch, watcher_ev_tx, worker_wake_tok, watcher_wake_tok, watcher_settings)
             }
 
-        let _ = bg_tx.try_send(.RefreshEconomy { league: init_league.clone(), force: false })
-        let _ = bg_tx.try_send(.AutoRegisterChromeHost)
-        let _ = bg_tx.try_send(.LoadWealth { league: init_league })
-        let _ = bg_tx.try_send(.LoadNotes)
-        for pi in 0..settings.pinned_cheat_sheet_images.len() {
-            let _ = bg_tx.try_send(.LoadCheatSheetImage { path: settings.pinned_cheat_sheet_images[pi].clone() })
-        }
-        if !missing_startup_urls.is_empty() {
-            let _ = bg_tx.try_send(.FetchIcons { urls: missing_startup_urls })
-        }
-        if init_update_mode != "off" {
-            let _ = bg_tx.try_send(.CheckUpdates { auto_download: init_update_mode == "auto" })
-        }
-
+        let bg_jobs_dispatched = false
+        let pending_missing_urls = missing_startup_urls
+        let pending_pinned_images = settings.pinned_cheat_sheet_images.clone()
         let scene = ui.Scene.open<Msg>(1024u64, canvas_w, canvas_h)
         let text_sys = ui.OutlineText {}
         let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
@@ -450,31 +429,39 @@ priv fn run_app() -> u8 needs {
         let last_gp_rescan_ms: u64 = 0
         let last_telemetry_sec: u64 = 0
         let gamepad_held = false
+        let power = IdlePowerState.new(std.sys.Clock.now(), is_visible)
         let running = true
         while running {
             let was_visible = is_visible
-            let state = AppState { model: handle }
-            let kind = scene.step_host_with(state, mut sh, draw_live)
-            if std.hot.try_box_take<Model>(handle) is .Some(m) {
-                let need_restep = apply_pending_field_focus(mut m, mut scene)
-                let _ = std.hot.try_box_put<Model>(handle, m)
-                if need_restep {
-                    scene.invalidate()
-                    kind = scene.step_host_with(state, mut sh, draw_live)
-                }
+            let now_ns = std.sys.Clock.now()
+            let need_snap = step_idle_power_trim(mut power, is_visible, scene.wants_frame(), now_ns)
+            if need_snap {
+                scene.invalidate()
             }
-            let active = scene.wants_frame()
-            if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+            let state = AppState { model: handle }
+            let kind = step_visible_scene(is_visible, power.pending_snapshot_suspend, state, handle, mut sh, mut scene)
+            let active = scene.wants_frame() && is_visible && power.window_focused
+            let can_present = power.pending_snapshot_suspend || (!power.gpu_suspended && is_visible)
+            if can_present && (!(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active)) {
                 let _ = sh.present(mut scene, kind, active)
+                note_frame_presented(mut power, now_ns)
+            }
+            if !bg_jobs_dispatched {
+                bg_jobs_dispatched = true
+                let urls_move = std.mem.replace(mut pending_missing_urls, [])
+                dispatch_startup_bg_jobs(bg_tx, init_league, pending_pinned_images.view_of(), urls_move, init_update_mode)
             }
             splash_tick(mut splash, handle, settings, mut hud_ev_buf)
+            clear_event_buf_kinds(mut ev_buf)
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
             let cur_peek = std.hot.try_box_take<Model>(handle) ?? Model {}
-            let ambient_shimmer = has_ambient_ui_animation(cur_peek, is_visible)
-            let want_anim_tick = has_active_vein_animation(cur_peek, std.sys.Clock.now() / 1_000_000) || cur_peek.refresh_confirm_armed || cur_peek.pending_start_refresh_vein || ambient_shimmer
+            let ambient_shimmer = power.window_focused && has_ambient_ui_animation(cur_peek, is_visible)
+            let want_anim_tick = power.window_focused && (has_active_vein_animation(cur_peek, now_ns / 1_000_000) || cur_peek.refresh_confirm_armed || cur_peek.pending_start_refresh_vein || ambient_shimmer)
+            let hud_clock_tick = is_visible && cur_peek.settings.telemetry_hud_enabled
+            let toast_dl = cur_peek.toast_until_ms
             let _ = std.hot.try_box_put<Model>(handle, cur_peek)
-            let active_or_anim = want_anim_tick || active || copy_in_flight || pending_deadline_ms is .Some(_) || mini_toast_deadline_ms is .Some(_) || splash_is_active(splash) || gamepad_held
-            let eff_wait_ms = compute_idle_wait_ms(active_or_anim, is_resident, is_visible, std.os.target() is .Linux)
+            let active_or_anim = want_anim_tick || active || copy_in_flight || (splash_is_active(splash) && splash.child_pid == 0u64) || gamepad_held
+            let eff_wait_ms = compute_next_poll_wait_ms(active_or_anim, is_visible, std.os.target() is .Linux, worker_wake.is_some(), hud_clock_tick, toast_dl, pending_deadline_ms, mini_toast_deadline_ms, power, now_ns)
             if !sh.poll_inputs_with(eff_wait_ms, mut into, mut scene, mut state, text_sys, draw_live, on_live) {
                 if is_resident && sh.is_open() && !scene.quit {
                     pending_deadline_ms = .None
@@ -486,6 +473,9 @@ priv fn run_app() -> u8 needs {
                     break
                 }
             }
+            let focus_redraw = observe_polled_focus(mut power, ev_buf, std.sys.Clock.now())
+            vein_platform.wake_drain(worker_wake_tok)
+            if worker_wake is .Some(w) { let _ = w.rearm() }
             let cur = std.hot.try_box_take<Model>(handle) ?? Model {}
             let typing_now = field_has_keys(scene)
             let has_focus_now = !scene.eph.focus.is_none()
@@ -595,7 +585,7 @@ priv fn run_app() -> u8 needs {
                             }
                         }
                         linux_gamepad = .Some(gp)
-                    } else if now_ms_tick >= last_gp_rescan_ms + 2000 {
+                    } else if is_visible && power.window_focused && now_ms_tick >= last_gp_rescan_ms + 2000 {
                         last_gp_rescan_ms = now_ms_tick
                         if vein_platform.LinuxGamepadListener.open(cur.settings.gamepad_deadzone, cur.settings.gamepad_chord.clone()) is .Ok(gp) {
                             let gfds = gp.raw_fds()
@@ -691,6 +681,7 @@ priv fn run_app() -> u8 needs {
             let focus_needed = is_visible && !(cur.phase is .NoItem { .. }) && (!was_visible || cur.screen != last_screen)
             let (want_w, want_h) = desired_window_size(cur)
             if !was_visible && is_visible {
+                ensure_ui_assets_loaded(mut ui_assets_loaded, mut sh, mut cur)
                 if cur.screen is .Search {
                     cur.focus_search_field = true
                 }
@@ -761,8 +752,9 @@ priv fn run_app() -> u8 needs {
             if std.os.target() is .Windows && focus_needed {
                 let _ = vein_platform.win_focus_own_window()
             }
-            let ambient_tick = has_ambient_ui_animation(cur, is_visible)
-            if worker_changed || fd_changed || focus_changed || toast_changed || size_changed || scrolls_changed || anim_changed || ambient_tick || (!was_visible && is_visible) {
+            sync_power_visibility(mut power, was_visible, is_visible, std.sys.Clock.now())
+            let ambient_tick = power.window_focused && has_ambient_ui_animation(cur, is_visible)
+            if focus_redraw || worker_changed || fd_changed || focus_changed || toast_changed || size_changed || scrolls_changed || anim_changed || ambient_tick || (!was_visible && is_visible) {
                 scene.invalidate()
             }
             let _ = std.hot.try_box_put<Model>(handle, cur)
@@ -772,6 +764,7 @@ priv fn run_app() -> u8 needs {
         }
 
         let _ = stop_tx.try_send(true)
+        vein_platform.wake_signal(watcher_wake_tok)
         std.sync.Sink.release(move stop_tx)
         let _ = watcher_task.join()
         std.sync.Sink.release(move watcher_ev_tx)

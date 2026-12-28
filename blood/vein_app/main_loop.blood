@@ -219,13 +219,16 @@ priv struct StartupSplashHolder {
     pub logo_glow_core: Option<ui.ImageId> = .None
     pub logo_glow_mid: Option<ui.ImageId> = .None
     pub logo_glow_outer: Option<ui.ImageId> = .None
+    pub child_pid: u64 = 0u64
+    pub child_pidfd: i32 = -1i32
+    pub child_wake: Option<ui.FdWake> = .None
 }
 
 priv fn splash_is_active(holder: StartupSplashHolder) -> bool {
-    holder.until_ms > 0
+    holder.until_ms > 0 || holder.child_pid > 0u64
 }
 
-priv fn splash_close_and_reset(mut holder: StartupSplashHolder) needs { ui.WindowHost } {
+priv fn splash_close_and_reset(mut holder: StartupSplashHolder) needs { ui.WindowHost, vein_platform.LinuxNative } {
     holder.until_ms = 0
     holder.start_ms = 0
     holder.logo = .None
@@ -234,18 +237,128 @@ priv fn splash_close_and_reset(mut holder: StartupSplashHolder) needs { ui.Windo
     holder.logo_glow_mid = .None
     holder.logo_glow_outer = .None
     holder.scene = .None
+    if std.mem.replace(mut holder.child_wake, .None) is .Some(w) {
+        w.close()
+    }
+    let cpid = holder.child_pid
+    let cfd = holder.child_pidfd
+    holder.child_pid = 0u64
+    holder.child_pidfd = -1i32
+    if cpid > 0u64 || cfd >= 0i32 {
+        vein_platform.stop_child(cpid, cfd)
+    }
     if std.mem.replace(mut holder.hud, .None) is .Some(hud) {
         hud.close()
     }
 }
 
+priv fn run_splash_only() -> u8 needs {
+    ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock
+} {
+    let settings = load_settings_or_default()
+    let .Some(hud) = open_startup_splash_hud() else {
+        return 0u8
+    }
+    defer hud.close()
+    fonts_install(mut hud)
+    let splash_icons = IconGpuStore.new()
+    seed_brand_logo(mut hud, mut splash_icons)
+    let logo_id = splash_icons.get("brand:vein")
+    let logo_glow_id = splash_icons.get("brand:vein_glow")
+    let logo_glow_core_id = splash_icons.get("brand:vein_glow_core")
+    let logo_glow_mid_id = splash_icons.get("brand:vein_glow_mid")
+    let logo_glow_outer_id = splash_icons.get("brand:vein_glow_outer")
+    let hud_scene = ui.Scene.open<Msg>(128u64, STARTUP_SPLASH_W, STARTUP_SPLASH_H)
+    let start_ms = std.sys.Clock.now() / 1_000_000
+    let dur_ms = if settings.reduced_motion { STARTUP_SPLASH_REDUCED_MS } else { STARTUP_SPLASH_DURATION_MS }
+    let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let hud_ev_buf = std.buf.filled<ui.engine.HostEvent>(8u64, empty_ev)
+    loop {
+        let now_ms = std.sys.Clock.now() / 1_000_000
+        let elapsed_ms = if now_ms > start_ms { now_ms - start_ms } else { 0u64 }
+        if elapsed_ms >= dur_ms || !hud.is_open() {
+            break
+        }
+        let hud_state = StartupSplashState {
+            logo: logo_id
+            logo_glow: logo_glow_id
+            logo_glow_core: logo_glow_core_id
+            logo_glow_mid: logo_glow_mid_id
+            logo_glow_outer: logo_glow_outer_id
+            elapsed_ms
+            reduced_motion: settings.reduced_motion
+            theme: settings.theme.clone()
+            dark_mode: settings.dark_mode
+        }
+        hud_scene.invalidate()
+        let hud_kind = hud_scene.step_host_with(hud_state, mut hud, draw_startup_splash)
+        let _ = hud.present(mut hud_scene, hud_kind, true)
+        let hud_into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut hud_ev_buf, 0u64, 8u64)
+        let n = hud.poll(16u64, mut hud_into)
+        let quit = for i in 0..n {
+            if hud_ev_buf[i].kind == ui.engine.EV_QUIT {
+                break true
+            }
+        } else {
+            false
+        }
+        if quit {
+            break
+        }
+    }
+    0u8
+}
+
+priv fn dispatch_startup_bg_jobs(
+    bg_tx: std.sync.Sink<BgWorkerCmd>,
+    init_league: str,
+    pinned_images: [str],
+    missing_startup_urls: Vec<str>,
+    init_update_mode: str,
+) {
+    let _ = bg_tx.try_send(.RefreshEconomy { league: init_league.clone(), force: false })
+    let _ = bg_tx.try_send(.AutoRegisterChromeHost)
+    let _ = bg_tx.try_send(.LoadWealth { league: init_league.clone() })
+    let _ = bg_tx.try_send(.LoadNotes)
+    for pi in 0..pinned_images.len() {
+        let _ = bg_tx.try_send(.LoadCheatSheetImage { path: pinned_images[pi].clone() })
+    }
+    if !missing_startup_urls.is_empty() {
+        let _ = bg_tx.try_send(.FetchIcons { urls: missing_startup_urls.clone() })
+    }
+    if init_update_mode != "off" {
+        let _ = bg_tx.try_send(.CheckUpdates { auto_download: init_update_mode == "auto" })
+    }
+}
+
 priv fn splash_init_if_hidden(
     mut holder: StartupSplashHolder,
+    sh: ui.Window,
     start_hidden: bool,
     settings: vein_platform.AppSettings,
     system_tray: Option<vein_platform.SystemTray>,
 ) needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
-    if !start_hidden {
+    if !start_hidden || has_arg("--no-splash") {
+        return
+    }
+    if std.os.target() is .Linux {
+        // Run the splash HUD in an isolated child process so the hidden tray daemon never dlopens
+        // libEGL.so.1 (true 0 MiB VRAM + zero driver host RAM until the user opens the overlay).
+        let child = vein_platform.spawn_self_arg("--splash")
+        if child.pid > 0u64 {
+            holder.child_pid = child.pid
+            holder.child_pidfd = child.pidfd
+            if child.pidfd >= 0i32 {
+                holder.child_wake = sh.watch_fd(child.pidfd, 0u32)
+            }
+        } else {
+            let _ = vein_platform.notify_desktop(
+                system_tray,
+                "Vein",
+                "Vein opened in the background",
+                2500,
+            )
+        }
         return
     }
     if open_startup_splash_hud() is .Some(hud) {
@@ -297,7 +410,21 @@ priv fn splash_tick(
     handle: u64,
     fallback_settings: vein_platform.AppSettings,
     mut hud_ev_buf: buf<ui.engine.HostEvent>,
-) needs { ui.WindowHost, std.sys.Clock } {
+) needs { ui.WindowHost, std.sys.Clock, vein_platform.LinuxNative } {
+    if holder.child_pid > 0u64 {
+        if vein_platform.poll_child_exited(holder.child_pid) {
+            if std.mem.replace(mut holder.child_wake, .None) is .Some(w) {
+                w.close()
+            }
+            let cfd = holder.child_pidfd
+            holder.child_pid = 0u64
+            holder.child_pidfd = -1i32
+            if cfd >= 0i32 {
+                vein_platform.stop_child(0u64, cfd)
+            }
+        }
+        return
+    }
     if holder.until_ms == 0 {
         return
     }
@@ -349,22 +476,43 @@ priv fn splash_tick(
     }
 }
 
-/// Chooses the main event-loop poll timeout in milliseconds.
-/// Linux hidden-resident tray idle relaxes to 500 ms because IPC/tray/evdev/wheel/gamepad
-/// descriptors wake immediately via `Window.watch_fd`.
-priv fn compute_idle_wait_ms(
-    active_or_anim: bool,
-    is_resident: bool,
-    is_visible: bool,
-    is_linux: bool,
-) -> u64 {
-    if active_or_anim {
-        16u64
-    } else if is_resident && !is_visible && is_linux {
-        500u64
-    } else {
-        100u64
+priv fn ensure_ui_assets_loaded(
+    mut ui_assets_loaded: bool,
+    mut sh: ui.Window,
+    mut cur: Model,
+) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if ui_assets_loaded {
+        return
     }
+    fonts_install(mut sh)
+    seed_cached_icons(mut sh, mut cur.icons, [])
+    if cur.economy_snapshot is .Some(snap) {
+        alias_economy_currency_icons(mut cur.icons, snap)
+    }
+    ui_assets_loaded = true
+}
+
+priv fn step_visible_scene(
+    is_visible: bool,
+    pending_snapshot_suspend: bool,
+    state: AppState,
+    handle: u64,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    if !is_visible && !pending_snapshot_suspend {
+        return ui.engine.FrameKind.Idle {}
+    }
+    let kind = scene.step_host_with(state, mut sh, draw_live)
+    if std.hot.try_box_take<Model>(handle) is .Some(m) {
+        let need_restep = apply_pending_field_focus(mut m, mut scene)
+        let _ = std.hot.try_box_put<Model>(handle, m)
+        if need_restep {
+            scene.invalidate()
+            kind = scene.step_host_with(state, mut sh, draw_live)
+        }
+    }
+    kind
 }
 
 priv fn field_has_keys(w: ui.Scene<Msg>) -> bool {

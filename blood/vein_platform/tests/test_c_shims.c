@@ -30,6 +30,26 @@ int vein_fs_read_private(const char *path, uint8_t *out_buf, size_t max_len);
 int vein_fs_write_atomic_private(const char *dir_path, const char *file_path, const uint8_t *data, size_t data_len);
 int vein_unix_send(const char *sock_path, const uint8_t *payload, size_t payload_len);
 
+/* blood/vein_platform/linux_runtime.c */
+int32_t vein_platform_wake_open(uint64_t *out_tok);
+int32_t vein_platform_wake_fd(uint64_t tok);
+int32_t vein_platform_wake_signal(uint64_t tok);
+int32_t vein_platform_wake_drain(uint64_t tok);
+int32_t vein_platform_wake_wait_ms(uint64_t tok, int32_t timeout_ms);
+int32_t vein_platform_wake_close(uint64_t tok);
+int32_t vein_platform_suspend_idle_gpu(void);
+int32_t vein_platform_arm_gpu_suspend_snapshot(void);
+int32_t vein_platform_trim_idle_gpu(void);
+int32_t vein_platform_malloc_trim_zero(void);
+typedef struct {
+    uint64_t pid;
+    int32_t  pidfd;
+    int32_t  pad;
+} VeinNativeChild;
+int32_t vein_platform_spawn_self_arg(const char *arg, VeinNativeChild *out_child);
+int32_t vein_platform_poll_child(uint64_t pid);
+int32_t vein_platform_stop_child(uint64_t pid, int32_t pidfd);
+
 #define CHECK(cond, msg)                                                       \
     do {                                                                       \
         if (!(cond)) {                                                         \
@@ -256,6 +276,39 @@ static int test_chrome_sync_ipc(const char *root) {
     return 0;
 }
 
+static int test_linux_runtime_wake(void) {
+    CHECK(vein_platform_wake_open(NULL) == -1, "wake_open NULL");
+    CHECK(vein_platform_wake_fd(0) == -1, "wake_fd 0");
+    CHECK(vein_platform_wake_close(0) == 0, "wake_close 0 idempotent");
+    uint64_t tok = 0;
+    CHECK(vein_platform_wake_open(&tok) == 0 && tok != 0, "wake_open ok");
+    int fd = vein_platform_wake_fd(tok);
+    CHECK(fd >= 0, "wake_fd >= 0");
+    CHECK(vein_platform_wake_wait_ms(tok, 0) == 0, "wake initially idle");
+    CHECK(vein_platform_wake_signal(tok) == 0, "wake_signal ok");
+    CHECK(vein_platform_wake_wait_ms(tok, 50) == 1, "wake readable after signal");
+    CHECK(vein_platform_wake_drain(tok) == 0, "wake_drain ok");
+    CHECK(vein_platform_wake_wait_ms(tok, 0) == 0, "wake idle after drain");
+    CHECK(vein_platform_wake_close(tok) == 0, "wake_close ok");
+    CHECK(vein_platform_wake_fd(tok) == -1, "stale wake_fd == -1");
+    CHECK(vein_platform_wake_signal(tok) == -1, "stale wake_signal fails");
+    CHECK(vein_platform_wake_drain(tok) == -1, "stale wake_drain fails");
+    CHECK(vein_platform_wake_wait_ms(tok, 0) == -1, "stale wake_wait fails");
+    CHECK(vein_platform_suspend_idle_gpu() == 0, "weak suspend_idle_gpu returns 0");
+    CHECK(vein_platform_arm_gpu_suspend_snapshot() == 0, "weak arm_snapshot returns 0");
+    CHECK(vein_platform_trim_idle_gpu() == 0, "weak trim_idle_gpu returns 0");
+    (void)vein_platform_malloc_trim_zero();
+    VeinNativeChild ch;
+    memset(&ch, 0x55, sizeof(ch));
+    CHECK(vein_platform_spawn_self_arg(NULL, &ch) == -1 && ch.pid == 0 && ch.pidfd == -1, "spawn NULL arg");
+    CHECK(vein_platform_spawn_self_arg("", &ch) == -1 && ch.pid == 0 && ch.pidfd == -1, "spawn empty arg");
+    CHECK(vein_platform_spawn_self_arg("--0123456789012345678901234567890123456789012345678901234567890123456789", &ch) == -1, "spawn oversized arg");
+    CHECK(vein_platform_spawn_self_arg("--splash", NULL) == -1, "spawn NULL out");
+    CHECK(vein_platform_poll_child(0) == 1, "poll_child 0 == 1");
+    CHECK(vein_platform_stop_child(0, -1) == 0, "stop_child 0 == 0");
+    return 0;
+}
+
 int main(void) {
     char tmpl[] = "/tmp/vein_c_test_XXXXXX";
     char *root = mkdtemp(tmpl);
@@ -267,6 +320,7 @@ int main(void) {
     fail |= test_platform_fs(root);
     fail |= test_trade_fs(root);
     fail |= test_chrome_sync_ipc(root);
+    fail |= test_linux_runtime_wake();
     (void)rmdir(root);
     if (fail) {
         return 1;

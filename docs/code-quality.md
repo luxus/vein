@@ -2,7 +2,7 @@
 
 This document maps standing `vein` engineering rules to their automated
 enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
-`nix develop path:.` (Blood `v0.0.25` + `blood-ui` `wgpu-native v29.0.1.1`).
+`nix develop path:.` (Blood `v0.0.25`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
 
 | Rule | Enforcer |
 |---|---|
@@ -26,6 +26,7 @@ enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
 | Overlay lifecycle, rate-limiter, and Smart Preselect v2 invariants | `blood/vein_core/*_verify_tests.blood` (`pkg/verify` BFS models, mutation gates, and shrinking property tests) |
 | Declarative rules over hardcoded pricing/filter hotfixes | `SmartRuleSet` (`smart_rules.json` / `ee2_parity.json`) + `blood/vein_core/smart_rules*.blood` + rule tests in `ee2_parity_tests.blood` & `filter_state_tests.blood` |
 | Zero-import Blood-WASM artifacts (`vein-web.wasm`, `vein-ui.wasm`, `site/target/page.wasm`), `blood-web` static build & frontend type safety | `site/wasm/build.sh` + `site/build.sh` (`WebAssembly.Module.imports` check) + `cd site && npm run typecheck && npx cf build` |
+| Zero-GPU `DT_NEEDED` ELF contract & automated screenshot gate | `readelf -d blood/target/vein` check in `.github/workflows/ci.yml` + `scripts/check_screenshots.py` (`just screenshot-check`) |
 | Reproducible dependency resolution | Committed `blood/package.lock` (`blood pkg lock` / `blood pkg fetch`) + `flake.lock` |
 
 ## Honest Error Variants
@@ -85,8 +86,8 @@ Error types must name the real cause rather than collapsing distinct failures:
   changes, keep `site/src/ui-web/{host,render}.js` byte-for-byte aligned (for
   example `sizeMilli / 16` at official `v0.0.24` / `v0.0.25`).
 - **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
-  `text_linux.c` / `wgpu_linux.c` fixes, preserve `int8_t fb_idx = -1`,
-  `resolve_fallback_glyph`, and `ui_measure_resolve_fallback_adv_locked`.
+  `text_linux.c` / GLES measurement fixes, preserve `int8_t fb_idx = -1`,
+  `resolve_fallback_glyph`, `MEASURE_FALLBACK_CAP 16u`, and `ui_measure_resolve_fallback_adv_locked`.
 - **Blood `0.0.25` capability propagation & `priv` dot-methods:** `Dep` grants
   must propagate callee `caps` (`vein_core` is `[.Fs]`; `vein_platform` is
   `[.Clock, .Env, .Fs]`; `vein_app`/`vein_web_ui` keep `.Tty` via

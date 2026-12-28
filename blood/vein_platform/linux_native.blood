@@ -42,6 +42,19 @@ pub shareable extern service LinuxNative {
     fn open_url(url: std.ffi.CStr) -> i32 = "vein_platform_linux_open_url"
     fn prefers_reduced_motion() -> i32 = "vein_platform_linux_prefers_reduced_motion"
     fn apply_update_and_restart(staged_path: std.ffi.CStr, target_path: std.ffi.CStr) -> i32 = "vein_platform_linux_apply_update_and_restart"
+    fn wake_open(mut out_tok: NativeU64) -> i32 = "vein_platform_wake_open"
+    fn wake_fd(tok: u64) -> i32 = "vein_platform_wake_fd"
+    fn wake_signal(tok: u64) -> i32 = "vein_platform_wake_signal"
+    fn wake_drain(tok: u64) -> i32 = "vein_platform_wake_drain"
+    fn wake_wait_ms(tok: u64, timeout_ms: i32) -> i32 = "vein_platform_wake_wait_ms"
+    fn wake_close(tok: u64) -> i32 = "vein_platform_wake_close"
+    fn suspend_idle_gpu() -> i32 = "vein_platform_suspend_idle_gpu"
+    fn arm_gpu_suspend_snapshot() -> i32 = "vein_platform_arm_gpu_suspend_snapshot"
+    fn trim_idle_gpu() -> i32 = "vein_platform_trim_idle_gpu"
+    fn malloc_trim_zero() -> i32 = "vein_platform_malloc_trim_zero"
+    fn spawn_self_arg(arg: std.ffi.CStr, mut out_child: NativeChild) -> i32 = "vein_platform_spawn_self_arg"
+    fn poll_child(pid: u64) -> i32 = "vein_platform_poll_child"
+    fn stop_child(pid: u64, pidfd: i32) -> i32 = "vein_platform_stop_child"
 }
 
 /// Opens an already-allowlisted URL via detached `xdg-open` on Linux without blocking the caller.

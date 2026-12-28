@@ -106,6 +106,9 @@ static inline const uint8_t *shape_entry_bytes(const ShapeEntry *e) {
 struct UiText {
     FT_Library   ft;
     float        scale;
+    bool         fc_inited;
+    bool         sys_tried[UI_FACE_USER];
+    bool         base_fb_tried;
     FaceFile     faces[UI_FACE_SLOTS];
     FaceFile     fallbacks[FALLBACK_CAP];
     uint32_t     fallback_count;
@@ -171,9 +174,50 @@ static bool fc_find(const char *object, const char *name, int weight, bool exact
     return ok;
 }
 
+static bool ensure_fc(UiText *t) {
+    if (!t) return false;
+    if (!t->fc_inited) {
+        if (!FcInit()) return false;
+        t->fc_inited = true;
+    }
+    return true;
+}
+
+static void ensure_sys_face(UiText *t, uint32_t slot) {
+    if (!t || slot >= UI_FACE_USER || t->sys_tried[slot]) return;
+    t->sys_tried[slot] = true;
+    if (slot == UI_FACE_TABULAR_MONO) {
+        ensure_sys_face(t, UI_FACE_MONO);
+        t->faces[slot] = t->faces[UI_FACE_MONO];
+        return;
+    }
+    if (!ensure_fc(t)) return;
+    if (slot == UI_FACE_MONO) {
+        fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[slot]);
+    } else if (slot == UI_FACE_LIGHT) {
+        fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[slot]);
+    } else if (slot < 4u) {
+        fc_find(FC_FAMILY, "sans-serif", fc_weight(slot), false, &t->faces[slot]);
+    }
+}
+
+static void ensure_base_fallback(UiText *t) {
+    if (!t || t->base_fb_tried) return;
+    t->base_fb_tried = true;
+    if (!ensure_fc(t)) return;
+    if (t->fallback_count > 0u) return;
+    FaceFile base_fb = { .set = false };
+    if (fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &base_fb) ||
+        fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &base_fb)) {
+        t->fallbacks[0] = base_fb;
+        t->fallback_count = 1u;
+    }
+}
+
 // Finds a scalable grayscale outline font covering `codepoint` via Fontconfig.
 static bool fc_find_for_char(uint32_t codepoint, FaceFile *out) {
     if (codepoint == 0u || codepoint > 0x10FFFFu) return false;
+    if (!FcInit()) return false;
     FcCharSet *cs = FcCharSetCreate();
     if (!cs) return false;
     if (!FcCharSetAddChar(cs, (FcChar32)codepoint)) {
@@ -216,6 +260,41 @@ static bool fc_find_for_char(uint32_t codepoint, FaceFile *out) {
     return ok;
 }
 
+// Shared Fontconfig helpers so gles_text_measure.c reuses text_linux.c's resolved faces and
+// 16-slot fallback matcher instead of repeating FcInit() and 8x FcFontMatch() on startup.
+__attribute__((visibility("hidden")))
+bool blood_linux_fc_find_for_char(uint32_t codepoint, char *out_path, size_t out_path_cap, int *out_index) {
+    if (!out_path || out_path_cap == 0u || !out_index) return false;
+    FaceFile ff = { .set = false };
+    if (!fc_find_for_char(codepoint, &ff) || !ff.set) return false;
+    int nw = snprintf(out_path, out_path_cap, "%s", ff.path);
+    if (nw <= 0 || (size_t)nw >= out_path_cap) return false;
+    *out_index = ff.index;
+    return true;
+}
+
+__attribute__((visibility("hidden")))
+bool blood_linux_text_get_sys_face(UiText *t, uint32_t slot, char *out_path, size_t out_path_cap, int *out_index) {
+    if (!t || slot >= UI_FACE_USER || !out_path || out_path_cap == 0u || !out_index) return false;
+    ensure_sys_face(t, slot);
+    if (!t->faces[slot].set) return false;
+    int nw = snprintf(out_path, out_path_cap, "%s", t->faces[slot].path);
+    if (nw <= 0 || (size_t)nw >= out_path_cap) return false;
+    *out_index = t->faces[slot].index;
+    return true;
+}
+
+__attribute__((visibility("hidden")))
+bool blood_linux_text_get_base_fallback(UiText *t, char *out_path, size_t out_path_cap, int *out_index) {
+    if (!t || !out_path || out_path_cap == 0u || !out_index) return false;
+    ensure_base_fallback(t);
+    if (t->fallback_count == 0u || !t->fallbacks[0].set) return false;
+    int nw = snprintf(out_path, out_path_cap, "%s", t->fallbacks[0].path);
+    if (nw <= 0 || (size_t)nw >= out_path_cap) return false;
+    *out_index = t->fallbacks[0].index;
+    return true;
+}
+
 static void forget_glyphs(UiText *t) {
     memset(t->glyphs, 0, sizeof(t->glyphs));
     memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
@@ -242,26 +321,11 @@ UiText *ui_text_create(float scale) {
     if (!t) return NULL;
     t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1);
     t->buf = hb_buffer_create();
-    if (!t->atlas || !hb_buffer_allocation_successful(t->buf) || FT_Init_FreeType(&t->ft) != 0 || !FcInit()) {
+    if (!t->atlas || !hb_buffer_allocation_successful(t->buf) || FT_Init_FreeType(&t->ft) != 0) {
         ui_text_destroy(t);
         return NULL;
     }
     t->scale = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
-    for (uint32_t w = 0; w < 4; w++) fc_find(FC_FAMILY, "sans-serif", fc_weight(w), false, &t->faces[w]);
-    fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
-    fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
-    fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
-    FaceFile base_fb = { .set = false };
-    if (fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &base_fb) ||
-        fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &base_fb)) {
-        t->fallbacks[0] = base_fb;
-        t->fallback_count = 1u;
-    }
-    if (!t->faces[0].set) {
-        fprintf(stderr, "ui text: Fontconfig found no sans-serif face\n");
-        ui_text_destroy(t);
-        return NULL;
-    }
     forget_glyphs(t);
     return t;
 }
@@ -312,8 +376,10 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
             found.set = true;
         }
     } else {
-        int w = fc_weight(weight > 3 ? 3 : weight);
-        if (!fc_find(FC_FAMILY, name, w, true, &found)) fc_find(FC_POSTSCRIPT_NAME, name, w, true, &found);
+        if (ensure_fc(t)) {
+            int w = fc_weight(weight > 3 ? 3 : weight);
+            if (!fc_find(FC_FAMILY, name, w, true, &found)) fc_find(FC_POSTSCRIPT_NAME, name, w, true, &found);
+        }
     }
     // Whatever the slot held before, no glyph or sized face made from it is used again.
     for (uint32_t i = 0; i < FONT_CACHE; i++) {
@@ -335,8 +401,13 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
         ff = &t->fallbacks[slot - FALLBACK_SLOT_BASE];
         if (!ff->set) return NULL;
     } else {
-        if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
+        if (slot < UI_FACE_USER) ensure_sys_face(t, slot);
+        if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) {
+            slot = 0u;
+            ensure_sys_face(t, 0u);
+        }
         ff = &t->faces[slot];
+        if (!ff->set) return NULL;
     }
     float pt = (float)size_milli / 16.0f;
     if (pt < 6.0f) pt = 6.0f;
@@ -502,6 +573,7 @@ static bool resolve_fallback_glyph(
     int8_t *out_fb_idx, uint32_t *out_gid, float *out_adv
 ) {
     if (!t || codepoint == 0u || codepoint > 0x10FFFFu) return false;
+    ensure_base_fallback(t);
     for (uint32_t k = 0; k < t->fallback_count; k++) {
         SizedFont *ff = get_font(t, FALLBACK_SLOT_BASE + k, size_milli);
         if (!ff) continue;

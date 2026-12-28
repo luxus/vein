@@ -178,6 +178,7 @@ pub struct StartupDbs {
     pub anoint_db: Option<vein_core.AnointmentDb> = .None
     pub smart_rules: vein_core.SmartRuleSet = vein_core.SmartRuleSet.default_rules()
     pub loot_filter: Option<vein_core.LootFilterProfile> = .None
+    pub loot_filter_path: Option<str> = .None
 }
 
 /// Collects real HTTPS icon URLs from an economy snapshot for background prefetching.
@@ -245,6 +246,7 @@ priv fn do_copy_item(
 pub fn run_worker_loop(
     cmd_rx: std.sync.Channel<WorkerCmd>,
     ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
     initial_creds: vein_trade.TradeCredentials,
     initial_economy: Option<vein_trade.EconomySnapshot>,
     dbs: StartupDbs,
@@ -257,6 +259,23 @@ pub fn run_worker_loop(
     let smart_rules = dbs.smart_rules.clone()
     let loot_filter = dbs.loot_filter.clone()
     let locale_cache: Map<str, vein_core.LocaleDb> = Map.new()
+    if stat_db is .None {
+        stat_db = match load_stat_database() {
+            .Some(d) => .Some(d)
+            .None => empty_stat_database()
+        }
+    }
+    if item_db is .None {
+        item_db = load_item_database()
+    }
+    if anoint_db is .None {
+        anoint_db = load_anointment_database()
+    }
+    if loot_filter is .None && dbs.loot_filter_path is .Some(fp) && !fp.trim().is_empty() {
+        let (prof, summary) = load_loot_filter(.Some(fp.clone()))
+        loot_filter = prof
+        let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok: loot_filter is .Some(_), toast: "" })
+    }
     let uinput_inj: Option<vein_platform.UinputInjector> = if std.os.target() is .Linux {
         vein_platform.UinputInjector.open().ok()
     } else {
@@ -283,11 +302,11 @@ pub fn run_worker_loop(
                 if stat_db is .Some(db) {
                     let loc_db = resolve_locale_db(text, settings.game_language, mut locale_cache)
                     match build_active_check_with_locale(text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, 0) {
-                        .Ok(check) => { let _ = ev_tx.try_send(.ItemChecked { check, seq }) }
-                        .Err(msg) => { let _ = ev_tx.try_send(.Toast { text: msg }) }
+                        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq }) }
+                        .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: msg }) }
                     }
                 } else {
-                    let _ = ev_tx.try_send(.Toast { text: "Stat database unavailable" })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Stat database unavailable" })
                 }
             }
             .CopyAndCheckItem { settings, held_modifiers, seq } => {
@@ -297,21 +316,21 @@ pub fn run_worker_loop(
                         if stat_db is .Some(db) {
                             let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
                             match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
-                                .Ok(check) => { let _ = ev_tx.try_send(.CopiedItemReady { check, seq }) }
-                                .Err(msg) => { let _ = ev_tx.try_send(.CopyFailed { detail: msg }) }
+                                .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
+                                .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
                             }
                         } else {
-                            let _ = ev_tx.try_send(.CopyFailed { detail: "Stat database unavailable" })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Stat database unavailable" })
                         }
                     }
                     .Err(.NoItemCopied) | .Err(.Timeout) => {
-                        let _ = ev_tx.try_send(.CopyFailed { detail: "No item under cursor" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "No item under cursor" })
                     }
                     .Err(.UinputPermissionDenied) => {
-                        let _ = ev_tx.try_send(.CopyFailed { detail: "No /dev/uinput access" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "No /dev/uinput access" })
                     }
                     .Err(_) => {
-                        let _ = ev_tx.try_send(.CopyFailed { detail: "Item copy failed" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Item copy failed" })
                     }
                 }
             }
@@ -322,15 +341,15 @@ pub fn run_worker_loop(
                         if stat_db is .Some(db) {
                             let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
                             match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
-                                .Ok(check) => { let _ = ev_tx.try_send(.CopiedItemReady { check, seq }) }
-                                .Err(msg) => { let _ = ev_tx.try_send(.CopyFailed { detail: msg }) }
+                                .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
+                                .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
                             }
                         } else {
-                            let _ = ev_tx.try_send(.CopyFailed { detail: "Stat database unavailable" })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Stat database unavailable" })
                         }
                     }
                     .Err(_) => {
-                        let _ = ev_tx.try_send(.CopyFailed { detail: "Select an item in inventory first" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Select an item in inventory first" })
                     }
                 }
             }
@@ -377,7 +396,7 @@ pub fn run_worker_loop(
                         }
                     }
                 }
-                let _ = ev_tx.try_send(.Toast { text: "Find: $term" })
+                let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Find: $term" })
             }
             .StashScroll { go_left } => {
                 if std.os.target() is .Windows {
@@ -412,29 +431,29 @@ pub fn run_worker_loop(
                 let ok = next_profile is .Some(_) || path is .None
                 loot_filter = next_profile
                 let toast = if path is .None { "Loot filter cleared" } else if ok { "Loaded filter" } else { "Failed to read filter" }
-                let _ = ev_tx.try_send(.LootFilterLoaded { summary, ok, toast })
+                let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok, toast })
             }
             .PriceSearch { request, league, max_fetch, currency, seq } => {
                 let (outcome, search_ms) = execute_trade_search(creds, league, request, max_fetch, currency)
-                let _ = ev_tx.try_send(.SearchCompleted { seq, outcome, search_ms })
+                let _ = emit_worker_event(ev_tx, wake_tok, .SearchCompleted { seq, outcome, search_ms })
             }
             .TravelHideout { listing_id, token, referer } => {
                 let has_session = if creds.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
                 if !has_session {
-                    let _ = ev_tx.try_send(.TravelUpdated { status: .NeedsAuth, toast: "Hideout travel needs POESESSID" })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Hideout travel needs POESESSID" })
                 } else {
                     match vein_trade.TradeClient.new(creds.clone()) {
                         .Ok(client) => {
                             match client.travel_to_hideout(token, referer) {
-                                .Ok(_) => { let _ = ev_tx.try_send(.TravelUpdated { status: .Sent { listing_id }, toast: "Hideout request sent" }) }
-                                .Err(.SessionExpired) => { let _ = ev_tx.try_send(.TravelUpdated { status: .NeedsAuth, toast: "Session expired — paste fresh cURL" }) }
+                                .Ok(_) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Sent { listing_id }, toast: "Hideout request sent" }) }
+                                .Err(.SessionExpired) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Session expired — paste fresh cURL" }) }
                                 .Err(err) => {
-                                    let _ = ev_tx.try_send(.TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Hideout request failed" })
+                                    let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Hideout request failed" })
                                 }
                             }
                         }
                         .Err(err) => {
-                            let _ = ev_tx.try_send(.TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Trade client error" })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Trade client error" })
                         }
                     }
                 }
@@ -444,7 +463,7 @@ pub fn run_worker_loop(
                     let _ = vein_platform.windows_clipboard_write(text)
                     std.time.sleep(std.time.millis(20))
                     let ok = vein_platform.windows_send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
-                    let _ = ev_tx.try_send(.Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
                 } else {
                     let _ = vein_platform.linux_clipboard_write(text, .None)
                     if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
@@ -453,9 +472,9 @@ pub fn run_worker_loop(
                             std.time.sleep(std.time.millis(20))
                             let ok = inj.send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
                             uinput_inj = .Some(inj)
-                            let _ = ev_tx.try_send(.Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
                         }
-                        .None => { let _ = ev_tx.try_send(.Toast { text: "Copied: $label" }) }
+                        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
                     }
                 }
             }
@@ -464,7 +483,7 @@ pub fn run_worker_loop(
                     let _ = vein_platform.windows_clipboard_write(text)
                     std.time.sleep(std.time.millis(20))
                     let ok = vein_platform.windows_send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
-                    let _ = ev_tx.try_send(.Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
                 } else {
                     let _ = vein_platform.linux_clipboard_write(text, .None)
                     if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
@@ -473,9 +492,9 @@ pub fn run_worker_loop(
                             std.time.sleep(std.time.millis(20))
                             let ok = inj.send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
                             uinput_inj = .Some(inj)
-                            let _ = ev_tx.try_send(.Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
                         }
-                        .None => { let _ = ev_tx.try_send(.Toast { text: "Copied: $label" }) }
+                        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
                     }
                 }
             }

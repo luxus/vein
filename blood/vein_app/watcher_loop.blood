@@ -1,6 +1,7 @@
 namespace vein_app
 
-priv const CLIENT_TXT_RETRY_TICKS: u64 = 100 // 100 * 50ms = 5s
+priv const CLIENT_TXT_RETRY_MS: i32 = 5000
+priv const CLIENT_TXT_POLL_MS: i32 = 1000
 
 priv fn resolve_client_txt_path(settings: vein_platform.AppSettings) -> Option<str> needs { std.sys.Env, std.sys.Fs, vein_platform.WindowsNative } {
     match settings.client_txt_path.clone() {
@@ -19,6 +20,8 @@ pub fn run_watcher_loop(
     stop: std.sync.Channel<bool>,
     hotkey_rx: std.sync.Channel<vein_platform.AppSettings>,
     ev_tx: std.sync.Sink<WorkerEvent>,
+    worker_wake_tok: u64,
+    watcher_wake_tok: u64,
     settings: vein_platform.AppSettings,
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let win_server: Option<vein_platform.WindowsTriggerServer> = if std.os.target() is .Windows {
@@ -56,8 +59,12 @@ pub fn run_watcher_loop(
         }
     }
 
+    let is_linux_wake = std.os.target() is .Linux && watcher_wake_tok != 0u64
     let ticks: u64 = 0
     loop {
+        if watcher_wake_tok != 0u64 {
+            vein_platform.wake_drain(watcher_wake_tok)
+        }
         match stop.try_recv() {
             .Ok(_) | .Err(.Closed) => break
             .Err(.Empty) => {}
@@ -83,32 +90,37 @@ pub fn run_watcher_loop(
         }
         if std.mem.replace(mut win_server, .None) is .Some(srv) {
             if srv.poll_command() is .Ok(.Some(cmd)) {
-                let _ = ev_tx.try_send(.TriggerReceived { command: cmd })
+                let _ = emit_worker_event(ev_tx, worker_wake_tok, .TriggerReceived { command: cmd })
             }
             win_server = .Some(srv)
         }
-        if ticks % 10 == 0 {
+        if is_linux_wake || ticks % 10 == 0 {
             if std.mem.replace(mut tailer, .None) is .Some(t) {
                 if t.poll_lines() is .Ok(lines) {
                     for i in 0..lines.len() {
                         if vein_core.parse_client_log_line(lines[i]) is .Some(ev) {
-                            let _ = ev_tx.try_send(.LogEvent { event: ev })
+                            let _ = emit_worker_event(ev_tx, worker_wake_tok, .LogEvent { event: ev })
                         }
                     }
                 }
                 tailer = .Some(t)
-            } else if ticks % CLIENT_TXT_RETRY_TICKS == 0 {
+            } else {
                 let probe_settings = vein_platform.AppSettings { client_txt_path: active_override.clone() }
                 if resolve_client_txt_path(probe_settings) is .Some(lp) {
                     active_log_path = .Some(lp.clone())
                     tailer = vein_platform.ClientLogTailer.open_at_end(lp.clone()).ok()
                     if tailer.is_some() {
-                        let _ = ev_tx.try_send(.DiagLog { line: "Client.txt attached: $lp" })
+                        let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Client.txt attached: $lp" })
                     }
                 }
             }
         }
         ticks += 1
-        std.time.sleep(std.time.millis(50))
+        if is_linux_wake {
+            let wait_ms = if tailer.is_some() { CLIENT_TXT_POLL_MS } else { CLIENT_TXT_RETRY_MS }
+            let _ = vein_platform.wake_wait_ms(watcher_wake_tok, wait_ms)
+        } else {
+            std.time.sleep(std.time.millis(50))
+        }
     }
 }

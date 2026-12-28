@@ -32,6 +32,7 @@ test_bin="$tmp_dir/test_c_shims"
     "${san_flags[@]}" \
     "$blood_dir/vein_platform/tests/test_c_shims.c" \
     "$blood_dir/vein_platform/fs_private.c" \
+    "$blood_dir/vein_platform/linux_runtime.c" \
     "$blood_dir/vein_trade/fs_private.c" \
     "$blood_dir/vein_chrome_sync/unix_ipc.c" \
     -o "$test_bin"
@@ -41,7 +42,8 @@ for src in \
     "$blood_dir/vein_platform/linux_native.c" \
     "$blood_dir/vein_platform/linux_evdev.c" \
     "$blood_dir/vein_platform/linux_tray.c" \
-    "$blood_dir/vein_platform/linux_tray_dbus.c"
+    "$blood_dir/vein_platform/linux_tray_dbus.c" \
+    "$blood_dir/vein_platform/linux_runtime.c"
 do
     "$cc" -std=c11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-command-line-argument "$src"
 done

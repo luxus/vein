@@ -627,4 +627,25 @@ void vein_platform_win_pipe_server_close(int64_t handle) {
     free(srv);
 }
 
+int32_t vein_platform_wake_open(uint64_t *out_tok) {
+    if (out_tok) *out_tok = 0uLL;
+    return -1;
+}
+int32_t vein_platform_wake_fd(uint64_t tok) { (void)tok; return -1; }
+int32_t vein_platform_wake_signal(uint64_t tok) { (void)tok; return -1; }
+int32_t vein_platform_wake_drain(uint64_t tok) { (void)tok; return -1; }
+int32_t vein_platform_wake_wait_ms(uint64_t tok, int32_t timeout_ms) { (void)tok; (void)timeout_ms; return -1; }
+int32_t vein_platform_wake_close(uint64_t tok) { (void)tok; return 0; }
+int32_t vein_platform_suspend_idle_gpu(void) { return 0; }
+int32_t vein_platform_arm_gpu_suspend_snapshot(void) { return 0; }
+int32_t vein_platform_trim_idle_gpu(void) { return 0; }
+int32_t vein_platform_malloc_trim_zero(void) { return 0; }
+int32_t vein_platform_spawn_self_arg(const char *arg, void *out_child) {
+    (void)arg;
+    if (out_child) memset(out_child, 0, 16u);
+    return -1;
+}
+int32_t vein_platform_poll_child(uint64_t pid) { (void)pid; return 1; }
+int32_t vein_platform_stop_child(uint64_t pid, int32_t pidfd) { (void)pid; (void)pidfd; return 0; }
+
 #endif

@@ -1,0 +1,238 @@
+namespace vein_app
+
+/// Nanoseconds of foreground focus idle before dropping transient scratch GPU FBO/RBO targets.
+priv const FG_SCRATCH_TRIM_NS: u64 = 2_000_000_000u64
+/// Nanoseconds of unfocused or hidden idle before suspending EGL (`eglTerminate()` -> 0 MiB VRAM).
+priv const BG_GPU_SUSPEND_NS: u64 = 3_000_000_000u64
+
+/// Tracks window focus, paint timestamp, and GPU power/trim state for zero-idle operation.
+@derive(Copy)
+pub struct IdlePowerState {
+    pub window_focused: bool = true
+    pub last_paint_ns: u64 = 0u64
+    pub unfocused_since_ns: u64 = 0u64
+    pub hidden_since_ns: u64 = 0u64
+    pub fg_scratch_trimmed: bool = false
+    pub gpu_suspended: bool = false
+    pub pending_snapshot_suspend: bool = false
+}
+
+pub fn IdlePowerState.new(now_ns: u64, start_visible: bool) -> IdlePowerState {
+    IdlePowerState {
+        window_focused: start_visible
+        last_paint_ns: now_ns
+        unfocused_since_ns: now_ns
+        hidden_since_ns: now_ns
+        fg_scratch_trimmed: false
+        gpu_suspended: !start_visible
+        pending_snapshot_suspend: false
+    }
+}
+
+/// Sends a `WorkerEvent` on `ev_tx` and wakes the UI thread's `poll()` immediately via `eventfd`.
+priv fn emit_worker_event(
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+    move ev: WorkerEvent,
+) -> bool needs { vein_platform.LinuxNative } {
+    if ev_tx.try_send(move ev) is .Ok(()) {
+        vein_platform.wake_signal(wake_tok)
+        return true
+    }
+    false
+}
+
+/// Resets event kinds in `ev_buf` before polling so `observe_polled_focus` only reads fresh events.
+priv fn clear_event_buf_kinds(mut ev_buf: buf<ui.engine.HostEvent>) {
+    let n = std.buf.len<ui.engine.HostEvent>(ev_buf)
+    let slice: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, n)
+    for i in 0..n {
+        slice[i].kind = 0u32
+    }
+}
+
+/// Updates focus/resume state from freshly polled host events.
+/// Returns `true` when the scene should redraw (e.g. regaining focus or waking from GPU suspend).
+priv fn observe_polled_focus(
+    mut st: IdlePowerState,
+    ev_buf: buf<ui.engine.HostEvent>,
+    now_ns: u64,
+) -> bool {
+    let need_redraw = false
+    let n = std.buf.len<ui.engine.HostEvent>(ev_buf)
+    for i in 0..n {
+        let ek = ev_buf[i].kind
+        if ek == 0u32 { break }
+        if ek == ui.engine.EV_FOCUS {
+            if !st.window_focused || st.gpu_suspended {
+                need_redraw = true
+            }
+            st.window_focused = true
+            st.fg_scratch_trimmed = false
+            st.gpu_suspended = false
+            st.pending_snapshot_suspend = false
+        } else if ek == ui.engine.EV_BLUR {
+            if st.window_focused {
+                st.window_focused = false
+                st.unfocused_since_ns = now_ns
+            }
+        } else if ek != ui.engine.EV_TICK && st.gpu_suspended {
+            st.gpu_suspended = false
+            st.pending_snapshot_suspend = false
+            need_redraw = true
+        }
+    }
+    need_redraw
+}
+
+/// Tracks visibility transitions (`hidden -> visible` or `visible -> hidden`).
+priv fn sync_power_visibility(mut st: IdlePowerState, was_visible: bool, is_visible: bool, now_ns: u64) {
+    if was_visible && !is_visible {
+        st.hidden_since_ns = now_ns
+        st.pending_snapshot_suspend = false
+        st.fg_scratch_trimmed = false
+    } else if !was_visible && is_visible {
+        st.gpu_suspended = false
+        st.pending_snapshot_suspend = false
+        st.fg_scratch_trimmed = false
+        st.window_focused = true
+        st.last_paint_ns = now_ns
+    }
+}
+
+/// Advances idle foreground scratch-trim (2s) and background/hidden VRAM suspend (3s).
+/// Returns `true` when the main loop must render and present a single blur-snapshot frame
+/// before the GPU driver tears down via `eglTerminate()`.
+priv fn step_idle_power_trim(
+    mut st: IdlePowerState,
+    is_visible: bool,
+    anim_active: bool,
+    now_ns: u64,
+) -> bool needs { vein_platform.LinuxNative } {
+    if !(std.os.target() is .Linux) {
+        return false
+    }
+    if !is_visible {
+        if !st.gpu_suspended && now_ns >= st.hidden_since_ns + BG_GPU_SUSPEND_NS {
+            let _ = vein_platform.suspend_idle_gpu()
+            let _ = vein_platform.malloc_trim_zero()
+            st.gpu_suspended = true
+            st.pending_snapshot_suspend = false
+        }
+        return false
+    }
+    if !st.window_focused {
+        if !st.gpu_suspended && !st.pending_snapshot_suspend && now_ns >= st.unfocused_since_ns + BG_GPU_SUSPEND_NS {
+            if vein_platform.arm_gpu_suspend_snapshot() {
+                st.pending_snapshot_suspend = true
+                return true
+            }
+            let _ = vein_platform.suspend_idle_gpu()
+            let _ = vein_platform.malloc_trim_zero()
+            st.gpu_suspended = true
+        }
+        return false
+    }
+    if !st.fg_scratch_trimmed && !anim_active && now_ns >= st.last_paint_ns + FG_SCRATCH_TRIM_NS {
+        let _ = vein_platform.trim_idle_gpu()
+        st.fg_scratch_trimmed = true
+    }
+    false
+}
+
+/// Records that a frame was just presented. Completes a pending blur snapshot suspend if armed.
+priv fn note_frame_presented(mut st: IdlePowerState, now_ns: u64) needs { vein_platform.LinuxNative } {
+    st.last_paint_ns = now_ns
+    st.fg_scratch_trimmed = false
+    if st.pending_snapshot_suspend {
+        st.pending_snapshot_suspend = false
+        st.gpu_suspended = true
+        let _ = vein_platform.malloc_trim_zero()
+    }
+}
+
+priv fn min_wait_ms(cur: u64, cand: u64) -> u64 {
+    if cand < cur { cand } else { cur }
+}
+
+priv fn remaining_ms(start_ns: u64, budget_ns: u64, now_ns: u64) -> u64 {
+    let elapsed = if now_ns >= start_ns { now_ns - start_ns } else { 0u64 }
+    if elapsed >= budget_ns {
+        return 16u64
+    }
+    let rem = (budget_ns - elapsed + 999_999u64) / 1_000_000u64
+    if rem < 16u64 { 16u64 } else { rem }
+}
+
+priv fn remaining_deadline_ms(deadline_ms: u64, now_ms: u64) -> u64 {
+    if now_ms >= deadline_ms {
+        return 16u64
+    }
+    let rem = deadline_ms - now_ms
+    if rem < 16u64 { 16u64 } else { rem }
+}
+
+/// Computes the exact blocking `poll()` timeout for the main UI loop.
+/// Returns `std.u64.MAX` (`poll(..., -1)`, true 0.0% CPU idle) on Linux whenever FD wakeup
+/// is active and no animation, deadline, clock HUD, or pending GPU trim timer is armed.
+priv fn compute_next_poll_wait_ms(
+    active_or_anim: bool,
+    is_visible: bool,
+    is_linux: bool,
+    has_worker_wake: bool,
+    hud_clock_ticking: bool,
+    toast_until_ms: u64,
+    pending_deadline_ms: Option<u64>,
+    mini_toast_deadline_ms: Option<u64>,
+    st: IdlePowerState,
+    now_ns: u64,
+) -> u64 {
+    if active_or_anim {
+        return 16u64
+    }
+    if !is_linux || !has_worker_wake {
+        return if is_visible { 100u64 } else { 500u64 }
+    }
+    let now_ms = now_ns / 1_000_000u64
+    let wait = std.u64.MAX
+    if pending_deadline_ms is .Some(dl) {
+        wait = min_wait_ms(wait, remaining_deadline_ms(dl, now_ms))
+    }
+    if mini_toast_deadline_ms is .Some(dl) {
+        wait = min_wait_ms(wait, remaining_deadline_ms(dl, now_ms))
+    }
+    if toast_until_ms > 0u64 {
+        wait = min_wait_ms(wait, remaining_deadline_ms(toast_until_ms, now_ms))
+    }
+    if !is_visible && !st.gpu_suspended {
+        wait = min_wait_ms(wait, remaining_ms(st.hidden_since_ns, BG_GPU_SUSPEND_NS, now_ns))
+    } else if is_visible && !st.window_focused && !st.gpu_suspended && !st.pending_snapshot_suspend {
+        wait = min_wait_ms(wait, remaining_ms(st.unfocused_since_ns, BG_GPU_SUSPEND_NS, now_ns))
+    } else if is_visible && st.window_focused && !st.fg_scratch_trimmed {
+        wait = min_wait_ms(wait, remaining_ms(st.last_paint_ns, FG_SCRATCH_TRIM_NS, now_ns))
+    }
+    if is_visible && st.window_focused && hud_clock_ticking {
+        wait = min_wait_ms(wait, 1000u64)
+    }
+    wait
+}
+
+/// Registers every valid (`>= 0`) fd in `fds` with `sh.watch_fd`.
+priv fn watch_fd_list(sh: ui.Window, fds: [i32]) -> Vec<ui.FdWake> needs { ui.WindowHost } {
+    let out: Vec<ui.FdWake> = []
+    for i in 0..fds.len() {
+        if fds[i] >= 0 {
+            if sh.watch_fd(fds[i], 0u32) is .Some(w) {
+                out.push(move w)
+            }
+        }
+    }
+    out
+}
+
+/// Registers a single `wake_open()` token's fd with `sh.watch_fd`.
+priv fn watch_wake_fd(sh: ui.Window, tok: u64) -> Option<ui.FdWake> needs { ui.WindowHost, vein_platform.LinuxNative } {
+    if tok == 0u64 { return .None }
+    let fd = vein_platform.wake_fd(tok)
+    if fd >= 0 { sh.watch_fd(fd, 0u32) } else { .None }
+}

@@ -66,9 +66,22 @@ Package {
             "vein_platform_linux_apply_update_and_restart",
             "vein_platform_win_apply_update_and_restart",
             "vein_platform_win_cleanup_old_exe",
+            "vein_platform_wake_open",
+            "vein_platform_wake_fd",
+            "vein_platform_wake_signal",
+            "vein_platform_wake_drain",
+            "vein_platform_wake_wait_ms",
+            "vein_platform_wake_close",
+            "vein_platform_suspend_idle_gpu",
+            "vein_platform_arm_gpu_suspend_snapshot",
+            "vein_platform_trim_idle_gpu",
+            "vein_platform_malloc_trim_zero",
+            "vein_platform_spawn_self_arg",
+            "vein_platform_poll_child",
+            "vein_platform_stop_child",
         ]
         linux: Link {
-            c_sources: ["fs_private.c", "linux_native.c", "linux_evdev.c", "linux_tray.c", "linux_tray_dbus.c"]
+            c_sources: ["fs_private.c", "linux_native.c", "linux_evdev.c", "linux_tray.c", "linux_tray_dbus.c", "linux_runtime.c"]
         }
         windows: Link {
             c_sources: ["win_native.c", "win_tray_clip.c", "win_hotkeys.c"]

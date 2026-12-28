@@ -1,0 +1,103 @@
+namespace vein_platform
+
+/// Single 64-bit out-parameter cell matching C `uint64_t *` without raw pointers.
+@repr(C) @derive(Copy)
+pub struct NativeU64 {
+    pub value: u64 = 0u64
+}
+
+/// Spawned child process handle matching C `VeinNativeChild` (`pid` + optional Linux `pidfd`).
+@repr(C) @derive(Copy)
+pub struct NativeChild {
+    pub pid: u64 = 0u64
+    pub pidfd: i32 = -1i32
+    pub pad: i32 = 0i32
+}
+
+/// Opens a non-blocking `FD_CLOEXEC` wake descriptor (`eventfd` on Linux).
+/// Returns `0` when unsupported (e.g. Windows) so callers can fall back to timed polling.
+pub fn wake_open() -> u64 needs { LinuxNative } {
+    if !(std.os.target() is .Linux) {
+        return 0u64
+    }
+    let tok = NativeU64 { value: 0u64 }
+    let rc = LinuxNative.wake_open(mut tok)
+    if rc == 0i32 { tok.value } else { 0u64 }
+}
+
+/// Returns the readable POSIX file descriptor for `tok`, or `-1` if invalid or unsupported.
+pub fn wake_fd(tok: u64) -> i32 needs { LinuxNative } {
+    if tok == 0u64 { return -1i32 }
+    LinuxNative.wake_fd(tok)
+}
+
+/// Signals `tok` so a watcher waiting on `wake_fd(tok)` wakes immediately.
+pub fn wake_signal(tok: u64) needs { LinuxNative } {
+    if tok == 0u64 { return }
+    let _ = LinuxNative.wake_signal(tok)
+}
+
+/// Drains all pending wake notifications from `tok` without blocking.
+pub fn wake_drain(tok: u64) needs { LinuxNative } {
+    if tok == 0u64 { return }
+    let _ = LinuxNative.wake_drain(tok)
+}
+
+/// Waits up to `timeout_ms` for `tok` to become readable (`true` if signaled).
+pub fn wake_wait_ms(tok: u64, timeout_ms: i32) -> bool needs { LinuxNative } {
+    if tok == 0u64 { return false }
+    LinuxNative.wake_wait_ms(tok, timeout_ms) > 0i32
+}
+
+/// Closes `tok` and releases its OS descriptor; idempotent on `0`.
+pub fn wake_close(tok: u64) needs { LinuxNative } {
+    if tok == 0u64 { return }
+    let _ = LinuxNative.wake_close(tok)
+}
+
+/// Suspends active GPU contexts on Linux (`eglTerminate`); no-op elsewhere.
+pub fn suspend_idle_gpu() -> bool needs { LinuxNative } {
+    LinuxNative.suspend_idle_gpu() != 0i32
+}
+
+/// Arms a pre-swap FB0 `wl_shm` snapshot + `eglTerminate` on the next rendered Wayland frame.
+pub fn arm_gpu_suspend_snapshot() -> bool needs { LinuxNative } {
+    LinuxNative.arm_gpu_suspend_snapshot() != 0i32
+}
+
+/// Drops transient foreground scratch GPU targets on Linux; no-op elsewhere.
+pub fn trim_idle_gpu() -> bool needs { LinuxNative } {
+    LinuxNative.trim_idle_gpu() != 0i32
+}
+
+/// Releases unused glibc heap pages back to the OS on Linux; no-op elsewhere.
+pub fn malloc_trim_zero() -> bool needs { LinuxNative } {
+    LinuxNative.malloc_trim_zero() != 0i32
+}
+
+/// Spawns a detached copy of the current executable with a single short flag argument (e.g. `"--splash"`).
+/// Returns `NativeChild { pid: 0, pidfd: -1 }` on failure or non-Linux targets.
+pub fn spawn_self_arg(arg: str) -> NativeChild needs { LinuxNative } {
+    if !(std.os.target() is .Linux) {
+        return NativeChild {}
+    }
+    let out = NativeChild {}
+    let ok: bool = provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str(arg)).ok() {
+            .Some(carg) => LinuxNative.spawn_self_arg(carg, mut out) == 0i32
+            .None => false
+        }
+    }
+    if ok { out } else { NativeChild {} }
+}
+
+/// Non-blockingly reaps `pid` and returns `true` once it has exited or is no longer a child.
+pub fn poll_child_exited(pid: u64) -> bool needs { LinuxNative } {
+    if pid == 0u64 { return true }
+    LinuxNative.poll_child(pid) != 0i32
+}
+
+/// Terminates and reaps `pid` (if still running) and closes `pidfd` (if `>= 0`).
+pub fn stop_child(pid: u64, pidfd: i32) needs { LinuxNative } {
+    let _ = LinuxNative.stop_child(pid, pidfd)
+}

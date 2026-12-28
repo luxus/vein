@@ -25,16 +25,14 @@ pub enum BgWorkerCmd {
     Shutdown
 }
 
-priv fn push_icon_event(ev_tx: std.sync.Sink<WorkerEvent>, move url: str, move rgba: Vec<u8>, w: u64, h: u64) needs { std.sys.Clock } {
+priv fn push_icon_event(ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64, move url: str, move rgba: Vec<u8>, w: u64, h: u64) needs { std.sys.Clock, vein_platform.LinuxNative } {
     let pending = WorkerEvent.IconDecoded { url, rgba, w, h }
     for attempt in 0..20 {
-        match ev_tx.try_send(pending.clone()) {
-            .Ok(()) => break
-            .Err(_) => {
-                if attempt < 19 {
-                    std.time.sleep(std.time.millis(5))
-                }
-            }
+        if emit_worker_event(ev_tx, wake_tok, pending.clone()) {
+            break
+        }
+        if attempt < 19 {
+            std.time.sleep(std.time.millis(5))
         }
     }
 }
@@ -45,6 +43,8 @@ pub fn run_bg_worker_loop(
     bg_rx: std.sync.Channel<BgWorkerCmd>,
     ev_tx: std.sync.Sink<WorkerEvent>,
     hotkey_tx: std.sync.Sink<vein_platform.AppSettings>,
+    wake_tok: u64,
+    watcher_wake_tok: u64,
     initial_creds: vein_trade.TradeCredentials,
     initial_rules_preset: str,
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
@@ -68,46 +68,46 @@ pub fn run_bg_worker_loop(
                                 for i in 0..infos.len() {
                                     names.push(infos[i].id.clone())
                                 }
-                                let _ = ev_tx.try_send(.LeaguesLoaded { leagues: names, error: "" })
+                                let _ = emit_worker_event(ev_tx, wake_tok, .LeaguesLoaded { leagues: names, error: "" })
                             }
                             .Err(err) => {
                                 let msg = std.text.show(err)
-                                let _ = ev_tx.try_send(.DiagLog { line: "FetchLeagues failed: $msg" })
-                                let _ = ev_tx.try_send(.LeaguesLoaded { leagues: [], error: msg })
+                                let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "FetchLeagues failed: $msg" })
+                                let _ = emit_worker_event(ev_tx, wake_tok, .LeaguesLoaded { leagues: [], error: msg })
                             }
                         }
                     }
                     .Err(err) => {
-                        let _ = ev_tx.try_send(.LeaguesLoaded { leagues: [], error: std.text.show(err) })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .LeaguesLoaded { leagues: [], error: std.text.show(err) })
                     }
                 }
             }
             .RefreshEconomy { league, force } => {
                 let now = vein_trade.now_unix_secs()
                 if refresh_stats_cache_if_stale(creds, now, force) is .Some(fresh_db) {
-                    let _ = ev_tx.try_send(.StatDbUpdated { db: fresh_db })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .StatDbUpdated { db: fresh_db })
                 }
                 if !force {
                     if vein_trade.economy_cache_load_for_league(league) is .Ok(.Some(cached)) {
                         if !cached.is_stale(now, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
                             let status = format_economy_status(cached, now)
-                            let _ = ev_tx.try_send(.EconomyLoaded { snapshot: cached, status })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .EconomyLoaded { snapshot: cached, status })
                             continue
                         }
                     }
                 }
-                let _ = ev_tx.try_send(.EconomyStatus { status: "Fetching poe.ninja & poe2scout..." })
+                let _ = emit_worker_event(ev_tx, wake_tok, .EconomyStatus { status: "Fetching poe.ninja & poe2scout..." })
                 let client = vein_trade.EconomyClient.new()
                 match client.fetch_league_snapshot(league) {
                     .Ok(snap) => {
                         let _ = vein_trade.economy_cache_save(snap)
                         let status = format_economy_status(snap, now)
-                        let _ = ev_tx.try_send(.EconomyLoaded { snapshot: snap, status })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .EconomyLoaded { snapshot: snap, status })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Economy sync failed: $msg" })
-                        let _ = ev_tx.try_send(.EconomyStatus { status: "Economy sync failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Economy sync failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .EconomyStatus { status: "Economy sync failed: $msg" })
                     }
                 }
             }
@@ -134,7 +134,7 @@ pub fn run_bg_worker_loop(
                     }
                     if bytes_opt is .Some(bytes) {
                         if decode_icon_rgba(bytes.view_of()) is .Some((rgba, w, h)) {
-                            push_icon_event(ev_tx, move url.clone(), move rgba, w, h)
+                            push_icon_event(ev_tx, wake_tok, move url.clone(), move rgba, w, h)
                         } else if debug_icons {
                             std.sys.Stdio.eprintln("vein: icon decode failed ($url)")
                         }
@@ -159,11 +159,11 @@ pub fn run_bg_worker_loop(
                             }
                         }
                         if prices.len() >= 2 {
-                            let _ = ev_tx.try_send(.ItemHistoryLoaded { item_name, prices, volumes })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .ItemHistoryLoaded { item_name, prices, volumes })
                         }
                     }
                     .Err(err) => {
-                        let _ = ev_tx.try_send(.DiagLog { line: "History fetch failed ($item_name): ${std.text.show(err)}" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "History fetch failed ($item_name): ${std.text.show(err)}" })
                     }
                 }
             }
@@ -174,12 +174,14 @@ pub fn run_bg_worker_loop(
                 if next_preset != active_preset {
                     active_preset = next_preset.clone()
                     let (reloaded, _st) = load_smart_rules_for_preset(next_preset)
-                    let _ = ev_tx.try_send(.RulesUpdated { rules: reloaded })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .RulesUpdated { rules: reloaded })
                 }
                 if ok {
-                    let _ = hotkey_tx.try_send(settings)
+                    if hotkey_tx.try_send(settings) is .Ok(()) {
+                        vein_platform.wake_signal(watcher_wake_tok)
+                    }
                 }
-                let _ = ev_tx.try_send(.SettingsSaved {
+                let _ = emit_worker_event(ev_tx, wake_tok, .SettingsSaved {
                     ok
                     toast: if ok { "Settings saved" } else { "Settings save failed" }
                 })
@@ -190,7 +192,7 @@ pub fn run_bg_worker_loop(
                     .Ok(_) => {
                         creds = next.clone()
                         let has = if next.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
-                        let _ = ev_tx.try_send(.CredentialsUpdated {
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CredentialsUpdated {
                             has_poesessid: has
                             from_chrome_sync: false
                             poesessid: next.poesessid ?? ""
@@ -202,8 +204,8 @@ pub fn run_bg_worker_loop(
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Save credentials failed: $msg" })
-                        let _ = ev_tx.try_send(.Toast { text: "Save credentials failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Save credentials failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Save credentials failed: $msg" })
                     }
                 }
             }
@@ -214,7 +216,7 @@ pub fn run_bg_worker_loop(
                         let _ = vein_trade.save_default(parsed)
                         creds = parsed.clone()
                         let has = if parsed.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
-                        let _ = ev_tx.try_send(.CredentialsUpdated {
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CredentialsUpdated {
                             has_poesessid: has
                             from_chrome_sync: false
                             poesessid: parsed.poesessid ?? ""
@@ -225,7 +227,7 @@ pub fn run_bg_worker_loop(
                         })
                     }
                     .Err(err) => {
-                        let _ = ev_tx.try_send(.Toast { text: "cURL import failed: ${std.text.show(err)}" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "cURL import failed: ${std.text.show(err)}" })
                     }
                 }
             }
@@ -234,7 +236,7 @@ pub fn run_bg_worker_loop(
                 creds = next.clone()
                 let has = if next.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
                 let from_chrome = has && (next.source is .Some("chrome_sync"))
-                let _ = ev_tx.try_send(.CredentialsUpdated {
+                let _ = emit_worker_event(ev_tx, wake_tok, .CredentialsUpdated {
                     has_poesessid: has
                     from_chrome_sync: from_chrome
                     poesessid: next.poesessid ?? ""
@@ -256,53 +258,53 @@ pub fn run_bg_worker_loop(
                                 sha256_url: sha256_url.clone()
                                 sig_url: sig_url.clone()
                             }
-                            let _ = ev_tx.try_send(.UpdateChecked { status: .Downloading { version: v.clone() } })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: .Downloading { version: v.clone() } })
                             let dl_status = run_download_update(v, asset, notes_url)
-                            let _ = ev_tx.try_send(.UpdateChecked { status: dl_status })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: dl_status })
                             continue
                         }
                     }
                 }
-                let _ = ev_tx.try_send(.UpdateChecked { status })
+                let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status })
             }
             .DownloadUpdate { version, asset, notes_url } => {
-                let _ = ev_tx.try_send(.UpdateChecked { status: .Downloading { version: version.clone() } })
+                let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: .Downloading { version: version.clone() } })
                 let dl_status = run_download_update(version, asset, notes_url)
-                let _ = ev_tx.try_send(.UpdateChecked { status: dl_status })
+                let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: dl_status })
             }
             .InstallUpdate { staged_path, asset_name } => {
                 match run_apply_update(staged_path, asset_name) {
                     .Ok(()) => {
-                        let _ = ev_tx.try_send(.Toast { text: "Restarting to install update…" })
-                        let _ = ev_tx.try_send(.UpdateRestarting)
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Restarting to install update…" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .UpdateRestarting)
                     }
                     .Err(msg) => {
-                        let _ = ev_tx.try_send(.DiagLog { line: "Update install failed: $msg" })
-                        let _ = ev_tx.try_send(.UpdateChecked { status: .Error { message: msg } })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Update install failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: .Error { message: msg } })
                     }
                 }
             }
             .RegisterChromeHost => {
                 match install_chrome_host_manifest(.None, .None) {
-                    .Ok(msg) => { let _ = ev_tx.try_send(.ChromeHostUpdated { registered: true, status: msg.clone(), toast: msg }) }
-                    .Err(msg) => { let _ = ev_tx.try_send(.ChromeHostUpdated { registered: false, status: msg.clone(), toast: msg }) }
+                    .Ok(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .ChromeHostUpdated { registered: true, status: msg.clone(), toast: msg }) }
+                    .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .ChromeHostUpdated { registered: false, status: msg.clone(), toast: msg }) }
                 }
             }
             .AutoRegisterChromeHost => {
                 if install_chrome_host_manifest(.None, .None) is .Ok(msg) {
-                    let _ = ev_tx.try_send(.ChromeHostUpdated { registered: true, status: msg, toast: "" })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .ChromeHostUpdated { registered: true, status: msg, toast: "" })
                 }
             }
             .OpenUrl { url } => {
                 if !safe_open_external_url(url) {
-                    let _ = ev_tx.try_send(.Toast { text: "Refused disallowed URL" })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Refused disallowed URL" })
                 }
             }
             .SyncAccount { league } => {
                 let _ = league
                 let state = vein_trade.AccountState.from_credentials(creds, .None)
                 if !state.is_connected() {
-                    let _ = ev_tx.try_send(.AccountSynced {
+                    let _ = emit_worker_event(ev_tx, wake_tok, .AccountSynced {
                         state
                         meta: AccountSyncMeta {}
                         status: "Connect POESESSID first"
@@ -350,7 +352,7 @@ pub fn run_bg_worker_loop(
                         let status = if err_msg.is_empty() {
                             base_status
                         } else {
-                            let _ = ev_tx.try_send(.DiagLog { line: "Account sync warning: $err_msg" })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Account sync warning: $err_msg" })
                             "$base_status ($err_msg)"
                         }
                         let toast = if err_msg.is_empty() && meta.excluded_non_poe2_chars == 0 {
@@ -358,68 +360,68 @@ pub fn run_bg_worker_loop(
                         } else {
                             "Account synced with warnings"
                         }
-                        let _ = ev_tx.try_send(.AccountSynced { state, meta, status, toast })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .AccountSynced { state, meta, status, toast })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Account sync client error: $msg" })
-                        let _ = ev_tx.try_send(.AccountSynced { state, meta: AccountSyncMeta {}, status: msg.clone(), toast: "Account sync failed" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Account sync client error: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .AccountSynced { state, meta: AccountSyncMeta {}, status: msg.clone(), toast: "Account sync failed" })
                     }
                 }
             }
             .LoadNotes => {
                 match vein_platform.notes_load() {
                     .Ok(text) => {
-                        let _ = ev_tx.try_send(.NotesLoaded { text, status: "Saved" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .NotesLoaded { text, status: "Saved" })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Notes load failed: $msg" })
-                        let _ = ev_tx.try_send(.NotesLoaded { text: "", status: "Load failed" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Notes load failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .NotesLoaded { text: "", status: "Load failed" })
                     }
                 }
             }
             .SaveNotes { text } => {
                 match vein_platform.notes_save(text) {
                     .Ok(()) => {
-                        let _ = ev_tx.try_send(.NotesSaved { ok: true, status: "Saved" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .NotesSaved { ok: true, status: "Saved" })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Notes save failed: $msg" })
-                        let _ = ev_tx.try_send(.NotesSaved { ok: false, status: "Save failed" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Notes save failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .NotesSaved { ok: false, status: "Save failed" })
                     }
                 }
             }
             .LoadCheatSheetImage { path } => {
                 let clean = path.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
                 if clean.is_empty() || clean.len() > vein_platform.MAX_PINNED_IMAGE_PATH_BYTES {
-                    let _ = ev_tx.try_send(.CheatSheetImageFailed { path: clean, error: "Invalid path" })
+                    let _ = emit_worker_event(ev_tx, wake_tok, .CheatSheetImageFailed { path: clean, error: "Invalid path" })
                     continue
                 }
                 let bytes_res: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded_nofollow(clean, 8 * 1024 * 1024)
                 match bytes_res {
                     .Ok(bytes) => {
                         if decode_cheat_sheet_rgba(bytes.view_of()) is .Some((rgba, w, h)) {
-                            push_icon_event(ev_tx, move "sheet:$clean", move rgba, w, h)
+                            push_icon_event(ev_tx, wake_tok, move "sheet:$clean", move rgba, w, h)
                         } else {
-                            let _ = ev_tx.try_send(.CheatSheetImageFailed { path: clean, error: "Unsupported image" })
+                            let _ = emit_worker_event(ev_tx, wake_tok, .CheatSheetImageFailed { path: clean, error: "Unsupported image" })
                         }
                     }
                     .Err(_) => {
-                        let _ = ev_tx.try_send(.CheatSheetImageFailed { path: clean, error: "Unreadable or >8 MiB" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .CheatSheetImageFailed { path: clean, error: "Unreadable or >8 MiB" })
                     }
                 }
             }
             .LoadWealth { league } => {
                 match vein_trade.wealth_store_load_league(league) {
                     .Ok(history) => {
-                        let _ = ev_tx.try_send(.WealthLoaded { history, status: "" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .WealthLoaded { history, status: "" })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Wealth load failed: $msg" })
-                        let _ = ev_tx.try_send(.WealthLoaded {
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Wealth load failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .WealthLoaded {
                             history: vein_trade.WealthHistory { league: league }
                             status: "Wealth load failed: $msg"
                         })
@@ -429,13 +431,13 @@ pub fn run_bg_worker_loop(
             .SaveWealthSnapshot { league, snapshot } => {
                 match vein_trade.wealth_store_append_league_private(league.clone(), move snapshot) {
                     .Ok(history) => {
-                        let _ = ev_tx.try_send(.WealthLoaded { history, status: "Snapshot saved" })
-                        let _ = ev_tx.try_send(.Toast { text: "Wealth snapshot saved" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .WealthLoaded { history, status: "Snapshot saved" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Wealth snapshot saved" })
                     }
                     .Err(err) => {
                         let msg = std.text.show(err)
-                        let _ = ev_tx.try_send(.DiagLog { line: "Wealth save failed: $msg" })
-                        let _ = ev_tx.try_send(.Toast { text: "Snapshot save failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Wealth save failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Snapshot save failed: $msg" })
                     }
                 }
             }

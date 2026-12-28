@@ -449,11 +449,55 @@ test "SetAutoSearch delay_500 sets delay mode and json_escape_str escapes quotes
     assert json_escape_str("/a/\"b\"\\c") == "/a/\\\"b\\\"\\\\c"
 }
 
-test "compute_idle_wait_ms relaxes Linux hidden-resident tray idle to 500 ms" {
-    assert compute_idle_wait_ms(true, true, false, true) == 16u64
-    assert compute_idle_wait_ms(true, false, true, false) == 16u64
-    assert compute_idle_wait_ms(false, true, false, true) == 500u64
-    assert compute_idle_wait_ms(false, true, true, true) == 100u64
-    assert compute_idle_wait_ms(false, false, false, true) == 100u64
-    assert compute_idle_wait_ms(false, true, false, false) == 100u64
+test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wake" {
+    let st = IdlePowerState {
+        window_focused: false
+        last_paint_ns: 0u64
+        unfocused_since_ns: 0u64
+        hidden_since_ns: 0u64
+        fg_scratch_trimmed: true
+        gpu_suspended: true
+        pending_snapshot_suspend: false
+    }
+    assert compute_next_poll_wait_ms(false, false, true, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(true, false, true, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 16u64
+    // Non-Linux or missing FD wake falls back to 100 ms visible / 500 ms hidden polling.
+    assert compute_next_poll_wait_ms(false, true, false, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(false, false, false, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    assert compute_next_poll_wait_ms(false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(false, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    // Hidden / unfocused countdown to BG_GPU_SUSPEND_NS when GPU is not yet suspended.
+    let st_hid = IdlePowerState {
+        window_focused: false
+        last_paint_ns: 0u64
+        unfocused_since_ns: 0u64
+        hidden_since_ns: 1_000_000_000u64
+        fg_scratch_trimmed: false
+        gpu_suspended: false
+        pending_snapshot_suspend: false
+    }
+    assert compute_next_poll_wait_ms(false, false, true, true, false, 0u64, .None, .None, st_hid, 2_000_000_000u64) == 2000u64
+    let st_blur = IdlePowerState {
+        window_focused: false
+        last_paint_ns: 0u64
+        unfocused_since_ns: 1_000_000_000u64
+        hidden_since_ns: 0u64
+        fg_scratch_trimmed: false
+        gpu_suspended: false
+        pending_snapshot_suspend: false
+    }
+    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_blur, 2_250_000_000u64) == 1750u64
+    let st_fg = IdlePowerState {
+        window_focused: true
+        last_paint_ns: 1_000_000_000u64
+        unfocused_since_ns: 0u64
+        hidden_since_ns: 0u64
+        fg_scratch_trimmed: false
+        gpu_suspended: false
+        pending_snapshot_suspend: false
+    }
+    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_fg, 1_500_000_000u64) == 1500u64
+    st_fg.fg_scratch_trimmed = true
+    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(false, true, true, true, true, 0u64, .None, .None, st_fg, 5_000_000_000u64) == 1000u64
 }

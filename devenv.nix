@@ -4,7 +4,7 @@ let
     pkgs.wayland
     pkgs.libxkbcommon
     pkgs.fontconfig.lib
-    pkgs.vulkan-loader
+    pkgs.libglvnd
     pkgs.mesa
   ];
 in
@@ -12,6 +12,7 @@ in
   packages = [
     pkgs.git
     pkgs.just
+    pkgs.python3
     pkgs.clang
     pkgs.lld
     pkgs.pkg-config
@@ -22,7 +23,7 @@ in
     pkgs.harfbuzz
     pkgs.freetype
     pkgs.fontconfig
-    pkgs.vulkan-loader
+    pkgs.libglvnd
     pkgs.mesa
     pkgs.ffmpeg
   ];
@@ -33,7 +34,7 @@ in
 
   enterShell = ''
     echo "Vein — PoE 2 Price Checker written in Blood"
-    echo "just vein-app    — build the overlay (needs wgpu-native v29)"
+    echo "just vein-app    — build the overlay (direct-dlopen EGL 1.5 + GLES 3.0)"
     echo "just ci          — check, test, guards"
   '';
 }

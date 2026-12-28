@@ -785,9 +785,8 @@ uint64_t blood_linux_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t
 uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uint64_t title_len, uint64_t kind) {
 #if !UI_LINUX_HAS_WGPU
     // Report the missing renderer before a display connection can mask it.
-    fputs("ui linux: built without the wgpu-native v29 renderer; rebuild with webgpu/webgpu.h "
-          "and webgpu/wgpu.h on the include path. For a custom prefix use a BLOOD_CC wrapper "
-          "(see pkg/ui/README.md).\n", stderr);
+    fputs("ui linux: built without the EGL 1.5 + GLES 3.0 renderer; rebuild with "
+          "-DUI_LINUX_HAS_GLES=1 (see pkg/ui/README.md).\n", stderr);
     errno = ENOSYS;
     return 0;
 #endif
@@ -1031,7 +1030,7 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
             handles[n - 2] = w->handle;
             fds[n++] = (struct pollfd){ .fd = w->fd, .events = POLLIN };
         }
-        s->fd_waiting = timeout > 0;
+        s->fd_waiting = timeout != 0;
         pthread_mutex_unlock(&g_fd_mu);
     }
 
@@ -1176,6 +1175,11 @@ uint64_t blood_linux_post_event(uint64_t host, uint64_t kind, uint64_t mods, int
     return ok ? 1u : 0u;
 }
 
+static int clamp_wait_ms(uint64_t wait_ms) {
+    if (wait_ms == UINT64_MAX) return -1;
+    return wait_ms > 60000uLL ? 60000 : (int)wait_ms;
+}
+
 uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
     BORROW_SHELL(s, host);
     if (!s || !ev_buf || ev_cap == 0) return 0;
@@ -1186,7 +1190,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
         pthread_mutex_unlock(&s->mu);
         if (!custom) return headless_next_event(s, ev_buf);
         if (ui_shell_core_is_closing(&s->core)) return 0;
-        int timeout = wait_ms > 2000u ? 2000 : (int)wait_ms;
+        int timeout = clamp_wait_ms(wait_ms);
         (void)ui_linux_poll_fds(s, host, NULL, empty ? timeout : 0);
         return drain_events(s, host, ev_buf, ev_cap);
     }
@@ -1208,16 +1212,17 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
     // their own queue: they can neither delay this read nor take the room its events need.
     bool read_wayland = s->kind == UI_SURFACE_WAYLAND && inbox_empty;
     if ((empty || read_wayland) && !ui_shell_core_is_closing(&s->core)) {
-        int timeout = !empty ? 0 : (wait_ms > 2000u ? 2000 : (int)wait_ms);
+        int timeout = !empty ? 0 : clamp_wait_ms(wait_ms);
         if (drive_ticks) {
             int t = ms_until(s->next_tick_ns, now);
-            if (t < timeout) timeout = t;
+            if (timeout < 0 || t < timeout) timeout = t;
         }
         if (s->rep_active) {
             int t = ms_until(s->rep_next_ns, now);
-            if (t < timeout) timeout = t;
+            if (timeout < 0 || t < timeout) timeout = t;
         }
         if (s->dead) {
+            if (timeout < 0) timeout = 60000;
             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
             (void)ui_linux_poll_fds(s, host, NULL, timeout);
         } else if (s->kind == UI_SURFACE_WAYLAND) {
@@ -1696,6 +1701,15 @@ static uint64_t present_scene(
         eff_strokes, eff_sn, eff_images, eff_in, eff_clips, eff_cn, (float)sidebar_w_milli / 256.0f
     );
     linux_oob_filter_free(&oob_owned);
+    if (s->kind == UI_SURFACE_WAYLAND) {
+        uint8_t *snap_px = NULL;
+        uint32_t snap_w = 0u, snap_h = 0u, snap_stride = 0u;
+        if (ui_gpu_take_shm_snapshot(s->gpu, &snap_px, &snap_w, &snap_h, &snap_stride) && snap_px) {
+            (void)wayland_attach_shm_snapshot(s, snap_px, snap_w, snap_h, snap_stride);
+            free(snap_px);
+            wayland_drop_frame(s);
+        }
+    }
     // No frame, no commit: the compositor will never answer this request.
     if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
     if (us > 0) s->wl_scale_pending = false;
@@ -1828,7 +1842,7 @@ static void destroy_shell(LinuxShell *s, bool save_png) {
     if (save_png && s->kind == UI_SURFACE_HEADLESS && s->gpu && !s->headless_daemon && s->png_path) {
         bool ok = ui_gpu_save_png(s->gpu, s->png_path);
         printf("saved PNG: %s (%s)\n", s->png_path, ok ? "ok" : "FAILED");
-        printf("ui headless run (Blood + owned wgpu-native Vulkan + FreeType R8 atlas):\n");
+        printf("ui headless run (Blood + direct-dlopen EGL 1.5 / GLES 3.0 + FreeType R8 atlas):\n");
         printf("  last frame: %u quads, %u text runs, %u strokes, %u images, viewport %ux%u@%.0fx\n",
                s->last_quads, s->last_runs, s->last_strokes, s->last_images, s->w_pt, s->h_pt, (double)s->scale);
         printf("  frames: %u paint, %u relayout, %u rebuild\n", s->paint_n, s->relayout_n, s->rebuild_n);
@@ -1876,6 +1890,64 @@ static void close_shell_deferred(void *ptr) {
 uint64_t blood_linux_close(uint64_t host) {
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, close_shell_deferred);
     return 0;
+}
+
+void blood_linux_suspend_active_gpu(void) {
+#if UI_LINUX_HAS_WGPU
+    uint64_t handles[UI_MAX_WINDOWS];
+    uint32_t n = 0u;
+    pthread_mutex_lock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < UI_MAX_WINDOWS; i++) {
+        if (g_linux_slot_handle[i] != 0uLL) handles[n++] = g_linux_slot_handle[i];
+    }
+    pthread_mutex_unlock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < n; i++) {
+        BORROW_SHELL(s, handles[i]);
+        if (s && s->kind != UI_SURFACE_HEADLESS && s->gpu && ui_gpu_is_active(s->gpu)) {
+            (void)ui_gpu_suspend_to_shm(s->gpu, NULL, NULL, NULL, NULL);
+        }
+    }
+#endif
+}
+
+int32_t blood_linux_arm_gpu_suspend_snapshot(void) {
+#if UI_LINUX_HAS_WGPU
+    int32_t armed = 0;
+    uint64_t handles[UI_MAX_WINDOWS];
+    uint32_t n = 0u;
+    pthread_mutex_lock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < UI_MAX_WINDOWS; i++) {
+        if (g_linux_slot_handle[i] != 0uLL) handles[n++] = g_linux_slot_handle[i];
+    }
+    pthread_mutex_unlock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < n; i++) {
+        BORROW_SHELL(s, handles[i]);
+        if (s && s->kind == UI_SURFACE_WAYLAND && s->gpu && ui_gpu_is_active(s->gpu)) {
+            if (ui_gpu_arm_suspend_snapshot(s->gpu)) armed = 1;
+        }
+    }
+    return armed;
+#else
+    return 0;
+#endif
+}
+
+void blood_linux_trim_gpu_scratch(void) {
+#if UI_LINUX_HAS_WGPU
+    uint64_t handles[UI_MAX_WINDOWS];
+    uint32_t n = 0u;
+    pthread_mutex_lock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < UI_MAX_WINDOWS; i++) {
+        if (g_linux_slot_handle[i] != 0uLL) handles[n++] = g_linux_slot_handle[i];
+    }
+    pthread_mutex_unlock(&g_linux_slot_mu);
+    for (uint32_t i = 0u; i < n; i++) {
+        BORROW_SHELL(s, handles[i]);
+        if (s && s->kind != UI_SURFACE_HEADLESS && s->gpu && ui_gpu_is_active(s->gpu)) {
+            ui_gpu_trim_scratch(s->gpu);
+        }
+    }
+#endif
 }
 
 

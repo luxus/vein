@@ -305,7 +305,9 @@ priv fn apply_worker_events(
                     .LootFilterLoaded { summary, ok, toast } => {
                         let _ = ok
                         model.loot_filter_status = summary
-                        model.toast = toast
+                        if !toast.is_empty() {
+                            model.toast = toast
+                        }
                     }
                     .DiagLog { line } => {
                         model.diag_log.push(line)

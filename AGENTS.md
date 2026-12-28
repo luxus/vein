@@ -10,8 +10,9 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 > [!WARNING]
 > **Toolchain trap:** the host `PATH` may contain an older `blood` (e.g.
 > `0.0.22`/`0.0.23`). Run **every** `blood`, `just`, and build command inside
-> `nix develop path:.`, which provides Blood **`v0.0.25`** and `blood-ui`
-> (`wgpu-native v29.0.1.1`) via `grisetio/blood-nix` (`v0.6.0` / `ce933903`).
+> `nix develop path:.`, which provides Blood **`v0.0.25`** via
+> `grisetio/blood-nix` (`v0.6.0` / `ce933903`). On Linux, `pkg/ui` renders via
+> direct-`dlopen` EGL 1.5 + OpenGL ES 3.0 (zero `wgpu`/Vulkan/EGL `DT_NEEDED`).
 
 ## Read First, in Order
 
@@ -32,7 +33,7 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 | `vein_chrome_sync` | First-Party (`strict`) | Standalone Chrome Native Messaging host (`io.vein.sync`). |
 | `vein_web_ui` | First-Party (`strict`) | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports). |
 | `promo_video` | First-Party (`strict`) | Deterministic 10s 1080p60 showcase video generator. |
-| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.24` (`41b020de0`, unchanged in `v0.0.25` / `427981f4d`) plus documented local patches. Do not edit unless backporting an upstream fix or patching `wgpu_linux.c`. |
+| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.24` (`41b020de0`, unchanged in `v0.0.25` / `427981f4d`) plus documented local patches (`gles_linux.c`, `gles_shaders.h`, `gles_prog_cache.h`, `gles_icon_atlas.h`, `gles_text_measure.c`, `wl_shm` boot/suspend). Do not edit unless backporting an upstream fix or maintaining the GLES3 Linux backend. |
 | `site/` (`vein_site_app`, `vein_site_builder`, `vein_web`) | First-Party (`strict`) | `blood-web` SSR + lazy WASM islands (`site/build.sh` → `site/dist/assets/`), pure Blood-WASM FX/parser engine (`site/wasm/build.sh` → `site/public/vein-web.wasm` + `vein-ui.wasm`), thin ES-module bridges (`site/src/bridge/`), and Cloudflare Workers API (`site/src/worker.ts`, `cf` CLI + `cloudflare.config.ts`). |
 
 Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
@@ -95,13 +96,14 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 
 Run inside `nix develop path:.` before reporting a change complete:
 
-- `nix develop path:.` — Blood `v0.0.25` + `blood-ui` (`wgpu-native` v29.0.1.1) via `grisetio/blood-nix` `v0.6.0` (`ce933903`; keep `blood-ui` in `buildInputs`, never `nativeBuildInputs` or devShell `packages`)
+- `nix develop path:.` — Blood `v0.0.25` + Linux runtime deps (`libglvnd` / `wayland` for runtime `dlopen` EGL 1.5 + GLES 3.0) via `grisetio/blood-nix` `v0.6.0` (`ce933903`)
 - `nix develop path:. -c just blood-check` — `blood check` + `blood lint` (incl. `vein_web_ui`)
 - `nix develop path:. -c just blood-dead` — dead-code audit
 - `nix develop path:. -c just blood-test` — `blood test` (`pkg/verify` proofs, mock-HTTP tests, `@budget` & `purity_tests.blood` suites)
 - `nix develop path:. -c just blood-c-tests` — C11 ASan/UBSan shim tests + strict Linux C syntax checks
 - `nix develop path:. -c just blood-guards` — repository guardrails + dependency budget
 - `nix develop path:. -c just vein-app` — native overlay binary (`blood/target/vein`)
+- `nix develop path:. -c just screenshot-check` — automated PNG luma/stddev/size/alpha screenshot gate (`LIBGL_ALWAYS_SOFTWARE=1` in headless CI)
 - `nix develop path:. -c just vein-chrome-sync` — Chrome Native Messaging host (`blood/target/vein-chrome-sync`)
 - `bash site/wasm/build.sh` — rebuilds & zero-import-checks `vein-web.wasm` and `vein-ui.wasm` inside `nix develop`
 - `bash site/build.sh` — builds & zero-import-checks `site/target/page.wasm`, runs `vein_site_app` tests, and emits `site/dist/assets/` via `blood-web`

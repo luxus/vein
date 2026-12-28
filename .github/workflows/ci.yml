@@ -25,8 +25,6 @@ env:
   BLOOD_VERSION: "0.0.25"
   BLOOD_LINUX_SHA256: "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
   BLOOD_WINDOWS_SHA256: "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914"
-  WGPU_VERSION: "v29.0.1.1"
-  WGPU_LINUX_SHA256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
   LLVM_VERSION: "21.1.8"
   LLVM_WIN64_ARCHIVE: "clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz"
   LLVM_WIN64_SHA256: "749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47"
@@ -85,7 +83,7 @@ jobs:
 
           binary="false"
           site="false"
-          if printf '%s\n' "$changed" | grep -Eq '^(blood/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(blood/|scripts/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
             binary="true"
           fi
           if printf '%s\n' "$changed" | grep -Eq '^(site/|\.github/workflows/ci\.yml$)'; then
@@ -112,10 +110,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            clang lld pkg-config unzip \
+            clang lld pkg-config unzip python3 \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libfreetype-dev libfontconfig1-dev libharfbuzz-dev \
-            libvulkan-dev mesa-vulkan-drivers
+            libegl1 libgles2 libwayland-egl1 libgl1-mesa-dri
 
       - name: Install Blood v${{ env.BLOOD_VERSION }}
         run: |
@@ -128,16 +126,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.local/blood"
           chmod +x "$HOME/.local/blood/blood"
           echo "$HOME/.local/blood" >> "$GITHUB_PATH"
-
-      - name: Install wgpu-native ${{ env.WGPU_VERSION }}
-        run: |
-          set -euo pipefail
-          archive="wgpu-linux-x86_64-release.zip"
-          url="https://github.com/gfx-rs/wgpu-native/releases/download/${WGPU_VERSION}/${archive}"
-          curl -fsSL "$url" -o "$RUNNER_TEMP/$archive"
-          echo "${WGPU_LINUX_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
-          mkdir -p "$HOME/.local/wgpu-native"
-          unzip -q "$RUNNER_TEMP/$archive" -d "$HOME/.local/wgpu-native"
 
       - name: Check and lint
         working-directory: blood
@@ -169,24 +157,23 @@ jobs:
 
       - name: Smoke-test Linux binary and headless preview
         run: |
-          readelf -d blood/target/vein >/dev/null
-          LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            ldd blood/target/vein | tee /dev/stderr | (! grep "not found")
+          needed="$(readelf -d blood/target/vein | grep NEEDED)"
+          printf '%s\n' "$needed"
+          if printf '%s\n' "$needed" | grep -Eq 'lib(wgpu_native|vulkan|EGL|GLESv2|wayland-egl)'; then
+            echo "error: forbidden GPU library in DT_NEEDED" >&2
+            exit 1
+          fi
+          ldd blood/target/vein | tee /dev/stderr | (! grep "not found")
           ./blood/target/vein --help
           printf 'Item Class: Body Armours\nRarity: Rare\nBrood Coat\nSlipstrike Vest\n--------\nQuality: +20%% (augmented)\nItem Level: 79\n--------\n+112(100-119) to maximum Life\n' | ./blood/target/vein parse
-          LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            ./blood/target/vein --preview popup --out "$RUNNER_TEMP/popup.png"
-          LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            ./blood/target/vein --preview search --out "$RUNNER_TEMP/search.png"
-          test -s "$RUNNER_TEMP/popup.png"
-          test -s "$RUNNER_TEMP/search.png"
+          LIBGL_ALWAYS_SOFTWARE=1 python3 scripts/check_screenshots.py --render --bin blood/target/vein --out-dir "$RUNNER_TEMP/shots"
           # Out-of-tree smoke test simulating installed layout
           stage="$RUNNER_TEMP/smoke-linux"
           mkdir -p "$stage/bin" "$stage/share/vein/data" "$stage/share/vein/fonts"
           install -m755 blood/target/vein "$stage/bin/vein"
           install -m644 blood/vein_app/data/*.json blood/vein_app/data/*.ndjson blood/vein_app/data/*.png "$stage/share/vein/data/"
           install -m644 blood/vein_app/assets/fonts/*.ttf "$stage/share/vein/fonts/"
-          (cd "$RUNNER_TEMP" && LD_LIBRARY_PATH="$HOME/.local/wgpu-native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+          (cd "$RUNNER_TEMP" && \
             bash -c 'printf "Item Class: Body Armours\nRarity: Rare\nBrood Coat\nSlipstrike Vest\n--------\nQuality: +20%% (augmented)\nItem Level: 79\n--------\n+112(100-119) to maximum Life\n" | "$1" parse >/dev/null' _ "$stage/bin/vein")
 
       - name: Upload Linux artifact
