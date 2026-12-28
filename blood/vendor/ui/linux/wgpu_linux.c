@@ -747,7 +747,7 @@ static WGPUInstance acquire_instance(void) {
         WGPUInstanceExtras extras;
         memset(&extras, 0, sizeof(extras));
         extras.chain.sType = WGPUSType_InstanceExtras;
-        extras.backends = WGPUInstanceBackend_Vulkan | WGPUInstanceBackend_GL;
+        extras.backends = WGPUInstanceBackend_Vulkan;
         idesc.nextInChain = &extras.chain;
         g_instance = wgpuCreateInstance(&idesc);
     }
@@ -796,16 +796,15 @@ UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_p
             return NULL;
         }
         // wgpu-native v29 panics and aborts in wgpuInstanceCreateSurface instead of returning
-        // NULL when no backend can create a surface; check for a Vulkan or GL adapter first
-        // (matching acquire_instance's WGPUInstanceExtras backends). Passing NULL for adapters
-        // drops them after counting.
+        // NULL when no backend can create a surface; check for a Vulkan adapter first (the only
+        // backend requested below). Passing NULL for adapters drops them after counting.
         WGPUInstanceEnumerateAdapterOptions enumerate_options = {
             .nextInChain = NULL,
-            .backends = WGPUInstanceBackend_Vulkan | WGPUInstanceBackend_GL,
+            .backends = WGPUInstanceBackend_Vulkan,
         };
         if (wgpuInstanceEnumerateAdapters(g->instance, &enumerate_options, NULL) == 0u) {
-            fprintf(stderr, "ui wgpu: no Vulkan or GL graphics adapter; install a Vulkan driver and "
-                            "loader (libvulkan.so.1) or EGL/GL driver\n");
+            fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
+                            "loader (libvulkan.so.1)\n");
             ui_gpu_destroy(g);
             return NULL;
         }
