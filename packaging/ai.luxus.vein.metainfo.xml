@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.2" date="2026-12-28">
+      <description>
+        <p>Aligned Linux wgpu adapter guard to Vulkan-only (matching upstream anomalyco/blood#4085 / #4250), enabled strict Blood lexicon lints across library packages, and migrated vein.luxus.ai to blood-web SSR and zero-import WASM islands.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-27">
       <description>
         <p>Upgraded to Blood v0.0.25 (blood-nix v0.6.0), added Lineage Support Gem recognition and available status fallback, full economy search (#9), live header stopwatch timer and centered Tools pill (#10), 6 surgical pkg/ui dev backports, centralized palette, 800-line/purity guardrails, narrowed package caps, 500 ms Linux tray idle polling, and C11 ASan/UBSan shim tests.</p>

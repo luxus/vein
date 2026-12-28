@@ -11,7 +11,7 @@ pub enum VerMsg {
 
 pub fn ver_new(init: str) -> VerState {
     let trimmed = init.trim()
-    let tag = if trimmed.is_empty() { "v0.9.1" } else { trimmed.clone() }
+    let tag = if trimmed.is_empty() { "v0.9.2" } else { trimmed.clone() }
     VerState { tag }
 }
 

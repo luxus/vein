@@ -1,6 +1,6 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.1`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.2`** +
 Blood **`v0.0.25`** (`427981f4d5a53da52eaa1f70b75170bd23c2de46`) +
 `grisetio/blood-nix` **`v0.6.0`** (`ce933903670d402ed4b2dcd1040fa4c2501c8c09`)
 (2026-12-26): signature Vein Bloody obsidian-crimson UI, transparent
@@ -75,7 +75,8 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 ## Local `vendor/ui` patches
 
 - **`blood/vendor/ui/linux/wgpu_linux.c`**: explicitly pass `WGPUInstanceExtras`
-  (`Vulkan | GL` backends) and wire `wgpuSetLogCallback` / `BLOODCHECK_WGPU_LOG`
+  (`Vulkan`-only backend, matching `aopts.backendType = WGPUBackendType_Vulkan` and
+  upstream `#4250`) and wire `wgpuSetLogCallback` / `BLOODCHECK_WGPU_LOG`
   (default `Off`) for NixOS/wgpu-native v29 compatibility.
 - **`blood/vendor/ui/linux/text_linux.c` & `wgpu_linux.c`**: replace the single
   static fallback face (`DejaVu Sans` / `Noto Sans`) with a 16-slot dynamic
@@ -98,7 +99,7 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
   `wl_clip_poll_fd` / `wl_clip_read_fd` / `wl_clip_flush_receive` with monotonic
   deadline and `EINTR` retry (`wayland_linux.c`).
 - **`a6cfff92a` (`#4250`)**: `wgpuInstanceEnumerateAdapters` guard in
-  `wgpu_linux.c` before `wgpuInstanceCreateSurface` (preserving Vulkan/GL fallback).
+  `wgpu_linux.c` before `wgpuInstanceCreateSurface` (Vulkan-only, matching upstream `#4250`).
 - **`a79a023c6` (`#5612`)**: dynamic image instance buffer growth past
   `INITIAL_IMAGE_INSTS` (`1024`) in `wgpu_linux.c` and `win/d3d12_win.c`.
 
@@ -158,9 +159,9 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 427981f4d5a53d
 | Web / WASM (`vein.luxus.ai`) | `bash site/wasm/build.sh` (zero host imports for `vein-web.wasm` & `vein-ui.wasm`), `host.js` byte-for-byte parity, `cd site && npm run typecheck` | Live browser visual smoke check after deploys |
 | Windows D3D12 / Win32 | GitHub Actions `windows` job compiles `vein.exe` & `vein-chrome-sync.exe` and smoke-tests `dumpbin` + `VersionInfo` + `parse` | Interactive desktop test of `WH_KEYBOARD_LL`, `SendInput`, Named Pipe IPC, XInput gamepad, DPI scaling, Chrome HKCU sync |
 
-**Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
+**Note when syncing `v0.0.26`:** Re-apply our 3 local patches (`wgpu_linux.c` `WGPUInstanceExtras` Vulkan-only + `BLOODCHECK_WGPU_LOG`, `text_linux.c` 16-slot Fontconfig fallback, `web/surface.blood` `Surface.invalidate`), verify `site/src/ui-web/render.js` matches `vendor/ui/web/js/render.js` (check `sizeMilli / 16` vs. `1/64 pt` if `50211dde6` lands), and run `bash site/wasm/build.sh` + `just ci` + Windows CI before tagging.
 
-## Progress (`v0.9.1`)
+## Progress (`v0.9.2`)
 
 | Area | Target | Status | Notes |
 |---|---|---|---|

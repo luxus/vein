@@ -20,7 +20,7 @@
   outputs =
     { self, blood-nix, nixpkgs }:
     let
-      version = "0.9.1";
+      version = "0.9.2";
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f:
         nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});

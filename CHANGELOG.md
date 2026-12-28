@@ -4,6 +4,16 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
+### Changed
+
+- **Blood Lexicon Lints & `blood-web` Showcase Site:** Enabled `"lexicon": true` in `blood/blood-lint.json` with clean naming across library packages and migrated `site/` (`vein.luxus.ai`) to `blood-web` SSR + zero-import WASM islands.
+
+### Fixed
+
+- **Linux `wgpu` Adapter Guard Alignment (`anomalyco/blood#4085` / `#4250`):** Narrowed `blood/vendor/ui/linux/wgpu_linux.c` `WGPUInstanceExtras` and `wgpuInstanceEnumerateAdapters` from `Vulkan | GL` to `WGPUInstanceBackend_Vulkan` only (matching `aopts.backendType = WGPUBackendType_Vulkan`) so systems with loadable EGL/GL but no Vulkan driver still exit cleanly before `wgpuInstanceCreateSurface`.
+
 ## [0.9.1] - 2026-12-27
 
 ### Added
