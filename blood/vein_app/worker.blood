@@ -34,6 +34,7 @@ pub enum WorkerEvent {
     RulesUpdated { rules: vein_core.SmartRuleSet }
     IconDecoded { url: str, rgba: Vec<u8>, w: u64, h: u64 }
     ItemHistoryLoaded { item_name: str, prices: Vec<f64>, volumes: Vec<f64> }
+    MlEstimateLoaded { seq: u64, state: vein_overlay.MlEstimateState }
     CredentialsUpdated { has_poesessid: bool, from_chrome_sync: bool, poesessid: str, cf: str, ua: str, status: str, toast: str }
     SettingsSaved { ok: bool, toast: str }
     UpdateChecked { status: vein_overlay.UpdateStatus }
@@ -183,21 +184,26 @@ pub fn load_item_database() -> Option<vein_core.ItemDatabase> needs { std.sys.Fs
     .None
 }
 
-/// Loads Layer 2 ruleset JSON for the selected preset (`"ee2"` -> `ee2_parity.json`, `"smart"` -> `smart_rules.json`).
-pub fn load_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn merge_user_item_overrides(move rules: vein_core.SmartRuleSet, status: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env } {
+    if vein_platform.default_config_dir() is .Ok(cfg_dir) {
+        let ov_path = std.path.join(cfg_dir, "item_overrides.json")
+        if (try std.sys.Fs.read_regular_bounded(ov_path, 512 * 1024)) is .Ok(bytes) {
+            if vein_core.load_item_overrides_json(bytes.view_of()) is .Ok(extra) {
+                vein_core.merge_item_overrides(mut rules.item_overrides, extra.view_of())
+                return (rules, "$status + item_overrides.json")
+            }
+            return (rules, "$status (invalid item_overrides.json)")
+        }
+    }
+    (rules, status.clone())
+}
+
+/// Loads bundled Layer 2 ruleset JSON without reading user config overrides (for deterministic eval).
+pub fn load_bundled_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let norm = vein_platform.normalize_rules_preset(preset)
     let is_ee2 = norm == "ee2"
     let fname = if is_ee2 { "ee2_parity.json" } else { "smart_rules.json" }
     let fallback = if is_ee2 { vein_core.SmartRuleSet.ee2_parity_rules() } else { vein_core.SmartRuleSet.default_rules() }
-    if vein_platform.default_config_dir() is .Ok(cfg_dir) {
-        let custom_path = std.path.join(cfg_dir, fname)
-        if (try std.sys.Fs.read_regular_bounded(custom_path, 1024 * 1024)) is .Ok(bytes) {
-            if vein_core.load_smart_rules_json(bytes.view_of()) is .Ok(rules) {
-                return (rules, "Custom $fname")
-            }
-            return (fallback, "Invalid custom $fname (using default)")
-        }
-    }
     let roots = data_search_roots()
     for i in 0..roots.len() {
         let bytes = try {
@@ -210,6 +216,26 @@ pub fn load_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str)
         }
     }
     (fallback, if is_ee2 { "Built-in EE2 parity" } else { "Built-in smart rules" })
+}
+
+/// Loads Layer 2 ruleset JSON for the selected preset (`"ee2"` -> `ee2_parity.json`, `"smart"` -> `smart_rules.json`),
+/// merging additive user overrides from `~/.config/vein/item_overrides.json` when present.
+pub fn load_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let norm = vein_platform.normalize_rules_preset(preset)
+    let is_ee2 = norm == "ee2"
+    let fname = if is_ee2 { "ee2_parity.json" } else { "smart_rules.json" }
+    let fallback = if is_ee2 { vein_core.SmartRuleSet.ee2_parity_rules() } else { vein_core.SmartRuleSet.default_rules() }
+    if vein_platform.default_config_dir() is .Ok(cfg_dir) {
+        let custom_path = std.path.join(cfg_dir, fname)
+        if (try std.sys.Fs.read_regular_bounded(custom_path, 1024 * 1024)) is .Ok(bytes) {
+            if vein_core.load_smart_rules_json(bytes.view_of()) is .Ok(rules) {
+                return merge_user_item_overrides(move rules, "Custom $fname")
+            }
+            return merge_user_item_overrides(move fallback, "Invalid custom $fname (using default)")
+        }
+    }
+    let (rules, status) = load_bundled_smart_rules_for_preset(preset)
+    merge_user_item_overrides(move rules, status)
 }
 
 /// Loads and parses a NeverSink / FilterBlade `.filter` file safely off the UI thread.
@@ -356,19 +382,21 @@ pub fn build_active_check_with_locale(
     let tolerance = settings.effective_min_tolerance()
     .Ok(vein_overlay.ActiveCheck.new_with_layers(
         item,
-        text,
-        settings.league,
-        copy_ms,
-        tolerance,
-        settings.listing_status,
-        settings.primary_currency,
-        mode,
-        overrides,
-        economy,
-        anoint_db,
         rules,
         filter_profile,
         db_icon_url,
+        text,
+        vein_overlay.CheckSettings {
+            league: settings.league.clone()
+            copy_ms
+            tolerance
+            listing_status: settings.listing_status.clone()
+            primary_currency: settings.primary_currency.clone()
+            mode
+            overrides
+        },
+        economy,
+        anoint_db,
     ))
 }
 
@@ -401,6 +429,19 @@ priv fn request_has_category(request: vein_trade.TradeSearchRequest) -> bool {
     }
 }
 
+priv fn request_has_enabled_stats(groups: [vein_trade.TradeStatGroup]) -> bool {
+    for i in 0..groups.len() {
+        let g = groups[i]
+        if g.disabled { continue }
+        for j in 0..g.filters.len() {
+            if !g.filters[j].disabled {
+                return true
+            }
+        }
+    }
+    false
+}
+
 /// Executes one `trade2` search + fetch using real credentials and rate limiter.
 pub fn execute_trade_search(
     creds: vein_trade.TradeCredentials,
@@ -423,7 +464,7 @@ pub fn execute_trade_search(
         .Ok(res) => {
             if res.total == 0
                 && request.query.status.option == "securable"
-                && request.query.stats.is_empty()
+                && !request_has_enabled_stats(request.query.stats.view_of())
                 && request.query.item_type is .Some(_)
             {
                 let retry_req = request.clone()

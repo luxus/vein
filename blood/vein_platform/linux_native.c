@@ -687,3 +687,4 @@ int32_t vein_platform_win_apply_update_and_restart(const char *staged_path, cons
 int32_t vein_platform_win_cleanup_old_exe(const char *target_exe) {
     (void)target_exe; return 0;
 }
+void vein_platform_win_attach_parent_console(void) {}

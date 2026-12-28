@@ -176,6 +176,29 @@ pub fn NumericFilterField.new_level(item_value: Option<u32>, start_enabled: bool
     }
 }
 
+/// Enables `Include` mode and populates `min_text` with the tolerance-adjusted default bound.
+pub fn NumericFilterField.enable_include(mut field: NumericFilterField) {
+    field.mode = .Include
+    if nonzero_pos_f64(field.base_value) is .Some(_) {
+        field.min_text = format_amount(field.include_default)
+    }
+}
+
+/// Clamps `include_default` (and `min_text` if currently included) up to `floor(bound_opt)`.
+pub fn NumericFilterField.clamp_min_bound(mut field: NumericFilterField, bound_opt: Option<f64>) {
+    let .Some(b) = bound_opt else { return }
+    if !std.f64.is_finite(b) || b <= 0.0 {
+        return
+    }
+    let floor_b = std.f64.floor(b + 1e-9)
+    if floor_b > field.include_default {
+        field.include_default = floor_b
+        if field.mode is .Include {
+            field.min_text = format_amount(field.include_default)
+        }
+    }
+}
+
 /// Updates a numeric field's default bound for a new tolerance multiplier.
 pub fn NumericFilterField.apply_tolerance(mut field: NumericFilterField, tolerance: f64) {
     if !field.respects_tolerance {
@@ -251,45 +274,6 @@ pub fn NumericFilterField.toggle_exclude(mut field: NumericFilterField) {
             field.min_text = format_amount(field.exclude_default)
         }
     }
-}
-
-/// Adjusts either the `min` (`is_min == true`) or `max` bound by `steps` increments.
-/// Single-bound chips (`!is_range`) always read and write `min_text` so updates never land in a dead field.
-pub fn NumericFilterField.step_bound(mut field: NumericFilterField, is_min: bool, steps: i32) -> bool {
-    if steps == 0 {
-        return false
-    }
-    let write_min = !field.is_range || is_min
-    let fallback = if field.mode is .Exclude { field.exclude_default } else { field.include_default }
-    let seed: f64 = if write_min {
-        parse_optional_f64(field.min_text) ?? fallback
-    } else if parse_optional_f64(field.max_text) is .Some(mv) {
-        mv
-    } else if parse_optional_f64(field.min_text) is .Some(lv) {
-        lv
-    } else {
-        fallback
-    }
-    if !std.f64.is_finite(seed) {
-        return false
-    }
-    let step_size = if field.is_decimal { 0.1 } else { 1.0 }
-    let raw = seed + steps.to_f64() * step_size
-    if raw < 0.0 { raw = 0.0 }
-    let next = round_step_value(raw, field.is_decimal)
-    if !std.f64.is_finite(next) {
-        return false
-    }
-    let formatted = format_amount(next)
-    if write_min {
-        field.min_text = formatted
-    } else {
-        field.max_text = formatted
-    }
-    if field.mode is .Off {
-        field.mode = .Include
-    }
-    true
 }
 
 /// Converts the active chip state into a `trade2` `FilterRange`.

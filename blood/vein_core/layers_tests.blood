@@ -24,7 +24,7 @@ test "layer 1 item_db loads compact and full EE2 entries with O(1) lookup" {
         assert false
         return
     }
-    assert db.entry_count() == 5
+    assert db.entries.len() == 5
 
     let .Some(vest) = db.lookup_base("slipstrike vest") else {
         assert false
@@ -58,8 +58,8 @@ test "layer 1 item_db loads compact and full EE2 entries with O(1) lookup" {
         assert false
         return
     }
-    assert sdb.is_lower_better("explicit.stat_99")
-    assert !sdb.is_lower_better("explicit.stat_123")
+    assert sdb.lower_better_suffixes.contains("stat_99")
+    assert !sdb.lower_better_suffixes.contains("stat_123")
 
     let raw_item = """
 Item Class: Unknown Class
@@ -68,7 +68,7 @@ Byrnabas
 --------
 Item Level: 80
 """
-    let .Ok(parsed) = parse_item_with_db(raw_item, sdb, .Some(db.clone())) else {
+    let .Ok(parsed) = parse_item_with_locale(raw_item, sdb, .Some(db.clone()), .None, "en") else {
         assert false
         return
     }
@@ -84,7 +84,7 @@ Item Level: 70
 --------
 12% increased Mana Cost
 """
-    let .Ok(cost_item) = parse_item_with_db(raw_cost, sdb, .Some(db)) else {
+    let .Ok(cost_item) = parse_item_with_locale(raw_cost, sdb, .Some(db), .None, "en") else {
         assert false
         return
     }
@@ -100,7 +100,7 @@ test "layer 1 real generated items.ndjson and lower_better_stats.json load clean
             assert false
             return
         }
-        assert idb.entry_count() >= 3000
+        assert idb.entries.len() >= 3000
         assert idb.lookup_unique("Byrnabas") is .Some(_)
         assert idb.lookup_base("Slipstrike Vest") is .Some(e) && e.category == .BodyArmour
 
@@ -134,6 +134,10 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
         assert loaded.item_filters.magic_base_match_base_type == defaults.item_filters.magic_base_match_base_type
         assert loaded.item_filters.disable_defence_on_unique == defaults.item_filters.disable_defence_on_unique
         assert loaded.item_filters.exclude_runes_from_q20 == defaults.item_filters.exclude_runes_from_q20
+        assert loaded.item_filters.omit_rarity_on_unique == defaults.item_filters.omit_rarity_on_unique
+        assert loaded.item_filters.disable_props_in_exact == defaults.item_filters.disable_props_in_exact
+        assert loaded.item_filters.waystone_search_by_tier == defaults.item_filters.waystone_search_by_tier
+        assert loaded.item_filters.clamp_prop_bounds_to_min == defaults.item_filters.clamp_prop_bounds_to_min
         assert loaded.item_filters.rare_ilvl_auto_min == defaults.item_filters.rare_ilvl_auto_min
         assert loaded.mod_selection.magic_normal_auto_select == defaults.mod_selection.magic_normal_auto_select
         assert loaded.mod_selection.exclude_runes_from_pseudos == defaults.mod_selection.exclude_runes_from_pseudos
@@ -158,6 +162,10 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
         assert ee2_loaded.item_filters.magic_base_match_base_type == ee2_defaults.item_filters.magic_base_match_base_type
         assert ee2_loaded.item_filters.disable_defence_on_unique == ee2_defaults.item_filters.disable_defence_on_unique
         assert ee2_loaded.item_filters.exclude_runes_from_q20 == ee2_defaults.item_filters.exclude_runes_from_q20
+        assert ee2_loaded.item_filters.omit_rarity_on_unique == ee2_defaults.item_filters.omit_rarity_on_unique
+        assert ee2_loaded.item_filters.disable_props_in_exact == ee2_defaults.item_filters.disable_props_in_exact
+        assert ee2_loaded.item_filters.waystone_search_by_tier == ee2_defaults.item_filters.waystone_search_by_tier
+        assert ee2_loaded.item_filters.clamp_prop_bounds_to_min == ee2_defaults.item_filters.clamp_prop_bounds_to_min
         assert ee2_loaded.mod_selection.exclude_runes_from_pseudos == ee2_defaults.mod_selection.exclude_runes_from_pseudos
         assert f64_abs(ee2_loaded.mod_selection.unique_min_roll_percentile - ee2_defaults.mod_selection.unique_min_roll_percentile) < 1e-6
         assert f64_abs(ee2_loaded.market_analysis.fixer_price_ratio - ee2_defaults.market_analysis.fixer_price_ratio) < 1e-6
@@ -199,7 +207,7 @@ test "layer 2 smart_rules.json parses, validates version, and matches compiled d
         covered_by_pseudo: false
     }
     assert score_modifier_with_rules(m, .BodyArmour, false, custom.scoring) == 8
-    assert score_modifier(m, .BodyArmour, false) == -2
+    assert score_modifier_with_rules(m, .BodyArmour, false, SmartRuleSet.default_rules().scoring) == -2
 }
 
 test "layer 3 loot_filter parses NeverSink rules, skips junk, and boosts preselection" {

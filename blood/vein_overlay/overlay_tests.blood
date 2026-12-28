@@ -187,17 +187,6 @@ test "ActiveCheck filter mutations, counts, tolerance, and ThemeSelectorState fi
     let ts = demo_iso_ago(1_760_000_000u64, 60u64)
     assert ts.len() == 20
     assert ts.ends_with("Z")
-
-    // ThemeSelectorState filtering.
-    assert filtered_theme_indices("").len() == 48
-    let cat_hits = filtered_theme_indices("catppuccin")
-    assert cat_hits.len() == 3
-    let vein_hits = filtered_theme_indices("vein")
-    assert vein_hits.len() == 1
-    assert vein_hits[0] == 0
-    let oc_hits = filtered_theme_indices("oc-2")
-    assert oc_hits.len() == 1
-    assert oc_hits[0] == 1
 }
 
 test "item_has_wiki_db_links excludes normal, magic, and rare items" {
@@ -218,26 +207,6 @@ test "item_has_wiki_db_links excludes normal, magic, and rare items" {
     let curr = vein_core.ParsedItem { rarity: .Some(.Currency), base_type: .Some("Divine Orb") }
     assert item_has_wiki_db_links(curr)
     assert item_wiki_db_query(curr) is .Some("Divine Orb")
-}
-
-test "vein theme uses distinct green success and red danger tokens" {
-    let dark = theme_palette("vein", true)
-    let dr = (dark.success >> 16) & 0xFFu32
-    let dg = (dark.success >> 8) & 0xFFu32
-    let db = dark.success & 0xFFu32
-    assert dg > dr && dg > db
-    let er = (dark.danger >> 16) & 0xFFu32
-    let eg = (dark.danger >> 8) & 0xFFu32
-    let eb = dark.danger & 0xFFu32
-    assert er > eg && er > eb
-    assert dark.success != dark.danger
-
-    let light = theme_palette("vein", false)
-    let lr = (light.success >> 16) & 0xFFu32
-    let lg = (light.success >> 8) & 0xFFu32
-    let lb = light.success & 0xFFu32
-    assert lg > lr && lg > lb
-    assert light.success != light.danger
 }
 
 test "item_search covers all 18 economy sections, aliases, labels, and tier-4 category matches" {

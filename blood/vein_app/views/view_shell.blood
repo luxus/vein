@@ -1,9 +1,99 @@
 namespace vein_app
 
+priv fn bind_shell_shortcuts(model: Model, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Go(.Popup))
+    v.key(ui.KeyIn.F { n: 2 }, ui.Mods {}, .Go(.Search))
+    v.key(ui.KeyIn.F { n: 3 }, ui.Mods {}, .Go(.Settings))
+    v.key(ui.KeyIn.F { n: 4 }, ui.Mods {}, .Go(.Wealth))
+    v.key(ui.KeyIn.F { n: 6 }, ui.Mods {}, .CopyUrl)
+    v.key(ui.KeyIn.F { n: 7 }, ui.Mods {}, .Widget(.ToggleModal))
+    v.key(ui.KeyIn.PageUp, ui.Mods {}, .NavPrevScreen)
+    v.key(ui.KeyIn.PageDown, ui.Mods {}, .NavNextScreen)
+    if model.pending_delete is .None {
+        bind_shell_nav_and_action_keys(model, mut v)
+    }
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .DismissPopup)
+    for hid in 1u32..=7u32 { v.key(ui.KeyIn.Hotkey { id: hid }, ui.Mods {}, .GlobalHotkey(hid)) }
+    for hi in 0..model.settings.chat_commands.len() {
+        let hid = 100u32 + hi.to_u32()
+        v.key(ui.KeyIn.Hotkey { id: hid }, ui.Mods {}, .GlobalHotkey(hid))
+    }
+    for ri in 0..model.settings.regex_hotkeys.len() {
+        let rid = 200u32 + ri.to_u32()
+        v.key(ui.KeyIn.Hotkey { id: rid }, ui.Mods {}, .GlobalHotkey(rid))
+    }
+}
+
+priv fn bind_shell_nav_and_action_keys(model: Model, mut v: ui.View<Msg>) {
+    if !model.typing_field || model.screen is .Search {
+        v.key(ui.KeyIn.Up, ui.Mods {}, .NavUp)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .NavDown)
+    }
+    if !is_onboarding_visible(model) {
+        if !model.typing_field || (model.screen is .Search && model.item_search.query.is_empty()) {
+            v.key(ui.KeyIn.Left, ui.Mods {}, .NavLeft)
+            v.key(ui.KeyIn.Right, ui.Mods {}, .NavRight)
+        }
+        if model.screen is .Search {
+            v.key(ui.KeyIn.Left, ui.Mods { opt: true }, .NavLeft)
+            v.key(ui.KeyIn.Right, ui.Mods { opt: true }, .NavRight)
+        }
+        if (!model.typing_field && !model.has_focus) || (model.screen is .Search && model.typing_field) {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .NavConfirm)
+        }
+    }
+    if model.typing_field { return }
+    v.key(ui.KeyIn.Space, ui.Mods { shift: true }, .Widget(.ToggleModal))
+    if is_onboarding_visible(model) && !model.has_focus {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .OnboardingNext)
+        v.key(ui.KeyIn.Space, ui.Mods {}, .OnboardingNext)
+        v.key(ui.KeyIn.Right, ui.Mods {}, .OnboardingNext)
+        v.key(ui.KeyIn.Left, ui.Mods {}, .OnboardingPrev)
+    }
+    bind_shell_untyped_keys(model.screen, mut v)
+}
+
+priv fn bind_shell_untyped_keys(screen: Screen, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { ctrl: true }, .PasteClipboard)
+    v.key(ui.KeyIn.Char { ch: 86u32 }, ui.Mods { ctrl: true }, .PasteClipboard)
+    v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { cmd: true }, .PasteClipboard)
+    v.key(ui.KeyIn.Char { ch: 86u32 }, ui.Mods { cmd: true }, .PasteClipboard)
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { ctrl: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { cmd: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true, opt: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { ctrl: true, opt: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true, opt: true }, .DismissPopup)
+    v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { cmd: true, opt: true }, .DismissPopup)
+    if screen is .Popup {
+        v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods {}, .TriggerSearch)
+        v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods {}, .TriggerSearch)
+        v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods { shift: true }, .TriggerSearch)
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods {}, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods { shift: true }, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, .NavSecondary)
+        v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods {}, .NavSecondary)
+    } else if screen is .Search {
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods {}, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods { shift: true }, .OpenBrowser)
+    }
+}
+
+priv fn dismiss_on_left_click(mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+        match ev.kind {
+            .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
 /// Top-level `ui.View<Msg>` entry point for the `vein` overlay shell.
 /// Navigation lives inside each screen's headline (`nav_switcher`) — no separate topbar.
 pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
-    // Track active hover FX strictly per frame (prevents permanent 60 FPS idle redraw).
     model.hovered_fx_active = false
     let p = active_palette(model.settings.theme, model.settings.dark_mode)
     let is_settings = model.screen is .Settings
@@ -11,142 +101,80 @@ pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
     let is_mini_toast = model.screen is .Popup && model.phase is .NoItem { .. }
 
     if model.canvas_overlay {
-        let (cx, cy) = clamp_card_origin(
-            model.card_x,
-            model.card_y,
-            model.card_w,
-            model.card_h,
-            model.canvas_w,
-            model.canvas_h,
-        )
+        let (cx, cy) = clamp_card_origin(model.card_x, model.card_y, model.card_w, model.card_h, model.canvas_w, model.canvas_h)
         let cw = model.card_w
         let ch = model.card_h
         let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         v.col("overlay_canvas", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: clear_st }) { mut v =>
             v.rect("outside_top", ui.Box { w: .Fill, h: .Fixed { pt: cy }, style: clear_st })
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
-                    _ => .Pass
-                }
-            }
+            dismiss_on_left_click(mut v)
             v.row("overlay_mid", ui.Box { w: .Fill, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
                 v.rect("outside_left", ui.Box { w: .Fixed { pt: cx }, h: .Fill, style: clear_st })
-                v.on_input { move ev =>
-                    match ev.kind {
-                        .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
-                        _ => .Pass
-                    }
-                }
+                dismiss_on_left_click(mut v)
                 v.col("floating_card_slot", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
                     render_shell_card(mut model, p, is_settings, is_modal_screen, is_mini_toast, mut v)
                 }
                 v.rect("outside_right", ui.Box { w: .Fill, h: .Fill, style: clear_st })
-                v.on_input { move ev =>
-                    match ev.kind {
-                        .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
-                        _ => .Pass
-                    }
-                }
+                dismiss_on_left_click(mut v)
             }
             v.rect("outside_bottom", ui.Box { w: .Fill, h: .Fill, style: clear_st })
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
-                    _ => .Pass
-                }
-            }
+            dismiss_on_left_click(mut v)
         }
     } else {
         render_shell_card(mut model, p, is_settings, is_modal_screen, is_mini_toast, mut v)
     }
 
-    // Global keyboard & controller shortcuts (only register the 490 capture keys while recording a hotkey).
     if model.recording_hotkey is .Some(_) {
         bind_hotkey_capture_keys(mut v)
     } else {
-        v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Go(.Popup))
-        v.key(ui.KeyIn.F { n: 2 }, ui.Mods {}, .Go(.Search))
-        v.key(ui.KeyIn.F { n: 3 }, ui.Mods {}, .Go(.Settings))
-        v.key(ui.KeyIn.F { n: 4 }, ui.Mods {}, .Go(.Wealth))
-        v.key(ui.KeyIn.F { n: 6 }, ui.Mods {}, .CopyUrl)
-        v.key(ui.KeyIn.F { n: 7 }, ui.Mods {}, .Widget(.ToggleModal))
-        v.key(ui.KeyIn.PageUp, ui.Mods {}, .NavPrevScreen)
-        v.key(ui.KeyIn.PageDown, ui.Mods {}, .NavNextScreen)
-        if model.pending_delete is .None {
-            if !model.typing_field || model.screen is .Search {
-                v.key(ui.KeyIn.Up, ui.Mods {}, .NavUp)
-                v.key(ui.KeyIn.Down, ui.Mods {}, .NavDown)
-            }
-            if !is_onboarding_visible(model) {
-                if !model.typing_field || (model.screen is .Search && model.item_search.query.is_empty()) {
-                    v.key(ui.KeyIn.Left, ui.Mods {}, .NavLeft)
-                    v.key(ui.KeyIn.Right, ui.Mods {}, .NavRight)
-                }
-                if model.screen is .Search {
-                    v.key(ui.KeyIn.Left, ui.Mods { opt: true }, .NavLeft)
-                    v.key(ui.KeyIn.Right, ui.Mods { opt: true }, .NavRight)
-                }
-                // Never hijack Enter when a button or inner control holds focus.
-                if (!model.typing_field && !model.has_focus) || (model.screen is .Search && model.typing_field) {
-                    v.key(ui.KeyIn.Enter, ui.Mods {}, .NavConfirm)
-                }
-            }
-            if !model.typing_field {
-                v.key(ui.KeyIn.Space, ui.Mods { shift: true }, .Widget(.ToggleModal))
-                if is_onboarding_visible(model) && !model.has_focus {
-                    v.key(ui.KeyIn.Enter, ui.Mods {}, .OnboardingNext)
-                    v.key(ui.KeyIn.Space, ui.Mods {}, .OnboardingNext)
-                    v.key(ui.KeyIn.Right, ui.Mods {}, .OnboardingNext)
-                    v.key(ui.KeyIn.Left, ui.Mods {}, .OnboardingPrev)
-                }
-                v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { ctrl: true }, .PasteClipboard)
-                v.key(ui.KeyIn.Char { ch: 86u32 }, ui.Mods { ctrl: true }, .PasteClipboard)
-                v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { cmd: true }, .PasteClipboard)
-                v.key(ui.KeyIn.Char { ch: 86u32 }, ui.Mods { cmd: true }, .PasteClipboard)
-                v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { ctrl: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { cmd: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true, opt: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { ctrl: true, opt: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true, opt: true }, .DismissPopup)
-                v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { cmd: true, opt: true }, .DismissPopup)
-                if model.screen is .Popup {
-                    v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods {}, .TriggerSearch)
-                    v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods {}, .TriggerSearch)
-                    v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods { shift: true }, .TriggerSearch)
-                    v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .OpenBrowser)
-                    v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods {}, .OpenBrowser)
-                    v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods { shift: true }, .OpenBrowser)
-                    v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, .NavSecondary)
-                    v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods {}, .NavSecondary)
-                } else if model.screen is .Search {
-                    v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .OpenBrowser)
-                    v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods {}, .OpenBrowser)
-                    v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods { shift: true }, .OpenBrowser)
+        bind_shell_shortcuts(model, mut v)
+    }
+    model
+}
+
+priv fn shell_root_style(mut v: ui.View<Msg>, model: Model, p: Palette, is_settings: bool, is_modal_screen: bool, is_mini_toast: bool) -> ui.StyleId {
+    if is_mini_toast {
+        return v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(p.text_base) })
+    }
+    if (is_settings || is_modal_screen) && !model.canvas_overlay {
+        return v.style(ui.Style { bg: .Some(p.bg_deep), color: .Some(p.text_base) })
+    }
+    let use_float_shadow = model.canvas_overlay
+    v.style(ui.Style {
+        bg: .Some(p.bg_deep)
+        border: .Some(p.float_edge)
+        border_w: 1.0
+        radius: R_FLOAT
+        corners: .Squircle
+        clip_children: true
+        color: .Some(p.text_base)
+        shadow_blur: if use_float_shadow { 32.0 } else { 0.0 }
+        shadow_dy: if use_float_shadow { 14.0 } else { 0.0 }
+        shadow_alpha: if use_float_shadow { if p.dark { 0.50 } else { 0.16 } } else { 0.0 }
+    })
+}
+
+priv fn render_shell_screen(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
+    match model.screen {
+        .Popup => render_popup(mut model, p, mut v)
+        .Search => render_item_search(mut model, p, mut v)
+        .Settings => render_settings(mut model, p, mut v)
+        .Wealth => render_wealth(mut model, p, mut v)
+        .Guide => {
+            v.col("guide_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+                v.col("guide_card", ui.Box { w: .Fixed { pt: ONBOARDING_CARD_W }, max_w: ONBOARDING_CARD_W, h: .Fixed { pt: ONBOARDING_CARD_H }, max_h: ONBOARDING_CARD_H, style: sheet_dialog_style(mut v, p) }) { mut v =>
+                    render_onboarding_content(model, p, mut v)
                 }
             }
         }
-        v.key(ui.KeyIn.Escape, ui.Mods {}, .DismissPopup)
-        v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, .GlobalHotkey(1u32))
-        v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, .GlobalHotkey(2u32))
-        v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, .GlobalHotkey(3u32))
-        v.key(ui.KeyIn.Hotkey { id: 4u32 }, ui.Mods {}, .GlobalHotkey(4u32))
-        v.key(ui.KeyIn.Hotkey { id: 5u32 }, ui.Mods {}, .GlobalHotkey(5u32))
-        v.key(ui.KeyIn.Hotkey { id: 6u32 }, ui.Mods {}, .GlobalHotkey(6u32))
-        v.key(ui.KeyIn.Hotkey { id: 7u32 }, ui.Mods {}, .GlobalHotkey(7u32))
-        for hi in 0..model.settings.chat_commands.len() {
-            let hid = 100u32 + hi.to_u32()
-            v.key(ui.KeyIn.Hotkey { id: hid }, ui.Mods {}, .GlobalHotkey(hid))
-        }
-        for ri in 0..model.settings.regex_hotkeys.len() {
-            let rid = 200u32 + ri.to_u32()
-            v.key(ui.KeyIn.Hotkey { id: rid }, ui.Mods {}, .GlobalHotkey(rid))
+        .Themes => {
+            v.col("themes_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+                v.col("themes_card", ui.Box { w: .Fixed { pt: 460.0 }, max_w: 460.0, h: .Fixed { pt: 480.0 }, max_h: 480.0, style: sheet_dialog_style(mut v, p) }) { mut v =>
+                    render_themes_content(model, p, mut v)
+                }
+            }
         }
     }
-
-    model
 }
 
 priv fn render_shell_card(
@@ -157,32 +185,7 @@ priv fn render_shell_card(
     is_mini_toast: bool,
     mut v: ui.View<Msg>,
 ) {
-    let use_float_shadow = model.canvas_overlay && !is_mini_toast
-    let root_st = if is_mini_toast {
-        v.style(ui.Style {
-            bg: .Some(ui.Color.clear())
-            color: .Some(p.text_base)
-        })
-    } else if (is_settings || is_modal_screen) && !model.canvas_overlay {
-        v.style(ui.Style {
-            bg: .Some(p.bg_deep)
-            color: .Some(p.text_base)
-        })
-    } else {
-        v.style(ui.Style {
-            bg: .Some(p.bg_deep)
-            border: .Some(p.float_edge)
-            border_w: 1.0
-            radius: R_FLOAT
-            corners: .Squircle
-            clip_children: true
-            color: .Some(p.text_base)
-            shadow_blur: if use_float_shadow { 32.0 } else { 0.0 }
-            shadow_dy: if use_float_shadow { 14.0 } else { 0.0 }
-            shadow_alpha: if use_float_shadow { if p.dark { 0.50 } else { 0.16 } } else { 0.0 }
-        })
-    }
-
+    let root_st = shell_root_style(mut v, model, p, is_settings, is_modal_screen, is_mini_toast)
     let searching_now = is_popup_searching(model)
     let reduced = effective_reduced_motion(model)
     let search_elapsed = if model.search_anim_start_ms > 0 && model.anim_now_ms >= model.search_anim_start_ms {
@@ -195,48 +198,15 @@ priv fn render_shell_card(
     v.stack("root_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
             v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                match model.screen {
-                    .Popup => render_popup(mut model, p, mut v)
-                    .Search => render_item_search(mut model, p, mut v)
-                    .Settings => render_settings(mut model, p, mut v)
-                    .Wealth => render_wealth(mut model, p, mut v)
-                    .Guide => {
-                        v.col("guide_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
-                            let dialog_st = sheet_dialog_style(mut v, p)
-                            v.col("guide_card", ui.Box { w: .Fixed { pt: ONBOARDING_CARD_W }, max_w: ONBOARDING_CARD_W, h: .Fixed { pt: ONBOARDING_CARD_H }, max_h: ONBOARDING_CARD_H, style: dialog_st }) { mut v =>
-                                render_onboarding_content(model, p, mut v)
-                            }
-                        }
-                    }
-                    .Themes => {
-                        v.col("themes_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
-                            let dialog_st = sheet_dialog_style(mut v, p)
-                            v.col("themes_card", ui.Box { w: .Fixed { pt: 460.0 }, max_w: 460.0, h: .Fixed { pt: 480.0 }, max_h: 480.0, style: dialog_st }) { mut v =>
-                                render_themes_content(model, p, mut v)
-                            }
-                        }
-                    }
-                }
+                render_shell_screen(mut model, p, mut v)
             }
         }
-
-        // Top-edge pulsing arterial blood seam while a price check is in flight (zero floating veins).
         if searching_now {
             render_searching_vein_bg(mut v, "shell_vein_bg", model.card_w, 42.0, pulse, reduced, p)
         }
-
-        // Spreading vein confirmation burst when Refresh is double-clicked in Economy Search.
         if model.screen is .Search && !reduced {
             if refresh_vein_progress(model.refresh_vein_start_ms, model.anim_now_ms) is .Some(progress) {
-                render_refresh_vein_burst(
-                    mut v,
-                    model.card_w,
-                    model.card_h,
-                    220.0,
-                    model.card_h - 24.0,
-                    progress,
-                    p,
-                )
+                render_refresh_vein_burst(mut v, model.card_w, model.card_h, 220.0, model.card_h - 24.0, progress, p)
             }
         }
 
@@ -330,7 +300,7 @@ priv fn render_delete_confirm_modal(
         transition: detent_spring()
     })
     v.stack("delete_confirm_scrim", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
-        v.on_input { move ev =>
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
             match ev.kind {
                 .Down { button, .. } => if button is .Left { .Send(.CancelPendingDelete) } else { .Pass }
                 _ => .Pass

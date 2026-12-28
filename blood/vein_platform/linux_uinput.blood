@@ -106,24 +106,13 @@ priv fn emit_actions(
     }
     for idx in 0..actions.len() {
         let action = actions[idx]
-        let is_primary = action.key == .A || action.key == .C || action.key == .F || action.key == .V || action.key == .Enter || action.key == .Left || action.key == .Right
-        if (action.key == .A || action.key == .C || action.key == .F || action.key == .V) && action.pressed && timing.modifier_settle_ms > 0 {
-            std.time.sleep(std.time.millis(timing.modifier_settle_ms.to_i64()))
-        }
+        sleep_before_action(action, timing)
         let code = input_key_to_evdev(action.key)
         let pressed: i32 = if action.pressed { 1 } else { 0 }
         if LinuxNative.uinput_emit(fd, code, pressed) != 0 {
             return .Err(.UinputIo("emit key event failed"))
         }
-        if idx + 1 == release_count && timing.pre_release_ms > 0 {
-            std.time.sleep(std.time.millis(timing.pre_release_ms.to_i64()))
-        } else if is_primary && action.pressed && timing.key_hold_ms > 0 {
-            std.time.sleep(std.time.millis(timing.key_hold_ms.to_i64()))
-        } else if is_primary && !action.pressed && timing.post_key_ms > 0 {
-            std.time.sleep(std.time.millis(timing.post_key_ms.to_i64()))
-        } else if action.key == .Modifier(ctrl_key) && !action.pressed && idx >= release_count && timing.post_release_ms > 0 {
-            std.time.sleep(std.time.millis(timing.post_release_ms.to_i64()))
-        }
+        sleep_after_action(action, idx, release_count, ctrl_key, timing)
     }
     .Ok(())
 }

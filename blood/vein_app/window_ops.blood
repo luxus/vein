@@ -123,10 +123,10 @@ pub fn queue_visible_search_icons(
 
 /// Maps a numeric Windows hotkey ID back to its semantic `TriggerCommand`.
 pub fn hotkey_id_to_trigger(id: u32, settings: vein_platform.AppSettings) -> Option<vein_platform.TriggerCommand> {
-    if id == 1u32 { return .Some(.PriceCheckHold) }
-    if id == 2u32 { return .Some(.PriceCheckLocked) }
-    if id == 3u32 { return .Some(.ItemSearch) }
-    if id == 4u32 { return .Some(.Settings) }
+    if id == vein_platform.HOTKEY_ID_PRICE_CHECK_HOLD { return .Some(.PriceCheckHold) }
+    if id == vein_platform.HOTKEY_ID_PRICE_CHECK_LOCKED { return .Some(.PriceCheckLocked) }
+    if id == vein_platform.HOTKEY_ID_ITEM_SEARCH { return .Some(.ItemSearch) }
+    if id == vein_platform.HOTKEY_ID_OPEN_SETTINGS { return .Some(.Settings) }
     if id == vein_platform.HOTKEY_ID_WIDGETS_MENU { return .Some(.ToggleWidgets) }
     if id == vein_platform.HOTKEY_ID_STOPWATCH_TOGGLE { return .Some(.StopwatchToggle) }
     if id == vein_platform.HOTKEY_ID_STOPWATCH_RESET { return .Some(.StopwatchReset) }
@@ -166,10 +166,10 @@ pub fn register_windows_hotkeys(mut sh: ui.Window, settings: vein_platform.AppSe
     if !(std.os.target() is .Windows) {
         return
     }
-    bind_windows_hotkey(mut sh, 1u32, settings.hotkey_hold)
-    bind_windows_hotkey(mut sh, 2u32, settings.hotkey_locked)
-    bind_windows_hotkey(mut sh, 3u32, settings.hotkey_item_search)
-    bind_windows_hotkey(mut sh, 4u32, settings.hotkey_settings)
+    bind_windows_hotkey(mut sh, vein_platform.HOTKEY_ID_PRICE_CHECK_HOLD, settings.hotkey_hold)
+    bind_windows_hotkey(mut sh, vein_platform.HOTKEY_ID_PRICE_CHECK_LOCKED, settings.hotkey_locked)
+    bind_windows_hotkey(mut sh, vein_platform.HOTKEY_ID_ITEM_SEARCH, settings.hotkey_item_search)
+    bind_windows_hotkey(mut sh, vein_platform.HOTKEY_ID_OPEN_SETTINGS, settings.hotkey_settings)
     if !settings.hotkey_widgets.trim().is_empty() {
         bind_windows_hotkey(mut sh, vein_platform.HOTKEY_ID_WIDGETS_MENU, .Some(settings.hotkey_widgets.clone()))
     }
@@ -193,10 +193,10 @@ pub fn sync_windows_hook_hotkeys(
     settings: vein_platform.AppSettings,
 ) needs { vein_platform.WindowsNative } {
     listener.clear()
-    let _ = listener.add_binding(1u32, settings.hotkey_hold, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
-    let _ = listener.add_binding(2u32, settings.hotkey_locked, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
-    let _ = listener.add_binding(3u32, settings.hotkey_item_search, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
-    let _ = listener.add_binding(4u32, settings.hotkey_settings, vein_platform.WIN_HOTKEY_SCOPE_GLOBAL)
+    let _ = listener.add_binding(vein_platform.HOTKEY_ID_PRICE_CHECK_HOLD, settings.hotkey_hold, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
+    let _ = listener.add_binding(vein_platform.HOTKEY_ID_PRICE_CHECK_LOCKED, settings.hotkey_locked, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
+    let _ = listener.add_binding(vein_platform.HOTKEY_ID_ITEM_SEARCH, settings.hotkey_item_search, vein_platform.WIN_HOTKEY_SCOPE_POE2_OR_SELF)
+    let _ = listener.add_binding(vein_platform.HOTKEY_ID_OPEN_SETTINGS, settings.hotkey_settings, vein_platform.WIN_HOTKEY_SCOPE_GLOBAL)
     for i in 0..settings.chat_commands.len() {
         let _ = listener.add_binding(100u32 + i.to_u32(), settings.chat_commands[i].hotkey.clone(), vein_platform.WIN_HOTKEY_SCOPE_POE2_ONLY)
     }
@@ -234,6 +234,33 @@ pub fn collect_missing_startup_icons(
     missing
 }
 
+priv fn find_core_icon_key(url: str) -> Option<str> {
+    for ci in 0..CORE_ICON_URLS.len() {
+        let (cur_key, core_url) = CORE_ICON_URLS[ci]
+        if core_url == url { return .Some(cur_key.clone()) }
+    }
+    .None
+}
+
+priv fn alias_uploaded_icon_keys(mut model: Model, url: str, id: ui.ImageId) {
+    for ci in 0..CORE_ICON_URLS.len() {
+        let (cur_key, core_url) = CORE_ICON_URLS[ci]
+        if core_url == url {
+            model.icons.insert(cur_key, id)
+            model.icons.mark_real(cur_key)
+        }
+    }
+    let .Some(snap) = model.economy_snapshot else { return }
+    for i in 0..snap.entries.len() {
+        if snap.entries[i].icon_url is .Some(eu) && eu == url {
+            if currency_store_key_for_name(snap.entries[i].name) is .Some(key) {
+                model.icons.insert(key, id)
+                model.icons.mark_real(key)
+            }
+        }
+    }
+}
+
 /// Uploads a decoded icon RGBA buffer once (avoiding `MAX_IMAGES` slot exhaustion), replacing
 /// procedural fallback textures for core currencies and aliasing economy currency keys.
 pub fn upload_decoded_icon(
@@ -244,14 +271,7 @@ pub fn upload_decoded_icon(
     w: u64,
     h: u64,
 ) needs { ui.WindowHost } {
-    let replace_cur_key: Option<str> = .None
-    for ci in 0..CORE_ICON_URLS.len() {
-        let (cur_key, core_url) = CORE_ICON_URLS[ci]
-        if core_url == url {
-            replace_cur_key = .Some(cur_key.clone())
-            break
-        }
-    }
+    let replace_cur_key = find_core_icon_key(url)
     let id = match model.icons.get(url) {
         .Some(existing) => existing
         .None => {
@@ -267,24 +287,6 @@ pub fn upload_decoded_icon(
             uploaded
         }
     }
-    if id.is_none() {
-        return
-    }
-    for ci in 0..CORE_ICON_URLS.len() {
-        let (cur_key, core_url) = CORE_ICON_URLS[ci]
-        if core_url == url {
-            model.icons.insert(cur_key, id)
-            model.icons.mark_real(cur_key)
-        }
-    }
-    if model.economy_snapshot is .Some(snap) {
-        for i in 0..snap.entries.len() {
-            if snap.entries[i].icon_url is .Some(eu) && eu == url {
-                if currency_store_key_for_name(snap.entries[i].name) is .Some(key) {
-                    model.icons.insert(key, id)
-                    model.icons.mark_real(key)
-                }
-            }
-        }
-    }
+    if id.is_none() { return }
+    alias_uploaded_icon_keys(mut model, url, id)
 }

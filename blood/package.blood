@@ -1,0 +1,6 @@
+/// The workspace's own program: the `vein` binary, built from its members.
+Package {
+    name: "vein"
+    entry: "vein_app.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+}

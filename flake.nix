@@ -20,10 +20,38 @@
   outputs =
     { self, blood-nix, nixpkgs }:
     let
-      version = "0.9.3";
+      version = "0.9.4";
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f:
         nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
+
+      bandagePackage = system: pkgs:
+        let
+          source = {
+            x86_64-linux = {
+              url = "https://github.com/anveld-dev/bandage/releases/download/v0.2.1/bandage-linux-x86_64.tar.gz";
+              sha256 = "92348da06fc14528dc875fb6c1228c603b8c05235d4ddd63274ee32e7fdd3328";
+            };
+            aarch64-linux = {
+              url = "https://github.com/anveld-dev/bandage/releases/download/v0.2.1/bandage-linux-arm64.tar.gz";
+              sha256 = "8c58f475f627d9fd1dbd0720f78f66e6ee039dd6f205b873315d575fa8cd68ce";
+            };
+          }.${system} or (throw "Unsupported system for bandage: ${system}");
+        in
+        pkgs.stdenv.mkDerivation {
+          pname = "bandage";
+          version = "0.2.1";
+          src = pkgs.fetchurl source;
+          sourceRoot = ".";
+          dontConfigure = true;
+          dontBuild = true;
+          nativeBuildInputs = nixpkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.autoPatchelfHook
+          ];
+          installPhase = ''
+            install -Dm755 bandage "$out/bin/bandage"
+          '';
+        };
 
       runtimeDeps = pkgs: with pkgs; [
         fontconfig
@@ -132,6 +160,7 @@
             src = ./blood;
             buildInputs = runtimeDeps pkgs;
             packages = [
+              (bandagePackage system pkgs)
               pkgs.just
               pkgs.python3
               pkgs.wl-clipboard
@@ -143,7 +172,7 @@
             shellHook = ''
               export LD_LIBRARY_PATH="${dlopenPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               echo "Vein — PoE 2 Price Checker written in Blood"
-              echo "just ci        — check, test, guards"
+              echo "just ci        — check, test, guards, bandage"
               echo "just vein-app  — build the overlay (EGL 1.5 + GLES 3.0)"
             '';
           };

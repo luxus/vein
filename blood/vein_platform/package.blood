@@ -66,6 +66,7 @@ Package {
             "vein_platform_linux_apply_update_and_restart",
             "vein_platform_win_apply_update_and_restart",
             "vein_platform_win_cleanup_old_exe",
+            "vein_platform_win_attach_parent_console",
             "vein_platform_wake_open",
             "vein_platform_wake_fd",
             "vein_platform_wake_signal",

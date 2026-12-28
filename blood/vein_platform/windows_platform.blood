@@ -368,17 +368,7 @@ pub fn WindowsTriggerServer.poll_command(server: WindowsTriggerServer) -> Result
     }
     let buf: Vec<u8> = Vec.filled(WIN_MAX_IPC_LINE_BYTES, 0u8)
     let rc = WindowsNative.pipe_server_poll(server.handle, mut buf.items.slice_mut(0, WIN_MAX_IPC_LINE_BYTES))
-    if rc == 0 {
-        return .Ok(.None)
-    }
-    if rc < 0 {
-        return .Err(.IpcSocket("poll named pipe failed"))
-    }
-    let line = std.text.from_utf8_lossy(buf.view_of()[0..rc.to_u64()])
-    if TriggerCommand.parse(line) is .Some(cmd) {
-        return .Ok(.Some(cmd))
-    }
-    .Err(.IpcSocket("unknown trigger command: ${line.trim()}"))
+    parse_ipc_line(buf.view_of(), rc)
 }
 
 pub fn WindowsTriggerServer.close(mut server: WindowsTriggerServer) needs { WindowsNative } {
@@ -473,24 +463,13 @@ priv fn emit_win_actions(
 ) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
     for idx in 0..actions.len() {
         let action = actions[idx]
-        let is_primary = action.key == .A || action.key == .C || action.key == .F || action.key == .V || action.key == .Enter || action.key == .Left || action.key == .Right
-        if (action.key == .A || action.key == .C || action.key == .F || action.key == .V) && action.pressed && timing.modifier_settle_ms > 0 {
-            std.time.sleep(std.time.millis(timing.modifier_settle_ms.to_i64()))
-        }
+        sleep_before_action(action, timing)
         let (vk, ext) = input_key_to_win_vk(action.key)
         let pressed: i32 = if action.pressed { 1 } else { 0 }
         if WindowsNative.send_vk(vk, ext, pressed) != 0 {
             return .Err(.WindowsApi("SendInput failed"))
         }
-        if idx + 1 == release_count && timing.pre_release_ms > 0 {
-            std.time.sleep(std.time.millis(timing.pre_release_ms.to_i64()))
-        } else if is_primary && action.pressed && timing.key_hold_ms > 0 {
-            std.time.sleep(std.time.millis(timing.key_hold_ms.to_i64()))
-        } else if is_primary && !action.pressed && timing.post_key_ms > 0 {
-            std.time.sleep(std.time.millis(timing.post_key_ms.to_i64()))
-        } else if action.key == .Modifier(ctrl_key) && !action.pressed && idx >= release_count && timing.post_release_ms > 0 {
-            std.time.sleep(std.time.millis(timing.post_release_ms.to_i64()))
-        }
+        sleep_after_action(action, idx, release_count, ctrl_key, timing)
     }
     .Ok(())
 }
@@ -530,6 +509,14 @@ pub fn win_cleanup_old_exe(target_exe: str) needs { WindowsNative } {
         if (try std.ffi.CStr.from_str(target_exe)).ok() is .Some(ctarget) {
             let _ = WindowsNative.cleanup_old_exe(ctarget)
         }
+    }
+}
+
+/// Attaches a Windows `/SUBSYSTEM:WINDOWS` CLI invocation to its parent console without
+/// clobbering already-redirected stdio handles.
+pub fn win_attach_parent_console() needs { WindowsNative } {
+    if std.os.target() is .Windows {
+        WindowsNative.attach_parent_console()
     }
 }
 

@@ -24,6 +24,7 @@ pub struct ModInput {
     pub stat_suffix: str = ""
     pub filter_chase: bool = false
     pub roll_percentile: Option<f64> = .None
+    pub is_option_stat: bool = false
 }
 
 pub struct PreselectInput {
@@ -42,13 +43,6 @@ pub struct PreselectInput {
 pub struct PreselectResult {
     pub selected: Vec<bool>
     pub preselect_ilvl: bool
-}
-
-@derive(Copy)
-pub struct PreselectBugFlags {
-    pub waystone_skip_ignore: bool = false
-    pub unique_skip_overrides: bool = false
-    pub ignore_pseudo_cap: bool = false
 }
 
 priv fn matches_any_keyword(lower: str, keywords: Vec<str>) -> bool {
@@ -103,157 +97,117 @@ priv fn is_local_defence_mod(lower: str) -> bool {
         || lower.contains("to maximum energy shield")
 }
 
-pub fn score_modifier(m: view ModInput, category: ItemCat, has_weapon_dps: bool) -> i32 {
-    let defaults = SmartRuleSet.default_rules()
-    score_modifier_with_rules(m, category, has_weapon_dps, defaults.scoring)
-}
-
-pub fn plan_preselect(inp: view PreselectInput, mode: PreselectMode) -> PreselectResult {
-    plan_preselect_with_flags(inp, mode, PreselectBugFlags {})
-}
-
 pub fn plan_preselect_with_rules(
     inp: view PreselectInput,
     mode: PreselectMode,
     config: view SmartScoringConfig,
 ) -> PreselectResult {
-    plan_preselect_impl(inp, mode, PreselectBugFlags {}, config)
+    plan_preselect_impl(inp, mode, config)
 }
 
-pub fn plan_preselect_with_flags(
+priv fn plan_preselect_all(inp: view PreselectInput, move selected: Vec<bool>) -> PreselectResult {
+    let is_unique = inp.rarity == .Unique
+    for i in 0..inp.mods.len() {
+        let m = inp.mods[i]
+        if !m.has_stat_id { continue }
+        if is_unique {
+            let fixed = (inp.has_advanced_mods && !m.has_variable_roll) || m.unscalable || !m.has_values
+            selected[i] = !fixed
+        } else {
+            selected[i] = true
+        }
+    }
+    PreselectResult { selected, preselect_ilvl: inp.item_level is .Some(_) }
+}
+
+// Returns 0 = skip, 1 = force-include, 2 = evaluate further.
+priv fn classify_smart_mod(m: view ModInput, inp: view PreselectInput, skip_covered: bool) -> u8 {
+    if !m.has_stat_id || (skip_covered && m.covered_by_pseudo) { return 0u8 }
+    let lower = ascii_lower_str(m.text)
+    if matches_any_keyword(lower, inp.always_ignore) { return 0u8 }
+    if matches_any_keyword(lower, inp.always_include) { return 1u8 }
+    let is_jewellery_anoint = m.origin == .Enchant && (inp.category == .Amulet || inp.category == .Ring)
+    if m.is_option_stat && !is_jewellery_anoint { return 1u8 }
+    2u8
+}
+
+priv fn plan_preselect_smart_unique(inp: view PreselectInput, move selected: Vec<bool>) -> PreselectResult {
+    for i in 0..inp.mods.len() {
+        let m = inp.mods[i]
+        let action = classify_smart_mod(m, inp, false)
+        if action == 0u8 { continue }
+        if action == 1u8 {
+            selected[i] = true
+            continue
+        }
+        selected[i] = !m.unscalable
+            && m.has_variable_roll
+            && m.origin != .Rune
+            && !(m.origin == .Implicit && cat_is_jewellery(inp.category))
+    }
+    PreselectResult { selected, preselect_ilvl: false }
+}
+
+priv fn plan_preselect_smart_waystone(inp: view PreselectInput, move selected: Vec<bool>) -> PreselectResult {
+    for i in 0..inp.mods.len() {
+        let m = inp.mods[i]
+        if !m.has_stat_id || m.covered_by_pseudo { continue }
+        let lower = ascii_lower_str(m.text)
+        if !matches_any_keyword(lower, inp.always_ignore) && matches_any_keyword(lower, inp.always_include) {
+            selected[i] = true
+        }
+    }
+    PreselectResult { selected, preselect_ilvl: false }
+}
+
+priv fn plan_preselect_smart_scored(
     inp: view PreselectInput,
-    mode: PreselectMode,
-    flags: PreselectBugFlags,
+    cfg: view SmartScoringConfig,
+    move selected: Vec<bool>,
 ) -> PreselectResult {
-    let defaults = SmartRuleSet.default_rules()
-    plan_preselect_impl(inp, mode, flags, defaults.scoring)
+    let max_picks: u64 = if inp.preselected_pseudos >= cfg.max_picks { 0 } else { cfg.max_picks - inp.preselected_pseudos }
+    let min_score: i32 = if inp.fractured { cfg.fractured_min_score } else { cfg.min_score }
+    let scored: Vec<(i32, u64)> = []
+    for i in 0..inp.mods.len() {
+        let m = inp.mods[i]
+        let action = classify_smart_mod(m, inp, true)
+        if action == 0u8 { continue }
+        if action == 1u8 {
+            selected[i] = true
+            continue
+        }
+        let score = score_modifier_with_rules(m, inp.category, inp.has_weapon_dps, cfg)
+        if score >= min_score { scored.push((score, i)) }
+    }
+    scored.sort_by { a, b =>
+        if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) }
+    }
+    let limit = if scored.len() < max_picks { scored.len() } else { max_picks }
+    for k in 0..limit {
+        selected[scored[k].1] = true
+    }
+    let preselect_ilvl = match (inp.rarity, inp.item_level) {
+        (.Normal, .Some(_)) => true
+        (.Magic, .Some(lvl)) => lvl >= cfg.magic_ilvl_min
+        _ => false
+    }
+    PreselectResult { selected, preselect_ilvl }
 }
 
 priv fn plan_preselect_impl(
     inp: view PreselectInput,
     mode: PreselectMode,
-    flags: PreselectBugFlags,
     cfg: view SmartScoringConfig,
 ) -> PreselectResult {
-    let n = inp.mods.len()
-    let selected: Vec<bool> = Vec.with_capacity(n)
-    for _ in 0..n {
-        selected.push(false)
-    }
-    let is_unique = inp.rarity == .Unique
+    let selected: Vec<bool> = Vec.with_capacity(inp.mods.len())
+    for _ in 0..inp.mods.len() { selected.push(false) }
     match mode {
         .None => PreselectResult { selected, preselect_ilvl: false }
-        .All => {
-            for i in 0..n {
-                let m = inp.mods[i]
-                if !m.has_stat_id {
-                    continue
-                }
-                if is_unique {
-                    let fixed = (inp.has_advanced_mods && !m.has_variable_roll)
-                        || m.unscalable
-                        || !m.has_values
-                    selected[i] = !fixed
-                } else {
-                    selected[i] = true
-                }
-            }
-            let has_ilvl = match inp.item_level {
-                .Some(_) => true
-                .None => false
-            }
-            PreselectResult { selected, preselect_ilvl: has_ilvl }
-        }
+        .All => plan_preselect_all(inp, move selected)
         .Smart => {
-            if is_unique {
-                for i in 0..n {
-                    let m = inp.mods[i]
-                    if !m.has_stat_id {
-                        continue
-                    }
-                    if !flags.unique_skip_overrides {
-                        let lower = ascii_lower_str(m.text)
-                        if matches_any_keyword(lower, inp.always_ignore) {
-                            continue
-                        }
-                        if matches_any_keyword(lower, inp.always_include) {
-                            selected[i] = true
-                            continue
-                        }
-                    }
-                    let pick = !m.unscalable
-                        && m.has_variable_roll
-                        && m.origin != .Rune
-                        && !(m.origin == .Implicit && cat_is_jewellery(inp.category))
-                    selected[i] = pick
-                }
-                return PreselectResult { selected, preselect_ilvl: false }
-            }
-
-            if inp.category == .Waystone {
-                for i in 0..n {
-                    let m = inp.mods[i]
-                    if !m.has_stat_id || m.covered_by_pseudo {
-                        continue
-                    }
-                    let lower = ascii_lower_str(m.text)
-                    if !flags.waystone_skip_ignore
-                        && matches_any_keyword(lower, inp.always_ignore)
-                    {
-                        continue
-                    }
-                    if matches_any_keyword(lower, inp.always_include) {
-                        selected[i] = true
-                    }
-                }
-                return PreselectResult { selected, preselect_ilvl: false }
-            }
-
-            let max_picks: u64 = if flags.ignore_pseudo_cap {
-                cfg.max_picks
-            } else if inp.preselected_pseudos >= cfg.max_picks {
-                0
-            } else {
-                cfg.max_picks - inp.preselected_pseudos
-            }
-            let min_score: i32 = if inp.fractured { cfg.fractured_min_score } else { cfg.min_score }
-            let scored: Vec<(i32, u64)> = []
-            for i in 0..n {
-                let m = inp.mods[i]
-                if !m.has_stat_id || m.covered_by_pseudo {
-                    continue
-                }
-                let lower = ascii_lower_str(m.text)
-                if matches_any_keyword(lower, inp.always_ignore) {
-                    continue
-                }
-                if matches_any_keyword(lower, inp.always_include) {
-                    selected[i] = true
-                    continue
-                }
-                let score = score_modifier_with_rules(m, inp.category, inp.has_weapon_dps, cfg)
-                if score >= min_score {
-                    scored.push((score, i))
-                }
-            }
-            scored.sort_by { a, b =>
-                if a.0 != b.0 {
-                    b.0.cmp(a.0)
-                } else {
-                    a.1.cmp(b.1)
-                }
-            }
-            let limit = if scored.len() < max_picks { scored.len() } else { max_picks }
-            for k in 0..limit {
-                let idx = scored[k].1
-                selected[idx] = true
-            }
-            let preselect_ilvl = match (inp.rarity, inp.item_level) {
-                (.Normal, .Some(_)) => true
-                (.Magic, .Some(lvl)) => lvl >= cfg.magic_ilvl_min
-                _ => false
-            }
-            PreselectResult { selected, preselect_ilvl }
+            if inp.rarity == .Unique { return plan_preselect_smart_unique(inp, move selected) }
+            if inp.category == .Waystone { return plan_preselect_smart_waystone(inp, move selected) }
+            plan_preselect_smart_scored(inp, cfg, move selected)
         }
     }
 }
@@ -343,6 +297,12 @@ priv fn build_empty_affix_pseudos(item: ParsedItem, rules: view SmartRuleSet, us
 }
 
 priv fn count_waystone_explicit_mods(item: ParsedItem) -> u64 {
+    if item.has_advanced_mods {
+        let header_total = (item.prefix_count ?? 0u32) + (item.suffix_count ?? 0u32)
+        if header_total > 0u32 {
+            return header_total.to_u64()
+        }
+    }
     let count: u64 = 0
     for i in 0..item.modifiers.len() {
         match item.modifiers[i].origin {
@@ -370,6 +330,184 @@ priv fn is_anoint_enchant_mod(m: ParsedModifier, item: ParsedItem) -> bool {
     lower.contains("allocates ")
 }
 
+@derive(Copy)
+priv struct Ee2ModCtx {
+    pub cat: ItemCat
+    pub is_unique: bool
+    pub is_relic: bool
+    pub is_tablet: bool
+    pub is_charm: bool
+    pub is_waystone: bool
+    pub is_flask: bool
+    pub has_weapon_dps: bool
+    pub has_armour_def: bool
+    pub is_rune_except: bool
+    pub flask_has_enkindling: bool
+    pub use_exact: bool
+}
+
+priv fn should_hide_unique_const_mod(m: ModInput, ctx: Ee2ModCtx, ov: Option<ItemOverrideRule>) -> bool {
+    let fixed = !m.has_variable_roll || m.unscalable || !m.has_values
+    if !fixed { return false }
+    let keep_ov = match ov {
+        .Some(r) => item_override_keeps_const_roll(r, m.stat_suffix)
+        .None => false
+    }
+    let keep_ov_valueless = !m.has_values && match ov {
+        .Some(r) => str_slice_contains(r.always_enable_suffixes.view_of(), m.stat_suffix)
+        .None => false
+    }
+    !(keep_ov
+        || keep_ov_valueless
+        || (m.origin == .Rune && ctx.is_rune_except)
+        || m.is_option_stat
+        || m.origin == .Enchant
+        || m.origin == .Corrupted
+        || m.origin == .Fractured
+        || (m.origin == .Implicit && ctx.cat == .Jewel))
+}
+
+priv fn should_hide_ee2_mod(
+    m: ModInput,
+    pm: ParsedModifier,
+    lower: str,
+    item: ParsedItem,
+    ctx: Ee2ModCtx,
+    rules: view SmartRuleSet,
+    ov: Option<ItemOverrideRule>,
+) -> bool {
+    let skip_wep = (ctx.is_unique && rules.item_filters.disable_weapon_props_on_unique) || (ctx.use_exact && rules.item_filters.disable_props_in_exact)
+    if rules.item_filters.strip_local_weapon_mods && ctx.has_weapon_dps && !skip_wep && is_local_weapon_mod(lower) && m.origin != .Rune {
+        return true
+    }
+    if ctx.is_unique && m.covered_by_pseudo { return true }
+    let skip_def = (ctx.is_unique && rules.item_filters.disable_defence_on_unique) || (ctx.use_exact && rules.item_filters.disable_props_in_exact)
+    if rules.item_filters.strip_local_defence_mods && ctx.has_armour_def && !skip_def && is_local_defence_mod(lower) && m.origin != .Rune {
+        return true
+    }
+    if ctx.is_flask && m.origin == .Enchant && !ctx.flask_has_enkindling { return true }
+    if ctx.is_unique && m.origin == .Rune && rules.mod_selection.hide_runes_on_uniques && !ctx.is_rune_except {
+        if !lower.contains("destroys all augment sockets") { return true }
+    }
+    if ctx.is_unique && rules.mod_selection.unique_hide_const_rolls {
+        if should_hide_unique_const_mod(m, ctx, ov) { return true }
+    }
+    let _ = pm
+    false
+}
+
+priv fn select_ee2_exact_mod(m: ModInput, item: ParsedItem, ctx: Ee2ModCtx, rules: view SmartRuleSet) -> bool {
+    if ctx.is_tablet { return m.origin != .Implicit }
+    if ctx.is_relic || ctx.is_charm { return true }
+    if item.flags.fractured && rules.mod_selection.exact_fractured_only_on_fractured {
+        return m.origin == .Fractured
+    }
+    let is_exp = m.origin == .Explicit || m.origin == .Prefix || m.origin == .Suffix
+    let top_tier = match m.tier { .Some(t) => t <= rules.mod_selection.exact_explicit_max_tier, .None => false }
+    m.origin == .Fractured || m.origin == .Implicit || m.origin == .Enchant || (is_exp && top_tier)
+}
+
+priv fn eval_ee2_mod_decision(
+    m: ModInput,
+    pm: ParsedModifier,
+    item: ParsedItem,
+    ctx: Ee2ModCtx,
+    overrides: PreselectOverrides,
+    rules: view SmartRuleSet,
+    ov: Option<ItemOverrideRule>,
+) -> (bool, bool) {
+    let lower = ascii_lower_str(m.text)
+    if matches_any_keyword(lower, overrides.always_ignore) { return (false, false) }
+    if matches_any_keyword(lower, overrides.always_include) { return (true, false) }
+    if lower.starts_with("grants skill:") || m.is_skill {
+        if ctx.use_exact { return (true, false) }
+        if m.has_values && m.first_val >= rules.scoring.skill_grant_min_level { return (true, false) }
+        return (false, rules.mod_selection.hide_skill_grant_below_min)
+    }
+    if ctx.is_waystone && rules.item_filters.waystone_hide_explicit_mods {
+        return (false, m.origin != .Desecrated)
+    }
+    if is_anoint_enchant_mod(pm, item) {
+        if mod_has_high_value_anoint(m.text, rules.mod_selection) { return (true, false) }
+        return (false, rules.mod_selection.hide_low_value_anoints && item.is_modifiable())
+    }
+    if item.flags.veiled {
+        return (false, false)
+    }
+    if should_hide_ee2_mod(m, pm, lower, item, ctx, rules, ov) { return (false, true) }
+    if m.is_option_stat { return (true, false) }
+    if ctx.use_exact { return (select_ee2_exact_mod(m, item, ctx, rules), false) }
+    (m.origin == .Enchant && item.category is .Some(.Jewel), false)
+}
+
+priv fn item_has_enkindling(item: ParsedItem, is_flask: bool) -> bool {
+    if !is_flask { return false }
+    for i in 0..item.modifiers.len() {
+        if ascii_lower_str(item.modifiers[i].text).contains("gains no charges during flask effect") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn build_ee2_mod_ctx(item: ParsedItem, cat: ItemCat, rules: view SmartRuleSet, use_exact: bool, ov: Option<ItemOverrideRule>) -> Ee2ModCtx {
+    let is_flask = cat == .Flask
+    let keep_rune_ov = match ov { .Some(r) => r.keep_runes, .None => false }
+    Ee2ModCtx {
+        cat
+        is_unique: item.rarity is .Some(.Unique)
+        is_relic: cat == .Relic
+        is_tablet: cat == .Tablet
+        is_charm: cat == .Charm
+        is_waystone: cat == .Waystone
+        is_flask
+        has_weapon_dps: weapon_total_dps(item.weapon) is .Some(_)
+        has_armour_def: item.armour.armour is .Some(_) || item.armour.evasion is .Some(_) || item.armour.energy_shield is .Some(_)
+        is_rune_except: is_rune_exception_unique(item.name, rules.mod_selection) || keep_rune_ov
+        flask_has_enkindling: item_has_enkindling(item, is_flask)
+        use_exact
+    }
+}
+
+priv fn maybe_auto_enable_unique_mods(
+    mods: view Vec<ModInput>,
+    hidden: [bool],
+    mut selected: Vec<bool>,
+    mut pseudo_mods: Vec<PseudoModCandidate>,
+    max_vis: u64,
+) {
+    if max_vis == 0 { return }
+    let vis: u64 = 0
+    for i in 0..mods.len() {
+        if mods[i].has_stat_id && !hidden[i] { vis += 1 }
+    }
+    for j in 0..pseudo_mods.len() {
+        if !pseudo_mods[j].hidden { vis += 1 }
+    }
+    if vis == 0 || vis > max_vis { return }
+    for i in 0..mods.len() {
+        if mods[i].has_stat_id && !hidden[i] { selected[i] = true }
+    }
+    for j in 0..pseudo_mods.len() {
+        if !pseudo_mods[j].hidden { pseudo_mods[j].preselected = true }
+    }
+}
+
+priv fn hide_const_unique_pseudos(mut pseudo_mods: Vec<PseudoModCandidate>) {
+    for j in 0..pseudo_mods.len() {
+        let sid = pseudo_mods[j].stat_id
+        if sid == PSEUDO_UNREVEALED_MODS_ID || sid == PSEUDO_USES_REMAINING_ID || pseudo_mods[j].has_enchant_source { continue }
+        let is_var = match (pseudo_mods[j].min_bound, pseudo_mods[j].max_bound) {
+            (.Some(lo), .Some(hi)) => hi > lo + 1e-6
+            _ => false
+        }
+        if !is_var {
+            pseudo_mods[j].hidden = true
+            pseudo_mods[j].preselected = false
+        }
+    }
+}
+
 priv fn plan_ee2_preselect(
     item: ParsedItem,
     mods: view Vec<ModInput>,
@@ -377,6 +515,8 @@ priv fn plan_ee2_preselect(
     rules: view SmartRuleSet,
     use_exact: bool,
     filter_match: LootFilterMatch,
+    ov: Option<ItemOverrideRule>,
+    mut pseudo_mods: Vec<PseudoModCandidate>,
 ) -> (Vec<bool>, Vec<bool>, Vec<bool>, bool) {
     let n = mods.len()
     let selected: Vec<bool> = Vec.with_capacity(n)
@@ -388,216 +528,154 @@ priv fn plan_ee2_preselect(
         exact_orig.push(false)
     }
     let cat = item.category ?? .Unknown
-    let is_unique = item.rarity is .Some(.Unique)
-    let is_relic = cat == .Relic
-    let is_tablet = cat == .Tablet
-    let is_charm = cat == .Charm
-    let is_waystone = cat == .Waystone
-    let is_flask = cat == .Flask
-    let has_weapon_dps = weapon_total_dps(item.weapon) is .Some(_)
-    let has_armour_def = item.armour.armour is .Some(_) || item.armour.evasion is .Some(_) || item.armour.energy_shield is .Some(_)
-    let is_rune_except = is_rune_exception_unique(item.name, rules.mod_selection)
-    let flask_has_enkindling = false
-    if is_flask {
-        for i in 0..item.modifiers.len() {
-            if ascii_lower_str(item.modifiers[i].text).contains("gains no charges during flask effect") {
-                flask_has_enkindling = true
-                break
-            }
-        }
-    }
-
+    let ctx = build_ee2_mod_ctx(item, cat, rules, use_exact, ov)
     for i in 0..n {
         let m = mods[i]
-        let pm = item.modifiers[i]
-        let lower = ascii_lower_str(m.text)
-
-        if m.origin == .Fractured && rules.mod_selection.exact_origin_for_fractured {
-            exact_orig[i] = true
-        }
-        if !m.has_stat_id {
-            continue
-        }
-
-        // User keyword overrides always take precedence.
-        if matches_any_keyword(lower, overrides.always_ignore) {
-            continue
-        }
-        if matches_any_keyword(lower, overrides.always_include) {
-            selected[i] = true
-            continue
-        }
-
-        // Strip local weapon/defence modifiers when property filters replace them.
-        if rules.item_filters.strip_local_weapon_mods && has_weapon_dps && is_local_weapon_mod(lower) && m.origin != .Rune {
-            hidden[i] = true
-            continue
-        }
-        if rules.item_filters.strip_local_defence_mods && has_armour_def && is_local_defence_mod(lower) && m.origin != .Rune {
-            hidden[i] = true
-            continue
-        }
-
-        // Granted skills: enable >= 19, hide < 19.
-        if lower.starts_with("grants skill:") || m.is_skill {
-            if m.has_values && m.first_val >= rules.scoring.skill_grant_min_level {
-                selected[i] = true
-            } else if rules.mod_selection.hide_skill_grant_below_min {
-                hidden[i] = true
-            }
-            continue
-        }
-
-        // Waystones: hide non-desecrated explicit mods in EE2 parity mode.
-        if is_waystone && rules.item_filters.waystone_hide_explicit_mods {
-            if m.origin != .Desecrated {
-                hidden[i] = true
-            }
-            continue
-        }
-
-        // Flask enchants hidden unless Enkindling Orb mod is present.
-        if is_flask && m.origin == .Enchant && !flask_has_enkindling {
-            hidden[i] = true
-            continue
-        }
-
-        // Amulet/Ring anointments: auto-enable high-value oils, hide low-value on modifiable.
-        if is_anoint_enchant_mod(pm, item) {
-            if mod_has_high_value_anoint(m.text, rules.mod_selection) {
-                selected[i] = true
-            } else if rules.mod_selection.hide_low_value_anoints && item.is_modifiable() {
-                hidden[i] = true
-            }
-            continue
-        }
-
-        // Unique rune hiding (except Morior Invictus / Darkness Enthroned).
-        if is_unique && m.origin == .Rune && rules.mod_selection.hide_runes_on_uniques && !is_rune_except {
-            if !lower.contains("destroys all augment sockets") {
-                hidden[i] = true
-                continue
-            }
-        }
-
-        // Unique constant/non-variable roll hiding (keep implicits/enchants/corrupted/fractured visible).
-        if is_unique && rules.mod_selection.unique_hide_const_rolls {
-            let fixed = (item.has_advanced_mods && !m.has_variable_roll) || m.unscalable || !m.has_values
-            let keep_origin = m.origin == .Enchant || m.origin == .Corrupted || m.origin == .Fractured || (m.origin == .Implicit && cat == .Jewel)
-            if fixed && !keep_origin {
-                hidden[i] = true
-                continue
-            }
-        }
-
-        // Exact preset rules (Normal, Unidentified, Tablet, Relic, Charm, Flask, Base Item).
-        if use_exact {
-            if is_tablet {
-                selected[i] = m.origin != .Implicit
-            } else if is_relic || is_charm {
-                selected[i] = true
-            } else if item.flags.fractured && rules.mod_selection.exact_fractured_only_on_fractured {
-                selected[i] = m.origin == .Fractured
-            } else {
-                let is_exp = m.origin == .Explicit || m.origin == .Prefix || m.origin == .Suffix
-                let top_tier = match m.tier {
-                    .Some(t) => t <= rules.mod_selection.exact_explicit_max_tier
-                    .None => false
-                }
-                if m.origin == .Fractured || m.origin == .Implicit || m.origin == .Enchant || (is_exp && top_tier) {
-                    selected[i] = true
-                }
-            }
-            continue
-        }
-
-        // `ee2_pseudo`: individual explicit mods stay unchecked by default; properties & pseudos drive price.
-        if m.origin == .Enchant && item.category is .Some(.Jewel) {
-            selected[i] = true
-        }
+        if m.origin == .Fractured && rules.mod_selection.exact_origin_for_fractured { exact_orig[i] = true }
+        if !m.has_stat_id { continue }
+        let (sel, hid) = eval_ee2_mod_decision(m, item.modifiers[i], item, ctx, overrides, rules, ov)
+        selected[i] = sel
+        hidden[i] = hid
     }
-
-    // EE2 finalFilterTweaks: on Uniques & Relics, if <= 3 visible mods remain, enable all visible.
-    if (is_unique || is_relic) && rules.mod_selection.unique_auto_enable_max_visible > 0 {
-        let visible_count: u64 = 0
-        for i in 0..n {
-            if mods[i].has_stat_id && !hidden[i] {
-                visible_count += 1
-            }
-        }
-        if visible_count > 0 && visible_count <= rules.mod_selection.unique_auto_enable_max_visible {
-            for i in 0..n {
-                if mods[i].has_stat_id && !hidden[i] {
-                    selected[i] = true
-                }
-            }
-        }
+    if ctx.is_unique && rules.mod_selection.unique_hide_const_rolls {
+        hide_const_unique_pseudos(mut pseudo_mods)
     }
-
-    let ilvl_cap = ee2_ilvl_cap(cat, rules.item_filters)
-    let ilvl_allowed = item.item_level is .Some(_) && !(item.rarity is .Some(.Unique)) && ilvl_cap > 1
-    let preselect_ilvl = if ilvl_allowed {
-        if use_exact && rules.item_filters.ilvl_enabled_in_exact && cat != .Flask && cat != .Charm {
-            true
-        } else if !use_exact && rules.item_filters.ilvl_enabled_in_pseudo {
-            true
-        } else {
-            filter_match.boost_ilvl
-        }
-    } else {
-        false
+    if ctx.is_unique || ctx.is_relic {
+        maybe_auto_enable_unique_mods(mods, hidden.view_of(), mut selected, mut pseudo_mods, rules.mod_selection.unique_auto_enable_max_visible)
     }
+    let ilvl_allowed = item.item_level is .Some(_) && !ctx.is_unique && !is_coin_item(item) && ee2_ilvl_cap(cat, rules.item_filters) > 1
+    let preselect_ilvl = ilvl_allowed && (
+        (use_exact && rules.item_filters.ilvl_enabled_in_exact && cat != .Flask && cat != .Charm)
+        || (!use_exact && rules.item_filters.ilvl_enabled_in_pseudo)
+        || filter_match.boost_ilvl
+    )
     (selected, hidden, exact_orig, preselect_ilvl)
 }
 
-pub fn build_preselect_plan_full(item: ParsedItem, mode: PreselectMode, overrides: PreselectOverrides) -> PreselectPlan {
-    let defaults = SmartRuleSet.default_rules()
-    build_preselect_plan_with_rules(item, mode, overrides, defaults, .None)
+priv fn compute_mod_roll_pct(m: ParsedModifier, eff_opt: Option<ModValue>) -> Option<f64> {
+    let .Some(ev) = eff_opt else { return .None }
+    let (.Some(a), .Some(b)) = (ev.min, ev.max) else { return .None }
+    let lo = if a <= b { a } else { b }
+    let hi = if a <= b { b } else { a }
+    let span = hi - lo
+    if span <= 1e-6 { return .None }
+    let lower_better = m.lower_is_better || is_negative_better_mod(m.text, ev.value)
+    let raw_p = if lower_better { (hi - ev.value) / span } else { (ev.value - lo) / span }
+    .Some(if raw_p < 0.0 { 0.0 } else if raw_p > 1.0 { 1.0 } else { raw_p })
 }
 
-/// Builds a complete preselection plan using Layer 2 `SmartRuleSet` and optional Layer 3 `LootFilterProfile`.
-pub fn build_preselect_plan_with_rules(
+priv fn collect_preselect_inputs(
+    item: ParsedItem,
+    covered: [bool],
+    filter_match: view LootFilterMatch,
+) -> (Vec<ModInput>, Vec<Option<f64>>) {
+    let n_mods = item.modifiers.len()
+    let mods: Vec<ModInput> = Vec.with_capacity(n_mods)
+    let roll_percentiles: Vec<Option<f64>> = Vec.with_capacity(n_mods)
+    for i in 0..n_mods {
+        let m = item.modifiers[i]
+        let is_skill = m.origin == .Skill || match m.stat_id { .Some(sid) => sid.starts_with("skill."), .None => false }
+        let stat_suffix = match m.stat_id { .Some(sid) => stat_id_suffix_view(sid).to_owned(), .None => "" }
+        let eff_opt = mod_effective_value(m.values.view_of())
+        let roll_percentile = compute_mod_roll_pct(m, eff_opt)
+        roll_percentiles.push(roll_percentile)
+        mods.push(ModInput {
+            origin: m.origin
+            text: m.text.clone()
+            has_stat_id: m.stat_id is .Some(_)
+            is_skill
+            first_val: match eff_opt { .Some(ev) => ev.value, .None => 0.0 }
+            has_values: eff_opt is .Some(_)
+            has_variable_roll: mod_has_variable_roll(m)
+            unscalable: m.unscalable
+            tier: m.tier
+            covered_by_pseudo: if i < covered.len() { covered[i] } else { false }
+            stat_suffix
+            filter_chase: i < filter_match.chase_mod_indices.len() && filter_match.chase_mod_indices[i]
+            roll_percentile
+            is_option_stat: match m.stat_id { .Some(sid) => sid.contains("|"), .None => false }
+        })
+    }
+    (mods, roll_percentiles)
+}
+
+priv fn build_legacy_selection_extras(
     item: ParsedItem,
     mode: PreselectMode,
+    covered: [bool],
+    roll_percentiles: [Option<f64>],
     overrides: PreselectOverrides,
     rules: view SmartRuleSet,
-    filter_profile: Option<LootFilterProfile>,
-) -> PreselectPlan {
+    mut selected_indices: Vec<bool>,
+) -> (Vec<bool>, Vec<bool>) {
+    let n_m = item.modifiers.len()
     let is_unique = item.rarity is .Some(.Unique)
-    let is_ee2 = rules.preset_mode == "ee2_pseudo" || rules.preset_mode == "ee2_exact"
-    let use_exact = is_ee2 && (rules.preset_mode == "ee2_exact" || should_use_ee2_exact_preset(item))
-    let empty_affix_pseudos = build_empty_affix_pseudos(item, rules, use_exact)
-    let covered: Vec<bool> = []
-    let pseudo_mods: Vec<PseudoModCandidate> = []
-    let preselected_pseudos: u64 = 0
-    let run_unique_pseudos = is_unique && is_ee2 && rules.mod_selection.run_pseudos_on_uniques_without_sockets && (item.augment_sockets ?? 0) == 0
-
-    match mode {
-        .None => {
-            if !is_unique || run_unique_pseudos {
-                let (pm, _) = build_aggregate_pseudos_with_rules(item, false, rules)
-                pseudo_mods = pm
-            }
-            for _ in 0..item.modifiers.len() { covered.push(false) }
+    let hidden_indices: Vec<bool> = Vec.with_capacity(n_m)
+    let exact_origin_indices: Vec<bool> = Vec.with_capacity(n_m)
+    let has_override_checks = mode is .Smart
+        && (rules.mod_selection.magic_normal_auto_select || (is_unique && rules.mod_selection.unique_min_roll_percentile > 0.0))
+    for i in 0..n_m {
+        hidden_indices.push(false)
+        let pm = item.modifiers[i]
+        exact_origin_indices.push(rules.mod_selection.exact_origin_for_fractured && pm.origin == .Fractured)
+        if !has_override_checks { continue }
+        let lower = ascii_lower_str(pm.text)
+        let is_craft = item.rarity is .Some(.Normal) || item.rarity is .Some(.Magic)
+        if rules.mod_selection.magic_normal_auto_select && is_craft && pm.stat_id is .Some(_) && pm.origin != .Rune && !(i < covered.len() && covered[i]) && !matches_any_keyword(lower, overrides.always_ignore) {
+            selected_indices[i] = true
         }
-        .All => {
-            for _ in 0..item.modifiers.len() { covered.push(false) }
-        }
-        .Smart => {
-            if is_unique && !run_unique_pseudos {
-                for _ in 0..item.modifiers.len() { covered.push(false) }
-            } else {
-                let (pm, cov) = build_aggregate_pseudos_with_rules(item, !use_exact, rules)
-                for i in 0..pm.len() {
-                    if pm[i].preselected { preselected_pseudos += 1 }
-                }
-                pseudo_mods = pm
-                covered = cov
+        if is_unique && selected_indices[i] && rules.mod_selection.unique_min_roll_percentile > 0.0 && !matches_any_keyword(lower, overrides.always_include) {
+            if i < roll_percentiles.len() && roll_percentiles[i] is .Some(pct) && pct < rules.mod_selection.unique_min_roll_percentile {
+                selected_indices[i] = false
             }
         }
     }
+    (hidden_indices, exact_origin_indices)
+}
 
-    // 8-mod Waystone pseudo (# Modifiers, exact, enabled).
+priv fn collect_preselect_pseudos(
+    item: ParsedItem,
+    mode: PreselectMode,
+    is_unique: bool,
+    is_ee2: bool,
+    use_exact: bool,
+    rules: view SmartRuleSet,
+) -> (Vec<PseudoModCandidate>, Vec<bool>, u64) {
+    let covered: Vec<bool> = []
+    let pseudo_mods: Vec<PseudoModCandidate> = []
+    let preselected_pseudos: u64 = 0
+    let run_unique_pseudos = is_unique && (
+        (is_ee2 && rules.mod_selection.run_pseudos_on_uniques_without_sockets && normal_augment_sockets(item.category ?? .Unknown, item.name) == 0)
+        || item.category is .Some(.Tablet)
+    )
+
+    if mode is .Smart && (!is_unique || run_unique_pseudos) {
+        let (pm, cov) = build_aggregate_pseudos_with_rules(item, !use_exact || item.category is .Some(.Tablet), rules)
+        for i in 0..pm.len() {
+            if pm[i].preselected { preselected_pseudos += 1 }
+        }
+        pseudo_mods = pm
+        covered = cov
+    } else {
+        if mode is .None && (!is_unique || run_unique_pseudos) {
+            let (pm, _) = build_aggregate_pseudos_with_rules(item, false, rules)
+            pseudo_mods = pm
+        }
+        for _ in 0..item.modifiers.len() { covered.push(false) }
+    }
+
+    if item.veiled_count > 0 && mode is .Smart {
+        pseudo_mods.push(PseudoModCandidate {
+            stat_id: PSEUDO_UNREVEALED_MODS_ID
+            text: "# Unrevealed Modifiers"
+            value: item.veiled_count.to_f64()
+            preselected: item.rarity is .Some(.Unique)
+            affix_slot: .None
+            exact_value: true
+            hidden: false
+        })
+    }
+
     if item.category is .Some(.Waystone) && mode is .Smart {
         let exp_count = count_waystone_explicit_mods(item)
         if exp_count >= rules.item_filters.waystone_min_mods_pseudo {
@@ -612,138 +690,75 @@ pub fn build_preselect_plan_with_rules(
             })
         }
     }
+    (pseudo_mods, covered, preselected_pseudos)
+}
 
+priv fn plan_legacy_preselect(
+    item: ParsedItem,
+    mode: PreselectMode,
+    covered: [bool],
+    roll_percentiles: [Option<f64>],
+    overrides: PreselectOverrides,
+    rules: view SmartRuleSet,
+    filter_match: view LootFilterMatch,
+    preselected_pseudos: u64,
+    move mods: Vec<ModInput>,
+) -> (Vec<bool>, Vec<bool>, Vec<bool>, bool) {
+    let inp = PreselectInput {
+        category: item.category ?? .Unknown
+        rarity: item.rarity ?? .Unknown
+        item_level: item.item_level
+        has_advanced_mods: item.has_advanced_mods
+        fractured: item.flags.fractured
+        has_weapon_dps: weapon_total_dps(item.weapon) is .Some(_)
+        preselected_pseudos
+        always_include: overrides.always_include.clone()
+        always_ignore: overrides.always_ignore.clone()
+        mods
+    }
+    let res = plan_preselect_with_rules(inp, mode, rules.scoring)
+    let ilvl_on = res.preselect_ilvl || (mode is .Smart && filter_match.boost_ilvl && item.item_level is .Some(_))
+    if mode is .Smart && rules.item_filters.rare_ilvl_auto_min > 0 && item.rarity is .Some(.Rare) {
+        if item.item_level is .Some(lvl) && lvl >= rules.item_filters.rare_ilvl_auto_min {
+            ilvl_on = true
+        }
+    }
+    let (hid, ex_orig) = build_legacy_selection_extras(item, mode, covered, roll_percentiles, overrides, rules, mut res.selected)
+    (res.selected, hid, ex_orig, ilvl_on)
+}
+
+/// Builds a complete preselection plan using Layer 2 `SmartRuleSet` and optional Layer 3 `LootFilterProfile`.
+pub fn build_preselect_plan_with_rules(
+    item: ParsedItem,
+    mode: PreselectMode,
+    overrides: PreselectOverrides,
+    rules: view SmartRuleSet,
+    filter_profile: Option<LootFilterProfile>,
+) -> PreselectPlan {
+    let is_unique = item.rarity is .Some(.Unique)
+    let is_ee2 = rules.preset_mode == "ee2_pseudo" || rules.preset_mode == "ee2_exact"
+    let ov = find_item_override(item, rules.item_overrides.view_of())
+    let use_exact = match ov {
+        .Some(r) if r.preset == "exact" => true
+        .Some(r) if r.preset == "pseudo" => false
+        _ => is_ee2 && (rules.preset_mode == "ee2_exact" || should_use_ee2_exact_preset(item))
+    }
+    let empty_affix_pseudos = build_empty_affix_pseudos(item, rules, use_exact)
+    let (pseudo_mods, covered, preselected_pseudos) = collect_preselect_pseudos(item, mode, is_unique, is_ee2, use_exact, rules)
     let filter_match: LootFilterMatch = match filter_profile {
         .Some(fp) => evaluate_loot_filter(fp, item)
         .None => LootFilterMatch {}
     }
-    let n_mods = item.modifiers.len()
-    let mods: Vec<ModInput> = Vec.with_capacity(n_mods)
-    let roll_percentiles: Vec<Option<f64>> = Vec.with_capacity(n_mods)
-    for i in 0..n_mods {
-        let m = item.modifiers[i]
-        let is_skill = m.origin == .Skill || (match m.stat_id {
-            .Some(sid) => sid.starts_with("skill.")
-            .None => false
-        })
-        let stat_suffix = match m.stat_id {
-            .Some(sid) => stat_id_suffix_view(sid).to_owned()
-            .None => ""
-        }
-        let filter_chase = i < filter_match.chase_mod_indices.len() && filter_match.chase_mod_indices[i]
-        let eff_opt = mod_effective_value(m.values.view_of())
-        let has_values = eff_opt is .Some(_)
-        let first_val = match eff_opt {
-            .Some(ev) => ev.value
-            .None => 0.0
-        }
-        let roll_percentile: Option<f64> = match eff_opt {
-            .Some(ev) => match (ev.min, ev.max) {
-                (.Some(a), .Some(b)) => {
-                    let lo = if a <= b { a } else { b }
-                    let hi = if a <= b { b } else { a }
-                    let span = hi - lo
-                    if span > 1e-6 {
-                        let lower_better = m.lower_is_better || is_negative_better_mod(m.text, ev.value)
-                        let raw_p = if lower_better { (hi - ev.value) / span } else { (ev.value - lo) / span }
-                        let clamped_p = if raw_p < 0.0 { 0.0 } else if raw_p > 1.0 { 1.0 } else { raw_p }
-                        .Some(clamped_p)
-                    } else {
-                        .None
-                    }
-                }
-                _ => .None
-            }
-            .None => .None
-        }
-        roll_percentiles.push(roll_percentile)
-        mods.push(ModInput {
-            origin: m.origin
-            text: m.text.clone()
-            has_stat_id: m.stat_id is .Some(_)
-            is_skill
-            first_val
-            has_values
-            has_variable_roll: mod_has_variable_roll(m)
-            unscalable: m.unscalable
-            tier: m.tier
-            covered_by_pseudo: if i < covered.len() { covered[i] } else { false }
-            stat_suffix
-            filter_chase
-            roll_percentile
-        })
-    }
-
-    let hidden_indices: Vec<bool> = []
-    let exact_origin_indices: Vec<bool> = []
-    let selected_indices: Vec<bool> = []
-    let preselect_ilvl = false
-
-    if is_ee2 && mode is .Smart {
-        let (sel, hid, ex_orig, ilvl_on) = plan_ee2_preselect(item, mods, overrides, rules, use_exact, filter_match)
-        selected_indices = sel
-        hidden_indices = hid
-        exact_origin_indices = ex_orig
-        preselect_ilvl = ilvl_on
+    let (mods, roll_percentiles) = collect_preselect_inputs(item, covered.view_of(), filter_match)
+    let (selected_indices, hidden_indices, exact_origin_indices, preselect_ilvl) = if is_ee2 && mode is .Smart {
+        plan_ee2_preselect(item, mods, overrides, rules, use_exact, filter_match, ov, mut pseudo_mods)
     } else {
-        let inp = PreselectInput {
-            category: item.category ?? .Unknown
-            rarity: item.rarity ?? .Unknown
-            item_level: item.item_level
-            has_advanced_mods: item.has_advanced_mods
-            fractured: item.flags.fractured
-            has_weapon_dps: weapon_total_dps(item.weapon) is .Some(_)
-            preselected_pseudos
-            always_include: overrides.always_include.clone()
-            always_ignore: overrides.always_ignore.clone()
-            mods
-        }
-        let res = plan_preselect_with_rules(inp, mode, rules.scoring)
-        selected_indices = res.selected
-        preselect_ilvl = res.preselect_ilvl || (mode is .Smart && filter_match.boost_ilvl && item.item_level is .Some(_))
-
-        let n_m = item.modifiers.len()
-        hidden_indices = Vec.with_capacity(n_m)
-        exact_origin_indices = Vec.with_capacity(n_m)
-        let has_override_checks = mode is .Smart
-            && (rules.mod_selection.magic_normal_auto_select || (is_unique && rules.mod_selection.unique_min_roll_percentile > 0.0))
-        for i in 0..n_m {
-            hidden_indices.push(false)
-            let pm = item.modifiers[i]
-            let is_frac_exact = rules.mod_selection.exact_origin_for_fractured && pm.origin == .Fractured
-            exact_origin_indices.push(is_frac_exact)
-            if !has_override_checks { continue }
-            let lower = ascii_lower_str(pm.text)
-            // Auto-select native non-rune, non-pseudo-covered mods on Normal/Magic crafting bases.
-            if rules.mod_selection.magic_normal_auto_select
-                && (item.rarity is .Some(.Normal) || item.rarity is .Some(.Magic))
-                && pm.stat_id is .Some(_)
-                && pm.origin != .Rune
-                && !(i < covered.len() && covered[i])
-                && !matches_any_keyword(lower, overrides.always_ignore)
-            {
-                selected_indices[i] = true
-            }
-            // Skip bottom-quartile variable rolls on Uniques unless explicitly pinned by user overrides.
-            if is_unique && selected_indices[i]
-                && rules.mod_selection.unique_min_roll_percentile > 0.0
-                && !matches_any_keyword(lower, overrides.always_include)
-            {
-                if i < roll_percentiles.len() {
-                    if roll_percentiles[i] is .Some(pct) && pct < rules.mod_selection.unique_min_roll_percentile {
-                        selected_indices[i] = false
-                    }
-                }
-            }
-        }
-        // Sidekick idea for `vein_smart`: auto-enable ilvl >= 82 on high-ilvl Rares.
-        if mode is .Smart && rules.item_filters.rare_ilvl_auto_min > 0 && item.rarity is .Some(.Rare) {
-            if item.item_level is .Some(lvl) && lvl >= rules.item_filters.rare_ilvl_auto_min {
-                preselect_ilvl = true
-            }
-        }
+        plan_legacy_preselect(item, mode, covered.view_of(), roll_percentiles.view_of(), overrides, rules, filter_match, preselected_pseudos, move mods)
     }
-
+    if ov is .Some(r) && mode is .Smart {
+        let (ov_mods, _) = collect_preselect_inputs(item, covered.view_of(), filter_match)
+        apply_item_override_postpass(r, ov_mods.view_of(), hidden_indices.view_of(), mut selected_indices, mut pseudo_mods)
+    }
     for i in 0..empty_affix_pseudos.len() {
         pseudo_mods.push(empty_affix_pseudos[i].clone())
     }

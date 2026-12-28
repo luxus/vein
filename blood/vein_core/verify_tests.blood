@@ -170,7 +170,12 @@ test "waystone classifier and client_txt parity" {
     assert classify_waystone_mod("24% increased Pack Size in Map") is .None
 
     let chunk = "2026/12/20 14:30:01 123 9abc [INFO Client 42] [WINDOW] Gained focus\n2026/12/20 14:30:05 123 9abc [INFO Client 42] : You have entered Clearfell.\n2026/12/20 14:30:10 123 9abc [INFO Client 42] @From <GUILD> Exile: hi"
-    let evs = parse_client_log_chunk(chunk)
+    let evs: Vec<ClientLogEvent> = []
+    for line in chunk.lines() {
+        if parse_client_log_line(line) is .Some(ev) {
+            evs.push(ev)
+        }
+    }
     assert evs.len() == 3
     assert evs[0] is .WindowFocusGained
     assert evs[1] is .AreaEntered { area } && area == "Clearfell"

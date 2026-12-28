@@ -14,41 +14,6 @@ test "hyprland shortcut and lua chord formatting" {
     assert format_hyprland_shortcut("ctrl+unknownkey") is .None
 }
 
-test "compute_directional_resize_origin expands left, right, bottom, and clamps to monitor" {
-    let mon = MonitorInfo {
-        id: 0
-        name: "DP-1"
-        x: 0
-        y: 0
-        width: 1920
-        height: 1080
-        scale: 1.0
-        focused: true
-    }
-    // Expanding left shifts x by -360.
-    let (lx, ly) = compute_directional_resize_origin(1000.0, 200.0, 560.0, 560.0, 920.0, 560.0, "left", mon)
-    assert lx == 640.0 && ly == 200.0
-    // Collapsing left shifts x back right by +360.
-    let (lcx, lcy) = compute_directional_resize_origin(640.0, 200.0, 920.0, 560.0, 560.0, 560.0, "left", mon)
-    assert lcx == 1000.0 && lcy == 200.0
-    // Expanding left near edge clamps to 8pt margin.
-    let (clx, cly) = compute_directional_resize_origin(100.0, 200.0, 560.0, 560.0, 920.0, 560.0, "left", mon)
-    assert clx == 8.0 && cly == 200.0
-
-    // Expanding right keeps x when there is room.
-    let (rx, ry) = compute_directional_resize_origin(500.0, 200.0, 560.0, 560.0, 920.0, 560.0, "right", mon)
-    assert rx == 500.0 && ry == 200.0
-    // Expanding right near right edge clamps inside monitor.
-    let (crx, cry) = compute_directional_resize_origin(1200.0, 200.0, 560.0, 560.0, 920.0, 560.0, "right", mon)
-    assert crx == 992.0 && cry == 200.0
-
-    // Expanding bottom keeps x,y when there is room and clamps y at bottom edge.
-    let (bx, by) = compute_directional_resize_origin(500.0, 100.0, 560.0, 560.0, 620.0, 780.0, "bottom", mon)
-    assert bx == 500.0 && by == 100.0
-    let (cbx, cby) = compute_directional_resize_origin(500.0, 480.0, 560.0, 560.0, 620.0, 780.0, "bottom", mon)
-    assert cbx == 500.0 && cby == 292.0
-}
-
 test "evdev keycode mapping covers modifiers, letters, digits, f-keys, and nav" {
     assert evdev_to_hotkey_input(29) is .Some(.Modifier(.LeftCtrl))
     assert evdev_to_hotkey_input(97) is .Some(.Modifier(.RightCtrl))
@@ -271,8 +236,6 @@ test "hotkey matcher emits FindItem, OpenWiki, and OpenCoe" {
 test "gamepad FSM radial deadzone hysteresis, triggers, repeat 320->95, scroll 55, and chords" {
     let fsm = GamepadRepeatState.new(0.28, "back+rb")
     assert std.f32.abs(fsm.deadzone() - 0.28) < 0.001
-    assert std.f32.abs(fsm.release_deadzone() - 0.20) < 0.001
-    assert fsm.chord_name() == "back+rb"
 
     // Below radial deadzone (0.20^2 + 0.15^2 = 0.25^2 < 0.28) -> no nav
     assert fsm.handle_event(.Axis { axis: .LeftX, value: 0.20 }, 0).is_empty()
@@ -327,7 +290,6 @@ test "gamepad FSM radial deadzone hysteresis, triggers, repeat 320->95, scroll 5
 
     // Configurable chord: l3+r3
     fsm.set_config(0.28, "l3+r3")
-    assert fsm.chord_name() == "l3+r3"
     assert fsm.handle_event(.Button { button: .L3, pressed: true }, 1300).is_empty()
     let c2 = fsm.handle_event(.Button { button: .R3, pressed: true }, 1310)
     assert c2.len() == 1 && c2[0] == .PriceCheckChord

@@ -251,15 +251,6 @@ pub fn retreat_onboarding_state(mut model: Model) {
     set_onboarding_progress_target(mut model, prev)
 }
 
-/// Jumps directly to `stage` (still bypassing `Awakening` when reduced motion is enabled).
-pub fn goto_onboarding_stage(mut model: Model, stage: OnboardingStage) {
-    let resolved: OnboardingStage = match stage {
-        .Awakening { .. } => initial_onboarding_stage(effective_reduced_motion(model), model.anim_now_ms)
-        other => other
-    }
-    set_onboarding_progress_target(mut model, resolved)
-}
-
 /// Handles `Escape` / dismiss while onboarding is active: skips `Awakening`, otherwise closes onboarding.
 pub fn dismiss_onboarding_state(mut model: Model) {
     if model.onboarding_stage is .Awakening { .. } {

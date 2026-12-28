@@ -71,44 +71,69 @@ priv fn stat_suffix(tid: str) -> Option<str> {
     }
 }
 
+priv fn push_stat_suffixes(list_val: view std.json.Value, mut seen: Set<str>, mut out: Vec<str>) {
+    let std.json.Value.List { items } = list_val else { return }
+    for j in 0..items.len() {
+        let std.json.Value.Str { value } = items.get(j) else { continue }
+        let .Some(sfx) = stat_suffix(value) else { continue }
+        if seen.insert(sfx.clone()) {
+            out.push(sfx)
+        }
+    }
+}
+
 priv fn collect_suffixes(ids: view std.json.Value) -> Vec<str> {
     let seen: Set<str> = Set.new()
     let out: Vec<str> = []
-    match ids {
-        std.json.Value.Object { keys, values } => {
-            for i in 0..keys.len() {
-                if keys.get(i) == "pseudo" { continue }
-                match values.get(i) {
-                    std.json.Value.List { items } => {
-                        for j in 0..items.len() {
-                            match items.get(j) {
-                                std.json.Value.Str { value } => {
-                                    if stat_suffix(value) is .Some(sfx) {
-                                        if seen.insert(sfx.clone()) {
-                                            out.push(sfx)
-                                        }
-                                    }
-                                }
-                                _ => ()
-                            }
-                        }
-                    }
-                    _ => ()
-                }
-            }
+    let std.json.Value.Object { keys, values } = ids else { return out }
+    for i in 0..keys.len() {
+        if keys.get(i) != "pseudo" {
+            push_stat_suffixes(values.get(i), mut seen, mut out)
         }
-        _ => ()
     }
     out.sort()
     out
 }
 
-priv fn process_alias_record(rec: view std.json.Value, mut seen: Set<str>, mut out: Vec<AliasRecord>) {
-    let .Some(trade) = obj_field_view(rec, "trade") else { return }
-    if obj_field_view(trade, "option") is .Some(_) { return }
-    let .Some(ids) = obj_field_view(trade, "ids") else { return }
+priv fn alias_dedup_key(ms_norm: str, sfx_key: str, val: Option<i64>, neg: bool) -> str {
+    let val_key: str = match val {
+        .Some(n) => "$n"
+        .None => "_"
+    }
+    let neg_key: str = if neg { "1" } else { "0" }
+    "$ms_norm|$sfx_key|$val_key|$neg_key"
+}
+
+priv fn write_alias_record_json(mut b: std.bytes.Bytes, rec: AliasRecord) {
+    b.push_str("{\"m\":")
+    std.json.push_str_with(mut b, rec.m, std.json.PutStrOptions {})
+    b.push_str(",\"s\":[")
+    for j in 0..rec.s.len() {
+        if j > 0 { b.push_byte(',') }
+        std.json.push_str_with(mut b, rec.s[j], std.json.PutStrOptions {})
+    }
+    b.push_byte(']')
+    if rec.v is .Some(v) {
+        b.push_str(",\"v\":")
+        b.push_i64(v)
+    }
+    if rec.n {
+        b.push_str(",\"n\":true")
+    }
+    b.push_byte('}')
+}
+
+priv fn read_trade_suffixes(rec: view std.json.Value) -> Option<Vec<str>> {
+    let trade = obj_field_view(rec, "trade")?
+    if obj_field_view(trade, "option") is .Some(_) { return .None }
+    let ids = obj_field_view(trade, "ids")?
     let suffixes = collect_suffixes(ids)
-    if suffixes.len() == 0 { return }
+    if suffixes.len() == 0 { return .None }
+    .Some(suffixes)
+}
+
+priv fn process_alias_record(rec: view std.json.Value, mut seen: Set<str>, mut out: Vec<AliasRecord>) {
+    let .Some(suffixes) = read_trade_suffixes(rec) else { return }
     let ref_str = obj_str(rec, "ref") ?? ""
     let ref_norm = collapse_spaces_lower(ref_str)
     let .Some(matchers) = obj_field_view(rec, "matchers") else { return }
@@ -122,12 +147,7 @@ priv fn process_alias_record(rec: view std.json.Value, mut seen: Set<str>, mut o
         let val: Option<i64> = if ms.contains("#") { .None } else { obj_int(matcher, "value") }
         let neg = obj_bool(matcher, "negate")
         if ms_norm == ref_norm && val is .None && !neg { continue }
-        let val_key: str = match val {
-            .Some(n) => "$n"
-            .None => "_"
-        }
-        let neg_key: str = if neg { "1" } else { "0" }
-        let dedup_key = "$ms_norm|$sfx_key|$val_key|$neg_key"
+        let dedup_key = alias_dedup_key(ms_norm, sfx_key, val, neg)
         if !seen.insert(dedup_key) { continue }
         out.push(AliasRecord { m: ms, s: suffixes.clone(), v: val, n: neg })
     }
@@ -221,23 +241,7 @@ pub fn encode_aliases_json(aliases: [AliasRecord]) -> str {
     b.push_byte('[')
     for i in 0..aliases.len() {
         if i > 0 { b.push_byte(',') }
-        let rec = aliases[i]
-        b.push_str("{\"m\":")
-        std.json.push_str_with(mut b, rec.m, std.json.PutStrOptions {})
-        b.push_str(",\"s\":[")
-        for j in 0..rec.s.len() {
-            if j > 0 { b.push_byte(',') }
-            std.json.push_str_with(mut b, rec.s[j], std.json.PutStrOptions {})
-        }
-        b.push_byte(']')
-        if rec.v is .Some(v) {
-            b.push_str(",\"v\":")
-            b.push_i64(v)
-        }
-        if rec.n {
-            b.push_str(",\"n\":true")
-        }
-        b.push_byte('}')
+        write_alias_record_json(mut b, aliases[i])
     }
     b.push_str("]\n")
     (try b.to_str()).ok() ?? "[]\n"
@@ -300,18 +304,40 @@ pub fn encode_str_array_json(items: [str]) -> str {
     (try b.to_str()).ok() ?? "[]\n"
 }
 
+priv fn push_compact_tags(mut b: std.bytes.Bytes, doc: view std.json.Value) {
+    let .Some(std.json.Value.List { items: tags }) = obj_field_view(doc, "tags") else { return }
+    let wrote_tag = false
+    for j in 0..tags.len() {
+        let std.json.Value.Str { value: tv } = tags.get(j) else { continue }
+        if !wrote_tag {
+            b.push_str(",\"t\":[")
+            wrote_tag = true
+        } else {
+            b.push_byte(',')
+        }
+        std.json.push_str_with(mut b, tv, std.json.PutStrOptions {})
+    }
+    if wrote_tag { b.push_byte(']') }
+}
+
+priv fn push_opt_field_str(mut b: std.bytes.Bytes, key: str, value: Option<str>) {
+    let .Some(raw) = value else { return }
+    let trimmed = raw.trim()
+    if trimmed == "" || trimmed == "%NOT_FOUND%" { return }
+    b.push_str(",\"$key\":")
+    std.json.push_str_with(mut b, trimmed, std.json.PutStrOptions {})
+}
+
 pub fn compact_items_ndjson(raw_items_ndjson: str) -> (str, u64) {
     let b = std.bytes.Bytes.with_capacity(raw_items_ndjson.len() / 2 + 64)
     let count: u64 = 0
-    let lines = raw_items_ndjson.lines()
-    for i in 0..lines.len() {
-        let line = lines[i].trim()
-        if line == "" { continue }
-        let doc = (try std.json.decode_value_bytes(line, 64)).ok() ?? continue
+    for line in raw_items_ndjson.lines() {
+        let trimmed = line.trim()
+        if trimmed == "" { continue }
+        let doc = (try std.json.decode_value_bytes(trimmed, 64)).ok() ?? continue
         let name = (obj_str(doc, "name") ?? "").trim()
         if name == "" { continue }
-        let ns_raw = obj_str(doc, "namespace") ?? "ITEM"
-        let ns = match ns_raw {
+        let ns = match obj_str(doc, "namespace") ?? "ITEM" {
             "UNIQUE" => "U"
             "GEM" => "G"
             _ => "I"
@@ -320,41 +346,13 @@ pub fn compact_items_ndjson(raw_items_ndjson: str) -> (str, u64) {
         std.json.push_str_with(mut b, name, std.json.PutStrOptions {})
         b.push_str(",\"ns\":\"$ns\"")
         if obj_field_view(doc, "craftable") is .Some(craft) {
-            if obj_str(craft, "category") is .Some(cat) && cat.trim() != "" {
-                b.push_str(",\"c\":")
-                std.json.push_str_with(mut b, cat.trim(), std.json.PutStrOptions {})
-            }
+            push_opt_field_str(mut b, "c", obj_str(craft, "category"))
         }
         if obj_field_view(doc, "unique") is .Some(uniq) {
-            if obj_str(uniq, "base") is .Some(ub) && ub.trim() != "" {
-                b.push_str(",\"u\":")
-                std.json.push_str_with(mut b, ub.trim(), std.json.PutStrOptions {})
-            }
+            push_opt_field_str(mut b, "u", obj_str(uniq, "base"))
         }
-        if obj_str(doc, "icon") is .Some(icon) {
-            let ic = icon.trim()
-            if ic != "" && ic != "%NOT_FOUND%" {
-                b.push_str(",\"i\":")
-                std.json.push_str_with(mut b, ic, std.json.PutStrOptions {})
-            }
-        }
-        if obj_field_view(doc, "tags") is .Some(std.json.Value.List { items: tags }) {
-            if tags.len() > 0 {
-                let wrote_tag = false
-                for j in 0..tags.len() {
-                    if tags.get(j) is std.json.Value.Str { value: tv } {
-                        if !wrote_tag {
-                            b.push_str(",\"t\":[")
-                            wrote_tag = true
-                        } else {
-                            b.push_byte(',')
-                        }
-                        std.json.push_str_with(mut b, tv, std.json.PutStrOptions {})
-                    }
-                }
-                if wrote_tag { b.push_byte(']') }
-            }
-        }
+        push_opt_field_str(mut b, "i", obj_str(doc, "icon"))
+        push_compact_tags(mut b, doc)
         b.push_str("}\n")
         count += 1
     }
@@ -528,47 +526,32 @@ priv fn push_locale_name_map(mut b: std.bytes.Bytes, key: str, entries: Map<str,
     b.push_byte('}')
 }
 
-/// Extracts compact localized item-name maps and stat matcher aliases from EE2 locale files.
-pub fn build_compact_locale_json(raw_items_ndjson: str, raw_stats_ndjson: str) -> (str, u64, u64) {
-    let uniq_map: Map<str, str> = Map.new()
-    let base_map: Map<str, str> = Map.new()
-    let gem_map: Map<str, str> = Map.new()
-
-    let item_lines = raw_items_ndjson.lines()
-    for i in 0..item_lines.len() {
-        let line = item_lines[i].trim()
-        if line == "" { continue }
-        let doc = (try std.json.decode_value_bytes(line, 64)).ok() ?? continue
-        let name = (obj_str(doc, "name") ?? "").trim()
-        let ref_name = (obj_str(doc, "refName") ?? "").trim()
-        if name == "" || ref_name == "" || name == ref_name { continue }
-        let ns_raw = obj_str(doc, "namespace") ?? "ITEM"
-        match ns_raw {
-            "UNIQUE" => {
-                if !uniq_map.contains(name) {
-                    uniq_map.insert(name, ref_name)
-                }
-            }
-            "GEM" => {
-                if !gem_map.contains(name) {
-                    gem_map.insert(name, ref_name)
-                }
-            }
-            _ => {
-                if !base_map.contains(name) {
-                    base_map.insert(name, ref_name)
-                }
-            }
-        }
+priv fn insert_locale_item_line(
+    line: str,
+    mut uniq_map: Map<str, str>,
+    mut base_map: Map<str, str>,
+    mut gem_map: Map<str, str>,
+) {
+    let trimmed = line.trim()
+    if trimmed == "" { return }
+    let doc = (try std.json.decode_value_bytes(trimmed, 64)).ok() ?? return
+    let name = (obj_str(doc, "name") ?? "").trim()
+    let ref_name = (obj_str(doc, "refName") ?? "").trim()
+    if name == "" || ref_name == "" || name == ref_name { return }
+    match obj_str(doc, "namespace") ?? "ITEM" {
+        "UNIQUE" => if !uniq_map.contains(name) { uniq_map.insert(name, ref_name) }
+        "GEM" => if !gem_map.contains(name) { gem_map.insert(name, ref_name) }
+        _ => if !base_map.contains(name) { base_map.insert(name, ref_name) }
     }
+}
 
+priv fn collect_locale_stats(raw_stats_ndjson: str) -> Vec<AliasRecord> {
     let seen: Set<str> = Set.new()
     let stats_out: Vec<AliasRecord> = []
-    let stat_lines = raw_stats_ndjson.lines()
-    for i in 0..stat_lines.len() {
-        let line = stat_lines[i].trim()
-        if line == "" { continue }
-        let doc = (try std.json.decode_value_bytes(line, 64)).ok() ?? continue
+    for line in raw_stats_ndjson.lines() {
+        let trimmed = line.trim()
+        if trimmed == "" { continue }
+        let doc = (try std.json.decode_value_bytes(trimmed, 64)).ok() ?? continue
         match obj_field_view(doc, "stats") {
             .Some(std.json.Value.List { items }) => {
                 for j in 0..items.len() {
@@ -579,7 +562,18 @@ pub fn build_compact_locale_json(raw_items_ndjson: str, raw_stats_ndjson: str) -
         }
     }
     stats_out.sort_by { a, b => cmp_alias(a, b) }
+    stats_out
+}
 
+/// Extracts compact localized item-name maps and stat matcher aliases from EE2 locale files.
+pub fn build_compact_locale_json(raw_items_ndjson: str, raw_stats_ndjson: str) -> (str, u64, u64) {
+    let uniq_map: Map<str, str> = Map.new()
+    let base_map: Map<str, str> = Map.new()
+    let gem_map: Map<str, str> = Map.new()
+    for line in raw_items_ndjson.lines() {
+        insert_locale_item_line(line, mut uniq_map, mut base_map, mut gem_map)
+    }
+    let stats_out = collect_locale_stats(raw_stats_ndjson)
     let item_total = uniq_map.len() + base_map.len() + gem_map.len()
     let stat_total = stats_out.len()
     let b = std.bytes.Bytes.with_capacity(raw_stats_ndjson.len() / 2 + 1024)
@@ -592,34 +586,14 @@ pub fn build_compact_locale_json(raw_items_ndjson: str, raw_stats_ndjson: str) -
     b.push_str(",\"s\":[")
     for i in 0..stats_out.len() {
         if i > 0 { b.push_byte(',') }
-        let rec = stats_out[i]
-        b.push_str("{\"m\":")
-        std.json.push_str_with(mut b, rec.m, std.json.PutStrOptions {})
-        b.push_str(",\"s\":[")
-        for j in 0..rec.s.len() {
-            if j > 0 { b.push_byte(',') }
-            std.json.push_str_with(mut b, rec.s[j], std.json.PutStrOptions {})
-        }
-        b.push_byte(']')
-        if rec.v is .Some(v) {
-            b.push_str(",\"v\":")
-            b.push_i64(v)
-        }
-        if rec.n {
-            b.push_str(",\"n\":true")
-        }
-        b.push_byte('}')
+        write_alias_record_json(mut b, stats_out[i])
     }
     b.push_str("]}\n")
     ((try b.to_str()).ok() ?? "{}\n", item_total, stat_total)
 }
 
 priv fn process_locale_stat_record(rec: view std.json.Value, mut seen: Set<str>, mut out: Vec<AliasRecord>) {
-    let .Some(trade) = obj_field_view(rec, "trade") else { return }
-    if obj_field_view(trade, "option") is .Some(_) { return }
-    let .Some(ids) = obj_field_view(trade, "ids") else { return }
-    let suffixes = collect_suffixes(ids)
-    if suffixes.len() == 0 { return }
+    let .Some(suffixes) = read_trade_suffixes(rec) else { return }
     let .Some(matchers) = obj_field_view(rec, "matchers") else { return }
     let std.json.Value.List { items } = matchers else { return }
     let sfx_key = std.text.join(suffixes, ",")
@@ -631,12 +605,7 @@ priv fn process_locale_stat_record(rec: view std.json.Value, mut seen: Set<str>,
         let ms_norm = collapse_spaces_lower(ms)
         let val: Option<i64> = if ms.contains("#") { .None } else { obj_int(matcher, "value") }
         let neg = obj_bool(matcher, "negate")
-        let val_key: str = match val {
-            .Some(n) => "$n"
-            .None => "_"
-        }
-        let neg_key: str = if neg { "1" } else { "0" }
-        let dedup_key = "$ms_norm|$sfx_key|$val_key|$neg_key"
+        let dedup_key = alias_dedup_key(ms_norm, sfx_key, val, neg)
         if !seen.insert(dedup_key) { continue }
         out.push(AliasRecord { m: ms, s: suffixes.clone(), v: val, n: neg })
     }

@@ -56,22 +56,13 @@ test "wealth snapshot values items via EconomySnapshot and tracks unvalued items
         ("Uniques", gear_items),
     ]
 
-    let outcome = sync_stash_source(.ManualSnapshot, "Dawn of the Hunt", 2_000, tabs.view_of(), economy.clone())
-    let .Snapshot(snap) = outcome else { assert false }
+    let snap = value_wealth_snapshot("Dawn of the Hunt", 2_000, .ManualSnapshot, tabs.view_of(), economy)
     assert snap.source == .ManualSnapshot
     assert snap.unvalued_item_count == 2
     assert snap.tabs.len() == 2
     assert wealth_approx_eq(snap.total_divine_value, 5.5, 0.0001)
     assert wealth_approx_eq(snap.total_exalted_value, 550.0, 0.0001)
     assert wealth_approx_eq(snap.total_chaos_value, 137.5, 0.0001)
-
-    let pending = sync_stash_source(.OAuthStashApi, "Dawn of the Hunt", 2_000, tabs.view_of(), economy)
-    match pending {
-        .PoE2StashApiPending { reason } => {
-            assert reason.contains("account:stashes")
-        }
-        _ => assert false
-    }
 }
 
 test "wealth history enforces bounded snapshot cap and computes delta" {

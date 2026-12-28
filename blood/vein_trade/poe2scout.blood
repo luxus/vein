@@ -31,12 +31,6 @@ pub fn Poe2ScoutClient.new() -> Poe2ScoutClient {
     Poe2ScoutClient.build(DEFAULT_POE2SCOUT_BASE_URL, false)
 }
 
-/// Creates a client targeting a loopback mock server for tests.
-pub fn Poe2ScoutClient.with_base_url_for_loopback(base_url: str) -> Result<Poe2ScoutClient, TradeError> {
-    let _ = validate_url(base_url, allowed_scout_hosts(), true)?
-    .Ok(Poe2ScoutClient.build(trim_trailing_slash(base_url), true))
-}
-
 priv fn Poe2ScoutClient.build(base_url: str, allow_loopback_http: bool) -> Poe2ScoutClient {
     Poe2ScoutClient { base_url: base_url.clone(), allow_loopback_http }
 }

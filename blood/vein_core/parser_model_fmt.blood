@@ -106,21 +106,6 @@ pub enum AffixSlot {
     Suffix
 }
 
-pub fn affix_serde_name(a: AffixSlot) -> str {
-    match a {
-        .Prefix => "Prefix"
-        .Suffix => "Suffix"
-    }
-}
-
-pub fn affix_from_serde_name(s: str) -> Option<AffixSlot> {
-    match s {
-        "Prefix" => .Some(.Prefix)
-        "Suffix" => .Some(.Suffix)
-        _ => .None
-    }
-}
-
 @derive(Copy, Eq)
 pub enum ModOrigin {
     Implicit
@@ -167,25 +152,6 @@ pub fn origin_serde_name(o: ModOrigin) -> str {
         .Corrupted => "Corrupted"
         .Pseudo => "Pseudo"
         .Skill => "Skill"
-    }
-}
-
-pub fn origin_from_serde_name(s: str) -> ModOrigin {
-    match s {
-        "Implicit" => .Implicit
-        "Explicit" => .Explicit
-        "Prefix" => .Prefix
-        "Suffix" => .Suffix
-        "Enchant" => .Enchant
-        "Rune" => .Rune
-        "Fractured" => .Fractured
-        "Desecrated" => .Desecrated
-        "Crafted" => .Crafted
-        "Mutated" => .Mutated
-        "Corrupted" => .Corrupted
-        "Pseudo" => .Pseudo
-        "Skill" => .Skill
-        _ => .Explicit
     }
 }
 
@@ -329,6 +295,7 @@ pub struct Requirements {
 pub struct GemStats {
     pub level: Option<u32> = .None
     pub spirit_cost: Option<u32> = .None
+    pub sockets: Option<u32> = .None
     pub is_lineage: bool = false
 }
 
@@ -345,6 +312,7 @@ pub struct ItemFlags {
     pub mirrored: bool = false
     pub sanctified: bool = false
     pub unidentified: bool = false
+    pub veiled: bool = false
     pub fractured: bool = false
     pub desecrated: bool = false
     pub foil: bool = false
@@ -373,6 +341,7 @@ pub struct ParsedItem {
     pub stack_size: Option<StackSize> = .None
     pub flags: ItemFlags = ItemFlags {}
     pub has_advanced_mods: bool = false
+    pub veiled_count: u32 = 0
     pub prefix_count: Option<u32> = .None
     pub suffix_count: Option<u32> = .None
     pub modifiers: Vec<ParsedModifier> = []
@@ -380,6 +349,29 @@ pub struct ParsedItem {
     pub sections: Vec<str> = []
     pub detected_lang: str = "en"
     pub localized_name: Option<str> = .None
+}
+
+priv fn apply_affix_slot_modifier(
+    m: ParsedModifier,
+    mut max_pre: u32,
+    mut max_suf: u32,
+) {
+    let tb: [u8] = m.text
+    if tb.len() < 23 || !contains_ascii_ci(tb, "allowed") || m.values.len() == 0 {
+        return
+    }
+    let v = std.f64.round(m.values[0].value).to_i32()
+    if v == 0 {
+        return
+    }
+    if contains_ascii_ci(tb, "prefix modifier allowed") || contains_ascii_ci(tb, "prefix modifiers allowed") {
+        let adj = max_pre.to_i32() + v
+        max_pre = if adj > 0 { adj.to_u32() } else { 0u32 }
+    }
+    if contains_ascii_ci(tb, "suffix modifier allowed") || contains_ascii_ci(tb, "suffix modifiers allowed") {
+        let adj = max_suf.to_i32() + v
+        max_suf = if adj > 0 { adj.to_u32() } else { 0u32 }
+    }
 }
 
 pub fn item_max_affix_slots(item: ParsedItem) -> Option<(u32, u32)> {
@@ -393,26 +385,7 @@ pub fn item_max_affix_slots(item: ParsedItem) -> Option<(u32, u32)> {
     }
     let .Some((max_pre, max_suf)) = base else { return .None }
     for i in 0..item.modifiers.len() {
-        let m = item.modifiers[i]
-        let tb: [u8] = m.text
-        if tb.len() < 23 || !contains_ascii_ci(tb, "allowed") {
-            continue
-        }
-        let v: i32 = if m.values.len() > 0 {
-            std.f64.round(m.values[0].value).to_i32()
-        } else {
-            0
-        }
-        if v != 0 {
-            if contains_ascii_ci(tb, "prefix modifier allowed") || contains_ascii_ci(tb, "prefix modifiers allowed") {
-                let adj = max_pre.to_i32() + v
-                max_pre = if adj > 0 { adj.to_u32() } else { 0u32 }
-            }
-            if contains_ascii_ci(tb, "suffix modifier allowed") || contains_ascii_ci(tb, "suffix modifiers allowed") {
-                let adj = max_suf.to_i32() + v
-                max_suf = if adj > 0 { adj.to_u32() } else { 0u32 }
-            }
-        }
+        apply_affix_slot_modifier(item.modifiers[i], mut max_pre, mut max_suf)
     }
     .Some((max_pre, max_suf))
 }
@@ -474,6 +447,9 @@ pub struct PseudoModCandidate {
     pub affix_slot: Option<AffixSlot>
     pub exact_value: bool
     pub hidden: bool = false
+    pub has_enchant_source: bool = false
+    pub min_bound: Option<f64> = .None
+    pub max_bound: Option<f64> = .None
 }
 
 pub struct PreselectPlan {

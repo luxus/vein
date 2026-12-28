@@ -37,3 +37,7 @@ blood/target/
 # Release build artifacts
 dist/
 
+# Local secrets
+.env
+.env.*
+

@@ -1,5 +1,16 @@
 namespace vein_app
 
+priv fn apply_demo_loot_filter(mut model: Model) {
+    model.detected_loot_filters = [
+        "/home/player/Documents/NeverSink_VeryStrict.filter",
+        "/home/player/Documents/NeverSink_Strict.filter",
+        "/home/player/Documents/NeverSink_Regular.filter",
+    ]
+    model.detected_loot_filter = .Some(model.detected_loot_filters[0].clone())
+    model.settings.loot_filter_path = .Some(model.detected_loot_filters[0].clone())
+    model.loot_filter_status = "NeverSink 1.0.3 · Very Strict (142 bases · 19 chase mods)"
+}
+
 /// `ui.App` adapter for offscreen frames; the model lives in the same hot box as live runs.
 @derive(Copy)
 pub struct OverlayApp {
@@ -194,14 +205,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             model.screen = .Settings
             model.settings_tab = .General
             model.smart_rules_status = "smart_rules.json"
-            model.detected_loot_filters = [
-                "/home/player/Documents/NeverSink_VeryStrict.filter",
-                "/home/player/Documents/NeverSink_Strict.filter",
-                "/home/player/Documents/NeverSink_Regular.filter",
-            ]
-            model.detected_loot_filter = .Some(model.detected_loot_filters[0].clone())
-            model.settings.loot_filter_path = .Some(model.detected_loot_filters[0].clone())
-            model.loot_filter_status = "NeverSink 1.0.3 · Very Strict (142 bases · 19 chase mods)"
+            apply_demo_loot_filter(mut model)
         }
         "settings-listing-open" => {
             model.screen = .Settings
@@ -270,14 +274,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             model.onboarding_progress_from = 0.75
             model.onboarding_progress_to = 0.75
             model.anim_now_ms = 1320
-            model.detected_loot_filters = [
-                "/home/player/Documents/NeverSink_VeryStrict.filter",
-                "/home/player/Documents/NeverSink_Strict.filter",
-                "/home/player/Documents/NeverSink_Regular.filter",
-            ]
-            model.detected_loot_filter = .Some(model.detected_loot_filters[0].clone())
-            model.settings.loot_filter_path = .Some(model.detected_loot_filters[0].clone())
-            model.loot_filter_status = "NeverSink · Very Strict (142 bases)"
+            apply_demo_loot_filter(mut model)
             model.settings.setup_dismissed = false
         }
         "onboarding-step4" => {
@@ -359,54 +356,46 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
     model
 }
 
-/// Renders one preview view offscreen and writes `path` as a PNG.
-pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide_topbar: bool) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
-    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" || view == "startup-splash-drip" {
-        let elapsed_ms: u64 = match view {
-            "startup-splash-1" => 1920u64
-            "startup-splash-2" => 2005u64
-            "startup-splash-3" => 2095u64
-            "startup-splash-drip" => 2380u64
-            _ => 1920u64
-        }
-        let sh = ui.Window.open(width, height, "vein-splash", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
-        if !sh.is_open() {
-            return 2u8
-        }
-        fonts_install(mut sh)
-        let splash_icons = IconGpuStore.new()
-        seed_brand_logo(mut sh, mut splash_icons)
-        let scene = ui.Scene.open<Msg>(128u64, width, height)
-        scene.prefer(ui.MotionPref.Instant)
-        let splash_state = StartupSplashState {
+priv fn render_startup_splash_png(view: str, path: str, width: f32, height: f32) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let elapsed_ms: u64 = match view {
+        "startup-splash-1" => 1920u64
+        "startup-splash-2" => 2005u64
+        "startup-splash-3" => 2095u64
+        "startup-splash-drip" => 2380u64
+        _ => 1920u64
+    }
+    let sh = ui.Window.open(width, height, "vein-splash", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+    if !sh.is_open() { return 2u8 }
+    fonts_install(mut sh)
+    let splash_icons = IconGpuStore.new()
+    seed_brand_logo(mut sh, mut splash_icons)
+    let scene = ui.Scene.open<Msg>(128u64, width, height)
+    scene.prefer(ui.MotionPref.Instant)
+    let splash_state = StartupSplashState {
+        logos: SplashLogos {
             logo: splash_icons.get("brand:vein")
             logo_glow: splash_icons.get("brand:vein_glow")
             logo_glow_core: splash_icons.get("brand:vein_glow_core")
             logo_glow_mid: splash_icons.get("brand:vein_glow_mid")
             logo_glow_outer: splash_icons.get("brand:vein_glow_outer")
-            elapsed_ms
-            reduced_motion: false
-            theme: "vein"
-            dark_mode: true
         }
-        let kind = scene.step_host_with(splash_state, mut sh, draw_startup_splash)
-        let _ = sh.flush_offscreen(scene.slab.v.decl.bytes.view_of(), kind, false)
-        let ok = sh.screenshot(path)
-        sh.close()
-        return if ok { 0u8 } else { 3u8 }
+        elapsed_ms
+        reduced_motion: false
+        theme: "vein"
+        dark_mode: true
     }
-    let model = build_preview_model(view, hide_topbar)
-    let sh = ui.Window.open(width, height, "vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
-    if !sh.is_open() {
-        return 2u8
-    }
-    fonts_install(mut sh)
+    let kind = scene.step_host_with(splash_state, mut sh, draw_startup_splash)
+    let _ = sh.flush_offscreen(scene.slab.v.decl.bytes.view_of(), kind, false)
+    let ok = sh.screenshot(path)
+    sh.close()
+    if ok { 0u8 } else { 3u8 }
+}
+
+priv fn collect_preview_icon_urls(model: Model) -> Vec<str> {
     let extra_urls: Vec<str> = []
     if model.phase is .Active { check } {
         if check.economy is .Some(econ) {
-            if econ.icon_url is .Some(u) {
-                extra_urls.push(u.clone())
-            }
+            if econ.icon_url is .Some(u) { extra_urls.push(u.clone()) }
         }
     }
     if model.economy_snapshot is .Some(snap) {
@@ -414,14 +403,25 @@ pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide
         for i in 0..sorted.len() {
             let idx = sorted[i]
             if idx < snap.entries.len() {
-                if snap.entries[idx].icon_url is .Some(u) {
-                    if !extra_urls.contains(u) {
-                        extra_urls.push(u.clone())
-                    }
+                if snap.entries[idx].icon_url is .Some(u) && !extra_urls.contains(u) {
+                    extra_urls.push(u.clone())
                 }
             }
         }
     }
+    extra_urls
+}
+
+/// Renders one preview view offscreen and writes `path` as a PNG.
+pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide_topbar: bool) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
+    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" || view == "startup-splash-drip" {
+        return render_startup_splash_png(view, path, width, height)
+    }
+    let model = build_preview_model(view, hide_topbar)
+    let sh = ui.Window.open(width, height, "vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+    if !sh.is_open() { return 2u8 }
+    fonts_install(mut sh)
+    let extra_urls = collect_preview_icon_urls(model)
     seed_cached_icons(mut sh, mut model.icons, extra_urls.view_of())
     let handle = match std.hot.try_box_new<Model>(move model) {
         .Ok(h) => h
@@ -449,8 +449,9 @@ pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide
 }
 
 /// Checks for `--preview VIEW --out PATH [--size WxH]`, `--headless-shot PATH`, or `--headless-all DIR`.
-pub fn maybe_run_headless_snapshot() -> Option<u8> needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
+pub fn maybe_run_headless_snapshot() -> Option<u8> needs { std.sys.Clock, std.sys.Host, ui.WindowHost, vein_platform.WindowsNative } {
     if arg_after("--preview") is .Some(view) {
+        vein_platform.win_attach_parent_console()
         let out = arg_after("--out") ?? "preview.png"
         let (dw, dh) = default_preview_size(view)
         let (w, h) = match arg_after("--size") {
@@ -460,6 +461,7 @@ pub fn maybe_run_headless_snapshot() -> Option<u8> needs { std.sys.Clock, std.sy
         return .Some(render_preview_to_png(view, out, w, h, true))
     }
     if arg_after("--headless-all") is .Some(dir) {
+        vein_platform.win_attach_parent_console()
         if (try std.sys.Fs.make_dir_all(dir)) is .Err(err) {
             std.sys.Stdio.eprintln("vein: failed to create output dir $dir: ${std.text.show(err)}")
             return .Some(1u8)

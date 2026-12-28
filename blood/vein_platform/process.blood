@@ -92,50 +92,6 @@ pub fn find_running_gamescope_poe2_in(proc_root: str) -> Option<GamescopeInfo> n
     .None
 }
 
-/// Testable variant of `detect_gamescope` rooted at an arbitrary `proc_root`.
-pub fn detect_gamescope_in(proc_root: str, start_pid: u32) -> Result<Option<GamescopeInfo>, PlatformError> needs { std.sys.Fs } {
-    if start_pid == 0 {
-        return .Ok(.None)
-    }
-    let current = start_pid
-    let visited: Set<u32> = Set.new()
-    let gamescope_pid: Option<u32> = .None
-    let gamescope_cmdline: Option<str> = .None
-
-    for _ in 0..MAX_PROC_HOPS {
-        if current == 0 || !visited.insert(current) {
-            break
-        }
-        let .Some(stat) = read_proc_stat(proc_root, current) else { break }
-        let cmdline = read_proc_cmdline(proc_root, current)
-        if is_gamescope_process(stat.comm, cmdline) {
-            gamescope_pid = .Some(stat.pid)
-            gamescope_cmdline = cmdline
-            break
-        }
-        if stat.ppid == current {
-            break
-        }
-        current = stat.ppid
-    }
-
-    let .Some(gs_pid) = gamescope_pid else { return .Ok(.None) }
-    let (poe2_pid, inner_display): (Option<u32>, Option<str>) = if start_pid == gs_pid {
-        let stats = read_all_proc_stats(proc_root) ?? Map.new()
-        let pids = sorted_stat_pids(stats)
-        find_poe2_descendant_display(proc_root, stats, pids.view_of(), gs_pid)
-    } else {
-        (.Some(start_pid), read_proc_display(proc_root, start_pid))
-    }
-
-    .Ok(.Some(GamescopeInfo {
-        gamescope_pid: gs_pid
-        inner_display: inner_display
-        poe2_pid: poe2_pid
-        headless: is_headless_gamescope(gamescope_cmdline)
-    }))
-}
-
 priv fn is_gamescope_process(comm: str, cmdline: Option<str>) -> bool {
     if comm == "gamescopereaper" {
         return false

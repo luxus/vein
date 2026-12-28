@@ -65,12 +65,6 @@ pub struct WealthHistory {
     pub snapshots: Vec<WealthSnapshot> = []
 }
 
-/// Result of attempting to sync stash wealth from a `StashSource`.
-pub enum StashSyncOutcome {
-    Snapshot(WealthSnapshot)
-    PoE2StashApiPending { reason: str }
-}
-
 /// Returns the difference in Divine value between the newest two snapshots (`0.0` if fewer than 2).
 pub fn WealthHistory.delta_divine(history: WealthHistory) -> f64 {
     let n = history.snapshots.len()
@@ -172,28 +166,6 @@ pub fn value_wealth_snapshot(
         total_chaos_value: finite_pos_or_zero(grand_chaos)
         unvalued_item_count: unvalued_count
         tabs: tabs
-    }
-}
-
-/// Syncs wealth from `source`.
-/// `ManualSnapshot` values immediately against `economy`; `OAuthStashApi` returns typed
-/// `PoE2StashApiPending` until GGG enables `account:stashes` for PoE 2.
-pub fn sync_stash_source(
-    source: StashSource,
-    league: str,
-    captured_at_unix: u64,
-    manual_tabs: [(str, Vec<(str, Option<str>, u64)>)],
-    economy: EconomySnapshot,
-) -> StashSyncOutcome {
-    match source {
-        .ManualSnapshot => .Snapshot(value_wealth_snapshot(
-            league,
-            captured_at_unix,
-            .ManualSnapshot,
-            manual_tabs,
-            economy,
-        ))
-        .OAuthStashApi => .PoE2StashApiPending { reason: POE2_STASH_API_PENDING_REASON }
     }
 }
 

@@ -20,8 +20,11 @@ test "ee2_parity.json parses as version 2 with expected preset metadata" {
         assert rs.item_filters.magic_exact_rarity_ilvl_min == 0
         assert rs.item_filters.magic_exact_rarity_max_tier == 0
         assert !rs.item_filters.magic_base_match_base_type
-        assert rs.mod_selection.exclude_runes_from_pseudos
+        assert !rs.mod_selection.exclude_runes_from_pseudos
+        assert rs.item_filters.disable_weapon_props_on_unique
+        assert rs.mod_selection.magic_corrupted_exact_tolerance
         assert rs.count_groups.len() == 11
+        assert rs.item_overrides.len() == 11
     }
 }
 
@@ -43,16 +46,22 @@ test "smart_rules.json parses as version 2 scored_smart preset" {
         assert rs.item_filters.magic_exact_rarity_max_tier == 2
         assert rs.item_filters.magic_base_match_base_type
         assert rs.mod_selection.exclude_runes_from_pseudos
+        assert !rs.mod_selection.magic_corrupted_exact_tolerance
         assert rs.count_groups.len() == 11
+        assert rs.item_overrides.len() == 11
     }
 }
 
 test "ee2 normal augment sockets and ilvl caps match EE2 tables" {
     assert normal_augment_sockets(.BodyArmour, .None) == 2
     assert normal_augment_sockets(.Helmet, .None) == 1
+    assert normal_augment_sockets(.Wand, .None) == 1
+    assert normal_augment_sockets(.Sceptre, .None) == 1
     assert normal_augment_sockets(.BodyArmour, .Some("Morior Invictus")) == 4
     assert normal_augment_sockets(.Belt, .Some("Darkness Enthroned")) == 2
     assert normal_augment_sockets(.Ring, .None) == 0
+    assert PSEUDO_EXPLICIT_MODS_ID == "pseudo.pseudo_number_of_affix_mods"
+    assert PSEUDO_UNREVEALED_MODS_ID == "pseudo.pseudo_number_of_unrevealed_mods"
 
     let rules = SmartRuleSet.ee2_parity_rules()
     assert ee2_ilvl_cap(.Wand, rules.item_filters) == 81
@@ -149,13 +158,26 @@ test "ee2 unique hides constant rolls and auto-enables when <= 3 visible mods" {
         ]
     }
     let plan = build_preselect_plan_with_rules(item, .Smart, PreselectOverrides {}, rules, .None)
-    assert plan.selected_indices[0]
-    assert !plan.hidden_indices[0]
+    assert !plan.selected_indices[0]
+    assert plan.hidden_indices[0]
     assert !plan.selected_indices[1]
     assert plan.hidden_indices[1]
+    let saw_str_pseudo = false
+    let saw_life_pseudo = false
+    for i in 0..plan.pseudo_mods.len() {
+        let pm = plan.pseudo_mods[i]
+        if pm.stat_id == PSEUDO_TOTAL_STR_ID && pm.preselected && !pm.hidden {
+            saw_str_pseudo = true
+        }
+        if pm.stat_id == PSEUDO_TOTAL_LIFE_ID && pm.preselected && !pm.hidden {
+            saw_life_pseudo = true
+        }
+    }
+    assert saw_str_pseudo
+    assert saw_life_pseudo
 }
 
-test "ee2 excludes rune from chaos res pseudo when sole source is rune" {
+test "ee2 hides rune-only chaos res pseudo and respects exclude_runes_from_pseudos toggle" {
     let rules = SmartRuleSet.ee2_parity_rules()
     let item = ParsedItem {
         item_class: "Helmets"
@@ -170,22 +192,24 @@ test "ee2 excludes rune from chaos res pseudo when sole source is rune" {
             }
         ]
     }
-    let (pseudos, _) = build_aggregate_pseudos_with_rules(item, true, rules)
+    let (pseudos_with_rune, _) = build_aggregate_pseudos_with_rules(item, true, rules)
+    let saw_hidden_chaos = false
+    for i in 0..pseudos_with_rune.len() {
+        if pseudos_with_rune[i].stat_id == PSEUDO_TOTAL_CHAOS_RES_ID {
+            assert pseudos_with_rune[i].hidden
+            assert !pseudos_with_rune[i].preselected
+            saw_hidden_chaos = true
+        }
+    }
+    assert saw_hidden_chaos
+
+    // Rule-driven toggle: enabling exclude_runes_from_pseudos omits rune values completely.
+    let drop_runes = rules
+    drop_runes.mod_selection.exclude_runes_from_pseudos = true
+    let (pseudos, _) = build_aggregate_pseudos_with_rules(item, true, drop_runes)
     for i in 0..pseudos.len() {
         assert pseudos[i].stat_id != PSEUDO_TOTAL_CHAOS_RES_ID
     }
-
-    // Rule-driven toggle: disabling exclude_runes_from_pseudos lets the engine include rune values again.
-    let allow_runes = rules
-    allow_runes.mod_selection.exclude_runes_from_pseudos = false
-    let (pseudos_with_rune, _) = build_aggregate_pseudos_with_rules(item, true, allow_runes)
-    let saw_chaos = false
-    for i in 0..pseudos_with_rune.len() {
-        if pseudos_with_rune[i].stat_id == PSEUDO_TOTAL_CHAOS_RES_ID {
-            saw_chaos = true
-        }
-    }
-    assert saw_chaos
 }
 
 test "ee2 8-mod waystone emits exact # Modifiers pseudo and hides explicit mods" {
@@ -252,4 +276,387 @@ test "ee2 high-value anoint auto-enables and low-value hides on modifiable amule
     let p_low = build_preselect_plan_with_rules(low, .Smart, PreselectOverrides {}, rules, .None)
     assert !p_low.selected_indices[0]
     assert p_low.hidden_indices[0]
+}
+
+test "ee2 veiled Heart of the Well, Unidentified Tier, and Waystone tier parsing" {
+    let empty_stats = load_stat_database(std.bytes.of_str("{\"result\":[]}").view_of(), std.bytes.of_str("{}").view_of())
+    let .Some(sdb) = empty_stats else {
+        assert false
+        return
+    }
+    let hotw = """
+Item Class: Jewels
+Rarity: Unique
+Heart of the Well
+Diamond
+--------
+Limited to: 1
+--------
+Item Level: 73
+--------
+{ Prefix Modifier "Veiled" }
+Desecrated Prefix
+{ Prefix Modifier "Veiled" }
+Desecrated Prefix
+{ Suffix Modifier "Veiled" }
+Desecrated Suffix
+{ Suffix Modifier "Veiled" }
+Desecrated Suffix
+{ Suffix Modifier "Veiled" }
+Desecrated Suffix
+"""
+    let .Ok(parsed_hotw) = parse_item(hotw, sdb) else {
+        assert false
+        return
+    }
+    assert parsed_hotw.flags.veiled
+    assert parsed_hotw.veiled_count == 5u32
+    assert parsed_hotw.unparsed.is_empty()
+    let plan = build_preselect_plan_with_rules(parsed_hotw, .Smart, PreselectOverrides {}, SmartRuleSet.ee2_parity_rules(), .None)
+    let saw_veiled = false
+    for i in 0..plan.pseudo_mods.len() {
+        if plan.pseudo_mods[i].stat_id == PSEUDO_UNREVEALED_MODS_ID {
+            saw_veiled = plan.pseudo_mods[i].preselected && plan.pseudo_mods[i].value == 5.0
+        }
+    }
+    assert saw_veiled
+
+    let unid_ring = "Item Class: Rings\nRarity: Magic\nSapphire Ring\n--------\nItem Level: 54\n--------\nUnidentified (Tier 4)"
+    let .Ok(parsed_unid) = parse_item(unid_ring, sdb) else {
+        assert false
+        return
+    }
+    assert parsed_unid.flags.unidentified
+    assert parsed_unid.unidentified_tier is .Some(4u32)
+    assert parsed_unid.unparsed.is_empty()
+
+    let ws_raw = "Item Class: Waystones\nRarity: Rare\nTranquil Progression\nWaystone (Tier 15)\n--------\nItem Level: 81\n--------\n{ Prefix Modifier \"Destructive\" (Tier: 1) }\nMonsters have 232% increased Critical Hit Chance\nMonsters have +24% Critical Damage Bonus"
+    let .Ok(parsed_ws) = parse_item(ws_raw, sdb) else {
+        assert false
+        return
+    }
+    assert parsed_ws.waystone.tier is .Some(15u32)
+    assert count_waystone_explicit_mods(parsed_ws) == 1u64
+}
+
+test "ee2 tablet preselects uses remaining and unique pseudos gate on normal_augment_sockets" {
+    let rules = SmartRuleSet.ee2_parity_rules()
+    let tablet = ParsedItem {
+        item_class: "Tablets"
+        category: .Some(.Tablet)
+        rarity: .Some(.Rare)
+        base_type: .Some("Delirium Precursor Tablet")
+        modifiers: [
+            ParsedModifier {
+                origin: .Implicit
+                text: "17 uses remaining"
+                values: [ModValue { value: 17.0 }]
+                stat_id: .Some("implicit.stat_3879011313")
+            }
+        ]
+    }
+    let t_plan = build_preselect_plan_with_rules(tablet, .Smart, PreselectOverrides {}, rules, .None)
+    let saw_uses = false
+    for i in 0..t_plan.pseudo_mods.len() {
+        if t_plan.pseudo_mods[i].stat_id == PSEUDO_USES_REMAINING_ID && t_plan.pseudo_mods[i].preselected {
+            saw_uses = true
+        }
+    }
+    assert saw_uses
+
+    let chest_uniq = ParsedItem {
+        item_class: "Body Armours"
+        category: .Some(.BodyArmour)
+        rarity: .Some(.Unique)
+        name: .Some("Cospri's Will")
+        base_type: .Some("Assassin Garb")
+        modifiers: [
+            ParsedModifier {
+                origin: .Explicit
+                text: "+136 to maximum Life"
+                values: [ModValue { value: 136.0 }]
+                stat_id: .Some("explicit.stat_3299347043")
+            }
+        ]
+    }
+    let u_plan = build_preselect_plan_with_rules(chest_uniq, .Smart, PreselectOverrides {}, rules, .None)
+    assert u_plan.pseudo_mods.is_empty()
+}
+
+test "ee2 advanced pseudos carry min/max bounds and astramentis auto-enables all-attr pseudo" {
+    let rules = SmartRuleSet.ee2_parity_rules()
+    let ring = ParsedItem {
+        item_class: "Rings"
+        category: .Some(.Ring)
+        rarity: .Some(.Rare)
+        has_advanced_mods: true
+        modifiers: [
+            ParsedModifier {
+                origin: .Explicit
+                text: "+35(30-40)% to Fire Resistance"
+                values: [ModValue { value: 35.0, min: .Some(30.0), max: .Some(40.0) }]
+                stat_id: .Some("explicit.stat_3372524247")
+            }
+        ]
+    }
+    let (r_pseudos, _) = build_aggregate_pseudos_with_rules(ring, true, rules)
+    let saw_bound = false
+    for i in 0..r_pseudos.len() {
+        if r_pseudos[i].stat_id == PSEUDO_TOTAL_ELE_RES_ID {
+            if r_pseudos[i].min_bound is .Some(lo) && r_pseudos[i].max_bound is .Some(hi) {
+                saw_bound = lo == 30.0 && hi == 40.0
+            }
+        }
+    }
+    assert saw_bound
+
+    let astra = ParsedItem {
+        item_class: "Amulets"
+        category: .Some(.Amulet)
+        rarity: .Some(.Unique)
+        name: .Some("Astramentis")
+        base_type: .Some("Stellar Amulet")
+        has_advanced_mods: true
+        modifiers: [
+            ParsedModifier {
+                origin: .Implicit
+                text: "+7(5-7) to all Attributes"
+                values: [ModValue { value: 7.0, min: .Some(5.0), max: .Some(7.0) }]
+                stat_id: .Some("implicit.stat_1379411836")
+            }
+            ParsedModifier {
+                origin: .Explicit
+                text: "+104(80-107) to all Attributes"
+                values: [ModValue { value: 104.0, min: .Some(80.0), max: .Some(107.0) }]
+                stat_id: .Some("explicit.stat_1379411836")
+            }
+        ]
+    }
+    let a_plan = build_preselect_plan_with_rules(astra, .Smart, PreselectOverrides {}, rules, .None)
+    assert !a_plan.selected_indices[0]
+    assert !a_plan.selected_indices[1]
+    assert a_plan.hidden_indices[0]
+    assert a_plan.hidden_indices[1]
+    let saw_astra = false
+    for i in 0..a_plan.pseudo_mods.len() {
+        if a_plan.pseudo_mods[i].stat_id == PSEUDO_TOTAL_ALL_ATTRS_ID {
+            saw_astra = a_plan.pseudo_mods[i].preselected && !a_plan.pseudo_mods[i].hidden && a_plan.pseudo_mods[i].value == 111.0
+        }
+    }
+    assert saw_astra
+}
+
+test "wave3: negated lower_is_better, option stats, enchant pseudos, unique weapons, and gem sockets" {
+    let lower_set: Set<str> = Set.new()
+    lower_set.insert("stat_3639275092")
+    let entries: [IndexedStatEntry] = [
+        IndexedStatEntry {
+            id: "explicit.stat_3639275092"
+            kind: "explicit"
+            text: "#% increased Attribute Requirements"
+            qualifier: .None
+            is_alias: true
+            negate: true
+            fixed_value: .None
+        }
+    ]
+    let caps: [CapturedNumber] = [
+        CapturedNumber {
+            raw: "20"
+            mod_value: ModValue { value: 20.0, min: .Some(20.0), max: .Some(20.0) }
+        }
+    ]
+    let .Some(neg_m) = pick_stat_match_from_entries(entries, lower_set, "#% reduced attribute requirements", "explicit", .Some(.Dagger), caps, 0u8, false) else {
+        assert false
+        return
+    }
+    assert neg_m.lower_is_better
+    assert neg_m.values[0].value == -20.0
+
+    let ee2 = SmartRuleSet.ee2_parity_rules()
+    let smart = SmartRuleSet.default_rules()
+    let mega = ParsedItem {
+        item_class: "Jewels"
+        category: .Some(.Jewel)
+        rarity: .Some(.Unique)
+        name: .Some("Megalomaniac")
+        base_type: .Some("Diamond")
+        has_advanced_mods: true
+        modifiers: [
+            ParsedModifier {
+                origin: .Enchant
+                text: "Allocates Heart of Ice"
+                stat_id: .Some("enchant.stat_2954116742|62310")
+            }
+        ]
+    }
+    let m_ee2 = build_preselect_plan_with_rules(mega, .Smart, PreselectOverrides {}, ee2, .None)
+    assert m_ee2.selected_indices[0]
+    assert !m_ee2.hidden_indices[0]
+    let m_smart = build_preselect_plan_with_rules(mega, .Smart, PreselectOverrides {}, smart, .None)
+    assert m_smart.selected_indices[0]
+
+    let tl = ParsedItem {
+        item_class: "Jewels"
+        category: .Some(.Jewel)
+        rarity: .Some(.Rare)
+        base_type: .Some("Time-Lost Sapphire")
+        modifiers: [
+            ParsedModifier {
+                origin: .Explicit
+                text: "Upgrades Radius to Large"
+                stat_id: .Some("explicit.stat_3891355829|2")
+            }
+        ]
+    }
+    let tl_ee2 = build_preselect_plan_with_rules(tl, .Smart, PreselectOverrides {}, ee2, .None)
+    assert tl_ee2.selected_indices[0]
+    let tl_smart = build_preselect_plan_with_rules(tl, .Smart, PreselectOverrides {}, smart, .None)
+    assert tl_smart.selected_indices[0]
+
+    let hh = ParsedItem {
+        item_class: "Belts"
+        category: .Some(.Belt)
+        rarity: .Some(.Unique)
+        name: .Some("Headhunter")
+        base_type: .Some("Heavy Belt")
+        has_advanced_mods: true
+        modifiers: [
+            ParsedModifier {
+                origin: .Enchant
+                text: "+25% to Lightning Resistance"
+                values: [ModValue { value: 25.0 }]
+                stat_id: .Some("enchant.stat_1671376347")
+            }
+        ]
+    }
+    let hh_plan = build_preselect_plan_with_rules(hh, .Smart, PreselectOverrides {}, ee2, .None)
+    let saw_hh_res = false
+    for i in 0..hh_plan.pseudo_mods.len() {
+        let pm = hh_plan.pseudo_mods[i]
+        if pm.stat_id == PSEUDO_TOTAL_ELE_RES_ID {
+            saw_hh_res = pm.has_enchant_source && !pm.hidden && pm.preselected
+        }
+    }
+    assert saw_hh_res
+
+    let u_wep = ParsedItem {
+        item_class: "Two Hand Swords"
+        category: .Some(.TwoHandedSword)
+        rarity: .Some(.Unique)
+        name: .Some("Shiversting")
+        base_type: .Some("Bastard Sword")
+        has_advanced_mods: true
+        weapon: WeaponStats { physical_damage: .Some((50.0, 100.0)), attacks_per_second: .Some(1.5) }
+        modifiers: [
+            ParsedModifier {
+                origin: .Explicit
+                text: "Adds 15 to 25 Cold Damage"
+                values: [ModValue { value: 15.0, min: .Some(10.0), max: .Some(20.0) }]
+                stat_id: .Some("explicit.stat_1037193709")
+            }
+        ]
+    }
+    let uw_plan = build_preselect_plan_with_rules(u_wep, .Smart, PreselectOverrides {}, ee2, .None)
+    assert !uw_plan.hidden_indices[0]
+
+    let u_tab = ParsedItem {
+        item_class: "Tablet"
+        category: .Some(.Tablet)
+        rarity: .Some(.Unique)
+        name: .Some("Freedom of Faith")
+        base_type: .Some("Ritual Tablet")
+    }
+    assert !should_use_ee2_exact_preset(u_tab)
+
+    let stat_db = StatDatabase {
+        by_template: Map.new()
+        by_singular: Map.new()
+        template_buckets: []
+        singular_buckets: []
+    }
+    let .Ok(gem) = parse_item("Item Class: Skill Gems\nRarity: Gem\nHerald of Ice\n--------\nSockets: G G G G\n--------\nLevel: 19", stat_db) else {
+        assert false
+        return
+    }
+    assert gem.gem.sockets is .Some(4u32)
+}
+
+test "wave4: item_overrides JSON parsing, merge, catalyst roll_incr, charm vs coin preset" {
+    let bare_json = "[{\"name\":\"Custom Chase\",\"preset\":\"exact\",\"tolerance_max_pct\":1.0,\"enable_all_visible\":true}]"
+    let .Ok(bare) = load_item_overrides_json(bare_json) else {
+        assert false
+        return
+    }
+    assert bare.len() == 1
+    assert bare[0].name == "Custom Chase"
+    assert bare[0].preset == "exact"
+
+    let wrapped_json = "{\"version\":1,\"item_overrides\":[{\"name\":\"Mageblood\",\"preset\":\"exact\",\"tolerance_max_pct\":0.5},{\"name\":\"Headhunter\",\"always_enable_suffixes\":[\"stat_2913235441\"]}]}"
+    let .Ok(wrapped) = load_item_overrides_json(wrapped_json) else {
+        assert false
+        return
+    }
+    assert wrapped.len() == 2
+
+    let merged = default_item_overrides()
+    merge_item_overrides(mut merged, wrapped.view_of())
+    assert merged.len() == 12
+    assert merged[0].name == "Mageblood"
+    let .Some(mb_tol) = merged[0].tolerance_max_pct else {
+        assert false
+        return
+    }
+    assert mb_tol == 0.5
+
+    let charm = ParsedItem {
+        item_class: "Charms"
+        category: .Some(.Charm)
+        rarity: .Some(.Magic)
+        base_type: .Some("Silver Charm")
+    }
+    assert !should_use_ee2_exact_preset(charm)
+
+    let coin = ParsedItem {
+        item_class: "Coin"
+        category: .Some(.Currency)
+        rarity: .Some(.Magic)
+        base_type: .Some("Prospero's Coin")
+    }
+    assert should_use_ee2_exact_preset(coin)
+
+    let stat_db = StatDatabase {
+        by_template: Map.new()
+        by_singular: Map.new()
+        template_buckets: []
+        singular_buckets: []
+    }
+    let cat_raw = "Item Class: Belts\nRarity: Rare\nGloom Lash\nUtility Belt\n--------\n{ Suffix Modifier \"of the Maelstrom\" (Tier: 3) — Elemental, Lightning, Resistance — 22% Increased }\n+33(31-35)% to Lightning Resistance\n{ Suffix Modifier \"of the Furnace\" (Tier: 4) — Elemental, Fire, Resistance — 22% Increased }\n+29(26-30)% to Fire Resistance"
+    let .Ok(cat_item) = parse_item(cat_raw, stat_db) else {
+        assert false
+        return
+    }
+    assert cat_item.modifiers.len() == 2
+    assert cat_item.modifiers[0].values[0].value == 40.0
+    let .Some(c0_lo) = cat_item.modifiers[0].values[0].min else {
+        assert false
+        return
+    }
+    let .Some(c0_hi) = cat_item.modifiers[0].values[0].max else {
+        assert false
+        return
+    }
+    assert c0_lo == 37.0
+    assert c0_hi == 42.0
+    assert cat_item.modifiers[1].values[0].value == 35.0
+    let .Some(c1_lo) = cat_item.modifiers[1].values[0].min else {
+        assert false
+        return
+    }
+    let .Some(c1_hi) = cat_item.modifiers[1].values[0].max else {
+        assert false
+        return
+    }
+    assert c1_lo == 31.0
+    assert c1_hi == 36.0
 }

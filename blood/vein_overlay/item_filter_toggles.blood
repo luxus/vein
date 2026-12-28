@@ -6,6 +6,7 @@ pub struct ItemFilterToggles {
     pub rarity_filter: RarityFilter = .Any
     pub match_base_type: bool = true
     pub omit_category_when_exact_base: bool = false
+    pub waystone_category_map: bool = false
     pub q20_normalized: bool = false
     pub ilvl: NumericFilterField = NumericFilterField {}
     pub quality_filter: Option<vein_trade.FilterRange> = .None
@@ -30,12 +31,15 @@ pub struct ItemFilterToggles {
     pub waystone_magic_monsters: Option<vein_trade.FilterRange> = .None
     pub waystone_rare_monsters: Option<vein_trade.FilterRange> = .None
     pub match_spirit: bool = false
+    pub spirit_min_override: Option<f64> = .None
     pub corrupted_filter: CorruptedFilter = .Any
     pub twice_corrupted_false: bool = false
     pub identified_false: bool = false
+    pub veiled_true: bool = false
     pub fractured_false: bool = false
     pub unidentified_tier_filter: Option<vein_trade.FilterRange> = .None
     pub gem_level_filter: Option<vein_trade.FilterRange> = .None
+    pub gem_sockets_filter: Option<vein_trade.FilterRange> = .None
     pub area_level_filter: Option<vein_trade.FilterRange> = .None
     pub collapse_sellers: bool = true
     pub indexed_age: Option<str> = .None
@@ -227,6 +231,7 @@ pub fn ItemFilterToggles.to_item_filter_spec(toggles: ItemFilterToggles) -> Item
         rarity_filter: toggles.rarity_filter
         match_base_type: toggles.match_base_type
         omit_category_when_exact_base: toggles.omit_category_when_exact_base
+        waystone_category_map: toggles.waystone_category_map
         ilvl_filter: toggles.ilvl.to_filter_range()
         quality_filter: toggles.quality_filter
         req_lvl_filter: toggles.req_lvl.to_filter_range()
@@ -235,6 +240,7 @@ pub fn ItemFilterToggles.to_item_filter_spec(toggles: ItemFilterToggles) -> Item
         energy_shield_filter: toggles.energy_shield.to_filter_range()
         ward_filter: toggles.ward_filter
         match_spirit: toggles.match_spirit
+        spirit_min_override: toggles.spirit_min_override
         dps_filter: toggles.total_dps.to_filter_range()
         pdps_filter: toggles.phys_dps.to_filter_range()
         edps_filter: toggles.ele_dps.to_filter_range()
@@ -253,10 +259,11 @@ pub fn ItemFilterToggles.to_item_filter_spec(toggles: ItemFilterToggles) -> Item
         corrupted_filter: toggles.corrupted_filter
         twice_corrupted_false: toggles.twice_corrupted_false
         identified_false: toggles.identified_false
+        veiled_true: toggles.veiled_true
         fractured_false: toggles.fractured_false
         unidentified_tier_filter: toggles.unidentified_tier_filter
         gem_level_filter: toggles.gem_level_filter
-        gem_sockets_filter: .None
+        gem_sockets_filter: toggles.gem_sockets_filter
         area_level_filter: toggles.area_level_filter
         collapse_sellers: toggles.collapse_sellers
         indexed_age: toggles.indexed_age.clone()

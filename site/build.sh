@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BLOOD_WEB_REPO="${BLOOD_WEB_REPO:-https://github.com/anomalyco/blood-web.git}"
-BLOOD_WEB_REV="${BLOOD_WEB_REV:-c5a040364734a80a847bca44cd63f6c66fcfdd15}"
+BLOOD_WEB_REV="${BLOOD_WEB_REV:-3f1b2592314d5529a44578bd515bc5dcc8f164f1}"
 BLOOD_DB="${BLOOD_DB:-target/blood-store}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,7 +63,7 @@ run_inner() {
     ./target/site-build dist/assets
 }
 
-if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.25"; then
+if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.26"; then
     if [[ -n "${IN_NIX_SHELL:-}" ]]; then
         UNWRAPPED_CLANG="$(ls -d /nix/store/*-clang-21.*/bin/clang 2>/dev/null | grep -v wrapper | head -n 1 || true)"
         run_inner "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh"

@@ -214,12 +214,7 @@ pub fn EvdevWheelListener.poll_deltas(mut listener: EvdevWheelListener) -> Vec<i
             break
         }
         if rc < -1 {
-            let idx = (-rc - 2).to_u64()
-            if idx < listener.fds.len() {
-                let single: Vec<i32> = [listener.fds[idx]]
-                LinuxNative.evdev_close_all(single.view_of())
-                listener.fds[idx] = -1
-            }
+            close_evdev_slot(mut listener.fds, rc)
             continue
         }
         if delta.value != 0 {
@@ -238,9 +233,16 @@ pub fn EvdevWheelListener.close(mut listener: EvdevWheelListener) needs { LinuxN
     }
 }
 
-priv fn open_mouse_fds() -> Vec<i32> needs { LinuxNative } {
-    let buf: Vec<i32> = Vec.filled(MAX_EVDEV_FDS, -1i32)
-    let count = LinuxNative.evdev_open_mice(mut buf.items.slice_mut(0, MAX_EVDEV_FDS))
+priv fn close_evdev_slot(mut fds: Vec<i32>, rc: i32) needs { LinuxNative } {
+    let idx = (-rc - 2).to_u64()
+    if idx < fds.len() {
+        let single: Vec<i32> = [fds[idx]]
+        LinuxNative.evdev_close_all(single.view_of())
+        fds[idx] = -1
+    }
+}
+
+priv fn collect_valid_fds(buf: Vec<i32>, count: i32) -> Vec<i32> {
     if count <= 0 {
         return []
     }
@@ -254,20 +256,16 @@ priv fn open_mouse_fds() -> Vec<i32> needs { LinuxNative } {
     out
 }
 
+priv fn open_mouse_fds() -> Vec<i32> needs { LinuxNative } {
+    let buf: Vec<i32> = Vec.filled(MAX_EVDEV_FDS, -1i32)
+    let count = LinuxNative.evdev_open_mice(mut buf.items.slice_mut(0, MAX_EVDEV_FDS))
+    collect_valid_fds(buf, count)
+}
+
 priv fn open_keyboard_fds() -> Vec<i32> needs { LinuxNative } {
     let buf: Vec<i32> = Vec.filled(MAX_EVDEV_FDS, -1i32)
     let count = LinuxNative.evdev_open_all(mut buf.items.slice_mut(0, MAX_EVDEV_FDS))
-    if count <= 0 {
-        return []
-    }
-    let out: Vec<i32> = []
-    let n = count.to_u64()
-    for i in 0..n {
-        if buf[i] >= 0 {
-            out.push(buf[i])
-        }
-    }
-    out
+    collect_valid_fds(buf, count)
 }
 
 priv fn compact_fds(mut fds: Vec<i32>) {

@@ -4,8 +4,13 @@ set positional-arguments := true
 # Run every static check and test.
 ci: scripts
 
-# Blood checks, tests (including pkg/verify proofs), C shim tests, and guards.
-scripts: blood-check blood-test blood-c-tests blood-guards
+# Blood checks, tests (including pkg/verify proofs), C shim tests, guards, and bandage.
+scripts: blood-check blood-test blood-c-tests blood-guards bandage
+
+# Run static duplication, dead-code, and cognitive-complexity checks via bandage.
+bandage:
+    bandage --fail-on warn blood --top 0
+    bandage complexity --fail-on warn blood --top 0
 
 # Type-check and lint the Blood workspace.
 blood-check:
@@ -58,7 +63,7 @@ vein-chrome-sync:
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_chrome_sync.main -o target/vein-chrome-sync
 
 # Build the Linux x86_64 single-file Flatpak bundle in dist/.
-flatpak version="0.9.3":
+flatpak version="0.9.4":
     bash packaging/build-flatpak.sh "{{version}}"
 
 # Build the Chrome Web Store upload ZIP (strips pinned dev "key" and README.md).

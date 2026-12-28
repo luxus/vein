@@ -38,6 +38,14 @@ pub struct FileIdentity {
     pub high: u64
 }
 
+priv fn file_id_to_identity(file_id: Option<std.sys.FileId>) -> Option<FileIdentity> {
+    if file_id is .Some(id) {
+        .Some(FileIdentity { dev: id.dev, low: id.low, high: id.high })
+    } else {
+        .None
+    }
+}
+
 /// `(length, identity?)` for a regular file; `.None` when the path is missing.
 pub fn stat_regular_file(path: str) -> Result<Option<(u64, Option<FileIdentity>)>, PlatformError> needs { std.sys.Fs } {
     let stat = try {
@@ -52,12 +60,7 @@ pub fn stat_regular_file(path: str) -> Result<Option<(u64, Option<FileIdentity>)
     if !(stat.kind is .File) {
         return .Err(.SettingsIo("$path is not a regular file"))
     }
-    let identity: Option<FileIdentity> = if stat.file_id() is .Some(id) {
-        .Some(FileIdentity { dev: id.dev, low: id.low, high: id.high })
-    } else {
-        .None
-    }
-    .Ok(.Some((stat.len, identity)))
+    .Ok(.Some((stat.len, file_id_to_identity(stat.file_id()))))
 }
 
 /// Opens a regular file following a symlink at the final component (used for `Client.txt`),
@@ -81,10 +84,5 @@ pub fn stat_regular_file_follow(path: str) -> Result<Option<(u64, Option<FileIde
     if !(stat.kind is .File) {
         return .Err(.SettingsIo("$path does not resolve to a regular file"))
     }
-    let identity: Option<FileIdentity> = if stat.file_id() is .Some(id) {
-        .Some(FileIdentity { dev: id.dev, low: id.low, high: id.high })
-    } else {
-        .None
-    }
-    .Ok(.Some((stat.len, identity)))
+    .Ok(.Some((stat.len, file_id_to_identity(stat.file_id()))))
 }

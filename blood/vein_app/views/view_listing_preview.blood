@@ -139,6 +139,65 @@ pub enum PreviewAnchor {
     Bottom
 }
 
+priv fn preview_item_title(item: vein_trade.ListingItemPreview) -> str {
+    if !item.name.is_empty() { return vein_overlay.clip_line(item.name, 42) }
+    if !item.base_type.is_empty() { return vein_overlay.clip_line(item.base_type, 42) }
+    item.rarity.clone()
+}
+
+priv fn count_preview_extra_mods(item: vein_trade.ListingItemPreview, rune_fps: [str], other_fps: [str]) -> u64 {
+    count_extra_mods_in_list(item.enchant_mods.view_of(), false, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.rune_mods.view_of(), true, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.implicit_mods.view_of(), false, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.fractured_mods.view_of(), false, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.desecrated_mods.view_of(), false, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.explicit_mods.view_of(), false, rune_fps, other_fps)
+        + count_extra_mods_in_list(item.crafted_mods.view_of(), false, rune_fps, other_fps)
+}
+
+priv fn preview_anchor_layout(anchor: PreviewAnchor) -> (ui.Justify, ui.Align, ui.Insets) {
+    match anchor {
+        .Left => (.Start, .Center, ui.Insets { left: 382.0, top: 10.0, right: 14.0, bottom: 10.0 })
+        .Bottom => (.End, .End, ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 312.0 })
+        .Right => (.End, .Center, ui.Insets { left: 14.0, top: 10.0, right: 382.0, bottom: 10.0 })
+    }
+}
+
+priv fn preview_total_mods(item: vein_trade.ListingItemPreview) -> u64 {
+    item.enchant_mods.len() + item.rune_mods.len() + item.implicit_mods.len()
+        + item.fractured_mods.len() + item.desecrated_mods.len() + item.explicit_mods.len() + item.crafted_mods.len()
+}
+
+priv fn render_preview_header(
+    item: vein_trade.ListingItemPreview,
+    title_text: str,
+    title_col: ui.Color,
+    head_bg: ui.StyleId,
+    extra_count: u64,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let show_base = !item.name.is_empty() && !item.base_type.is_empty() && item.name != item.base_type
+    v.col("lp_head", ui.Box { w: .Fill, gap: 2.0, style: head_bg }) { mut v =>
+        v.row("lp_title_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.text_box("lp_name", title_text, .Fill, .Hug, text_style(mut v, font_ui(13.5, ui.FACE_SEMIBOLD, .Left), title_col))
+            if item.ilvl > 0 { status_pill(mut v, "lp_ilvl", "ilvl ${item.ilvl}", .Muted, p) }
+        }
+        v.row("lp_sub_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            if show_base {
+                v.text("lp_base", vein_overlay.clip_line(item.base_type, 34), text_style(mut v, font_meta(), p.text_muted))
+            } else {
+                v.text("lp_rar", item.rarity, text_style(mut v, font_meta(), p.text_muted))
+            }
+            v.spacer("lp_sp", .Fill, .Fixed { pt: 1.0 })
+            if extra_count > 0 { status_pill(mut v, "lp_extra", "+$extra_count new", .Warning, p) }
+            if item.corrupted { status_pill(mut v, "lp_corr", "Corrupted", .Danger, p) }
+            if item.mirrored { status_pill(mut v, "lp_mir", "Mirrored", .Warning, p) }
+            if item.unidentified { status_pill(mut v, "lp_unid", "Unid", .Muted, p) }
+        }
+    }
+}
+
 /// Renders a non-blocking PoE-2-style floating item preview card over the full popup height.
 pub fn render_listing_item_preview(
     model: Model,
@@ -154,118 +213,23 @@ pub fn render_listing_item_preview(
     let rim_col = p.rarity_edge(rarity_opt)
     let pp = preview_palette()
     let card_bg = pp.card_deep
-    let slot_st = v.style(ui.Style {
-        overlay: true
-        blocks_input: false
-        bg: .Some(ui.Color.clear())
-    })
-    let card_st = v.style(ui.Style {
-        bg: .Some(card_bg)
-        border: .Some(rim_col)
-        border_w: 1.0
-        radius: R_CARD
-        corners: .Squircle
-        clip_children: true
-        pad: ui.Insets.zero()
-        shadow_blur: 20.0
-        shadow_dy: 8.0
-        shadow_alpha: 0.72
-    })
-    let head_bg = v.style(ui.Style {
-        bg: .Some(ui.Color.over_srgb(card_bg, title_col, 0.14))
-        pad: ui.Insets.xy(12.0, 8.0)
-    })
-    let foot_st = v.style(ui.Style {
-        bg: .Some(pp.card_surface)
-        pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 10.0 }
-    })
-    let title_text = if !item.name.is_empty() {
-        vein_overlay.clip_line(item.name, 42)
-    } else if !item.base_type.is_empty() {
-        vein_overlay.clip_line(item.base_type, 42)
-    } else {
-        item.rarity.clone()
-    }
-    let show_base = !item.name.is_empty() && !item.base_type.is_empty() && item.name != item.base_type
+    let slot_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
+    let card_st = v.style(ui.Style { bg: .Some(card_bg), border: .Some(rim_col), border_w: 1.0, radius: R_CARD, corners: .Squircle, clip_children: true, pad: ui.Insets.zero(), shadow_blur: 20.0, shadow_dy: 8.0, shadow_alpha: 0.72 })
+    let head_bg = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(card_bg, title_col, 0.14)), pad: ui.Insets.xy(12.0, 8.0) })
+    let foot_st = v.style(ui.Style { bg: .Some(pp.card_surface), pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 10.0 } })
+    let title_text = preview_item_title(item)
     let has_def = item.ar > 0 || item.ev > 0 || item.es > 0 || item.dps > 0.0
-    let total_mods = item.enchant_mods.len()
-        + item.rune_mods.len()
-        + item.implicit_mods.len()
-        + item.fractured_mods.len()
-        + item.desecrated_mods.len()
-        + item.explicit_mods.len()
-        + item.crafted_mods.len()
+    let total_mods = preview_total_mods(item)
     let has_mods = total_mods > 0
     let compact = total_mods > 10
-
     let (rune_fps, other_fps) = vein_overlay.collect_item_mod_fingerprints(own_item)
-    let extra_count = count_extra_mods_in_list(item.enchant_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.rune_mods.view_of(), true, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.implicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.fractured_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.desecrated_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.explicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
-        + count_extra_mods_in_list(item.crafted_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of())
+    let extra_count = count_preview_extra_mods(item, rune_fps.view_of(), other_fps.view_of())
+    let (justify_mode, align_mode, layer_pad) = preview_anchor_layout(anchor)
 
-    let (justify_mode, align_mode, layer_pad): (ui.Justify, ui.Align, ui.Insets) = match anchor {
-        .Left => (
-            .Start,
-            .Center,
-            ui.Insets { left: 382.0, top: 10.0, right: 14.0, bottom: 10.0 },
-        )
-        .Bottom => (
-            .End,
-            .End,
-            ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 312.0 },
-        )
-        .Right => (
-            .End,
-            .Center,
-            ui.Insets { left: 14.0, top: 10.0, right: 382.0, bottom: 10.0 },
-        )
-    }
-
-    v.row(
-        "listing_preview_layer",
-        ui.Box {
-            w: .Fill
-            h: .Fill
-            align: align_mode
-            justify: justify_mode
-            pad: layer_pad
-            style: slot_st
-        },
-    ) { mut v =>
+    v.row("listing_preview_layer", ui.Box { w: .Fill, h: .Fill, align: align_mode, justify: justify_mode, pad: layer_pad, style: slot_st }) { mut v =>
         v.col("listing_preview_card", ui.Box { w: .Fixed { pt: 420.0 }, max_w: 452.0, h: .Hug, gap: 0.0, style: card_st }) { mut v =>
             glint_bar(mut v, "lp_glint", title_col)
-            v.col("lp_head", ui.Box { w: .Fill, gap: 2.0, style: head_bg }) { mut v =>
-                v.row("lp_title_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    v.text_box("lp_name", title_text, .Fill, .Hug, text_style(mut v, font_ui(13.5, ui.FACE_SEMIBOLD, .Left), title_col))
-                    if item.ilvl > 0 {
-                        status_pill(mut v, "lp_ilvl", "ilvl ${item.ilvl}", .Muted, p)
-                    }
-                }
-                v.row("lp_sub_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    if show_base {
-                        v.text("lp_base", vein_overlay.clip_line(item.base_type, 34), text_style(mut v, font_meta(), p.text_muted))
-                    } else {
-                        v.text("lp_rar", item.rarity, text_style(mut v, font_meta(), p.text_muted))
-                    }
-                    v.spacer("lp_sp", .Fill, .Fixed { pt: 1.0 })
-                    if extra_count > 0 {
-                        status_pill(mut v, "lp_extra", "+$extra_count new", .Warning, p)
-                    }
-                    if item.corrupted {
-                        status_pill(mut v, "lp_corr", "Corrupted", .Danger, p)
-                    }
-                    if item.mirrored {
-                        status_pill(mut v, "lp_mir", "Mirrored", .Warning, p)
-                    }
-                    if item.unidentified {
-                        status_pill(mut v, "lp_unid", "Unid", .Muted, p)
-                    }
-                }
-            }
+            render_preview_header(item, title_text, title_col, head_bg, extra_count, p, mut v)
             if has_def {
                 divider_h(mut v, "lp_def_div", p)
                 v.row("lp_defs", ui.Box { w: .Fill, gap: 5.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>

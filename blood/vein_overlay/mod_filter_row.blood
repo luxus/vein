@@ -15,6 +15,7 @@ pub struct ModFilterRow {
     pub fixed_roll: bool = false
     pub exact_pseudo: bool = false
     pub has_value: bool = false
+    pub is_decimal: bool = false
     pub lower_is_better: bool = false
     pub filter_chase: bool = false
     pub match_exact_origin: bool = false
@@ -59,27 +60,27 @@ pub fn compute_roll_percentile(
     .Some(if lower_is_better { 1.0 - clamped } else { clamped })
 }
 
-priv fn round_step_value(value: f64, is_decimal: bool) -> f64 {
-    if is_decimal {
-        std.f64.round(value * 100.0) / 100.0
-    } else {
-        std.f64.round(value)
-    }
-}
-
-/// Builds a filter row from a synthetic pseudo modifier candidate.
-pub fn ModFilterRow.from_pseudo(
+/// Builds a filter row from a parsed modifier using caller-supplied `is_unique` semantics.
+pub fn ModFilterRow.from_pseudo_with_mode(
     pseudo: vein_core.PseudoModCandidate,
     tolerance: f64,
+    is_unique: bool,
 ) -> ModFilterRow {
     let suggested = if pseudo.exact_value {
         format_amount(pseudo.value)
+    } else if is_unique && pseudo.min_bound.is_some() && pseudo.max_bound.is_some() {
+        format_amount(vein_core.suggest_unique_min_value(
+            pseudo.value,
+            tolerance,
+            pseudo.min_bound,
+            pseudo.max_bound,
+        ))
     } else {
         format_amount(vein_core.suggest_min_value_bounded(
             pseudo.value,
             tolerance,
-            .None,
-            .None,
+            pseudo.min_bound,
+            pseudo.max_bound,
         ))
     }
     ModFilterRow {
@@ -92,7 +93,7 @@ pub fn ModFilterRow.from_pseudo(
         anoint_summary: .None
         text: pseudo.text.clone()
         mode: if pseudo.preselected { .Include } else { .Off }
-        is_unique: false
+        is_unique: is_unique
         fixed_roll: false
         exact_pseudo: pseudo.exact_value
         has_value: true
@@ -100,8 +101,8 @@ pub fn ModFilterRow.from_pseudo(
         match_exact_origin: false
         hidden: pseudo.hidden
         base_value: .Some(pseudo.value)
-        roll_min: .None
-        roll_max: .None
+        roll_min: pseudo.min_bound
+        roll_max: pseudo.max_bound
         min_text: suggested
         max_text: ""
     }
@@ -116,21 +117,43 @@ pub struct ModFilterBuildOptions {
     pub tolerance: f64 = 0.9
 }
 
-/// Builds a filter row from a parsed modifier using the default `count_groups` rules.
-pub fn ModFilterRow.from_parsed(
+priv fn compute_row_bounds(
     modifier: vein_core.ParsedModifier,
+    eff_opt: Option<vein_core.ModValue>,
     options: ModFilterBuildOptions,
-    danger_tag: Option<(str, vein_core.WaystoneDanger)>,
-    anoint_summary: Option<str>,
-) -> ModFilterRow {
-    let defaults = vein_core.default_count_groups()
-    ModFilterRow.from_parsed_with_groups(
-        modifier,
-        options,
-        danger_tag,
-        anoint_summary,
-        defaults.view_of(),
-    )
+    fixed_roll: bool,
+    lower_is_better: bool,
+) -> (ModFilterMode, str, str) {
+    let mode: ModFilterMode = if options.initial_selected && modifier.stat_id is .Some(_) {
+        .Include
+    } else {
+        .Off
+    }
+    if fixed_roll {
+        let .Some(ev) = eff_opt else { return (mode, "", "") }
+        if lower_is_better {
+            return (mode, "", format_amount(ev.value))
+        }
+        return (mode, format_amount(ev.value), "")
+    }
+    let .Some(v) = eff_opt else { return (mode, "", "") }
+    if modifier.origin == .Skill {
+        return (mode, format_amount(v.value), "")
+    }
+    if lower_is_better {
+        let mx = if options.is_unique {
+            suggest_unique_max_bound(v.value, options.tolerance, v.min, v.max, v.is_decimal)
+        } else {
+            suggest_max_bound(v.value, options.tolerance, v.min, v.max)
+        }
+        return (mode, "", format_amount(mx))
+    }
+    let min_val = if options.is_unique {
+        vein_core.suggest_unique_min_value_with_dp(v.value, options.tolerance, v.min, v.max, v.is_decimal)
+    } else {
+        vein_core.suggest_min_value_bounded(v.value, options.tolerance, v.min, v.max)
+    }
+    (mode, format_amount(min_val), "")
 }
 
 /// Builds a filter row from a parsed modifier using caller-supplied declarative `count_groups`.
@@ -141,14 +164,15 @@ pub fn ModFilterRow.from_parsed_with_groups(
     anoint_summary: Option<str>,
     count_groups: [vein_core.CountGroupRuleDef],
 ) -> ModFilterRow {
-    let is_unique = options.is_unique
-    let has_advanced_mods = options.has_advanced_mods
-    let tolerance = options.tolerance
-    let initial_selected = options.initial_selected
     let eff_opt = vein_core.mod_effective_value(modifier.values.view_of())
     let has_value = eff_opt is .Some(_)
-    let fixed_roll = is_unique
-        && ((has_advanced_mods && !vein_core.mod_has_variable_roll(modifier))
+    let is_option_stat = match modifier.stat_id {
+        .Some(sid) => sid.contains("|")
+        .None => false
+    }
+    let fixed_roll = options.is_unique
+        && !is_option_stat
+        && ((options.has_advanced_mods && !vein_core.mod_has_variable_roll(modifier))
             || modifier.unscalable
             || !has_value)
     let base_value: Option<f64> = match eff_opt {
@@ -167,45 +191,7 @@ pub fn ModFilterRow.from_parsed_with_groups(
         .Some(ev) => modifier.lower_is_better || vein_core.is_negative_better_mod(modifier.text, ev.value)
         .None => modifier.lower_is_better
     }
-
-    let mode: ModFilterMode = .Off
-    let min_text = ""
-    let max_text = ""
-    if fixed_roll {
-        mode = .Off
-        if eff_opt is .Some(ev) {
-            if lower_is_better {
-                max_text = format_amount(ev.value)
-            } else {
-                min_text = format_amount(ev.value)
-            }
-        }
-    } else {
-        mode = if initial_selected && modifier.stat_id is .Some(_) {
-            .Include
-        } else {
-            .Off
-        }
-        if eff_opt is .Some(v) {
-            if lower_is_better {
-                max_text = format_amount(suggest_max_bound(v.value, tolerance, v.min, v.max))
-            } else if is_unique {
-                min_text = format_amount(vein_core.suggest_unique_min_value(
-                    v.value,
-                    tolerance,
-                    v.min,
-                    v.max,
-                ))
-            } else {
-                min_text = format_amount(vein_core.suggest_min_value_bounded(
-                    v.value,
-                    tolerance,
-                    v.min,
-                    v.max,
-                ))
-            }
-        }
-    }
+    let (mode, min_text, max_text) = compute_row_bounds(modifier, eff_opt, options, fixed_roll, lower_is_better)
     let (pseudo_group_label, pseudo_group_chip, pseudo_group_active_chip, pseudo_group_ids): (Option<str>, str, str, Vec<str>) = match modifier.stat_id {
         .Some(sid) => match match_count_group_for_stat(sid, modifier.text, count_groups) {
             .Some(m) => (.Some(m.label), m.chip_label, m.active_label, m.stat_ids)
@@ -224,10 +210,11 @@ pub fn ModFilterRow.from_parsed_with_groups(
         anoint_summary: anoint_summary.clone()
         text: modifier.text.clone()
         mode: mode
-        is_unique: is_unique
+        is_unique: options.is_unique
         fixed_roll: fixed_roll
         exact_pseudo: false
         has_value: has_value
+        is_decimal: match eff_opt { .Some(ev) => ev.is_decimal, .None => false }
         lower_is_better: lower_is_better
         match_exact_origin: false
         base_value: base_value
@@ -262,66 +249,6 @@ pub fn ModFilterRow.toggle_exclude(mut row: ModFilterRow) {
         return
     }
     row.mode = if row.mode is .Exclude { .Off } else { .Exclude }
-}
-
-/// Steps the `min` or `max` bound by `steps` increments. Returns `true` when changed.
-pub fn ModFilterRow.step_bound(mut row: ModFilterRow, is_min: bool, steps: i32) -> bool {
-    if steps == 0 || row.stat_id.is_none() || !row.has_value {
-        return false
-    }
-    let current = if is_min {
-        parse_optional_f64(row.min_text)
-    } else {
-        parse_optional_f64(row.max_text)
-    }
-    let seed: f64 = if current is .Some(val) {
-        val
-    } else if !is_min && parse_optional_f64(row.min_text) is .Some(min_val) {
-        min_val
-    } else {
-        row.base_value ?? 0.0
-    }
-    if !std.f64.is_finite(seed) {
-        return false
-    }
-    let base_dec = if row.base_value is .Some(bv) {
-        std.f64.is_finite(bv) && std.f64.abs(bv - std.f64.round(bv)) > 0.000001
-    } else {
-        false
-    }
-    let cur_dec = if current is .Some(cv) {
-        std.f64.is_finite(cv) && std.f64.abs(cv - std.f64.round(cv)) > 0.000001
-    } else {
-        false
-    }
-    let is_decimal = base_dec || cur_dec
-    let step_size = if is_decimal { 0.1 } else { 1.0 }
-
-    let next = round_step_value(seed + steps.to_f64() * step_size, is_decimal)
-    if !std.f64.is_finite(next) {
-        return false
-    }
-    if row.roll_min is .Some(a) && row.roll_max is .Some(b) {
-        if std.f64.is_finite(a) && std.f64.is_finite(b) {
-            let lo = if a <= b { a } else { b }
-            let hi = if a <= b { b } else { a }
-            if next < lo { next = lo }
-            if next > hi { next = hi }
-        }
-    } else if row.base_value is .Some(bv) && bv >= 0.0 && next < 0.0 {
-        next = 0.0
-    }
-
-    let formatted = format_amount(next)
-    if is_min {
-        row.min_text = formatted
-    } else {
-        row.max_text = formatted
-    }
-    if row.mode is .Off {
-        row.mode = .Include
-    }
-    true
 }
 
 /// Returns `true` when this row came from a fractured mod with a `fractured.*` stat ID.
@@ -393,13 +320,17 @@ pub fn ModFilterRow.apply_tolerance(mut row: ModFilterRow, tolerance: f64) {
     }
     let .Some(val) = row.base_value else { return }
     if row.lower_is_better {
-        let suggested = suggest_max_bound(val, tolerance, row.roll_min, row.roll_max)
+        let suggested = if row.is_unique {
+            suggest_unique_max_bound(val, tolerance, row.roll_min, row.roll_max, row.is_decimal)
+        } else {
+            suggest_max_bound(val, tolerance, row.roll_min, row.roll_max)
+        }
         row.min_text = ""
         row.max_text = format_amount(suggested)
         return
     }
     let suggested = if row.is_unique {
-        vein_core.suggest_unique_min_value(val, tolerance, row.roll_min, row.roll_max)
+        vein_core.suggest_unique_min_value_with_dp(val, tolerance, row.roll_min, row.roll_max, row.is_decimal)
     } else {
         vein_core.suggest_min_value_bounded(val, tolerance, row.roll_min, row.roll_max)
     }

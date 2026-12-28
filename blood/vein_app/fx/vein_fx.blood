@@ -111,62 +111,60 @@ pub fn has_active_vein_animation(model: Model, now_ms: u64) -> bool {
     false
 }
 
+priv fn tick_onboarding_awakening(mut model: Model, now_ms: u64, reduced: bool) -> bool {
+    if !is_onboarding_visible(model) { return false }
+    let .Awakening { started_ms } = model.onboarding_stage else { return false }
+    if reduced {
+        model.onboarding_stage = .StepSession
+        model.onboarding_progress_from = onboarding_stage_progress(.StepSession)
+        model.onboarding_progress_to = model.onboarding_progress_from
+        model.onboarding_progress_anim_start_ms = 0
+        return true
+    }
+    if started_ms == 0 {
+        model.onboarding_stage = .Awakening { started_ms: now_ms }
+        return true
+    }
+    if onboarding_should_auto_advance(model.onboarding_stage, now_ms, false) {
+        model.onboarding_stage = .StepSession
+        model.onboarding_progress_from = 0.0
+        model.onboarding_progress_to = onboarding_stage_progress(.StepSession)
+        model.onboarding_progress_anim_start_ms = now_ms
+    }
+    true
+}
+
+priv fn tick_one_shot_timer(mut start_ms: u64, now_ms: u64, duration_ms: u64, reduced: bool) -> bool {
+    if start_ms == 0 { return false }
+    if reduced || now_ms >= start_ms + duration_ms {
+        start_ms = 0
+    }
+    true
+}
+
 /// Advances search-pulse, refresh-confirm timeout, refresh-surge, and onboarding ritual timers.
 /// Returns `true` when the scene should redraw on this tick.
 pub fn tick_vein_timers(mut model: Model, now_ms: u64) -> bool {
-    let changed = false
     let reduced = effective_reduced_motion(model)
     model.anim_now_ms = now_ms
+    let changed = tick_onboarding_awakening(mut model, now_ms, reduced)
 
-    if is_onboarding_visible(model) {
-        match model.onboarding_stage {
-            .Awakening { started_ms } => {
-                if reduced {
-                    model.onboarding_stage = .StepSession
-                    model.onboarding_progress_from = onboarding_stage_progress(.StepSession)
-                    model.onboarding_progress_to = model.onboarding_progress_from
-                    model.onboarding_progress_anim_start_ms = 0
-                    changed = true
-                } else if started_ms == 0 {
-                    model.onboarding_stage = .Awakening { started_ms: now_ms }
-                    changed = true
-                } else if onboarding_should_auto_advance(model.onboarding_stage, now_ms, false) {
-                    model.onboarding_stage = .StepSession
-                    model.onboarding_progress_from = 0.0
-                    model.onboarding_progress_to = onboarding_stage_progress(.StepSession)
-                    model.onboarding_progress_anim_start_ms = now_ms
-                    changed = true
-                } else {
-                    changed = true
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if model.onboarding_progress_anim_start_ms > 0 {
-        if reduced || now_ms >= model.onboarding_progress_anim_start_ms + ONBOARDING_PROGRESS_DURATION_MS {
+    if tick_one_shot_timer(mut model.onboarding_progress_anim_start_ms, now_ms, ONBOARDING_PROGRESS_DURATION_MS, reduced) {
+        if model.onboarding_progress_anim_start_ms == 0 {
             model.onboarding_progress_from = model.onboarding_progress_to
-            model.onboarding_progress_anim_start_ms = 0
-            changed = true
-        } else {
-            changed = true
         }
+        changed = true
     }
-
     if is_popup_searching(model) {
         if model.search_anim_start_ms == 0 {
             model.search_anim_start_ms = now_ms
             changed = true
         }
-        if !reduced {
-            changed = true
-        }
+        if !reduced { changed = true }
     } else if model.search_anim_start_ms > 0 {
         model.search_anim_start_ms = 0
         changed = true
     }
-
     if model.refresh_confirm_armed {
         if model.refresh_confirm_until_ms == 0 {
             model.refresh_confirm_until_ms = now_ms + REFRESH_CONFIRM_TIMEOUT_MS
@@ -177,7 +175,6 @@ pub fn tick_vein_timers(mut model: Model, now_ms: u64) -> bool {
             changed = true
         }
     }
-
     if model.pending_start_refresh_vein {
         model.pending_start_refresh_vein = false
         if !reduced {
@@ -185,16 +182,9 @@ pub fn tick_vein_timers(mut model: Model, now_ms: u64) -> bool {
             changed = true
         }
     }
-
-    if model.refresh_vein_start_ms > 0 {
-        if reduced || now_ms >= model.refresh_vein_start_ms + REFRESH_VEIN_DURATION_MS {
-            model.refresh_vein_start_ms = 0
-            changed = true
-        } else {
-            changed = true
-        }
+    if tick_one_shot_timer(mut model.refresh_vein_start_ms, now_ms, REFRESH_VEIN_DURATION_MS, reduced) {
+        changed = true
     }
-
     changed
 }
 
@@ -284,6 +274,51 @@ pub fn render_searching_vein_bg(
     }
 }
 
+priv fn draw_pulse_micro_drips(mut c: ui.canvas.Ctx, w: f32, base_y: f32, e_f: f32, alpha: f32, reduced_motion: bool) {
+    let drip_us: [f32; 3] = [0.24, 0.52, 0.78]
+    let drip_off: [f32; 3] = [0.0, 680.0, 1340.0]
+    let drip_r: [f32; 3] = [2.6, 3.1, 2.4]
+    for i in 0..3 {
+        let dx = w * drip_us[i]
+        let cyc = if reduced_motion {
+            0.35 + i.to_f32() * 0.1
+        } else {
+            let sh = e_f + drip_off[i]
+            let dp: f32 = 2100.0
+            clamp01_fx((sh - (sh / dp).to_i64().to_f32() * dp) / dp)
+        }
+        let hang_len = if cyc <= 0.62 { 4.0 + ease_crisp(cyc / 0.62) * 8.0 } else { 4.0 }
+        let dr = drip_r[i]
+        draw_blood_drop(mut c, dx, base_y + hang_len, dr * (0.72 + (if cyc <= 0.62 { cyc * 0.45 } else { 0.0 })), hang_len, alpha * 0.95)
+        if !reduced_motion && cyc >= 0.58 {
+            let ft = clamp01_fx((cyc - 0.58) / 0.42)
+            let drop_y = base_y + 12.0 + 26.0 * ft * ft
+            let fade = 1.0 - sub_progress(drop_y, 38.0, 52.0)
+            if fade > 0.03 {
+                draw_blood_drop(mut c, dx, drop_y, dr * (0.86 - ft * 0.14), dr * (1.8 + ft * 1.4), alpha * fade)
+            }
+        }
+    }
+}
+
+priv fn draw_pulse_crest_motes(mut c: ui.canvas.Ctx, w: f32, base_y: f32, surge_u: f32, e_f: f32, alpha: f32) {
+    let sp_off: [f32; 6] = [-0.14, -0.08, -0.02, 0.03, 0.09, 0.15]
+    let sp_ph: [f32; 6] = [0.15, 0.45, 0.72, 0.28, 0.60, 0.88]
+    for i in 0..6 {
+        let su = surge_u + sp_off[i]
+        if su <= 0.02 || su >= 0.98 { continue }
+        let raw = (e_f / 900.0) + sp_ph[i]
+        let lf = raw - raw.to_i64().to_f32()
+        let sa = alpha * clamp01_fx(std.f32.sin(lf * PI_F32))
+        if sa > 0.05 {
+            let px = w * su + std.f32.sin(lf * TWO_PI) * 3.0
+            let py = base_y - 2.0 - lf * 14.0
+            c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Caustic, sa * 0.56), 3.4))
+            c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Spark, sa * 0.90), 1.25))
+        }
+    }
+}
+
 /// Full-width continuous left-to-right organic branching arterial pulse vessel
 /// inside the Searching tray directly beneath `"Searching GGG trade2…"`.
 /// Includes 3 glossy micro-drips hanging from vessel nodes and crimson motes (all 0 tris).
@@ -308,51 +343,9 @@ pub fn render_searching_pulse_line(
     v.canvas_styled(key, ui.Size { w, h: line_h }, bg_st) { mut c, _t =>
         draw_vascular_trunk(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 14.0, 3.0, alpha, reduced_motion, 71u32, false)
         draw_vascular_branches(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 3.0, alpha, reduced_motion, 71u32, false)
-
-        // 3 glossy crimson micro-drips swelling and releasing tiny drops along the vessel
-        let drip_us: [f32; 3] = [0.24, 0.52, 0.78]
-        let drip_off: [f32; 3] = [0.0, 680.0, 1340.0]
-        let drip_r: [f32; 3] = [2.6, 3.1, 2.4]
-        for i in 0..3 {
-            let dx = w * drip_us[i]
-            let cyc = if reduced_motion {
-                0.35 + i.to_f32() * 0.1
-            } else {
-                let sh = e_f + drip_off[i]
-                let dp: f32 = 2100.0
-                clamp01_fx((sh - (sh / dp).to_i64().to_f32() * dp) / dp)
-            }
-            let hang_len = if cyc <= 0.62 { 4.0 + ease_crisp(cyc / 0.62) * 8.0 } else { 4.0 }
-            let dr = drip_r[i]
-            draw_blood_drop(mut c, dx, base_y + hang_len, dr * (0.72 + (if cyc <= 0.62 { cyc * 0.45 } else { 0.0 })), hang_len, alpha * 0.95)
-            if !reduced_motion && cyc >= 0.58 {
-                let ft = clamp01_fx((cyc - 0.58) / 0.42)
-                let drop_y = base_y + 12.0 + 26.0 * ft * ft
-                let fade = 1.0 - sub_progress(drop_y, 38.0, 52.0)
-                if fade > 0.03 {
-                    draw_blood_drop(mut c, dx, drop_y, dr * (0.86 - ft * 0.14), dr * (1.8 + ft * 1.4), alpha * fade)
-                }
-            }
-        }
-
-        // 6 subtle glowing crimson motes lifting off the systolic crest
+        draw_pulse_micro_drips(mut c, w, base_y, e_f, alpha, reduced_motion)
         if !reduced_motion && w > 40.0 {
-            let sp_off: [f32; 6] = [-0.14, -0.08, -0.02, 0.03, 0.09, 0.15]
-            let sp_ph: [f32; 6] = [0.15, 0.45, 0.72, 0.28, 0.60, 0.88]
-            for i in 0..6 {
-                let su = surge_u + sp_off[i]
-                if su > 0.02 && su < 0.98 {
-                    let raw = (e_f / 900.0) + sp_ph[i]
-                    let lf = raw - raw.to_i64().to_f32()
-                    let sa = alpha * clamp01_fx(std.f32.sin(lf * PI_F32))
-                    if sa > 0.05 {
-                        let px = w * su + std.f32.sin(lf * TWO_PI) * 3.0
-                        let py = base_y - 2.0 - lf * 14.0
-                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Caustic, sa * 0.56), 3.4))
-                        c.line(fx_pt(px, py), fx_pt(px, py + 0.1), fx_stroke(fx_rgb(.Spark, sa * 0.90), 1.25))
-                    }
-                }
-            }
+            draw_pulse_crest_motes(mut c, w, base_y, surge_u, e_f, alpha)
         }
     }
 }

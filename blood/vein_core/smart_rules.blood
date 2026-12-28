@@ -64,6 +64,7 @@ pub struct SmartRuleSet {
     pub scoring: SmartScoringConfig = SmartScoringConfig {}
     pub pseudos: Vec<PseudoRuleDef> = []
     pub count_groups: Vec<CountGroupRuleDef> = []
+    pub item_overrides: Vec<ItemOverrideRule> = []
     pub item_filters: Ee2ItemFilterRules = Ee2ItemFilterRules {}
     pub mod_selection: Ee2ModSelectionRules = Ee2ModSelectionRules {}
     pub market_analysis: MarketAnalysisRules = MarketAnalysisRules {}
@@ -362,6 +363,7 @@ pub fn SmartRuleSet.default_rules() -> SmartRuleSet {
         }
         pseudos
         count_groups: default_count_groups()
+        item_overrides: default_item_overrides()
         item_filters: Ee2ItemFilterRules {
             corrupted_ee2_policy: true
             req_lvl_as_max: true
@@ -404,44 +406,38 @@ priv fn cursor_read_lower_strs(cur: std.json.Cursor) -> Vec<str> {
     out
 }
 
+priv fn read_categories_list(cur: std.json.Cursor, mut rule: SmartScoreRule) {
+    let cit = cur
+    while (try cit.next_elem()) is .Ok(.Some(el)) {
+        if (try el.as_str()) is .Ok(cs) {
+            if cs == "*" { rule.any_category = true }
+            else {
+                let c = cat_from_serde_name(cs)
+                if c != .Unknown { rule.categories.push(c) }
+            }
+        }
+    }
+}
+
+fn read_nonempty_strs(cur: std.json.Cursor, mut out: Vec<str>) {
+    let sit = cur
+    while (try sit.next_elem()) is .Ok(.Some(el)) {
+        if (try el.as_str()) is .Ok(s) && s != "" { out.push(s) }
+    }
+}
+
 priv fn parse_score_rule(cur: std.json.Cursor) -> Option<SmartScoreRule> {
     let rule = SmartScoreRule {}
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("id") {
-            if (try f.value.as_str()) is .Ok(s) { rule.id = s }
-        } else if f.key_eq("categories") {
-            let cit = f.value
-            while (try cit.next_elem()) is .Ok(.Some(el)) {
-                if (try el.as_str()) is .Ok(cs) {
-                    if cs == "*" {
-                        rule.any_category = true
-                    } else {
-                        let c = cat_from_serde_name(cs)
-                        if c != .Unknown {
-                            rule.categories.push(c)
-                        }
-                    }
-                }
-            }
-        } else if f.key_eq("patterns") {
-            rule.patterns = cursor_read_lower_strs(f.value)
-        } else if f.key_eq("prefix_patterns") {
-            rule.prefix_patterns = cursor_read_lower_strs(f.value)
-        } else if f.key_eq("exclude_patterns") {
-            rule.exclude_patterns = cursor_read_lower_strs(f.value)
-        } else if f.key_eq("stat_suffixes") {
-            let sit = f.value
-            while (try sit.next_elem()) is .Ok(.Some(el)) {
-                if (try el.as_str()) is .Ok(s) {
-                    if s != "" { rule.stat_suffixes.push(s) }
-                }
-            }
-        } else if f.key_eq("match_all") {
-            if (try f.value.as_bool()) is .Ok(b) { rule.match_all = b }
-        } else if f.key_eq("weight") {
-            if (try f.value.as_f64()) is .Ok(w) { rule.weight = std.f64.round(w).to_i32() }
-        }
+        if f.key_eq("id") { json_read_str(f.value, mut rule.id) }
+        else if f.key_eq("categories") { read_categories_list(f.value, mut rule) }
+        else if f.key_eq("patterns") { rule.patterns = cursor_read_lower_strs(f.value) }
+        else if f.key_eq("prefix_patterns") { rule.prefix_patterns = cursor_read_lower_strs(f.value) }
+        else if f.key_eq("exclude_patterns") { rule.exclude_patterns = cursor_read_lower_strs(f.value) }
+        else if f.key_eq("stat_suffixes") { read_nonempty_strs(f.value, mut rule.stat_suffixes) }
+        else if f.key_eq("match_all") { json_read_bool(f.value, mut rule.match_all) }
+        else if f.key_eq("weight") { json_read_i32(f.value, mut rule.weight) }
     }
     if rule.patterns.len() == 0 && rule.prefix_patterns.len() == 0 && rule.stat_suffixes.len() == 0 {
         return .None
@@ -449,265 +445,230 @@ priv fn parse_score_rule(cur: std.json.Cursor) -> Option<SmartScoreRule> {
     .Some(rule)
 }
 
+priv fn read_tier_deltas(cur: std.json.Cursor, mut cfg: SmartScoringConfig) {
+    let tidx: u64 = 0
+    let tit = cur
+    while (try tit.next_elem()) is .Ok(.Some(el)) {
+        if tidx < 5 {
+            if (try el.as_f64()) is .Ok(v) { cfg.tier_deltas[tidx] = std.f64.round(v).to_i32() }
+            tidx += 1
+        }
+    }
+}
+
+priv fn read_score_rules_array(cur: std.json.Cursor, mut rules: Vec<SmartScoreRule>) {
+    let rit = cur
+    while (try rit.next_elem()) is .Ok(.Some(el)) {
+        if parse_score_rule(el) is .Some(r) { rules.push(move r) }
+    }
+}
+
+priv fn apply_scoring_cfg_field(f: std.json.Field, mut cfg: SmartScoringConfig) {
+    if f.key_eq("max_picks") { json_read_u64_min(f.value, 0.0, mut cfg.max_picks) }
+    else if f.key_eq("min_score") { json_read_i32(f.value, mut cfg.min_score) }
+    else if f.key_eq("fractured_min_score") { json_read_i32(f.value, mut cfg.fractured_min_score) }
+    else if f.key_eq("fractured_bonus") { json_read_i32(f.value, mut cfg.fractured_bonus) }
+    else if f.key_eq("chase_mod_bonus") { json_read_i32(f.value, mut cfg.chase_mod_bonus) }
+    else if f.key_eq("tier_deltas") { read_tier_deltas(f.value, mut cfg) }
+    else if f.key_eq("rune_penalty") { json_read_i32(f.value, mut cfg.rune_penalty) }
+    else if f.key_eq("jewellery_implicit_penalty") { json_read_i32(f.value, mut cfg.jewellery_implicit_penalty) }
+    else if f.key_eq("junk_penalty") { json_read_i32(f.value, mut cfg.junk_penalty) }
+    else if f.key_eq("local_defence_penalty") { json_read_i32(f.value, mut cfg.local_defence_penalty) }
+    else if f.key_eq("local_weapon_penalty") { json_read_i32(f.value, mut cfg.local_weapon_penalty) }
+    else if f.key_eq("skill_grant_min_level") { if (try f.value.as_f64()) is .Ok(v) { cfg.skill_grant_min_level = v } }
+    else if f.key_eq("skill_grant_score") { json_read_i32(f.value, mut cfg.skill_grant_score) }
+    else if f.key_eq("magic_ilvl_min") { json_read_u32_min(f.value, 0.0, mut cfg.magic_ilvl_min) }
+    else if f.key_eq("junk_patterns") { cfg.junk_patterns = cursor_read_lower_strs(f.value) }
+    else if f.key_eq("rules") { read_score_rules_array(f.value, mut cfg.rules) }
+}
+
 priv fn parse_scoring_cfg(cur: std.json.Cursor) -> SmartScoringConfig {
     let cfg = SmartScoringConfig {}
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("max_picks") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { cfg.max_picks = std.f64.round(v).to_u64() }
-        } else if f.key_eq("min_score") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.min_score = std.f64.round(v).to_i32() }
-        } else if f.key_eq("fractured_min_score") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.fractured_min_score = std.f64.round(v).to_i32() }
-        } else if f.key_eq("fractured_bonus") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.fractured_bonus = std.f64.round(v).to_i32() }
-        } else if f.key_eq("chase_mod_bonus") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.chase_mod_bonus = std.f64.round(v).to_i32() }
-        } else if f.key_eq("tier_deltas") {
-            let tidx: u64 = 0
-            let tit = f.value
-            while (try tit.next_elem()) is .Ok(.Some(el)) {
-                if tidx < 5 {
-                    if (try el.as_f64()) is .Ok(v) {
-                        cfg.tier_deltas[tidx] = std.f64.round(v).to_i32()
-                    }
-                    tidx += 1
-                }
-            }
-        } else if f.key_eq("rune_penalty") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.rune_penalty = std.f64.round(v).to_i32() }
-        } else if f.key_eq("jewellery_implicit_penalty") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.jewellery_implicit_penalty = std.f64.round(v).to_i32() }
-        } else if f.key_eq("junk_penalty") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.junk_penalty = std.f64.round(v).to_i32() }
-        } else if f.key_eq("local_defence_penalty") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.local_defence_penalty = std.f64.round(v).to_i32() }
-        } else if f.key_eq("local_weapon_penalty") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.local_weapon_penalty = std.f64.round(v).to_i32() }
-        } else if f.key_eq("skill_grant_min_level") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.skill_grant_min_level = v }
-        } else if f.key_eq("skill_grant_score") {
-            if (try f.value.as_f64()) is .Ok(v) { cfg.skill_grant_score = std.f64.round(v).to_i32() }
-        } else if f.key_eq("magic_ilvl_min") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { cfg.magic_ilvl_min = std.f64.round(v).to_u32() }
-        } else if f.key_eq("junk_patterns") {
-            cfg.junk_patterns = cursor_read_lower_strs(f.value)
-        } else if f.key_eq("rules") {
-            let rit = f.value
-            while (try rit.next_elem()) is .Ok(.Some(el)) {
-                if parse_score_rule(el) is .Some(r) {
-                    cfg.rules.push(move r)
-                }
-            }
-        }
+        apply_scoring_cfg_field(f, mut cfg)
     }
     cfg
 }
 
-priv fn parse_pseudo_rule(cur: std.json.Cursor) -> Option<PseudoRuleDef> {
-    let id = ""
-    let label = ""
-    let group = ""
-    let preselect_min: Option<f64> = .None
-    let require_non_rune = false
-    let require_non_implicit = false
-    let hide_if_only_rune = false
-    let hidden_by_default = false
-    let exclude_armour = false
-    let only_category: Option<ItemCat> = .None
-    let skip_if_group: Option<str> = .None
-    let exact_value = false
-    let sources: Vec<PseudoSourceRule> = []
-    let it = cur
-    while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("id") {
-            if (try f.value.as_str()) is .Ok(s) { id = s }
-        } else if f.key_eq("label") {
-            if (try f.value.as_str()) is .Ok(s) { label = s }
-        } else if f.key_eq("group") {
-            if (try f.value.as_str()) is .Ok(s) { group = s }
-        } else if f.key_eq("preselect_min") {
-            if !((try f.value.kind()) is .Ok(.Null)) {
-                if (try f.value.as_f64()) is .Ok(v) { preselect_min = .Some(v) }
-            }
-        } else if f.key_eq("require_non_rune") {
-            if (try f.value.as_bool()) is .Ok(b) { require_non_rune = b }
-        } else if f.key_eq("require_non_implicit") {
-            if (try f.value.as_bool()) is .Ok(b) { require_non_implicit = b }
-        } else if f.key_eq("hide_if_only_rune") {
-            if (try f.value.as_bool()) is .Ok(b) { hide_if_only_rune = b }
-        } else if f.key_eq("hidden_by_default") {
-            if (try f.value.as_bool()) is .Ok(b) { hidden_by_default = b }
-        } else if f.key_eq("exclude_armour") {
-            if (try f.value.as_bool()) is .Ok(b) { exclude_armour = b }
-        } else if f.key_eq("only_category") {
-            if (try f.value.as_str()) is .Ok(cs) {
-                let c = cat_from_serde_name(cs)
-                if c != .Unknown { only_category = .Some(c) }
-            }
-        } else if f.key_eq("skip_if_group") {
-            if (try f.value.as_str()) is .Ok(s) {
-                if s != "" { skip_if_group = .Some(s) }
-            }
-        } else if f.key_eq("exact_value") {
-            if (try f.value.as_bool()) is .Ok(b) { exact_value = b }
-        } else if f.key_eq("sources") {
-            let sit = f.value
-            while (try sit.next_elem()) is .Ok(.Some(el)) {
-                let sfx = ""
-                let mult = 1.0
-                let req = false
-                let sfit = el
-                while (try sfit.next_field()) is .Ok(.Some(sf)) {
-                    if sf.key_eq("suffix") {
-                        if (try sf.value.as_str()) is .Ok(s) { sfx = s }
-                    } else if sf.key_eq("mult") {
-                        if (try sf.value.as_f64()) is .Ok(m) { mult = m }
-                    } else if sf.key_eq("required") {
-                        if (try sf.value.as_bool()) is .Ok(b) { req = b }
-                    }
-                }
-                if sfx != "" {
-                    sources.push(PseudoSourceRule { suffix: sfx, mult, required: req })
-                }
-            }
+priv fn read_pseudo_sources(cur: std.json.Cursor, mut sources: Vec<PseudoSourceRule>) {
+    let sit = cur
+    while (try sit.next_elem()) is .Ok(.Some(el)) {
+        let sfx = ""
+        let mult = 1.0
+        let req = false
+        let sfit = el
+        while (try sfit.next_field()) is .Ok(.Some(sf)) {
+            if sf.key_eq("suffix") { json_read_str(sf.value, mut sfx) }
+            else if sf.key_eq("mult") { if (try sf.value.as_f64()) is .Ok(m) { mult = m } }
+            else if sf.key_eq("required") { json_read_bool(sf.value, mut req) }
+        }
+        if sfx != "" { sources.push(PseudoSourceRule { suffix: sfx, mult, required: req }) }
+    }
+}
+
+priv fn apply_pseudo_rule_field_a(f: std.json.Field, mut p: PseudoRuleDef) {
+    if f.key_eq("id") { json_read_str(f.value, mut p.id) }
+    else if f.key_eq("label") { json_read_str(f.value, mut p.label) }
+    else if f.key_eq("group") { json_read_str(f.value, mut p.group) }
+    else if f.key_eq("preselect_min") {
+        if !((try f.value.kind()) is .Ok(.Null)) {
+            if (try f.value.as_f64()) is .Ok(v) { p.preselect_min = .Some(v) }
         }
     }
-    if id == "" || sources.len() == 0 {
-        return .None
+    else if f.key_eq("require_non_rune") { json_read_bool(f.value, mut p.require_non_rune) }
+    else if f.key_eq("require_non_implicit") { json_read_bool(f.value, mut p.require_non_implicit) }
+}
+
+priv fn apply_pseudo_rule_field_b(f: std.json.Field, mut p: PseudoRuleDef) {
+    if f.key_eq("hide_if_only_rune") { json_read_bool(f.value, mut p.hide_if_only_rune) }
+    else if f.key_eq("hidden_by_default") { json_read_bool(f.value, mut p.hidden_by_default) }
+    else if f.key_eq("exclude_armour") { json_read_bool(f.value, mut p.exclude_armour) }
+    else if f.key_eq("only_category") {
+        if (try f.value.as_str()) is .Ok(cs) {
+            let c = cat_from_serde_name(cs)
+            if c != .Unknown { p.only_category = .Some(c) }
+        }
     }
-    .Some(PseudoRuleDef {
-        id
-        label
-        group
-        preselect_min
-        require_non_rune
-        require_non_implicit
-        hide_if_only_rune
-        hidden_by_default
-        exclude_armour
-        only_category
-        skip_if_group
-        exact_value
-        sources
-    })
+    else if f.key_eq("skip_if_group") {
+        if (try f.value.as_str()) is .Ok(s) && s != "" { p.skip_if_group = .Some(s) }
+    }
+    else if f.key_eq("exact_value") { json_read_bool(f.value, mut p.exact_value) }
+    else if f.key_eq("sources") { read_pseudo_sources(f.value, mut p.sources) }
+}
+
+priv fn parse_pseudo_rule(cur: std.json.Cursor) -> Option<PseudoRuleDef> {
+    let p = PseudoRuleDef { id: "", label: "", group: "", preselect_min: .None, require_non_rune: false, require_non_implicit: false, hide_if_only_rune: false, hidden_by_default: false, exclude_armour: false, only_category: .None, skip_if_group: .None, exact_value: false, sources: [] }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        apply_pseudo_rule_field_a(f, mut p)
+        apply_pseudo_rule_field_b(f, mut p)
+    }
+    if p.id == "" || p.sources.len() == 0 { return .None }
+    .Some(p)
+}
+
+priv fn read_pseudo_rules_array(cur: std.json.Cursor, mut out: Vec<PseudoRuleDef>) {
+    let pit = cur
+    while (try pit.next_elem()) is .Ok(.Some(el)) {
+        if parse_pseudo_rule(el) is .Some(pr) { out.push(move pr) }
+    }
+}
+
+priv fn read_count_group_rules_array(cur: std.json.Cursor, mut out: Vec<CountGroupRuleDef>) {
+    let git = cur
+    while (try git.next_elem()) is .Ok(.Some(el)) {
+        if parse_count_group_rule(el) is .Some(gr) { out.push(move gr) }
+    }
+}
+
+priv struct RulesJsonAcc {
+    pub version: u32 = 0
+    pub id: str = ""
+    pub name: str = ""
+    pub preset_mode: str = ""
+    pub scoring: Option<SmartScoringConfig> = .None
+    pub pseudos: Vec<PseudoRuleDef> = []
+    pub count_groups: Vec<CountGroupRuleDef> = []
+    pub has_count_groups: bool = false
+    pub item_overrides: Vec<ItemOverrideRule> = []
+    pub has_item_overrides: bool = false
+    pub item_filters: Ee2ItemFilterRules = Ee2ItemFilterRules {}
+    pub mod_selection: Ee2ModSelectionRules = Ee2ModSelectionRules {}
+    pub market_analysis: MarketAnalysisRules = MarketAnalysisRules {}
+    pub has_item_filters: bool = false
+    pub has_mod_selection: bool = false
+    pub has_market_analysis: bool = false
+}
+
+priv fn apply_rules_root_field(f: std.json.Field, mut acc: RulesJsonAcc) {
+    if f.key_eq("version") { json_read_u32_min(f.value, 0.0, mut acc.version) }
+    else if f.key_eq("id") { json_read_str(f.value, mut acc.id) }
+    else if f.key_eq("name") { json_read_str(f.value, mut acc.name) }
+    else if f.key_eq("preset_mode") { json_read_str(f.value, mut acc.preset_mode) }
+    else if f.key_eq("scoring") { acc.scoring = .Some(parse_scoring_cfg(f.value)) }
+    else if f.key_eq("item_filters") {
+        acc.has_item_filters = true
+        parse_ee2_item_filters(f.value, mut acc.item_filters)
+    } else if f.key_eq("mod_selection") {
+        acc.has_mod_selection = true
+        parse_ee2_mod_selection(f.value, mut acc.mod_selection)
+    } else if f.key_eq("market_analysis") {
+        acc.has_market_analysis = true
+        parse_market_analysis_rules(f.value, mut acc.market_analysis)
+    } else if f.key_eq("pseudos") {
+        read_pseudo_rules_array(f.value, mut acc.pseudos)
+    } else if f.key_eq("count_groups") {
+        acc.has_count_groups = true
+        read_count_group_rules_array(f.value, mut acc.count_groups)
+    } else if f.key_eq("item_overrides") {
+        acc.has_item_overrides = true
+        read_item_overrides_array(f.value, mut acc.item_overrides)
+    }
 }
 
 /// Parses and validates a rules JSON file (`version: 1` or `version: 2`) using zero-copy `std.json.Cursor`.
 pub fn load_smart_rules_json(json_bytes: [u8]) -> Result<SmartRuleSet, str> {
-    if json_bytes.len() == 0 {
-        return .Err("empty smart_rules.json")
-    }
+    if json_bytes.len() == 0 { return .Err("empty smart_rules.json") }
     let root = std.json.Cursor.new(json_bytes)
-    if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("smart_rules.json root must be an object")
-    }
-    let version: u32 = 0
-    let id = ""
-    let name = ""
-    let preset_mode = ""
-    let scoring: Option<SmartScoringConfig> = .None
-    let pseudos: Vec<PseudoRuleDef> = []
-    let count_groups: Vec<CountGroupRuleDef> = []
-    let has_count_groups = false
-    let item_filters = Ee2ItemFilterRules {}
-    let mod_selection = Ee2ModSelectionRules {}
-    let market_analysis = MarketAnalysisRules {}
-    let has_item_filters = false
-    let has_mod_selection = false
-    let has_market_analysis = false
-
+    if !((try root.kind()) is .Ok(.Object)) { return .Err("smart_rules.json root must be an object") }
+    let acc = RulesJsonAcc {}
     let it = root
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("version") {
-            if (try f.value.as_f64()) is .Ok(v) { version = std.f64.round(v).to_u32() }
-        } else if f.key_eq("id") {
-            if (try f.value.as_str()) is .Ok(s) { id = s }
-        } else if f.key_eq("name") {
-            if (try f.value.as_str()) is .Ok(s) { name = s }
-        } else if f.key_eq("preset_mode") {
-            if (try f.value.as_str()) is .Ok(s) { preset_mode = s }
-        } else if f.key_eq("scoring") {
-            scoring = .Some(parse_scoring_cfg(f.value))
-        } else if f.key_eq("item_filters") {
-            has_item_filters = true
-            parse_ee2_item_filters(f.value, mut item_filters)
-        } else if f.key_eq("mod_selection") {
-            has_mod_selection = true
-            parse_ee2_mod_selection(f.value, mut mod_selection)
-        } else if f.key_eq("market_analysis") {
-            has_market_analysis = true
-            parse_market_analysis_rules(f.value, mut market_analysis)
-        } else if f.key_eq("pseudos") {
-            let pit = f.value
-            while (try pit.next_elem()) is .Ok(.Some(el)) {
-                if parse_pseudo_rule(el) is .Some(pr) {
-                    pseudos.push(move pr)
-                }
-            }
-        } else if f.key_eq("count_groups") {
-            has_count_groups = true
-            let git = f.value
-            while (try git.next_elem()) is .Ok(.Some(el)) {
-                if parse_count_group_rule(el) is .Some(gr) {
-                    count_groups.push(move gr)
-                }
-            }
-        }
+        apply_rules_root_field(f, mut acc)
     }
-    if version != 1 && version != 2 {
-        return .Err("unsupported rules JSON version: $version (expected 1 or 2)")
+    if acc.version != 1 && acc.version != 2 {
+        return .Err("unsupported rules JSON version: ${acc.version} (expected 1 or 2)")
     }
-    let is_ee2 = preset_mode == "ee2_pseudo" || preset_mode == "ee2_exact"
+    let is_ee2 = acc.preset_mode == "ee2_pseudo" || acc.preset_mode == "ee2_exact"
     let defaults = if is_ee2 { SmartRuleSet.ee2_parity_rules() } else { SmartRuleSet.default_rules() }
     .Ok(SmartRuleSet {
-        version
-        id: if id != "" { id } else { defaults.id }
-        name: if name != "" { name } else { defaults.name }
-        preset_mode: if preset_mode != "" { preset_mode } else { defaults.preset_mode }
-        scoring: scoring ?? defaults.scoring
-        pseudos: if pseudos.len() > 0 { pseudos } else { defaults.pseudos }
-        count_groups: if has_count_groups { count_groups } else { defaults.count_groups }
-        item_filters: if has_item_filters { item_filters } else { defaults.item_filters }
-        mod_selection: if has_mod_selection { mod_selection } else { defaults.mod_selection }
-        market_analysis: if has_market_analysis { market_analysis } else { defaults.market_analysis }
+        version: acc.version
+        id: if acc.id != "" { acc.id } else { defaults.id }
+        name: if acc.name != "" { acc.name } else { defaults.name }
+        preset_mode: if acc.preset_mode != "" { acc.preset_mode } else { defaults.preset_mode }
+        scoring: acc.scoring ?? defaults.scoring
+        pseudos: if acc.pseudos.len() > 0 { acc.pseudos } else { defaults.pseudos }
+        count_groups: if acc.has_count_groups { acc.count_groups } else { defaults.count_groups }
+        item_overrides: if acc.has_item_overrides { acc.item_overrides } else { defaults.item_overrides }
+        item_filters: if acc.has_item_filters { acc.item_filters } else { defaults.item_filters }
+        mod_selection: if acc.has_mod_selection { acc.mod_selection } else { defaults.mod_selection }
+        market_analysis: if acc.has_market_analysis { acc.market_analysis } else { defaults.market_analysis }
     })
 }
 
+priv fn matches_rule_patterns(rule: view SmartScoreRule, lower: str) -> bool {
+    if rule.match_all {
+        if rule.patterns.len() == 0 && rule.prefix_patterns.len() == 0 { return false }
+        for pi in 0..rule.patterns.len() { if !lower.contains(rule.patterns[pi]) { return false } }
+        for xi in 0..rule.prefix_patterns.len() { if !lower.starts_with(rule.prefix_patterns[xi]) { return false } }
+        return true
+    }
+    for pi in 0..rule.patterns.len() { if lower.contains(rule.patterns[pi]) { return true } }
+    for xi in 0..rule.prefix_patterns.len() { if lower.starts_with(rule.prefix_patterns[xi]) { return true } }
+    false
+}
+
 priv fn rule_matches_mod(rule: view SmartScoreRule, lower: str, suffix: str, category: ItemCat) -> bool {
-    let cat_ok = rule.any_category || rule.categories.contains(category)
-    if !cat_ok { return false }
+    if !(rule.any_category || rule.categories.contains(category)) { return false }
     for ei in 0..rule.exclude_patterns.len() {
-        if lower.contains(rule.exclude_patterns[ei]) {
-            return false
-        }
+        if lower.contains(rule.exclude_patterns[ei]) { return false }
     }
     if suffix != "" {
         for si in 0..rule.stat_suffixes.len() {
-            if rule.stat_suffixes[si] == suffix {
-                return true
-            }
+            if rule.stat_suffixes[si] == suffix { return true }
         }
     }
-    if rule.match_all {
-        if rule.patterns.len() == 0 && rule.prefix_patterns.len() == 0 {
-            return false
-        }
-        for pi in 0..rule.patterns.len() {
-            if !lower.contains(rule.patterns[pi]) { return false }
-        }
-        for xi in 0..rule.prefix_patterns.len() {
-            if !lower.starts_with(rule.prefix_patterns[xi]) { return false }
-        }
-        return true
+    matches_rule_patterns(rule, lower)
+}
+
+priv fn best_rule_weight(lower: str, suffix: str, category: ItemCat, rules: [SmartScoreRule]) -> i32 {
+    let best: i32 = 0
+    for ri in 0..rules.len() {
+        let r = rules[ri]
+        if r.weight > best && rule_matches_mod(r, lower, suffix, category) { best = r.weight }
     }
-    for pi in 0..rule.patterns.len() {
-        if lower.contains(rule.patterns[pi]) { return true }
-    }
-    for xi in 0..rule.prefix_patterns.len() {
-        if lower.starts_with(rule.prefix_patterns[xi]) { return true }
-    }
-    false
+    best
 }
 
 /// Evaluates a modifier's smart preselect score against a declarative `SmartScoringConfig`.
@@ -717,46 +678,21 @@ pub fn score_modifier_with_rules(
     has_weapon_dps: bool,
     config: view SmartScoringConfig,
 ) -> i32 {
-    if m.origin == .Rune {
-        return config.rune_penalty
-    }
-    if m.origin == .Implicit && cat_is_jewellery(category) {
-        return config.jewellery_implicit_penalty
-    }
+    if m.origin == .Rune { return config.rune_penalty }
+    if m.origin == .Implicit && cat_is_jewellery(category) { return config.jewellery_implicit_penalty }
     let lower = ascii_lower_str(m.text)
     for ji in 0..config.junk_patterns.len() {
-        if lower.contains(config.junk_patterns[ji]) {
-            return config.junk_penalty
-        }
+        if lower.contains(config.junk_patterns[ji]) { return config.junk_penalty }
     }
-    if cat_is_armour_or_shield(category) && is_local_defence_mod(lower) {
-        return config.local_defence_penalty
-    }
-    if has_weapon_dps && is_local_weapon_mod(lower) {
-        return config.local_weapon_penalty
-    }
+    if cat_is_armour_or_shield(category) && is_local_defence_mod(lower) { return config.local_defence_penalty }
+    if has_weapon_dps && is_local_weapon_mod(lower) { return config.local_weapon_penalty }
     if lower.starts_with("grants skill:") || m.is_skill {
-        return if m.has_values && m.first_val >= config.skill_grant_min_level {
-            config.skill_grant_score
-        } else {
-            0
-        }
+        return if m.has_values && m.first_val >= config.skill_grant_min_level { config.skill_grant_score } else { 0 }
     }
-    let base_score: i32 = 0
-    for ri in 0..config.rules.len() {
-        let r = config.rules[ri]
-        if r.weight > base_score && rule_matches_mod(r, lower, m.stat_suffix, category) {
-            base_score = r.weight
-        }
-    }
+    let base_score = best_rule_weight(lower, m.stat_suffix, category, config.rules.view_of())
     let is_fractured = m.origin == .Fractured
-    let is_t1 = match m.tier {
-        .Some(1) => true
-        _ => false
-    }
-    if base_score == 0 && !is_fractured && !is_t1 && !m.filter_chase {
-        return 0
-    }
+    let is_t1 = match m.tier { .Some(1) => true, _ => false }
+    if base_score == 0 && !is_fractured && !is_t1 && !m.filter_chase { return 0 }
     let tier_delta: i32 = match m.tier {
         .Some(1) => config.tier_deltas[0]
         .Some(2) => config.tier_deltas[1]
@@ -764,7 +700,5 @@ pub fn score_modifier_with_rules(
         .Some(4) => config.tier_deltas[3]
         .Some(_) => config.tier_deltas[4]
     }
-    let fractured_bonus: i32 = if is_fractured { config.fractured_bonus } else { 0 }
-    let chase_bonus: i32 = if m.filter_chase { config.chase_mod_bonus } else { 0 }
-    base_score + tier_delta + fractured_bonus + chase_bonus
+    base_score + tier_delta + (if is_fractured { config.fractured_bonus } else { 0 }) + (if m.filter_chase { config.chase_mod_bonus } else { 0 })
 }

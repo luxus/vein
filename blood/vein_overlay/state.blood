@@ -27,6 +27,16 @@ pub struct WhisperNotice {
     pub message: str = ""
 }
 
+/// Status of an on-demand StashSage ML price estimate.
+pub enum MlEstimateState {
+    Idle
+    Loading
+    Ready { estimate: vein_trade.MlEstimate }
+    Unavailable { message: str }
+    RateLimited { retry_after_secs: u64 }
+    Failed { message: str }
+}
+
 /// Active price-check session holding parsed item, interactive filter state, and search outcome.
 pub struct ActiveCheck {
     pub item: vein_core.ParsedItem
@@ -44,10 +54,11 @@ pub struct ActiveCheck {
     pub show_hidden_mods: bool = false
     pub min_match_count: Option<u64> = .None
     pub outcome: SearchOutcome
+    pub ml_estimate: MlEstimateState = .Idle
     pub travel_status: TravelStatus = .Idle
 }
 
-/// Builds a fresh `ActiveCheck` from a parsed item and user preferences.
+/// Bundles the default check parameters shared by `ActiveCheck.new` and `ActiveCheck.new_with_layers`.
 pub fn ActiveCheck.new(
     item: vein_core.ParsedItem,
     raw_text: str,
@@ -63,42 +74,60 @@ pub fn ActiveCheck.new(
 ) -> ActiveCheck {
     let defaults = vein_core.SmartRuleSet.default_rules()
     ActiveCheck.new_with_layers(
-        item,
-        raw_text,
-        league,
-        copy_ms,
-        tolerance,
-        listing_status,
-        primary_currency,
-        mode,
-        overrides,
-        economy,
-        anoint_db,
-        defaults,
-        .None,
-        .None,
+        item, defaults, .None, .None, raw_text,
+        CheckSettings {
+            league: league.clone()
+            copy_ms
+            tolerance
+            listing_status: listing_status.clone()
+            primary_currency: primary_currency.clone()
+            mode
+            overrides: overrides.clone()
+        },
+        economy, anoint_db,
     )
+}
+
+/// Search and preselect settings passed to `ActiveCheck.new_with_layers`.
+pub struct CheckSettings {
+    pub league: str
+    pub copy_ms: u64
+    pub tolerance: f64
+    pub listing_status: str
+    pub primary_currency: str
+    pub mode: vein_core.PreselectMode
+    pub overrides: vein_core.PreselectOverrides
 }
 
 /// Builds an `ActiveCheck` applying Layer 1 icon URL, Layer 2 `SmartRuleSet`, and Layer 3 `LootFilterProfile`.
 pub fn ActiveCheck.new_with_layers(
     item: vein_core.ParsedItem,
-    raw_text: str,
-    league: str,
-    copy_ms: u64,
-    tolerance: f64,
-    listing_status: str,
-    primary_currency: str,
-    mode: vein_core.PreselectMode,
-    overrides: vein_core.PreselectOverrides,
-    economy: Option<vein_trade.EconomyEntry>,
-    anoint_db: Option<vein_core.AnointmentDb>,
     rules: vein_core.SmartRuleSet,
     filter_profile: Option<vein_core.LootFilterProfile>,
     db_icon_url: Option<str>,
+    raw_text: str,
+    settings: CheckSettings,
+    economy: Option<vein_trade.EconomyEntry>,
+    anoint_db: Option<vein_core.AnointmentDb>,
 ) -> ActiveCheck {
+    let league = settings.league
+    let copy_ms = settings.copy_ms
+    let tolerance = settings.tolerance
+    let listing_status = settings.listing_status
+    let primary_currency = settings.primary_currency
+    let mode = settings.mode
+    let overrides = settings.overrides
     let plan = vein_core.build_preselect_plan_with_rules(item, mode, overrides, rules, filter_profile)
-    let eff_tol = if plan.use_exact_mode && (item.category is .Some(.Tablet) || item.category is .Some(.Relic)) && rules.mod_selection.tablet_relic_exact_tolerance {
+    let ov_tol: Option<f64> = match vein_core.find_item_override(item, rules.item_overrides.view_of()) {
+        .Some(r) => r.tolerance_max_pct
+        .None => .None
+    }
+    let eff_tol = if ov_tol is .Some(max_pct) {
+        let cap_tol = 1.0 - max_pct / 100.0
+        if tolerance < cap_tol { cap_tol } else { tolerance }
+    } else if rules.mod_selection.magic_corrupted_exact_tolerance && item.rarity is .Some(.Magic) && !item.is_modifiable() {
+        1.0
+    } else if plan.use_exact_mode && (item.category is .Some(.Tablet) || item.category is .Some(.Relic)) && rules.mod_selection.tablet_relic_exact_tolerance {
         1.0
     } else if plan.use_exact_mode && item.rarity is .Some(.Normal) {
         1.0
@@ -118,12 +147,12 @@ pub fn ActiveCheck.new_with_layers(
         item_filters.ilvl.mode = .Off
     }
     let filter_badge = plan.filter_badge.clone()
-    let mods = build_sorted_mod_rows_with_groups(
+    let mods = build_sorted_mod_rows_with_rules(
         item,
         plan,
         item_filters.min_roll_tolerance,
         anoint_db,
-        rules.count_groups.view_of(),
+        rules,
     )
 
     let waystone_dangers: Vec<(str, vein_core.WaystoneDanger)> = []
@@ -410,25 +439,6 @@ pub struct ThemeSelectorState {
     pub query: str = ""
     pub selected_index: u64 = 0
     pub original_theme: str = "oc-2"
-}
-
-/// Returns indices into `opencode_themes()` matching `query` by ID or display name (case-insensitive).
-pub fn filtered_theme_indices(query: str) -> Vec<u64> {
-    let needle = vein_core.ascii_lower_str(query.trim())
-    let themes = opencode_themes()
-    let indices: Vec<u64> = []
-    for i in 0..themes.len() {
-        if needle.is_empty() {
-            indices.push(i)
-            continue
-        }
-        let id_low = vein_core.ascii_lower_str(themes[i].id)
-        let name_low = vein_core.ascii_lower_str(themes[i].name)
-        if id_low.contains(needle) || name_low.contains(needle) {
-            indices.push(i)
-        }
-    }
-    indices
 }
 
 /// Self-update status shown in Settings.

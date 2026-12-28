@@ -9,13 +9,38 @@ pub fn maybe_run_cli() -> Option<u8> needs {
         return .None
     }
     match args[0] {
-        "probe" => .Some(cli_probe())
-        "parse" => .Some(cli_parse(args))
-        "search" => .Some(cli_search(args))
-        "trigger" => .Some(cli_trigger(args))
-        "import-curl" => .Some(cli_import_curl(args))
-        "install-chrome-host" => .Some(cli_install_chrome_host(args))
-        "--help" | "-h" => .Some(cli_help())
+        "probe" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_probe())
+        }
+        "parse" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_parse(args))
+        }
+        "eval" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_eval(args))
+        }
+        "search" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_search(args))
+        }
+        "trigger" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_trigger(args))
+        }
+        "import-curl" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_import_curl(args))
+        }
+        "install-chrome-host" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_install_chrome_host(args))
+        }
+        "--help" | "-h" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_help())
+        }
         _ => .None
     }
 }
@@ -35,6 +60,7 @@ priv fn cli_help() -> u8 needs { std.sys.Stdio } {
     write_line("  vein --headless-all <DIR>")
     write_line("  vein trigger <price-check|item-search|toggle|settings|ping|quit>")
     write_line("  vein parse [--file PATH]")
+    write_line("  vein eval [--rules smart|ee2|both] [--league <NAME>] [--tolerance <PCT>] [--listing-status <STATUS>] [--market-replay]")
     write_line("  vein search --league <NAME> [--file PATH]")
     write_line("  vein import-curl [--file PATH]")
     write_line("  vein install-chrome-host [--extension-id ID] [--binary PATH]")
@@ -119,21 +145,25 @@ priv fn read_item_arg(args: [str]) -> str needs { std.sys.Host, std.sys.Stdio, s
     if text.trim().is_empty() { vein_overlay.DEMO_RARE_TEXT.clone() } else { text }
 }
 
-priv fn cli_parse(args: [str]) -> u8 needs { std.sys.Host, std.sys.Stdio, std.sys.Fs } {
-    let raw = read_item_arg(args)
-    let db = load_stat_database() ?? (empty_stat_database() ?? return 1u8)
+priv fn cli_parse_active_check(raw: str, settings: vein_platform.AppSettings) -> Option<vein_overlay.ActiveCheck> needs { std.sys.Host, std.sys.Stdio, std.sys.Fs } {
+    let db = load_stat_database() ?? (empty_stat_database() ?? return .None)
     let item_db = load_item_database()
     let anoint = load_anointment_database()
-    let settings = load_settings_or_default()
     let loc_cache: Map<str, vein_core.LocaleDb> = Map.new()
     let loc_db = resolve_locale_db(raw, settings.game_language, mut loc_cache)
-    let check = match build_active_check_with_locale(raw, settings, db, item_db, loc_db, anoint, vein_core.SmartRuleSet.default_rules(), .None, .None, 0) {
-        .Ok(c) => c
+    match build_active_check_with_locale(raw, settings, db, item_db, loc_db, anoint, vein_core.SmartRuleSet.default_rules(), .None, .None, 0) {
+        .Ok(c) => .Some(c)
         .Err(err) => {
             write_line("parse error: $err")
-            return 1u8
+            .None
         }
     }
+}
+
+priv fn cli_parse(args: [str]) -> u8 needs { std.sys.Host, std.sys.Stdio, std.sys.Fs } {
+    let raw = read_item_arg(args)
+    let settings = load_settings_or_default()
+    let .Some(check) = cli_parse_active_check(raw, settings) else { return 1u8 }
     let title = check.item.name.clone() ?? (check.item.base_type.clone() ?? check.item.item_class.clone())
     write_line("title: $title")
     write_line("base: ${check.item.base_type ?? ""}")
@@ -163,18 +193,7 @@ priv fn cli_search(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.s
     let raw = read_item_arg(args)
     let settings = load_settings_or_default()
     settings.league = league.clone()
-    let db = load_stat_database() ?? (empty_stat_database() ?? return 1u8)
-    let item_db = load_item_database()
-    let anoint = load_anointment_database()
-    let loc_cache: Map<str, vein_core.LocaleDb> = Map.new()
-    let loc_db = resolve_locale_db(raw, settings.game_language, mut loc_cache)
-    let check = match build_active_check_with_locale(raw, settings, db, item_db, loc_db, anoint, vein_core.SmartRuleSet.default_rules(), .None, .None, 0) {
-        .Ok(c) => c
-        .Err(err) => {
-            write_line("parse error: $err")
-            return 1u8
-        }
-    }
+    let .Some(check) = cli_parse_active_check(raw, settings) else { return 1u8 }
     let creds = load_credentials_or_default()
     let (outcome, ms) = execute_trade_search(creds, league, check.build_request(), settings.max_fetch_listings, settings.primary_currency)
     match outcome {

@@ -14,9 +14,11 @@ test "navigation and settings tab changes update the model" {
 test "settings text, toggles, and hotkey fields apply" {
     let model = apply(Model {}, .SetLeague("Dawn of the Hunt"))
     assert model.settings.league == "Dawn of the Hunt"
-    let model = apply(model, .SetHold("  alt+f  "))
+    let model = apply(model, .StartRecordHotkey(.Hold))
+    let model = apply(model, .CommitRecordedHotkey("  alt+f  "))
     assert model.settings.hotkey_hold is .Some("alt+f")
-    let model = apply(model, .SetLocked("   "))
+    let model = apply(model, .StartRecordHotkey(.Locked))
+    let model = apply(model, .CommitRecordedHotkey("   "))
     assert model.settings.hotkey_locked is .None
     let model = apply(model, .SetStatFillPercent("80"))
     assert model.settings.stat_fill_percent == 50
@@ -36,12 +38,14 @@ test "chat and regex rows add, edit, and remove" {
     let model = apply(Model {}, .AddChat)
     let model = apply(model, .ChatCommand(6, "/hideout"))
     assert model.settings.chat_commands[6].command == "/hideout"
-    let model = apply(model, .ChatHotkey(6, "f5"))
+    let model = apply(model, .StartRecordHotkey(.Chat(6)))
+    let model = apply(model, .CommitRecordedHotkey("f5"))
     assert model.settings.chat_commands[6].hotkey is .Some("f5")
     let model = apply(model, .ChatSubmit(6, false))
     assert !model.settings.chat_commands[6].submit
     let before = model.settings.chat_commands.len()
-    let model = apply(model, .RemoveChat(6))
+    let model = apply(model, .RequestRemoveChat(6))
+    let model = apply(model, .ConfirmPendingDelete)
     assert model.settings.chat_commands.len() == before - 1
 
     let model = apply(Model {}, .AddRegex)
@@ -49,17 +53,13 @@ test "chat and regex rows add, edit, and remove" {
     assert model.settings.regex_hotkeys[0].pattern == "!no regen"
     let model = apply(model, .RegexPaste(0, true))
     assert model.settings.regex_hotkeys[0].paste
-    let model = apply(model, .RemoveRegex(0))
+    let model = apply(model, .RequestRemoveRegex(0))
+    let model = apply(model, .ConfirmPendingDelete)
     assert model.settings.regex_hotkeys.is_empty()
 }
 
-test "theme picker, onboarding, and external effects" {
-    let model = apply(Model {}, .OpenThemeSelector)
-    assert model.theme_selector.open
-    let model = apply(model, .PickTheme("nord"))
-    assert model.settings.theme == "nord"
-    assert !model.theme_selector.open
-    let model = apply(model, .OpenOnboarding)
+test "onboarding and external effects" {
+    let model = apply(Model {}, .OpenOnboarding)
     assert model.onboarding_open
     let model = apply(model, .CloseOnboarding)
     assert !model.onboarding_open
@@ -143,10 +143,6 @@ test "shortcut recorder, footer league confirm, and disclosures update state" {
 
     let m = apply(m, .ChatDesc(0, "Warp home"))
     assert m.settings.chat_commands[0].description == "Warp home"
-    let m = apply(m, .ToggleThemeDropdown)
-    assert m.theme_selector.open
-    let m = apply(m, .ToggleThemeDropdown)
-    assert !m.theme_selector.open
     let m = apply(m, .ToggleManualSession)
     assert m.manual_session_expanded
 }

@@ -3,6 +3,100 @@ namespace vein_core
 // Unified PoE 2 clipboard item parser backed by `LocaleStrings` across all 10 languages.
 // Implementation is split into `item_header.blood`, `item_props.blood`, and `item_mods.blood`.
 
+priv fn normalize_item_names_locale(mut item: ParsedItem, active_locale_db: Option<LocaleDb>) {
+    let .Some(ldb) = active_locale_db else { return }
+    if item.name is .Some(loc_n) {
+        if ldb.normalize_item_name(loc_n, item.rarity) is .Some(en_n) {
+            item.localized_name = .Some(loc_n.clone())
+            item.name = .Some(en_n)
+        }
+    }
+    if item.base_type is .Some(loc_b) {
+        if ldb.normalize_item_name(loc_b, item.rarity) is .Some(en_b) {
+            if item.localized_name is .None {
+                item.localized_name = .Some(loc_b.clone())
+            }
+            item.base_type = .Some(en_b)
+        }
+    }
+}
+
+priv fn is_non_affix_item(item: ParsedItem) -> bool {
+    item.rarity is .Some(.Currency)
+        || item.rarity is .Some(.Gem)
+        || item.category is .Some(.SkillGem)
+        || item.category is .Some(.SupportGem)
+        || item.category is .Some(.MetaGem)
+        || item.category is .Some(.UncutGem)
+}
+
+priv fn parse_waystone_tier_from_base(mut item: ParsedItem) {
+    if !(item.category is .Some(.Waystone)) || item.waystone.tier is .Some(_) {
+        return
+    }
+    let .Some(bt) = item.base_type else { return }
+    let lower = ascii_lower_str(bt.trim())
+    if !lower.starts_with("waystone (tier ") {
+        return
+    }
+    if parse_first_u32(bt) is .Some(t) && t >= 1 && t <= 16 {
+        item.waystone.tier = .Some(t)
+    }
+}
+
+priv fn parse_unidentified_tier_line(line: str, mut item: ParsedItem) -> bool {
+    let lower = ascii_lower_str(line.trim())
+    if !lower.starts_with("unidentified (tier ") {
+        return false
+    }
+    if parse_first_u32(line) is .Some(t) {
+        item.unidentified_tier = .Some(t)
+        item.flags.unidentified = true
+        return true
+    }
+    false
+}
+
+priv fn parse_body_section(
+    lines: Vec<str>,
+    stats: StatDatabase,
+    active_locale_db: Option<LocaleDb>,
+    ls: LocaleStrings,
+    mut item: ParsedItem,
+    mut in_modifiers: bool,
+) {
+    if (lines.len() == 1 && (ls.match_flag(lines[0], mut item) || parse_unidentified_tier_line(lines[0], mut item)))
+        || parse_price_note_locale(lines, ls, mut item)
+        || parse_requirements_locale(lines, ls, mut item)
+        || parse_sockets_locale(lines, ls, mut item)
+        || parse_granted_skill_section_locale(lines, stats, active_locale_db, ls, mut item)
+    {
+        return
+    }
+    if parse_item_level_locale(lines, ls, mut item) {
+        if !in_modifiers && lines.len() > 1 {
+            let _ = parse_property_locale(lines, ls, mut item)
+        }
+        return
+    }
+    if !in_modifiers && parse_property_locale(lines, ls, mut item) {
+        return
+    }
+    if is_non_affix_item(item) && !is_modifier_section(lines) {
+        return
+    }
+    if is_modifier_section(lines) || in_modifiers || item.rarity is .Some(_) {
+        if !is_flavor_text_section(lines, item) {
+            in_modifiers = true
+            parse_modifier_section_locale(lines, stats, active_locale_db, ls, mut item)
+        }
+        return
+    }
+    for li in 0..lines.len() {
+        item.unparsed.push(lines[li].clone())
+    }
+}
+
 priv fn parse_item_core(
     input: str,
     eff_lang: GameLang,
@@ -22,68 +116,15 @@ priv fn parse_item_core(
     }
     let header_lines = clean_lines_locale(raw_sections[0], ls)
     parse_header_locale(header_lines, ls, mut item)?
-
-    // Normalize localized item name / base type to canonical English refName.
-    if active_locale_db is .Some(ldb) {
-        if item.name is .Some(loc_n) {
-            if ldb.normalize_item_name(loc_n, item.rarity) is .Some(en_n) {
-                item.localized_name = .Some(loc_n.clone())
-                item.name = .Some(en_n)
-            }
-        }
-        if item.base_type is .Some(loc_b) {
-            if ldb.normalize_item_name(loc_b, item.rarity) is .Some(en_b) {
-                if item.localized_name is .None {
-                    item.localized_name = .Some(loc_b.clone())
-                }
-                item.base_type = .Some(en_b)
-            }
-        }
-    }
-
+    normalize_item_names_locale(mut item, active_locale_db)
     apply_item_db_metadata(mut item, items_db)
+    parse_waystone_tier_from_base(mut item)
 
     let in_modifiers = false
     for i in 1..raw_sections.len() {
         let lines = clean_lines_locale(raw_sections[i], ls)
-        if lines.len() == 0 { continue }
-        if (lines.len() == 1 && ls.match_flag(lines[0], mut item))
-            || parse_price_note_locale(lines, ls, mut item)
-            || parse_requirements_locale(lines, ls, mut item)
-            || parse_sockets_locale(lines, ls, mut item)
-            || parse_granted_skill_section_locale(lines, stats, active_locale_db, ls, mut item)
-        {
-            continue
-        }
-        if parse_item_level_locale(lines, ls, mut item) {
-            // Synthetic or merged sections can combine `Quality:`/`Armour:` with `Item Level:` without `--------`.
-            if !in_modifiers && lines.len() > 1 {
-                let _ = parse_property_locale(lines, ls, mut item)
-            }
-            continue
-        }
-        if !in_modifiers && parse_property_locale(lines, ls, mut item) {
-            continue
-        }
-        let is_non_affix_item = item.rarity is .Some(.Currency)
-            || item.rarity is .Some(.Gem)
-            || item.category is .Some(.SkillGem)
-            || item.category is .Some(.SupportGem)
-            || item.category is .Some(.MetaGem)
-            || item.category is .Some(.UncutGem)
-        if is_non_affix_item && !is_modifier_section(lines) {
-            continue
-        }
-        if is_modifier_section(lines) || in_modifiers || item.rarity is .Some(_) {
-            if is_flavor_text_section(lines, item) {
-                continue
-            }
-            in_modifiers = true
-            parse_modifier_section_locale(lines, stats, active_locale_db, ls, mut item)
-        } else {
-            for li in 0..lines.len() {
-                item.unparsed.push(lines[li].clone())
-            }
+        if lines.len() > 0 {
+            parse_body_section(lines, stats, active_locale_db, ls, mut item, mut in_modifiers)
         }
     }
     resolve_magic_base_type(mut item, items_db, active_locale_db)
@@ -92,11 +133,6 @@ priv fn parse_item_core(
 
 pub fn parse_item(input: str, stats: StatDatabase) -> Result<ParsedItem, i32> {
     parse_item_core(input, .En, stats, .None, .None)
-}
-
-/// Parses a PoE 2 clipboard item, optionally enriching missing category/base metadata from `ItemDatabase`.
-pub fn parse_item_with_db(input: str, stats: StatDatabase, items_db: Option<ItemDatabase>) -> Result<ParsedItem, i32> {
-    parse_item_core(input, .En, stats, items_db, .None)
 }
 
 /// Parses a PoE 2 clipboard item in any of the 10 supported languages.

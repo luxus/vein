@@ -1,31 +1,340 @@
 namespace vein_app
 
+priv fn queue_active_check_search(mut model: Model, move next: vein_overlay.ActiveCheck) {
+    let req = next.build_request()
+    let browser_url = next.browser_url()
+    next.outcome = .Searching { browser_url }
+    let league = next.league.clone()
+    let currency = next.primary_currency.clone()
+    model.phase = .Active { check: next }
+    model.active_request_seq += 1
+    model.pending_effects.push(.RunPriceSearch {
+        request: req
+        league
+        max_fetch: model.settings.max_fetch_listings
+        currency
+        seq: model.active_request_seq
+    })
+}
+
+priv fn apply_dismiss_popup(mut model: Model) {
+    if model.pending_delete is .Some(_) {
+        model.pending_delete = .None
+    } else if model.recording_hotkey is .Some(_) {
+        model.recording_hotkey = .None
+    } else if model.theme_selector.open {
+        model.settings.theme = model.theme_selector.original_theme.clone()
+        model.theme_selector.open = false
+    } else if model.listing_dropdown_open {
+        model.listing_dropdown_open = false
+    } else if model.widgets_open {
+        model.widgets_open = false
+    } else if model.onboarding_open || model.screen is .Guide {
+        dismiss_onboarding_state(mut model)
+    } else {
+        model.league_confirm_armed = false
+        model.refresh_confirm_armed = false
+        model.refresh_confirm_until_ms = 0
+        model.popup_hovered_listing = .None
+        model.pending_effects.push(.CloseApp)
+    }
+}
+
+priv fn apply_popup_numeric_msg(mut model: Model, move msg: Msg) {
+    let .Active { check } = model.phase else { return }
+    let next = check.clone()
+    match move msg {
+        .ToggleNumeric(kind) => {
+            let field = next.item_filters.field(kind)
+            let zero_prefers_exc = kind is .Armour || kind is .Evasion || kind is .EnergyShield
+            field.toggle(zero_prefers_exc)
+            next.item_filters.set_field(kind, field)
+        }
+        .SetNumericMin(kind, text) => {
+            let field = next.item_filters.field(kind)
+            field.min_text = text
+            if !field.min_text.trim().is_empty() && field.mode is .Off { field.mode = .Include }
+            next.item_filters.set_field(kind, field)
+        }
+        .SetNumericMax(kind, text) => {
+            let field = next.item_filters.field(kind)
+            field.max_text = text
+            if !field.max_text.trim().is_empty() && field.mode is .Off { field.mode = .Include }
+            next.item_filters.set_field(kind, field)
+        }
+        _ => {}
+    }
+    model.phase = .Active { check: next }
+}
+
+priv fn apply_popup_mod_msg(mut model: Model, move msg: Msg) {
+    let .Active { check } = model.phase else { return }
+    let next = check.clone()
+    let save_hist = false
+    match move msg {
+        .CycleMod(index) => {
+            next.apply_mod_cycle(index)
+            next.min_match_count = next.effective_min_match_count()
+        }
+        .ExcludeMod(index) => {
+            next.apply_mod_exclude(index)
+            next.min_match_count = next.effective_min_match_count()
+        }
+        .ToggleModOrigin(index) => next.apply_mod_origin_toggle(index)
+        .ToggleModPseudoGroup(index) => {
+            next.apply_mod_pseudo_group_toggle(index)
+            next.min_match_count = next.effective_min_match_count()
+        }
+        .CycleMinMatchCount => {
+            next.cycle_min_match_count()
+            save_hist = true
+        }
+        .ToggleOpenAffix => {
+            let _ = next.toggle_open_affix_filter()
+            next.min_match_count = next.effective_min_match_count()
+            save_hist = true
+        }
+        .SetModMin(index, text) => {
+            if index < next.mods.len() {
+                next.mods[index].min_text = text
+                if !next.mods[index].min_text.trim().is_empty() && next.mods[index].mode is .Off {
+                    next.mods[index].mode = .Include
+                }
+            }
+        }
+        .SetModMax(index, text) => {
+            if index < next.mods.len() {
+                next.mods[index].max_text = text
+                if !next.mods[index].max_text.trim().is_empty() && next.mods[index].mode is .Off {
+                    next.mods[index].mode = .Include
+                }
+            }
+        }
+        _ => {}
+    }
+    let hist_copy: Option<vein_overlay.ActiveCheck> = if save_hist { .Some(next.clone()) } else { .None }
+    model.phase = .Active { check: next }
+    if hist_copy is .Some(hc) { update_active_history(mut model, hc) }
+}
+
+priv fn apply_open_browser(mut model: Model) {
+    let url = if model.screen is .Search {
+        selected_search_browser_url(mut model)
+    } else if model.phase is .Active { check } {
+        check.browser_url()
+    } else {
+        vein_trade.trade2_browser_url(model.settings.league, .None)
+    }
+    if !url.is_empty() { model.pending_effects.push(.OpenUrl { url }) }
+}
+
+priv fn apply_travel_hideout(mut model: Model, index: u64) {
+    let .Active { check } = model.phase else { return }
+    let travel_req: Option<(str, str, str)> = match check.outcome {
+        .Results { result } if index < result.listings.len() => {
+            let listing = result.listings[index]
+            match listing.hideout_token {
+                .Some(token) => .Some((listing.id.clone(), token.clone(), result.browser_url.clone()))
+                .None => .None
+            }
+        }
+        _ => .None
+    }
+    if travel_req is .Some((listing_id, token, ref_url)) {
+        let next = check.clone()
+        next.travel_status = .Pending { listing_id: listing_id.clone() }
+        model.phase = .Active { check: next }
+        model.pending_effects.push(.TravelHideout { listing_id, token, referer: .Some(ref_url) })
+    } else {
+        model.toast = "Listing has no hideout token"
+    }
+}
+
+priv fn apply_adjust_active_mod_roll(mut model: Model, delta_pct: f64) {
+    if !(model.screen is .Popup) || model.popup_focus_pane != 0u8 { return }
+    let .Active { check } = model.phase else { return }
+    let idx = model.popup_mod_cursor
+    if idx >= check.mods.len() || !check.mods[idx].has_value { return }
+    let .Some(bv) = check.mods[idx].base_value else { return }
+    let next = check.clone()
+    let cur_val = (try std.num.parse_f64(next.mods[idx].min_text.trim())).ok() ?? bv
+    let updated = cur_val + bv * delta_pct
+    let clamped = if updated < 0.0 { 0.0 } else { updated }
+    next.mods[idx].min_text = vein_overlay.format_amount(std.f64.round(clamped))
+    if next.mods[idx].mode is .Off { next.mods[idx].mode = .Include }
+    model.phase = .Active { check: next }
+}
+
+priv fn apply_scroll_active_pane(mut model: Model, delta_y: f32) {
+    let key: u64 = if model.widgets_open {
+        model.scroll_key_widgets
+    } else {
+        match model.screen {
+            .Popup => if model.popup_focus_pane == 1u8 { model.scroll_key_results } else { model.scroll_key_mods }
+            .Search => model.scroll_key_search
+            .Settings => model.scroll_key_settings
+            .Wealth => model.scroll_key_wealth
+            _ => 0u64
+        }
+    }
+    if key != 0u64 {
+        model.pending_effects.push(.ScrollByDelta { key, delta_y })
+    }
+}
+
+priv fn apply_popup_go(mut model: Model, screen: Screen) {
+    if screen is .Themes {
+        model.screen = .Settings
+        model.settings_tab = .Appearance
+    } else if screen is .Guide {
+        open_onboarding_state(mut model)
+    } else {
+        model.screen = screen
+    }
+    model.toast = ""
+    model.league_confirm_armed = false
+    model.refresh_confirm_armed = false
+    model.refresh_confirm_until_ms = 0
+    model.recording_hotkey = .None
+    model.listing_dropdown_open = false
+    if model.screen is .Search {
+        model.item_search.league = model.settings.league.clone()
+        model.item_search.primary_currency = model.settings.primary_currency.clone()
+        model.focus_search_field = true
+    } else if model.screen is .Wealth {
+        model.pending_effects.push(.LoadWealth { league: model.settings.league.clone() })
+    }
+}
+
+priv fn apply_popup_ext_link_msg(mut model: Model, move msg: Msg) -> bool {
+    match move msg {
+        .OpenBrowser => apply_open_browser(mut model)
+        .OpenWiki => {
+            if model.phase is .Active { check } {
+                if vein_overlay.item_wiki_db_query(check.item) is .Some(name) { model.pending_effects.push(.OpenUrl { url: vein_trade.poe2wiki_url(name) }) }
+            }
+        }
+        .OpenDb => {
+            if model.phase is .Active { check } {
+                if vein_overlay.item_wiki_db_query(check.item) is .Some(name) { model.pending_effects.push(.OpenUrl { url: vein_trade.poe2db_url(name) }) }
+            }
+        }
+        .OpenCoE => {
+            if model.phase is .Active { check } { model.pending_effects.push(.OpenUrl { url: vein_trade.craft_of_exile_poe2_url(check.raw_text) }) }
+        }
+        .OpenNinja(url) => { if !url.is_empty() { model.pending_effects.push(.OpenUrl { url }) } }
+        _ => return false
+    }
+    true
+}
+
+priv fn apply_popup_apply_relax(mut model: Model, action: vein_overlay.RelaxAction) {
+    if model.phase is .Active { check } {
+        let next = check.clone()
+        vein_overlay.apply_relax_action(mut next, action)
+        model.search_anim_start_ms = model.anim_now_ms
+        model.popup_hovered_listing = .None
+        model.popup_listing_cursor = 0
+        let hist_copy = next.clone()
+        queue_active_check_search(mut model, move next)
+        update_active_history(mut model, hist_copy)
+    }
+}
+
+priv fn apply_popup_select_history(mut model: Model, id: u64) {
+    for i in 0..model.check_history.len() {
+        if model.check_history[i].id == id {
+            model.active_history_id = id
+            model.popup_hovered_listing = .None
+            model.popup_listing_cursor = 0
+            model.popup_mod_cursor = 0
+            model.screen = .Popup
+            model.phase = .Active { check: model.check_history[i].check.clone() }
+            break
+        }
+    }
+}
+
+priv fn apply_popup_request_ml(mut model: Model) {
+    if model.phase is .Active { check } {
+        if check.ml_estimate is .Loading || check.raw_text.trim().is_empty() { return }
+        let next = check.clone()
+        next.ml_estimate = .Loading
+        model.ml_request_seq += 1
+        model.pending_effects.push(.RequestMlEstimate {
+            raw_text: next.raw_text.clone()
+            league: next.league.clone()
+            seq: model.ml_request_seq
+        })
+        model.phase = .Active { check: next }
+    }
+}
+
+priv fn apply_popup_dismiss_whisper(mut model: Model) {
+    model.recent_whisper = .None
+    if !model.telemetry.whispers.is_empty() {
+        let kept: Vec<vein_core.WhisperRecord> = []
+        for i in 1..model.telemetry.whispers.len() { kept.push(model.telemetry.whispers[i].clone()) }
+        model.telemetry.whispers = kept
+    }
+}
+
+priv fn apply_popup_cycle_status(mut model: Model) {
+    if model.phase is .Active { check } {
+        let next = check.clone()
+        let next_status = vein_overlay.next_listing_status(next.item_filters.listing_status)
+        next.item_filters.listing_status = next_status.clone()
+        if next.outcome is .ManualReady { .. } { next.outcome = .ManualReady { browser_url: next.browser_url() } }
+        model.phase = .Active { check: next }
+        model.toast = "Trade mode: ${vein_overlay.listing_status_label(next_status)}"
+    }
+}
+
+priv fn apply_popup_action_msg(move model: Model, move msg: Msg) -> Model {
+    match move msg {
+        .ApplyRelax(action) => apply_popup_apply_relax(mut model, action)
+        .SelectHistory(id) => apply_popup_select_history(mut model, id)
+        .TriggerSearch => {
+            if model.phase is .Active { check } {
+                model.popup_hovered_listing = .None
+                model.popup_listing_cursor = 0
+                queue_active_check_search(mut model, check.clone())
+            }
+        }
+        .RequestMlEstimate => apply_popup_request_ml(mut model)
+        .OpenBrowser => { let _ = apply_popup_ext_link_msg(mut model, .OpenBrowser) }
+        .OpenWiki => { let _ = apply_popup_ext_link_msg(mut model, .OpenWiki) }
+        .OpenDb => { let _ = apply_popup_ext_link_msg(mut model, .OpenDb) }
+        .OpenCoE => { let _ = apply_popup_ext_link_msg(mut model, .OpenCoE) }
+        .OpenNinja(u) => { let _ = apply_popup_ext_link_msg(mut model, .OpenNinja(u)) }
+        .CycleListingStatus => apply_popup_cycle_status(mut model)
+        .ToggleCollapseSellers => {
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.item_filters.collapse_sellers = !next.item_filters.collapse_sellers
+                queue_active_check_search(mut model, move next)
+            }
+        }
+        .CycleIndexedAge => {
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.item_filters.cycle_indexed_age()
+                queue_active_check_search(mut model, move next)
+            }
+        }
+        .TravelHideout(index) => apply_travel_hideout(mut model, index)
+        .DismissWhisper => apply_popup_dismiss_whisper(mut model)
+        .CopyWhisperReply(reply) => model.pending_effects.push(.CopyText { text: reply, toast: "Reply copied" })
+        .InjectWhisperReply(label, reply) => model.pending_effects.push(.InjectChat { text: reply, label: "Whisper: $label", submit: true })
+        other => return apply_secondary(move model, move other)
+    }
+    model
+}
+
 /// Applies one UI message purely, returning the updated model with any queued `Effect`s.
 pub fn apply(move model: Model, move msg: Msg) -> Model {
     match move msg {
-        .Go(screen) => {
-            if screen is .Themes {
-                model.screen = .Settings
-                model.settings_tab = .Appearance
-            } else if screen is .Guide {
-                open_onboarding_state(mut model)
-            } else {
-                model.screen = screen
-            }
-            model.toast = ""
-            model.league_confirm_armed = false
-            model.refresh_confirm_armed = false
-            model.refresh_confirm_until_ms = 0
-            model.recording_hotkey = .None
-            model.listing_dropdown_open = false
-            if model.screen is .Search {
-                model.item_search.league = model.settings.league.clone()
-                model.item_search.primary_currency = model.settings.primary_currency.clone()
-                model.focus_search_field = true
-            } else if model.screen is .Wealth {
-                model.pending_effects.push(.LoadWealth { league: model.settings.league.clone() })
-            }
-        }
+        .Go(screen) => apply_popup_go(mut model, screen)
         .SetSettingsTab(tab) => model.settings_tab = tab
         .ToggleSidebar => model.sidebar_open = !model.sidebar_open
         .OpenOnboarding => open_onboarding_state(mut model)
@@ -33,38 +342,8 @@ pub fn apply(move model: Model, move msg: Msg) -> Model {
         .SkipAwakening => skip_awakening_state(mut model)
         .OnboardingNext => advance_onboarding_state(mut model)
         .OnboardingPrev => retreat_onboarding_state(mut model)
-        .OnboardingGoStep(stage) => goto_onboarding_stage(mut model, stage)
         .ToggleOnboardingCurl => model.onboarding_curl_expanded = !model.onboarding_curl_expanded
-        .OpenThemeSelector => {
-            model.theme_selector.open = true
-            model.theme_selector.query = ""
-            model.theme_selector.original_theme = model.settings.theme.clone()
-        }
-        .CloseThemeSelector => {
-            model.theme_selector.open = false
-        }
-        .DismissPopup => {
-            if model.pending_delete is .Some(_) {
-                model.pending_delete = .None
-            } else if model.recording_hotkey is .Some(_) {
-                model.recording_hotkey = .None
-            } else if model.theme_selector.open {
-                model.settings.theme = model.theme_selector.original_theme.clone()
-                model.theme_selector.open = false
-            } else if model.listing_dropdown_open {
-                model.listing_dropdown_open = false
-            } else if model.widgets_open {
-                model.widgets_open = false
-            } else if model.onboarding_open || model.screen is .Guide {
-                dismiss_onboarding_state(mut model)
-            } else {
-                model.league_confirm_armed = false
-                model.refresh_confirm_armed = false
-                model.refresh_confirm_until_ms = 0
-                model.popup_hovered_listing = .None
-                model.pending_effects.push(.CloseApp)
-            }
-        }
+        .DismissPopup => apply_dismiss_popup(mut model)
         .CloseApp => {
             model.popup_hovered_listing = .None
             model.pending_effects.push(.CloseApp)
@@ -84,14 +363,7 @@ pub fn apply(move model: Model, move msg: Msg) -> Model {
         }
         .DragWindow { dx, dy } => {
             if model.canvas_overlay {
-                let (nx, ny) = clamp_card_origin(
-                    model.drag_start_card_x + dx,
-                    model.drag_start_card_y + dy,
-                    model.card_w,
-                    model.card_h,
-                    model.canvas_w,
-                    model.canvas_h,
-                )
+                let (nx, ny) = clamp_card_origin(model.drag_start_card_x + dx, model.drag_start_card_y + dy, model.card_w, model.card_h, model.canvas_w, model.canvas_h)
                 model.card_x = nx
                 model.card_y = ny
             } else {
@@ -101,411 +373,47 @@ pub fn apply(move model: Model, move msg: Msg) -> Model {
         .CopyUrl => {
             if model.phase is .Active { check } {
                 let url = check.browser_url()
-                if !url.is_empty() {
-                    model.pending_effects.push(.CopyText { text: url, toast: "Trade URL copied" })
-                } else {
-                    model.toast = "No trade URL yet"
-                }
+                if !url.is_empty() { model.pending_effects.push(.CopyText { text: url, toast: "Trade URL copied" }) } else { model.toast = "No trade URL yet" }
             }
         }
-
-        // Popup filters
-        .ToggleBaseType => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.item_filters.match_base_type = !next.item_filters.match_base_type
-                model.phase = .Active { check: next }
-            }
-        }
-        .CycleCorrupted => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.item_filters.cycle_corrupted()
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleAllFractured => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.toggle_all_fractured()
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleNumeric(kind) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let field = next.item_filters.field(kind)
-                let zero_prefers_exc = kind is .Armour || kind is .Evasion || kind is .EnergyShield
-                field.toggle(zero_prefers_exc)
-                next.item_filters.set_field(kind, field)
-                model.phase = .Active { check: next }
-            }
-        }
-        .SetNumericMin(kind, text) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let field = next.item_filters.field(kind)
-                field.min_text = text
-                if !field.min_text.trim().is_empty() && field.mode is .Off {
-                    field.mode = .Include
-                }
-                next.item_filters.set_field(kind, field)
-                model.phase = .Active { check: next }
-            }
-        }
-        .SetNumericMax(kind, text) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let field = next.item_filters.field(kind)
-                field.max_text = text
-                if !field.max_text.trim().is_empty() && field.mode is .Off {
-                    field.mode = .Include
-                }
-                next.item_filters.set_field(kind, field)
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleMatchSpirit => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.item_filters.match_spirit = !next.item_filters.match_spirit
-                model.phase = .Active { check: next }
-            }
-        }
-        .SetRarity(rarity) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let next_rarity: vein_overlay.RarityFilter = if next.item_filters.rarity_filter == rarity {
-                    .NonUnique
-                } else {
-                    rarity
-                }
-                next.item_filters.rarity_filter = vein_overlay.effective_rarity_filter(next_rarity, next.mods.view_of())
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleExactValues => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let next_exact = !next.item_filters.exact_values
-                next.set_tolerance(next_exact, model.settings.stat_fill_percent)
-                model.phase = .Active { check: next }
-            }
-        }
-        .CycleMod(index) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.apply_mod_cycle(index)
-                next.min_match_count = next.effective_min_match_count()
-                model.phase = .Active { check: next }
-            }
-        }
-        .ExcludeMod(index) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.apply_mod_exclude(index)
-                next.min_match_count = next.effective_min_match_count()
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleModOrigin(index) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.apply_mod_origin_toggle(index)
-                model.phase = .Active { check: next }
-            }
-        }
-        .ToggleModPseudoGroup(index) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.apply_mod_pseudo_group_toggle(index)
-                next.min_match_count = next.effective_min_match_count()
-                model.phase = .Active { check: next }
-            }
-        }
-        .CycleMinMatchCount => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.cycle_min_match_count()
-                let hist_copy = next.clone()
-                model.phase = .Active { check: next }
-                update_active_history(mut model, hist_copy)
-            }
-        }
-        .ToggleOpenAffix => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let _ = next.toggle_open_affix_filter()
-                next.min_match_count = next.effective_min_match_count()
-                let hist_copy = next.clone()
-                model.phase = .Active { check: next }
-                update_active_history(mut model, hist_copy)
-            }
-        }
-        .ApplyRelax(action) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                vein_overlay.apply_relax_action(mut next, action)
-                let req = next.build_request()
-                let browser_url = next.browser_url()
-                next.outcome = .Searching { browser_url }
-                model.active_request_seq += 1
-                model.search_anim_start_ms = model.anim_now_ms
-                model.popup_hovered_listing = .None
-                model.popup_listing_cursor = 0
-                let seq = model.active_request_seq
-                let league = next.league.clone()
-                let currency = next.primary_currency.clone()
-                let hist_copy = next.clone()
-                model.phase = .Active { check: next }
-                update_active_history(mut model, hist_copy)
-                model.pending_effects.push(.RunPriceSearch {
-                    request: req
-                    league
-                    max_fetch: model.settings.max_fetch_listings
-                    currency
-                    seq
-                })
-            }
-        }
-        .SelectHistory(id) => {
-            for i in 0..model.check_history.len() {
-                if model.check_history[i].id == id {
-                    model.active_history_id = id
-                    model.popup_hovered_listing = .None
-                    model.popup_listing_cursor = 0
-                    model.popup_mod_cursor = 0
-                    model.screen = .Popup
-                    model.phase = .Active { check: model.check_history[i].check.clone() }
-                    break
-                }
-            }
-        }
-        .SetModMin(index, text) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                if index < next.mods.len() {
-                    next.mods[index].min_text = text
-                    if !next.mods[index].min_text.trim().is_empty() && next.mods[index].mode is .Off {
-                        next.mods[index].mode = .Include
-                    }
-                }
-                model.phase = .Active { check: next }
-            }
-        }
-        .SetModMax(index, text) => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                if index < next.mods.len() {
-                    next.mods[index].max_text = text
-                    if !next.mods[index].max_text.trim().is_empty() && next.mods[index].mode is .Off {
-                        next.mods[index].mode = .Include
-                    }
-                }
-                model.phase = .Active { check: next }
-            }
-        }
-        .TriggerSearch => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let req = next.build_request()
-                let browser_url = next.browser_url()
-                next.outcome = .Searching { browser_url }
-                model.active_request_seq += 1
-                model.popup_hovered_listing = .None
-                model.popup_listing_cursor = 0
-                let seq = model.active_request_seq
-                let league = next.league.clone()
-                let currency = next.primary_currency.clone()
-                model.phase = .Active { check: next }
-                model.pending_effects.push(.RunPriceSearch {
-                    request: req
-                    league
-                    max_fetch: model.settings.max_fetch_listings
-                    currency
-                    seq
-                })
-            }
-        }
-        .OpenBrowser => {
-            if model.screen is .Search {
-                let url = selected_search_browser_url(mut model)
-                if !url.is_empty() {
-                    model.pending_effects.push(.OpenUrl { url })
-                }
-            } else if model.phase is .Active { check } {
-                let url = check.browser_url()
-                if !url.is_empty() {
-                    model.pending_effects.push(.OpenUrl { url })
-                }
-            } else {
-                let url = vein_trade.trade2_browser_url(model.settings.league.clone(), .None)
-                if !url.is_empty() {
-                    model.pending_effects.push(.OpenUrl { url })
-                }
-            }
-        }
-        .OpenWiki => {
-            if model.phase is .Active { check } {
-                if vein_overlay.item_wiki_db_query(check.item) is .Some(name) {
-                    model.pending_effects.push(.OpenUrl { url: vein_trade.poe2wiki_url(name) })
-                }
-            }
-        }
-        .OpenDb => {
-            if model.phase is .Active { check } {
-                if vein_overlay.item_wiki_db_query(check.item) is .Some(name) {
-                    model.pending_effects.push(.OpenUrl { url: vein_trade.poe2db_url(name) })
-                }
-            }
-        }
-        .OpenCoE => {
-            if model.phase is .Active { check } {
-                model.pending_effects.push(.OpenUrl { url: vein_trade.craft_of_exile_poe2_url(check.raw_text) })
-            }
-        }
-        .OpenNinja(url) => {
-            if !url.is_empty() {
-                model.pending_effects.push(.OpenUrl { url })
-            }
-        }
-        .CycleListingStatus => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                let next_status = vein_overlay.next_listing_status(next.item_filters.listing_status)
-                next.item_filters.listing_status = next_status.clone()
-                if next.outcome is .ManualReady { .. } {
-                    next.outcome = .ManualReady { browser_url: next.browser_url() }
-                }
-                model.phase = .Active { check: next }
-                model.toast = "Trade mode: ${vein_overlay.listing_status_label(next_status)}"
-            }
-        }
-        .ToggleCollapseSellers => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.item_filters.collapse_sellers = !next.item_filters.collapse_sellers
-                let req = next.build_request()
-                let browser_url = next.browser_url()
-                next.outcome = .Searching { browser_url }
-                let league = next.league.clone()
-                let currency = next.primary_currency.clone()
-                model.phase = .Active { check: next }
-                model.active_request_seq += 1
-                model.pending_effects.push(.RunPriceSearch {
-                    request: req
-                    league
-                    max_fetch: model.settings.max_fetch_listings
-                    currency
-                    seq: model.active_request_seq
-                })
-            }
-        }
-        .CycleIndexedAge => {
-            if model.phase is .Active { check } {
-                let next = check.clone()
-                next.item_filters.cycle_indexed_age()
-                let req = next.build_request()
-                let browser_url = next.browser_url()
-                next.outcome = .Searching { browser_url }
-                let league = next.league.clone()
-                let currency = next.primary_currency.clone()
-                model.phase = .Active { check: next }
-                model.active_request_seq += 1
-                model.pending_effects.push(.RunPriceSearch {
-                    request: req
-                    league
-                    max_fetch: model.settings.max_fetch_listings
-                    currency
-                    seq: model.active_request_seq
-                })
-            }
-        }
-        .TravelHideout(index) => {
-            if model.phase is .Active { check } {
-                let travel_req: Option<(str, str, str)> = if check.outcome is .Results { result } {
-                    if index < result.listings.len() {
-                        let listing = result.listings[index]
-                        if listing.hideout_token is .Some(token) {
-                            .Some((listing.id.clone(), token.clone(), result.browser_url.clone()))
-                        } else {
-                            .None
-                        }
-                    } else {
-                        .None
-                    }
-                } else {
-                    .None
-                }
-                if travel_req is .Some((listing_id, token, ref_url)) {
-                    let next = check.clone()
-                    next.travel_status = .Pending { listing_id: listing_id.clone() }
-                    model.phase = .Active { check: next }
-                    model.pending_effects.push(.TravelHideout {
-                        listing_id
-                        token
-                        referer: .Some(ref_url)
-                    })
-                } else {
-                    model.toast = "Listing has no hideout token"
-                }
-            }
-        }
-        .DismissWhisper => {
-            model.recent_whisper = .None
-            if !model.telemetry.whispers.is_empty() {
-                let kept: Vec<vein_core.WhisperRecord> = []
-                for i in 1..model.telemetry.whispers.len() {
-                    kept.push(model.telemetry.whispers[i].clone())
-                }
-                model.telemetry.whispers = kept
-            }
-        }
-        .CopyWhisperReply(reply) => {
-            model.pending_effects.push(.CopyText { text: reply, toast: "Reply copied" })
-        }
-        .InjectWhisperReply(label, reply) => {
-            model.pending_effects.push(.InjectChat { text: reply, label: "Whisper: $label", submit: true })
-        }
-        .AdjustActiveModRoll(delta_pct) => {
-            if model.screen is .Popup && model.popup_focus_pane == 0u8 {
-                if model.phase is .Active { check } {
-                    let idx = model.popup_mod_cursor
-                    if idx < check.mods.len() && check.mods[idx].has_value {
-                        let next = check.clone()
-                        let m = next.mods[idx]
-                        if m.base_value is .Some(bv) {
-                            let cur_val = (try std.num.parse_f64(m.min_text.trim())).ok() ?? bv
-                            let updated = cur_val + bv * delta_pct
-                            let clamped = if updated < 0.0 { 0.0 } else { updated }
-                            let rounded = std.f64.round(clamped)
-                            next.mods[idx].min_text = vein_overlay.format_amount(rounded)
-                            if next.mods[idx].mode is .Off {
-                                next.mods[idx].mode = .Include
-                            }
-                            model.phase = .Active { check: next }
-                        }
-                    }
-                }
-            }
-        }
-        .ScrollActivePane(delta_y) => {
-            let key: u64 = if model.widgets_open {
-                model.scroll_key_widgets
-            } else {
-                match model.screen {
-                    .Popup => if model.popup_focus_pane == 1u8 { model.scroll_key_results } else { model.scroll_key_mods }
-                    .Search => model.scroll_key_search
-                    .Settings => model.scroll_key_settings
-                    .Wealth => model.scroll_key_wealth
-                    _ => 0u64
-                }
-            }
-            if key != 0u64 {
-                model.pending_effects.push(.ScrollByDelta { key, delta_y })
-            }
-        }
-        other => return apply_secondary(move model, move other)
+        .ToggleBaseType => apply_popup_item_flag_msg(mut model, .ToggleBaseType)
+        .CycleCorrupted => apply_popup_item_flag_msg(mut model, .CycleCorrupted)
+        .ToggleAllFractured => apply_popup_item_flag_msg(mut model, .ToggleAllFractured)
+        .ToggleMatchSpirit => apply_popup_item_flag_msg(mut model, .ToggleMatchSpirit)
+        .SetRarity(r) => apply_popup_item_flag_msg(mut model, .SetRarity(r))
+        .ToggleExactValues => apply_popup_item_flag_msg(mut model, .ToggleExactValues)
+        .ToggleNumeric(k) => apply_popup_numeric_msg(mut model, .ToggleNumeric(k))
+        .SetNumericMin(k, t) => apply_popup_numeric_msg(mut model, .SetNumericMin(k, t))
+        .SetNumericMax(k, t) => apply_popup_numeric_msg(mut model, .SetNumericMax(k, t))
+        .CycleMod(i) => apply_popup_mod_msg(mut model, .CycleMod(i))
+        .ExcludeMod(i) => apply_popup_mod_msg(mut model, .ExcludeMod(i))
+        .ToggleModOrigin(i) => apply_popup_mod_msg(mut model, .ToggleModOrigin(i))
+        .ToggleModPseudoGroup(i) => apply_popup_mod_msg(mut model, .ToggleModPseudoGroup(i))
+        .CycleMinMatchCount => apply_popup_mod_msg(mut model, .CycleMinMatchCount)
+        .ToggleOpenAffix => apply_popup_mod_msg(mut model, .ToggleOpenAffix)
+        .SetModMin(i, t) => apply_popup_mod_msg(mut model, .SetModMin(i, t))
+        .SetModMax(i, t) => apply_popup_mod_msg(mut model, .SetModMax(i, t))
+        .AdjustActiveModRoll(delta_pct) => apply_adjust_active_mod_roll(mut model, delta_pct)
+        .ScrollActivePane(delta_y) => apply_scroll_active_pane(mut model, delta_y)
+        other => return apply_popup_action_msg(move model, move other)
     }
     model
+}
+
+priv fn apply_popup_item_flag_msg(mut model: Model, move msg: Msg) {
+    let .Active { check } = model.phase else { return }
+    let next = check.clone()
+    match move msg {
+        .ToggleBaseType => next.item_filters.match_base_type = !next.item_filters.match_base_type
+        .CycleCorrupted => next.item_filters.cycle_corrupted()
+        .ToggleAllFractured => next.toggle_all_fractured()
+        .ToggleMatchSpirit => next.item_filters.match_spirit = !next.item_filters.match_spirit
+        .SetRarity(rarity) => {
+            let next_rarity: vein_overlay.RarityFilter = if next.item_filters.rarity_filter == rarity { .NonUnique } else { rarity }
+            next.item_filters.rarity_filter = vein_overlay.effective_rarity_filter(next_rarity, next.mods.view_of())
+        }
+        .ToggleExactValues => next.set_tolerance(!next.item_filters.exact_values, model.settings.stat_fill_percent)
+        _ => {}
+    }
+    model.phase = .Active { check: next }
 }

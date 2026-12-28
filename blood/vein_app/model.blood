@@ -30,6 +30,7 @@ pub enum Effect {
     RefreshEconomy { league: str, force: bool }
     FetchIcons { urls: Vec<str> }
     FetchItemHistory { item_id: u64, item_name: str, league: str, currency: str }
+    RequestMlEstimate { raw_text: str, league: str, seq: u64 }
     SaveCredentials { poesessid: str, cf_clearance: str, user_agent: str }
     PasteCurl
     CheckUpdates { auto_download: bool }
@@ -127,6 +128,7 @@ pub struct Model {
     pub toast: str = ""
     pub toast_until_ms: u64 = 0
     pub active_request_seq: u64 = 0
+    pub ml_request_seq: u64 = 0
     pub popup_focus_pane: u8 = 0
     pub popup_mod_cursor: u64 = 0
     pub popup_listing_cursor: u64 = 0
@@ -211,9 +213,6 @@ pub enum Msg {
     OnboardingPrev
     SkipAwakening
     ToggleOnboardingCurl
-    OnboardingGoStep(OnboardingStage)
-    OpenThemeSelector
-    CloseThemeSelector
     DismissPopup
     CloseApp
     Refresh
@@ -254,6 +253,7 @@ pub enum Msg {
     SetModMin(u64, str)
     SetModMax(u64, str)
     TriggerSearch
+    RequestMlEstimate
     OpenBrowser
     OpenWiki
     OpenDb
@@ -296,12 +296,11 @@ pub enum Msg {
     SetAlwaysIgnore(str)
     SetCurrency(str)
     ToggleRestore(bool)
-    ToggleDark(bool)
     ToggleReducedMotion(bool)
+    ToggleStartupSplash(bool)
     ToggleWiki(bool)
     TogglePoe2db(bool)
     ToggleCoe(bool)
-    ToggleUpdates(bool)
     SetUpdateMode(str)
     SetClientPath(str)
     DetectClientPath
@@ -318,10 +317,6 @@ pub enum Msg {
     OpenUpdateNotes(str)
 
     // Settings — Shortcuts
-    SetHold(str)
-    SetLocked(str)
-    SetSettingsKey(str)
-    SetSearchKey(str)
     SetHotkeyBackend(str)
     ResetShortcuts
     CopyHyprlandBind
@@ -329,11 +324,9 @@ pub enum Msg {
     // Settings — Chat Commands
     AddChat
     ResetChat
-    RemoveChat(u64)
     RequestRemoveChat(u64)
     ChatCommand(u64, str)
     ChatDesc(u64, str)
-    ChatHotkey(u64, str)
     ChatSubmit(u64, bool)
 
     // Shortcut recorder & UI disclosure toggles
@@ -342,7 +335,6 @@ pub enum Msg {
     CancelRecordHotkey
     ClearHotkey(HotkeyTarget)
     ClickFooterLeague
-    ToggleThemeDropdown
     ToggleManualSession
     ToggleListingDropdown
     SetScrollOffset(u64, f32, f32)
@@ -350,7 +342,6 @@ pub enum Msg {
     // Settings — Regex Hotkeys
     AddRegex
     ResetRegex
-    RemoveRegex(u64)
     RequestRemoveRegex(u64)
     ConfirmPendingDelete
     CancelPendingDelete
@@ -379,9 +370,6 @@ pub enum Msg {
     ToggleRightClickExcludeMod(bool)
     ToggleStashScroll(bool)
     ToggleStashScrollReverse(bool)
-    SetFindItemKey(str)
-    SetOpenWikiKey(str)
-    SetOpenCoeKey(str)
     SetWaystoneRegex(str)
     ToggleCompactListings(bool)
     ToggleGamepad(bool)
@@ -391,16 +379,10 @@ pub enum Msg {
     ToggleWhisperHud(bool)
     ToggleZoneReminder(bool)
     SyncAccountData
-    LoadWealthData
     LogActiveWealthItem
     SaveWealthSnapshot
     CopyDiagnostics
     ClearDiagnostics
-
-    // Themes
-    SetThemeFilter(str)
-    PickTheme(str)
-    CancelThemePicker
 
     // Widget Hub (Stopwatch, Regex Builder, Cheat Sheets, Notes, History, XP)
     Widget(WidgetMsg)

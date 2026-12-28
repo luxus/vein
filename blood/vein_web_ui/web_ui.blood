@@ -186,17 +186,19 @@ priv fn build_custom_check(raw: str, db: vein_core.StatDatabase, now_unix: u64) 
     let rules = vein_core.SmartRuleSet.default_rules()
     let chk = vein_overlay.ActiveCheck.new_with_layers(
         item,
-        trimmed,
-        DEMO_LEAGUE,
-        12,
-        0.9,
-        "securable",
-        "exalted",
-        .Smart,
-        vein_core.PreselectOverrides {},
-        .None,
-        .None,
         rules,
+        .None,
+        .None,
+        trimmed,
+        vein_overlay.CheckSettings {
+            league: DEMO_LEAGUE
+            copy_ms: 12
+            tolerance: 0.9
+            listing_status: "securable"
+            primary_currency: "exalted"
+            mode: .Smart
+            overrides: vein_core.PreselectOverrides {}
+        },
         .None,
         .None,
     )

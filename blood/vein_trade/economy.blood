@@ -8,7 +8,6 @@ priv const ECONOMY_CONNECT_TIMEOUT_MS: u64 = 5_000
 priv const ECONOMY_TOTAL_TIMEOUT_MS: u64 = 12_000
 priv const ECONOMY_USER_AGENT: str = DEFAULT_USER_AGENT
 pub const DEFAULT_ECONOMY_TTL_SECS: u64 = 86_400
-pub const STARTUP_ECONOMY_MIN_AGE_SECS: u64 = 300
 priv const STATS_MAX_CACHE_BYTES: u64 = 16 * 1024 * 1024
 priv const CIRCUIT_BREAKER_THRESHOLD: u64 = 2
 
@@ -144,27 +143,7 @@ pub fn EconomySnapshot.lookup(
         .None => .None
     }
     if !snapshot.name_index.is_empty() {
-        let lower_needle = std.text.ascii_lower_str(needle)
-        let .Some(candidates) = snapshot.name_index.get_view(lower_needle) else { return .None }
-        let fallback: Option<EconomyEntry> = .None
-        for k in 0..candidates.len() {
-            let idx = candidates[k]
-            if idx >= snapshot.entries.len() {
-                continue
-            }
-            let entry = snapshot.entries[idx]
-            if bt_needle is .Some(bt_trimmed) {
-                if entry.base_type is .Some(entry_bt) {
-                    if entry_bt.eq_ignore_ascii_case(bt_trimmed) {
-                        return .Some(entry.clone())
-                    }
-                }
-            }
-            if fallback.is_none() {
-                fallback = .Some(entry.clone())
-            }
-        }
-        return fallback
+        return lookup_indexed(snapshot, std.text.ascii_lower_str(needle), bt_needle)
     }
     let fallback: Option<EconomyEntry> = .None
     for i in 0..snapshot.entries.len() {
@@ -172,12 +151,33 @@ pub fn EconomySnapshot.lookup(
         if !entry.name.eq_ignore_ascii_case(needle) {
             continue
         }
-        if bt_needle is .Some(bt_trimmed) {
-            if entry.base_type is .Some(entry_bt) {
-                if entry_bt.eq_ignore_ascii_case(bt_trimmed) {
-                    return .Some(entry.clone())
-                }
-            }
+        if entry_matches_base_type(entry, bt_needle) {
+            return .Some(entry.clone())
+        }
+        if fallback.is_none() {
+            fallback = .Some(entry.clone())
+        }
+    }
+    fallback
+}
+
+priv fn entry_matches_base_type(entry: EconomyEntry, bt_needle: Option<str>) -> bool {
+    let .Some(bt_trimmed) = bt_needle else { return false }
+    let .Some(entry_bt) = entry.base_type else { return false }
+    entry_bt.eq_ignore_ascii_case(bt_trimmed)
+}
+
+priv fn lookup_indexed(snapshot: EconomySnapshot, lower_needle: str, bt_needle: Option<str>) -> Option<EconomyEntry> {
+    let .Some(candidates) = snapshot.name_index.get_view(lower_needle) else { return .None }
+    let fallback: Option<EconomyEntry> = .None
+    for k in 0..candidates.len() {
+        let idx = candidates[k]
+        if idx >= snapshot.entries.len() {
+            continue
+        }
+        let entry = snapshot.entries[idx]
+        if entry_matches_base_type(entry, bt_needle) {
+            return .Some(entry.clone())
         }
         if fallback.is_none() {
             fallback = .Some(entry.clone())
@@ -439,169 +439,225 @@ priv fn economy_get_limited(
     .Ok(body)
 }
 
+priv struct EconomyFetchState {
+    pub entries: Vec<EconomyEntry> = []
+    pub seen_ninja: Map<str, bool> = Map.new<str, bool>()
+    pub seen_uniques: Map<str, bool> = Map.new<str, bool>()
+    pub last_err: Option<TradeError> = .None
+    pub div_to_ex: f64 = 0.0
+    pub div_to_chaos: f64 = 0.0
+    pub ninja_count: u64 = 0
+    pub scout_count: u64 = 0
+}
+
+priv fn next_failure_count(failures: u64, err: TradeError) -> u64 {
+    if is_circuit_breaker_error(err) { failures + 1 } else { 0 }
+}
+
+priv fn update_currency_rates(rates: CurrencyRates, mut div_to_ex: f64, mut div_to_chaos: f64) {
+    if rates.divine_to_exalted > 0.0 && std.f64.is_finite(rates.divine_to_exalted) {
+        div_to_ex = rates.divine_to_exalted
+    }
+    if rates.divine_to_chaos > 0.0 && std.f64.is_finite(rates.divine_to_chaos) {
+        div_to_chaos = rates.divine_to_chaos
+    }
+}
+
+priv fn resolve_effective_rate(scout: f64, fallback: f64) -> f64 {
+    if std.f64.is_finite(scout) && scout > 0.0 { scout } else { fallback }
+}
+
+priv fn push_deduped_exchange(
+    parsed: [EconomyEntry],
+    mut seen: Map<str, bool>,
+    mut entries: Vec<EconomyEntry>,
+) -> u64 {
+    let added: u64 = 0
+    for j in 0..parsed.len() {
+        let e = parsed[j]
+        let key = "${std.text.ascii_lower_str(e.category)}::${std.text.ascii_lower_str(e.name)}"
+        if seen.lookup(key).is_some() {
+            continue
+        }
+        seen.insert(key, true)
+        added += 1
+        entries.push(e.clone())
+    }
+    added
+}
+
+priv fn push_deduped_uniques(
+    parsed: [EconomyEntry],
+    mut seen: Map<str, bool>,
+    mut entries: Vec<EconomyEntry>,
+) -> u64 {
+    let added: u64 = 0
+    for j in 0..parsed.len() {
+        let e = parsed[j]
+        let key = unique_dedup_key(e.name, e.base_type)
+        if seen.lookup(key).is_some() {
+            continue
+        }
+        seen.insert(key, true)
+        added += 1
+        entries.push(e.clone())
+    }
+    added
+}
+
+priv fn fetch_category_body(
+    client: EconomyClient,
+    url: str,
+    source_label: str,
+    mut failures: u64,
+    mut last_err: Option<TradeError>,
+) -> Option<str> needs { http.Client } {
+    match economy_get_limited(client, url, source_label) {
+        .Ok(b) => {
+            failures = 0
+            .Some(b)
+        }
+        .Err(err) => {
+            failures = next_failure_count(failures, err)
+            last_err = .Some(err)
+            .None
+        }
+    }
+}
+
+priv fn fetch_ninja_exchange_entries(
+    client: EconomyClient,
+    league: str,
+    league_slug: str,
+    mut state: EconomyFetchState,
+) -> u64 needs { http.Client } {
+    let failures: u64 = 0
+    for i in 0..POE_NINJA_EXCHANGE_CATEGORIES.len() {
+        if failures >= CIRCUIT_BREAKER_THRESHOLD {
+            break
+        }
+        let cat = POE_NINJA_EXCHANGE_CATEGORIES[i]
+        let url = build_ninja_url(client.ninja_base, league, cat)
+        let .Some(body) = fetch_category_body(client, url, "poe.ninja", mut failures, mut state.last_err) else {
+            continue
+        }
+        match parse_ninja_exchange_overview(body, cat, league_slug) {
+            .Ok((parsed_entries, rates)) => {
+                if cat == "Currency" {
+                    update_currency_rates(rates, mut state.div_to_ex, mut state.div_to_chaos)
+                }
+                state.ninja_count += push_deduped_exchange(
+                    parsed_entries.view_of(),
+                    mut state.seen_ninja,
+                    mut state.entries,
+                )
+            }
+            .Err(err) => state.last_err = .Some(err)
+        }
+    }
+    failures
+}
+
+priv fn fetch_ninja_stash_entries(
+    client: EconomyClient,
+    league: str,
+    league_slug: str,
+    initial_failures: u64,
+    mut state: EconomyFetchState,
+) needs { http.Client } {
+    let failures = initial_failures
+    for i in 0..POE_NINJA_STASH_CATEGORIES.len() {
+        if failures >= CIRCUIT_BREAKER_THRESHOLD {
+            break
+        }
+        let cat = POE_NINJA_STASH_CATEGORIES[i]
+        let url = build_ninja_stash_url(client.ninja_base, league, cat)
+        let .Some(body) = fetch_category_body(client, url, "poe.ninja", mut failures, mut state.last_err) else {
+            continue
+        }
+        match parse_ninja_stash_item_overview(body, cat, league_slug, state.div_to_ex, state.div_to_chaos) {
+            .Ok(parsed_entries) => {
+                state.ninja_count += push_deduped_uniques(
+                    parsed_entries.view_of(),
+                    mut state.seen_uniques,
+                    mut state.entries,
+                )
+            }
+            .Err(err) => state.last_err = .Some(err)
+        }
+    }
+}
+
+priv fn fetch_scout_unique_entries(
+    client: EconomyClient,
+    league: str,
+    initial_failures: u64,
+    effective_div_ex: f64,
+    effective_div_chaos: f64,
+    mut state: EconomyFetchState,
+) needs { http.Client } {
+    let failures = initial_failures
+    for i in 0..POE2SCOUT_UNIQUE_CATEGORIES.len() {
+        if failures >= CIRCUIT_BREAKER_THRESHOLD {
+            break
+        }
+        let cat = POE2SCOUT_UNIQUE_CATEGORIES[i]
+        let url = build_scout_uniques_url(client.scout_base, league, cat)
+        let .Some(body) = fetch_category_body(client, url, "poe2scout", mut failures, mut state.last_err) else {
+            continue
+        }
+        match parse_scout_uniques(body, cat, effective_div_ex, effective_div_chaos) {
+            .Ok(parsed_entries) => {
+                state.scout_count += push_deduped_uniques(
+                    parsed_entries.view_of(),
+                    mut state.seen_uniques,
+                    mut state.entries,
+                )
+            }
+            .Err(err) => state.last_err = .Some(err)
+        }
+    }
+}
+
 /// Fetches a full `EconomySnapshot` combining `poe.ninja` exchange/stash and `poe2scout` uniques.
 pub fn EconomyClient.fetch_league_snapshot(
     client: EconomyClient,
     league: str,
 ) -> Result<EconomySnapshot, TradeError> needs { http.Client, std.sys.Clock } {
-    let entries: Vec<EconomyEntry> = []
-    let seen_ninja = Map.new<str, bool>()
-    let seen_uniques = Map.new<str, bool>()
-    let last_err: Option<TradeError> = .None
-    let div_to_ex = 0.0
-    let div_to_chaos = 0.0
+    let state = EconomyFetchState {}
     let league_slug = ninja_league_slug(league)
 
-    let ninja_count: u64 = 0
-    let ninja_failures: u64 = 0
-    for i in 0..POE_NINJA_EXCHANGE_CATEGORIES.len() {
-        if ninja_failures >= CIRCUIT_BREAKER_THRESHOLD {
-            break
-        }
-        let cat = POE_NINJA_EXCHANGE_CATEGORIES[i]
-        let url = build_ninja_url(client.ninja_base, league, cat)
-        match economy_get_limited(client, url, "poe.ninja") {
-            .Ok(body) => {
-                ninja_failures = 0
-                match parse_ninja_exchange_overview(body, cat, league_slug) {
-                    .Ok((parsed_entries, rates)) => {
-                        if cat == "Currency" {
-                            if rates.divine_to_exalted > 0.0 && std.f64.is_finite(rates.divine_to_exalted) {
-                                div_to_ex = rates.divine_to_exalted
-                            }
-                            if rates.divine_to_chaos > 0.0 && std.f64.is_finite(rates.divine_to_chaos) {
-                                div_to_chaos = rates.divine_to_chaos
-                            }
-                        }
-                        for j in 0..parsed_entries.len() {
-                            let e = parsed_entries[j]
-                            let key = "${std.text.ascii_lower_str(e.category)}::${std.text.ascii_lower_str(e.name)}"
-                            if seen_ninja.lookup(key).is_some() {
-                                continue
-                            }
-                            seen_ninja.insert(key, true)
-                            ninja_count += 1
-                            entries.push(e.clone())
-                        }
-                    }
-                    .Err(err) => last_err = .Some(err)
-                }
-            }
-            .Err(err) => {
-                if is_circuit_breaker_error(err) {
-                    ninja_failures += 1
-                } else {
-                    ninja_failures = 0
-                }
-                last_err = .Some(err)
-            }
-        }
-    }
-
-    for i in 0..POE_NINJA_STASH_CATEGORIES.len() {
-        if ninja_failures >= CIRCUIT_BREAKER_THRESHOLD {
-            break
-        }
-        let cat = POE_NINJA_STASH_CATEGORIES[i]
-        let url = build_ninja_stash_url(client.ninja_base, league, cat)
-        match economy_get_limited(client, url, "poe.ninja") {
-            .Ok(body) => {
-                ninja_failures = 0
-                match parse_ninja_stash_item_overview(body, cat, league_slug, div_to_ex, div_to_chaos) {
-                    .Ok(parsed_entries) => {
-                        for j in 0..parsed_entries.len() {
-                            let e = parsed_entries[j]
-                            let key = unique_dedup_key(e.name, e.base_type)
-                            if seen_uniques.lookup(key).is_some() {
-                                continue
-                            }
-                            seen_uniques.insert(key, true)
-                            ninja_count += 1
-                            entries.push(e.clone())
-                        }
-                    }
-                    .Err(err) => last_err = .Some(err)
-                }
-            }
-            .Err(err) => {
-                if is_circuit_breaker_error(err) {
-                    ninja_failures += 1
-                } else {
-                    ninja_failures = 0
-                }
-                last_err = .Some(err)
-            }
-        }
-    }
+    let ninja_failures = fetch_ninja_exchange_entries(client, league, league_slug, mut state)
+    fetch_ninja_stash_entries(client, league, league_slug, ninja_failures, mut state)
 
     let scout_failures: u64 = 0
     let scout_rates: Option<CurrencyRates> = match fetch_scout_league_rates(client, league) {
-        .Ok(r) => {
-            scout_failures = 0
-            r
-        }
+        .Ok(r) => r
         .Err(err) => {
-            if is_circuit_breaker_error(err) {
-                scout_failures += 1
-            }
-            last_err = .Some(err)
+            scout_failures = next_failure_count(0, err)
+            state.last_err = .Some(err)
             .None
         }
     }
     let effective_div_ex = match scout_rates {
-        .Some(r) if std.f64.is_finite(r.divine_to_exalted) && r.divine_to_exalted > 0.0 => r.divine_to_exalted
-        _ => div_to_ex
+        .Some(r) => resolve_effective_rate(r.divine_to_exalted, state.div_to_ex)
+        .None => state.div_to_ex
     }
     let effective_div_chaos = match scout_rates {
-        .Some(r) if std.f64.is_finite(r.divine_to_chaos) && r.divine_to_chaos > 0.0 => r.divine_to_chaos
-        _ => div_to_chaos
+        .Some(r) => resolve_effective_rate(r.divine_to_chaos, state.div_to_chaos)
+        .None => state.div_to_chaos
     }
-    if div_to_ex <= 0.0 {
-        div_to_ex = effective_div_ex
+    if state.div_to_ex <= 0.0 {
+        state.div_to_ex = effective_div_ex
     }
-    if div_to_chaos <= 0.0 {
-        div_to_chaos = effective_div_chaos
-    }
-
-    let scout_count: u64 = 0
-    for i in 0..POE2SCOUT_UNIQUE_CATEGORIES.len() {
-        if scout_failures >= CIRCUIT_BREAKER_THRESHOLD {
-            break
-        }
-        let cat = POE2SCOUT_UNIQUE_CATEGORIES[i]
-        let url = build_scout_uniques_url(client.scout_base, league, cat)
-        match economy_get_limited(client, url, "poe2scout") {
-            .Ok(body) => {
-                scout_failures = 0
-                match parse_scout_uniques(body, cat, effective_div_ex, effective_div_chaos) {
-                    .Ok(parsed_entries) => {
-                        for j in 0..parsed_entries.len() {
-                            let e = parsed_entries[j]
-                            let key = unique_dedup_key(e.name, e.base_type)
-                            if seen_uniques.lookup(key).is_some() {
-                                continue
-                            }
-                            seen_uniques.insert(key, true)
-                            scout_count += 1
-                            entries.push(e.clone())
-                        }
-                    }
-                    .Err(err) => last_err = .Some(err)
-                }
-            }
-            .Err(err) => {
-                if is_circuit_breaker_error(err) {
-                    scout_failures += 1
-                } else {
-                    scout_failures = 0
-                }
-                last_err = .Some(err)
-            }
-        }
+    if state.div_to_chaos <= 0.0 {
+        state.div_to_chaos = effective_div_chaos
     }
 
-    if entries.is_empty() {
-        if last_err is .Some(err) {
+    fetch_scout_unique_entries(client, league, scout_failures, effective_div_ex, effective_div_chaos, mut state)
+
+    if state.entries.is_empty() {
+        if state.last_err is .Some(err) {
             return .Err(err)
         }
     }
@@ -609,11 +665,11 @@ pub fn EconomyClient.fetch_league_snapshot(
     let snap = EconomySnapshot {
         league: league.clone()
         updated_at_unix: now_unix_secs()
-        divine_to_exalted: finite_pos_or_zero(div_to_ex)
-        divine_to_chaos: finite_pos_or_zero(div_to_chaos)
-        ninja_count: ninja_count
-        scout_count: scout_count
-        entries: entries
+        divine_to_exalted: finite_pos_or_zero(state.div_to_ex)
+        divine_to_chaos: finite_pos_or_zero(state.div_to_chaos)
+        ninja_count: state.ninja_count
+        scout_count: state.scout_count
+        entries: state.entries
         schema_version: ECONOMY_SCHEMA_VERSION
         name_index: Map.new<str, Vec<u64>>()
     }

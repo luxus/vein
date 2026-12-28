@@ -174,13 +174,6 @@ pub fn is_poe2_window(win: ActiveWindow) -> bool {
         || title.contains("path of exile 2")
 }
 
-/// Returns whether the given window is Path of Exile 2 or `vein` itself.
-pub fn is_poe2_or_self_window(win: ActiveWindow) -> bool {
-    let class = std.text.ascii_lower_str(win.class)
-    let title = std.text.ascii_lower_str(win.title)
-    is_poe2_window(win) || class.contains("vein") || title.contains("vein")
-}
-
 /// Converts a canonical shortcut string into Hyprland `(mods, key)` syntax.
 pub fn format_hyprland_shortcut(spec: str) -> Option<(str, str)> {
     let trimmed = spec.trim()
@@ -369,126 +362,80 @@ priv fn contains_ws(s: str) -> bool {
     false
 }
 
+priv struct LuaBindSpec {
+    exe: str
+    guard_fn: str
+    trigger: str
+    desc: str
+}
+
+priv fn push_lua_bind(mut entries: Vec<str>, spec: Option<str>, target: LuaBindSpec) -> u64 {
+    let .Some(raw) = spec else { return 0 }
+    let .Some(chord) = format_hyprland_lua_chord(raw) else { return 0 }
+    entries.push("hl.bind(\"$chord\", function() if not ${target.guard_fn}() then return { ok = false } end; hl.exec_cmd(\"${target.exe} trigger ${target.trigger}\"); return { ok = true } end, { auto_consuming = true, description = \"${target.desc}\" })")
+    1
+}
+
 priv fn build_lua_apply_script(exe_path: str, settings: AppSettings) -> (str, u64) {
     let exe = if contains_ws(exe_path) { "'$exe_path'" } else { exe_path.clone() }
     let entries: Vec<str> = []
     let count: u64 = 0
-
-    if settings.hotkey_hold is .Some(spec) {
-        if format_hyprland_lua_chord(spec) is .Some(chord) {
-            entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2_or_self() then return { ok = false } end; hl.exec_cmd(\"$exe trigger price-check-locked\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Price Check (Toggle)\" })")
-            count += 1
-        }
-    }
-
-    if settings.hotkey_locked is .Some(spec) {
-        if format_hyprland_lua_chord(spec) is .Some(chord) {
-            entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2_or_self() then return { ok = false } end; hl.exec_cmd(\"$exe trigger price-check-locked\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Price Check (Keep Open)\" })")
-            count += 1
-        }
-    }
-
-    if settings.hotkey_settings is .Some(spec) {
-        if format_hyprland_lua_chord(spec) is .Some(chord) {
-            entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2_or_self() then return { ok = false } end; hl.exec_cmd(\"$exe trigger settings\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Open Settings\" })")
-            count += 1
-        }
-    }
-
-    if settings.hotkey_item_search is .Some(spec) {
-        if format_hyprland_lua_chord(spec) is .Some(chord) {
-            entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2_or_self() then return { ok = false } end; hl.exec_cmd(\"$exe trigger item-search\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Item Search\" })")
-            count += 1
-        }
-    }
-
+    count += push_lua_bind(mut entries, settings.hotkey_hold, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "price-check-locked", desc: "Vein: Price Check (Toggle)" })
+    count += push_lua_bind(mut entries, settings.hotkey_locked, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "price-check-locked", desc: "Vein: Price Check (Keep Open)" })
+    count += push_lua_bind(mut entries, settings.hotkey_settings, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "settings", desc: "Vein: Open Settings" })
+    count += push_lua_bind(mut entries, settings.hotkey_item_search, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "item-search", desc: "Vein: Item Search" })
     for i in 0..settings.chat_commands.len() {
         let cmd = settings.chat_commands[i]
         if is_valid_macro_id(cmd.id) {
-            if cmd.hotkey is .Some(spec) {
-                if format_hyprland_lua_chord(spec) is .Some(chord) {
-                    let id = cmd.id
-                    entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2() then return { ok = false } end; hl.exec_cmd(\"$exe trigger chat:$id\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Chat $id\" })")
-                    count += 1
-                }
-            }
+            count += push_lua_bind(mut entries, cmd.hotkey, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "chat:${cmd.id}", desc: "Vein: Chat ${cmd.id}" })
         }
     }
-
     for i in 0..settings.regex_hotkeys.len() {
         let rx = settings.regex_hotkeys[i]
         if is_valid_macro_id(rx.id) {
-            if rx.hotkey is .Some(spec) {
-                if format_hyprland_lua_chord(spec) is .Some(chord) {
-                    let id = rx.id
-                    entries.push("hl.bind(\"$chord\", function() if not __vein_is_poe2() then return { ok = false } end; hl.exec_cmd(\"$exe trigger regex:$id\"); return { ok = true } end, { auto_consuming = true, description = \"Vein: Regex $id\" })")
-                    count += 1
-                }
-            }
+            count += push_lua_bind(mut entries, rx.hotkey, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "regex:${rx.id}", desc: "Vein: Regex ${rx.id}" })
         }
     }
-
     let body = std.text.join(entries, ", ")
     let script = "$LUA_POE2_CHECK_FN if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end end; _G.__vein_binds = { $body }"
     (script, count)
+}
+
+priv fn apply_legacy_bind(
+    mut mgr: HyprlandHotkeyManager,
+    spec: Option<str>,
+    exe: str,
+    prefix: str,
+    trigger: str,
+) -> Result<u64, PlatformError> needs { LinuxNative } {
+    let .Some(raw) = spec else { return .Ok(0) }
+    let .Some((mods, key)) = format_hyprland_shortcut(raw) else { return .Ok(0) }
+    mgr.client.keyword("$prefix $mods, $key, exec, $exe trigger $trigger")?
+    if trigger == "price-check-hold" {
+        mgr.client.keyword("bindrn $mods, $key, exec, $exe trigger price-check-hold-release")?
+    }
+    record_registered(mut mgr, mods, key)
+    .Ok(1)
 }
 
 priv fn apply_legacy_keyword(mut mgr: HyprlandHotkeyManager, settings: AppSettings) -> Result<u64, PlatformError> needs { LinuxNative } {
     mgr.unbind_all()
     let exe = if contains_ws(mgr.exe_path) { "\"${mgr.exe_path}\"" } else { mgr.exe_path.clone() }
     let count: u64 = 0
-
-    if settings.hotkey_hold is .Some(spec) {
-        if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-            mgr.client.keyword("bindn $mods, $key, exec, $exe trigger price-check-hold")?
-            mgr.client.keyword("bindrn $mods, $key, exec, $exe trigger price-check-hold-release")?
-            record_registered(mut mgr, mods, key)
-            count += 1
-        }
-    }
-    if settings.hotkey_locked is .Some(spec) {
-        if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-            mgr.client.keyword("bindn $mods, $key, exec, $exe trigger price-check-locked")?
-            record_registered(mut mgr, mods, key)
-            count += 1
-        }
-    }
-    if settings.hotkey_settings is .Some(spec) {
-        if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-            mgr.client.keyword("bind $mods, $key, exec, $exe trigger settings")?
-            record_registered(mut mgr, mods, key)
-            count += 1
-        }
-    }
-    if settings.hotkey_item_search is .Some(spec) {
-        if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-            mgr.client.keyword("bind $mods, $key, exec, $exe trigger item-search")?
-            record_registered(mut mgr, mods, key)
-            count += 1
-        }
-    }
+    count += apply_legacy_bind(mut mgr, settings.hotkey_hold, exe, "bindn", "price-check-hold")?
+    count += apply_legacy_bind(mut mgr, settings.hotkey_locked, exe, "bindn", "price-check-locked")?
+    count += apply_legacy_bind(mut mgr, settings.hotkey_settings, exe, "bind", "settings")?
+    count += apply_legacy_bind(mut mgr, settings.hotkey_item_search, exe, "bind", "item-search")?
     for i in 0..settings.chat_commands.len() {
         let cmd = settings.chat_commands[i]
         if is_valid_macro_id(cmd.id) {
-            if cmd.hotkey is .Some(spec) {
-                if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-                    mgr.client.keyword("bindn $mods, $key, exec, $exe trigger chat:${cmd.id}")?
-                    record_registered(mut mgr, mods, key)
-                    count += 1
-                }
-            }
+            count += apply_legacy_bind(mut mgr, cmd.hotkey, exe, "bindn", "chat:${cmd.id}")?
         }
     }
     for i in 0..settings.regex_hotkeys.len() {
         let rx = settings.regex_hotkeys[i]
         if is_valid_macro_id(rx.id) {
-            if rx.hotkey is .Some(spec) {
-                if format_hyprland_shortcut(spec) is .Some((mods, key)) {
-                    mgr.client.keyword("bindn $mods, $key, exec, $exe trigger regex:${rx.id}")?
-                    record_registered(mut mgr, mods, key)
-                    count += 1
-                }
-            }
+            count += apply_legacy_bind(mut mgr, rx.hotkey, exe, "bindn", "regex:${rx.id}")?
         }
     }
     .Ok(count)

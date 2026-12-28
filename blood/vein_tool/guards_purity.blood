@@ -95,6 +95,149 @@ priv fn match_char_literal_end(raw: [u8], pos: u64) -> Option<u64> {
     .None
 }
 
+priv fn skip_line_comment(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
+    let pos = i
+    while pos < raw.len() && raw[pos] != '\n' {
+        out.push_byte(' ')
+        pos += 1
+    }
+    pos
+}
+
+priv fn skip_block_comment(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
+    out.push_byte(' ')
+    out.push_byte(' ')
+    let pos = i + 2
+    while pos < raw.len() {
+        if raw[pos] == '*' && pos + 1 < raw.len() && raw[pos + 1] == '/' {
+            out.push_byte(' ')
+            out.push_byte(' ')
+            return pos + 2
+        }
+        push_blank_or_nl(mut out, raw[pos])
+        pos += 1
+    }
+    pos
+}
+
+priv fn has_closing_hashes(raw: [u8], quote_pos: u64, hashes: u64) -> bool {
+    if quote_pos + 1 + hashes > raw.len() { return false }
+    for h in 0..hashes {
+        if raw[quote_pos + 1 + h] != '#' { return false }
+    }
+    true
+}
+
+priv fn skip_raw_string(raw: [u8], i: u64, hashes: u64, mut out: std.bytes.Bytes) -> u64 {
+    let open_len = 2 + hashes
+    for _k in 0..open_len { out.push_byte(' ') }
+    let pos = i + open_len
+    while pos < raw.len() {
+        if raw[pos] == '"' && has_closing_hashes(raw, pos, hashes) {
+            for _k in 0..(1 + hashes) { out.push_byte(' ') }
+            return pos + 1 + hashes
+        }
+        push_blank_or_nl(mut out, raw[pos])
+        pos += 1
+    }
+    pos
+}
+
+priv fn step_code_mode(
+    raw: [u8],
+    i: u64,
+    mut out: std.bytes.Bytes,
+    mut frames: Vec<InterpFrame>,
+    mut mode: u8,
+) -> u64 {
+    let ch = raw[i]
+    if ch == '/' && i + 1 < raw.len() && raw[i + 1] == '/' {
+        return skip_line_comment(raw, i, mut out)
+    }
+    if ch == '/' && i + 1 < raw.len() && raw[i + 1] == '*' {
+        return skip_block_comment(raw, i, mut out)
+    }
+    if match_raw_string_hashes(raw, i) is .Some(hashes) {
+        return skip_raw_string(raw, i, hashes, mut out)
+    }
+    if is_triple_quote(raw, i) {
+        out.push_str("   ")
+        mode = 2
+        return i + 3
+    }
+    if ch == '"' {
+        out.push_byte(' ')
+        mode = 1
+        return i + 1
+    }
+    if match_char_literal_end(raw, i) is .Some(end_pos) {
+        for _k in i..end_pos { out.push_byte(' ') }
+        return end_pos
+    }
+    if ch == '{' && frames.len() > 0 {
+        let last = frames.len() - 1
+        frames[last].brace_depth += 1
+        out.push_byte('{')
+        return i + 1
+    }
+    if ch == '}' && frames.len() > 0 {
+        return step_interp_close(mut out, mut frames, mut mode, i)
+    }
+    out.push_byte(ch)
+    i + 1
+}
+
+priv fn step_interp_close(
+    mut out: std.bytes.Bytes,
+    mut frames: Vec<InterpFrame>,
+    mut mode: u8,
+    i: u64,
+) -> u64 {
+    let last = frames.len() - 1
+    if frames[last].brace_depth > 0 {
+        frames[last].brace_depth -= 1
+        out.push_byte('}')
+        return i + 1
+    }
+    let frame = frames.pop() ?? InterpFrame { return_to_triple: false, brace_depth: 0 }
+    out.push_byte(' ')
+    mode = if frame.return_to_triple { 2 } else { 1 }
+    i + 1
+}
+
+priv fn step_string_mode(
+    raw: [u8],
+    i: u64,
+    mut out: std.bytes.Bytes,
+    mut frames: Vec<InterpFrame>,
+    mut mode: u8,
+) -> u64 {
+    let ch = raw[i]
+    if ch == '\\' && i + 1 < raw.len() {
+        push_blank_or_nl(mut out, ch)
+        push_blank_or_nl(mut out, raw[i + 1])
+        return i + 2
+    }
+    if ch == '$' && i + 1 < raw.len() && raw[i + 1] == '{' {
+        frames.push(InterpFrame { return_to_triple: mode == 2, brace_depth: 0 })
+        out.push_str("  ")
+        mode = 0
+        return i + 2
+    }
+    if mode == 2 && is_triple_quote(raw, i) {
+        out.push_str("   ")
+        mode = 0
+        return i + 3
+    }
+    if mode == 1 && ch == '"' {
+        out.push_byte(' ')
+        mode = 0
+        return i + 1
+    }
+    push_blank_or_nl(mut out, ch)
+    i + 1
+}
+
 /// Strips Blood comments (`//`, `/* */`), string literals (`"..."`, `"""..."""`,
 /// raw `r"..."`/`r#"..."#`), and char literals (`'...'`) while preserving exact
 /// line breaks and keeping code inside `${...}` string interpolations visible.
@@ -102,148 +245,14 @@ pub fn strip_blood_source(text: str) -> str {
     let raw: [u8] = text
     let out = std.bytes.Bytes.with_capacity(raw.len())
     let frames: Vec<InterpFrame> = []
-    // mode: 0 = code, 1 = normal string, 2 = triple-quoted string
     let mode: u8 = 0
     let i: u64 = 0
     while i < raw.len() {
-        let ch = raw[i]
-        if mode == 0 {
-            if ch == '/' && i + 1 < raw.len() && raw[i + 1] == '/' {
-                while i < raw.len() && raw[i] != '\n' {
-                    out.push_byte(' ')
-                    i += 1
-                }
-                continue
-            }
-            if ch == '/' && i + 1 < raw.len() && raw[i + 1] == '*' {
-                out.push_byte(' ')
-                out.push_byte(' ')
-                i += 2
-                while i < raw.len() {
-                    if raw[i] == '*' && i + 1 < raw.len() && raw[i + 1] == '/' {
-                        out.push_byte(' ')
-                        out.push_byte(' ')
-                        i += 2
-                        break
-                    }
-                    push_blank_or_nl(mut out, raw[i])
-                    i += 1
-                }
-                continue
-            }
-            if match_raw_string_hashes(raw, i) is .Some(hashes) {
-                let open_len = 2 + hashes
-                for _k in 0..open_len {
-                    out.push_byte(' ')
-                }
-                i += open_len
-                while i < raw.len() {
-                    if raw[i] == '"' {
-                        let matched = i + 1 + hashes <= raw.len()
-                        if matched {
-                            for h in 0..hashes {
-                                if raw[i + 1 + h] != '#' {
-                                    matched = false
-                                    break
-                                }
-                            }
-                        }
-                        if matched {
-                            for _k in 0..(1 + hashes) {
-                                out.push_byte(' ')
-                            }
-                            i += 1 + hashes
-                            break
-                        }
-                    }
-                    push_blank_or_nl(mut out, raw[i])
-                    i += 1
-                }
-                continue
-            }
-            if is_triple_quote(raw, i) {
-                out.push_byte(' ')
-                out.push_byte(' ')
-                out.push_byte(' ')
-                i += 3
-                mode = 2
-                continue
-            }
-            if ch == '"' {
-                out.push_byte(' ')
-                i += 1
-                mode = 1
-                continue
-            }
-            if match_char_literal_end(raw, i) is .Some(end_pos) {
-                for _k in i..end_pos {
-                    out.push_byte(' ')
-                }
-                i = end_pos
-                continue
-            }
-            if ch == '{' && frames.len() > 0 {
-                let last = frames.len() - 1
-                frames[last].brace_depth += 1
-                out.push_byte('{')
-                i += 1
-                continue
-            }
-            if ch == '}' && frames.len() > 0 {
-                let last = frames.len() - 1
-                if frames[last].brace_depth > 0 {
-                    frames[last].brace_depth -= 1
-                    out.push_byte('}')
-                } else {
-                    let frame = frames.pop() ?? InterpFrame {
-                        return_to_triple: false
-                        brace_depth: 0
-                    }
-                    out.push_byte(' ')
-                    mode = if frame.return_to_triple { 2 } else { 1 }
-                }
-                i += 1
-                continue
-            }
-            out.push_byte(ch)
-            i += 1
-            continue
+        i = if mode == 0 {
+            step_code_mode(raw, i, mut out, mut frames, mut mode)
+        } else {
+            step_string_mode(raw, i, mut out, mut frames, mut mode)
         }
-
-        // Inside normal ("...") or triple-quoted ("""...""") string.
-        if ch == '\\' && i + 1 < raw.len() {
-            push_blank_or_nl(mut out, raw[i])
-            push_blank_or_nl(mut out, raw[i + 1])
-            i += 2
-            continue
-        }
-        if ch == '$' && i + 1 < raw.len() && raw[i + 1] == '{' {
-            frames.push(InterpFrame {
-                return_to_triple: mode == 2
-                brace_depth: 0
-            })
-            out.push_byte(' ')
-            out.push_byte(' ')
-            i += 2
-            mode = 0
-            continue
-        }
-        if mode == 2 && is_triple_quote(raw, i) {
-            out.push_byte(' ')
-            out.push_byte(' ')
-            out.push_byte(' ')
-            i += 3
-            mode = 0
-            continue
-        }
-        if mode == 1 && ch == '"' {
-            out.push_byte(' ')
-            i += 1
-            mode = 0
-            continue
-        }
-        push_blank_or_nl(mut out, ch)
-        i += 1
     }
     (try out.to_str()).ok() ?? ""
 }
@@ -325,9 +334,7 @@ pub fn find_packed_semicolons_in_text(rel: str, text: str) -> Vec<str> {
     errors
 }
 
-/// Recursively forbids blocking filesystem, process, network, platform-FFI, HTTP,
-/// and sleep calls in UI view, widget, palette, scroll, and animation modules.
-pub fn check_view_event_loop_guards_at(app_dir: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
+priv fn collect_app_blood_files(app_dir: str) -> Vec<str> needs { std.sys.Fs } {
     if !is_dir(app_dir) {
         return []
     }
@@ -335,6 +342,13 @@ pub fn check_view_event_loop_guards_at(app_dir: str, root_base: str) -> Vec<str>
     let no_skip: [str; 0] = []
     let files: Vec<str> = []
     collect_files_rec_exts(app_dir, blood_ext, no_skip, mut files)
+    files
+}
+
+/// Recursively forbids blocking filesystem, process, network, platform-FFI, HTTP,
+/// and sleep calls in UI view, widget, palette, scroll, and animation modules.
+pub fn check_view_event_loop_guards_at(app_dir: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
+    let files = collect_app_blood_files(app_dir)
     let errors: Vec<str> = []
     for path in files {
         let rel = std.path.relative(root_base, path)
@@ -354,13 +368,7 @@ pub fn check_view_event_loop_guards(root: str) -> Vec<str> needs { std.sys.Fs } 
 /// Recursively forbids raw `ui.Color.(from_rgb|srgb|rgb|rgba|hex)(` calls across
 /// `vein_app` outside `palette.blood` and `*_tests.blood`.
 pub fn check_no_raw_colors_at(app_dir: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
-    if !is_dir(app_dir) {
-        return []
-    }
-    let blood_ext: [str; 1] = [".blood"]
-    let no_skip: [str; 0] = []
-    let files: Vec<str> = []
-    collect_files_rec_exts(app_dir, blood_ext, no_skip, mut files)
+    let files = collect_app_blood_files(app_dir)
     let errors: Vec<str> = []
     for path in files {
         let rel = std.path.relative(root_base, path)

@@ -54,6 +54,7 @@ pub struct ItemFilterSpec {
     pub rarity_filter: RarityFilter = .Any
     pub match_base_type: bool = true
     pub omit_category_when_exact_base: bool = false
+    pub waystone_category_map: bool = false
     pub ilvl_filter: Option<vein_trade.FilterRange> = .None
     pub quality_filter: Option<vein_trade.FilterRange> = .None
     pub req_lvl_filter: Option<vein_trade.FilterRange> = .None
@@ -62,6 +63,7 @@ pub struct ItemFilterSpec {
     pub energy_shield_filter: Option<vein_trade.FilterRange> = .None
     pub ward_filter: Option<vein_trade.FilterRange> = .None
     pub match_spirit: bool = true
+    pub spirit_min_override: Option<f64> = .None
     pub dps_filter: Option<vein_trade.FilterRange> = .None
     pub pdps_filter: Option<vein_trade.FilterRange> = .None
     pub edps_filter: Option<vein_trade.FilterRange> = .None
@@ -77,18 +79,19 @@ pub struct ItemFilterSpec {
     pub waystone_bonus: Option<vein_trade.FilterRange> = .None
     pub waystone_magic_monsters: Option<vein_trade.FilterRange> = .None
     pub waystone_rare_monsters: Option<vein_trade.FilterRange> = .None
-    pub corrupted_filter: CorruptedFilter = .Any
-    pub twice_corrupted_false: bool = false
-    pub identified_false: bool = false
-    pub fractured_false: bool = false
-    pub unidentified_tier_filter: Option<vein_trade.FilterRange> = .None
-    pub gem_level_filter: Option<vein_trade.FilterRange> = .None
-    pub gem_sockets_filter: Option<vein_trade.FilterRange> = .None
-    pub area_level_filter: Option<vein_trade.FilterRange> = .None
     pub collapse_sellers: bool = true
     pub indexed_age: Option<str> = .None
     pub min_roll_tolerance: f64 = 0.9
     pub min_match_count: Option<u64> = .None
+    pub gem_level_filter: Option<vein_trade.FilterRange> = .None
+    pub gem_sockets_filter: Option<vein_trade.FilterRange> = .None
+    pub area_level_filter: Option<vein_trade.FilterRange> = .None
+    pub unidentified_tier_filter: Option<vein_trade.FilterRange> = .None
+    pub corrupted_filter: CorruptedFilter = .Any
+    pub twice_corrupted_false: bool = false
+    pub identified_false: bool = false
+    pub veiled_true: bool = false
+    pub fractured_false: bool = false
 }
 
 /// Three-state filter mode for a modifier row (`Off`, `Include` in `AND`, `Exclude` in `NOT`).
@@ -165,190 +168,36 @@ pub fn suggest_max_bound(
     }
 }
 
-/// Builds a conservative `trade2` search request from a parsed PoE 2 item.
-pub fn build_search_request(item: vein_core.ParsedItem) -> vein_trade.TradeSearchRequest {
-    let tolerance = 0.9
-    let filters = default_item_filters(item, tolerance, "securable")
-    let mods = all_mod_filters(item, tolerance)
-    build_search_request_with_filters(item, filters, mods)
-}
-
-/// Builds a request using Smart Preselect v2 with the default `"securable"` listing status.
-pub fn build_search_request_preselect(
-    item: vein_core.ParsedItem,
-    mode: vein_core.PreselectMode,
-    overrides: vein_core.PreselectOverrides,
+/// Suggests an upper bound (`max`) for lower-is-better Unique modifiers using EE2 roll-span delta.
+pub fn suggest_unique_max_bound(
+    value: f64,
     tolerance: f64,
-) -> vein_trade.TradeSearchRequest {
-    build_search_request_preselect_with_status(item, mode, overrides, tolerance, "securable")
-}
-
-/// Builds a request using Smart Preselect v2 with an explicit `trade2` listing status.
-pub fn build_search_request_preselect_with_status(
-    item: vein_core.ParsedItem,
-    mode: vein_core.PreselectMode,
-    overrides: vein_core.PreselectOverrides,
-    tolerance: f64,
-    listing_status: str,
-) -> vein_trade.TradeSearchRequest {
-    let plan = vein_core.build_preselect_plan_full(item, mode, overrides)
-    let filters = default_item_filters(item, tolerance, listing_status)
-    filters.ilvl_filter = if plan.preselect_ilvl {
-        item.item_level.map { move level => range_min_only(level.to_f64()) }
-    } else {
-        .None
+    min_bound: Option<f64>,
+    max_bound: Option<f64>,
+    is_decimal: bool,
+) -> f64 {
+    let (norm_lo, norm_hi): (Option<f64>, Option<f64>) = match (min_bound, max_bound) {
+        (.Some(a), .Some(b)) => if a <= b { (.Some(a), .Some(b)) } else { (.Some(b), .Some(a)) }
+        _ => (min_bound, max_bound)
     }
-    let mods = plan_mod_filters(item, plan, tolerance)
-    build_search_request_with_filters(item, filters, mods)
-}
-
-priv fn default_item_filters(
-    item: vein_core.ParsedItem,
-    tolerance: f64,
-    listing_status: str,
-) -> ItemFilterSpec {
-    let modifiable = item.is_modifiable()
-    let rarity = item.rarity
-    ItemFilterSpec {
-        listing_status: listing_status.clone()
-        rarity_filter: RarityFilter.default_for_rarity(rarity)
-        match_base_type: rarity_matches(rarity, [.Unique, .Normal, .Currency, .Gem])
-        ilvl_filter: match rarity {
-            .Some(.Normal) => item.item_level.map { move level => range_min_only(level.to_f64()) }
-            .Some(.Magic) => if (item.item_level ?? 0) >= 78 {
-                item.item_level.map { move level => range_min_only(level.to_f64()) }
-            } else {
-                .None
-            }
-            _ => .None
+    if norm_lo is .Some(lo) && norm_hi is .Some(hi) && std.f64.abs(hi - lo) > 1e-6 {
+        if value <= lo + 1e-6 {
+            return value
         }
-        armour_filter: min_range(item.armour.armour_q20(item.quality, modifiable), tolerance)
-        evasion_filter: min_range(item.armour.evasion_q20(item.quality, modifiable), tolerance)
-        energy_shield_filter: min_range(item.armour.energy_shield_q20(item.quality, modifiable), tolerance)
-        dps_filter: item.weapon.total_dps_q20(item.quality, modifiable).map { move dps =>
-            range_min_only(vein_core.suggest_min_value(dps, tolerance))
-        }
-        waystone_tier: item.waystone.tier.map { move tier =>
-            vein_trade.FilterRange { min: .Some(tier.to_f64()), max: .Some(tier.to_f64()) }
-        }
-        corrupted_filter: if item.flags.corrupted { .Yes } else { .Any }
-        collapse_sellers: true
-        min_roll_tolerance: tolerance
+        let clamped = if tolerance < 0.5 { 0.5 } else if tolerance > 1.0 { 1.0 } else { tolerance }
+        let frac = 1.0 - clamped
+        let raw = value + (hi - lo) * frac
+        if raw > hi { raw = hi }
+        if raw < lo { raw = lo }
+        let scale = vein_core.ee2_decimal_scale(value, is_decimal)
+        let suggested = std.f64.ceil(raw * scale - 1e-9) / scale
+        return if suggested == 0.0 { 0.0 } else { suggested }
     }
-}
-
-priv fn all_mod_filters(item: vein_core.ParsedItem, tolerance: f64) -> Vec<ModFilterSpec> {
-    let is_unique = item.rarity is .Some(.Unique)
-    let mod_filters: Vec<ModFilterSpec> = []
-    for i in 0..item.modifiers.len() {
-        let modifier = item.modifiers[i]
-        let .Some(raw_id) = modifier.stat_id else { continue }
-        mod_filters.push(one_mod_filter(
-            raw_id,
-            modifier.alt_stat_ids.view_of(),
-            modifier.text,
-            modifier.values.view_of(),
-            modifier.lower_is_better,
-            is_unique,
-            tolerance,
-        ))
-    }
-    mod_filters
-}
-
-priv fn plan_mod_filters(
-    item: vein_core.ParsedItem,
-    plan: vein_core.PreselectPlan,
-    tolerance: f64,
-) -> Vec<ModFilterSpec> {
-    let is_unique = item.rarity is .Some(.Unique)
-    let mod_filters: Vec<ModFilterSpec> = []
-    for i in 0..plan.pseudo_mods.len() {
-        let pseudo = plan.pseudo_mods[i]
-        if !pseudo.preselected || pseudo.stat_id.is_empty() {
-            continue
-        }
-        let min: Option<f64> = if pseudo.exact_value {
-            .Some(pseudo.value)
-        } else {
-            .Some(vein_core.suggest_min_value_bounded(pseudo.value, tolerance, .None, .None))
-        }
-        mod_filters.push(ModFilterSpec {
-            stat_id: pseudo.stat_id.clone()
-            alt_stat_ids: []
-            mode: .Include
-            min: min
-            max: .None
-            match_exact_origin: false
-        })
-    }
-    for i in 0..item.modifiers.len() {
-        if i >= plan.selected_indices.len() || !plan.selected_indices[i] {
-            continue
-        }
-        let modifier = item.modifiers[i]
-        let .Some(raw_id) = modifier.stat_id else { continue }
-        mod_filters.push(one_mod_filter(
-            raw_id,
-            modifier.alt_stat_ids.view_of(),
-            modifier.text,
-            modifier.values.view_of(),
-            modifier.lower_is_better,
-            is_unique,
-            tolerance,
-        ))
-    }
-    mod_filters
-}
-
-priv fn one_mod_filter(
-    raw_id: str,
-    alt_source: [str],
-    mod_text: str,
-    values: [vein_core.ModValue],
-    lower_is_better: bool,
-    is_unique: bool,
-    tolerance: f64,
-) -> ModFilterSpec {
-    let stat_id = normalize_explicit(raw_id)
-    let alt_stat_ids: Vec<str> = Vec.with_capacity(alt_source.len())
-    for j in 0..alt_source.len() {
-        let normalized = normalize_explicit(alt_source[j])
-        if !normalized.is_empty() && normalized != stat_id && !alt_stat_ids.contains(normalized) {
-            alt_stat_ids.push(normalized)
-        }
-    }
-    let min: Option<f64> = .None
-    let max: Option<f64> = .None
-    if vein_core.mod_effective_value(values) is .Some(v) {
-        if lower_is_better || vein_core.is_negative_better_mod(mod_text, v.value) {
-            max = .Some(suggest_max_bound(v.value, tolerance, v.min, v.max))
-        } else if is_unique {
-            min = .Some(vein_core.suggest_unique_min_value(v.value, tolerance, v.min, v.max))
-        } else {
-            min = .Some(vein_core.suggest_min_value_bounded(v.value, tolerance, v.min, v.max))
-        }
-    }
-    ModFilterSpec {
-        stat_id: stat_id
-        alt_stat_ids: alt_stat_ids
-        mode: .Include
-        min: min
-        max: max
-        match_exact_origin: false
-    }
+    suggest_max_bound(value, tolerance, norm_lo, norm_hi)
 }
 
 priv fn range_min_only(min: f64) -> vein_trade.FilterRange {
     vein_trade.FilterRange { min: .Some(min), max: .None }
-}
-
-priv fn min_range(value: Option<u32>, tolerance: f64) -> Option<vein_trade.FilterRange> {
-    let .Some(raw) = value else { return .None }
-    if raw == 0 {
-        return .None
-    }
-    .Some(range_min_only(vein_core.suggest_min_value(raw.to_f64(), tolerance)))
 }
 
 priv fn rarity_matches(rarity: Option<vein_core.Rarity>, wanted: [vein_core.Rarity]) -> bool {
@@ -359,19 +208,6 @@ priv fn rarity_matches(rarity: Option<vein_core.Rarity>, wanted: [vein_core.Rari
         }
     }
     false
-}
-
-priv fn normalize_explicit(raw: str) -> str {
-    if raw.starts_with("fractured.") {
-        return "explicit.${raw[10..]}"
-    }
-    if raw.starts_with("desecrated.") {
-        return "explicit.${raw[11..]}"
-    }
-    if raw.starts_with("crafted.") {
-        return "explicit.${raw[8..]}"
-    }
-    raw.clone()
 }
 
 /// Builds a `trade2` search request honoring explicit item-level and modifier filter selections.
@@ -386,16 +222,18 @@ pub fn build_search_request_with_filters(
         .None => false
     }
     // Never send an unstripped Magic affix string as `query.type` when we already have a category.
-    let unstripped_magic = item.rarity is .Some(.Magic) && item.name is .None && has_category
+    let unstripped_magic = item.rarity is .Some(.Magic) && item.name is .None && !item.flags.unidentified && has_category
     let item_type: Option<str> = if item_filters.match_base_type && !unstripped_magic {
         item.base_type.clone()
     } else {
         .None
     }
 
-    let keep_category = item.rarity is .Some(.Magic)
+    let keep_category = item_filters.waystone_category_map
     let category_option: Option<vein_trade.FilterOption> = if !keep_category && item_filters.omit_category_when_exact_base && item_filters.match_base_type && item_type.is_some() {
         .None
+    } else if item_filters.waystone_category_map {
+        .Some(vein_trade.FilterOption { option: "map" })
     } else if item.category is .Some(category) {
         category.trade_category_id().map { move id => vein_trade.FilterOption { option: id } }
     } else {
@@ -404,14 +242,22 @@ pub fn build_search_request_with_filters(
     let rarity_option: Option<vein_trade.FilterOption> = item_filters.rarity_filter.trade_option().map { move option =>
         vein_trade.FilterOption { option: option }
     }
-    let type_filters: Option<vein_trade.FilterSection<vein_trade.TypeFilters>> = .Some(vein_trade.FilterSection {
-        filters: vein_trade.TypeFilters {
-            category: category_option
-            rarity: rarity_option
-            ilvl: item_filters.ilvl_filter
-            quality: item_filters.quality_filter
-        }
-    })
+    let type_filters: Option<vein_trade.FilterSection<vein_trade.TypeFilters>> = if category_option.is_some()
+        || rarity_option.is_some()
+        || item_filters.ilvl_filter.is_some()
+        || item_filters.quality_filter.is_some()
+    {
+        .Some(vein_trade.FilterSection {
+            filters: vein_trade.TypeFilters {
+                category: category_option
+                rarity: rarity_option
+                ilvl: item_filters.ilvl_filter
+                quality: item_filters.quality_filter
+            }
+        })
+    } else {
+        .None
+    }
 
     let req_filters: Option<vein_trade.FilterSection<vein_trade.ReqFilters>> = item_filters.req_lvl_filter.map { move level =>
         vein_trade.FilterSection {
@@ -446,84 +292,92 @@ pub fn build_search_request_with_filters(
     })
 }
 
+priv struct StatGroupAcc {
+    pub and_filters: Vec<vein_trade.TradeStatFilter> = []
+    pub enabled_and_filters: Vec<vein_trade.TradeStatFilter> = []
+    pub disabled_and_filters: Vec<vein_trade.TradeStatFilter> = []
+    pub count_groups: Vec<vein_trade.TradeStatGroup> = []
+    pub not_filters: Vec<vein_trade.TradeStatFilter> = []
+    pub has_cannot_load_ammo: bool = false
+}
+
+priv fn collect_filter_ids(filter: ModFilterSpec, mut has_cannot_load_ammo: bool) -> Vec<str> {
+    let primary = if filter.match_exact_origin {
+        filter.stat_id.clone()
+    } else {
+        strip_origin_prefix(filter.stat_id)
+    }
+    if primary == vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID {
+        has_cannot_load_ammo = true
+    }
+    let all_ids: Vec<str> = [primary]
+    for j in 0..filter.alt_stat_ids.len() {
+        let alt = if filter.match_exact_origin {
+            filter.alt_stat_ids[j].clone()
+        } else {
+            strip_origin_prefix(filter.alt_stat_ids[j])
+        }
+        if alt == vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID {
+            has_cannot_load_ammo = true
+        }
+        if !alt.is_empty() && !all_ids.contains(alt) {
+            all_ids.push(alt)
+        }
+    }
+    all_ids
+}
+
+priv fn push_mod_filter_to_acc(filter: ModFilterSpec, all_ids: [str], mut acc: StatGroupAcc) {
+    if filter.mode is .Exclude {
+        for k in 0..all_ids.len() {
+            acc.not_filters.push(make_filter(all_ids[k], filter, false))
+        }
+        return
+    }
+    let disabled = filter.mode is .Off
+    if all_ids.len() == 1 {
+        let f = make_filter(all_ids[0], filter, disabled)
+        acc.and_filters.push(f.clone())
+        if disabled {
+            acc.disabled_and_filters.push(f)
+        } else {
+            acc.enabled_and_filters.push(f)
+        }
+        return
+    }
+    let grouped: Vec<vein_trade.TradeStatFilter> = []
+    for k in 0..all_ids.len() {
+        grouped.push(make_filter(all_ids[k], filter, false))
+    }
+    acc.count_groups.push(vein_trade.TradeStatGroup {
+        group_type: "count"
+        value: .Some(vein_trade.FilterRange { min: .Some(1.0), max: .None })
+        filters: grouped
+        disabled: disabled
+    })
+}
+
 priv fn build_stat_groups(
     item: vein_core.ParsedItem,
     mod_filters: [ModFilterSpec],
     min_match_count: Option<u64>,
 ) -> Vec<vein_trade.TradeStatGroup> {
-    let and_filters: Vec<vein_trade.TradeStatFilter> = []
-    let enabled_and_filters: Vec<vein_trade.TradeStatFilter> = []
-    let disabled_and_filters: Vec<vein_trade.TradeStatFilter> = []
-    let count_groups: Vec<vein_trade.TradeStatGroup> = []
-    let not_filters: Vec<vein_trade.TradeStatFilter> = []
-    let has_cannot_load_ammo = false
-
+    let acc = StatGroupAcc {}
     for i in 0..mod_filters.len() {
         let filter = mod_filters[i]
         if filter.stat_id.is_empty() {
             continue
         }
-        let primary = if filter.match_exact_origin {
-            filter.stat_id.clone()
-        } else {
-            normalize_explicit(filter.stat_id)
-        }
-        if primary == vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID {
-            has_cannot_load_ammo = true
-        }
-        let all_ids: Vec<str> = [primary.clone()]
-        for j in 0..filter.alt_stat_ids.len() {
-            let alt = if filter.match_exact_origin {
-                filter.alt_stat_ids[j].clone()
-            } else {
-                normalize_explicit(filter.alt_stat_ids[j])
-            }
-            if alt == vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID {
-                has_cannot_load_ammo = true
-            }
-            if !alt.is_empty() && !all_ids.contains(alt) {
-                all_ids.push(alt)
-            }
-        }
-        match filter.mode {
-            .Exclude => {
-                for k in 0..all_ids.len() {
-                    not_filters.push(make_filter(all_ids[k], filter, false))
-                }
-            }
-            .Include | .Off => {
-                let disabled = filter.mode is .Off
-                if all_ids.len() == 1 {
-                    let f = make_filter(all_ids[0], filter, disabled)
-                    and_filters.push(f.clone())
-                    if disabled {
-                        disabled_and_filters.push(f)
-                    } else {
-                        enabled_and_filters.push(f)
-                    }
-                } else {
-                    let grouped: Vec<vein_trade.TradeStatFilter> = []
-                    for k in 0..all_ids.len() {
-                        grouped.push(make_filter(all_ids[k], filter, false))
-                    }
-                    count_groups.push(vein_trade.TradeStatGroup {
-                        group_type: "count"
-                        value: .Some(vein_trade.FilterRange { min: .Some(1.0), max: .None })
-                        filters: grouped
-                        disabled: disabled
-                    })
-                }
-            }
-        }
+        let all_ids = collect_filter_ids(filter, mut acc.has_cannot_load_ammo)
+        push_mod_filter_to_acc(filter, all_ids.view_of(), mut acc)
     }
 
-    let is_cannon = if item.base_type is .Some(base) {
-        base.eq_ignore_ascii_case("Trarthan Cannon")
-    } else {
-        false
+    let is_cannon = match item.base_type {
+        .Some(base) => base.eq_ignore_ascii_case("Trarthan Cannon")
+        .None => false
     }
-    if item.category is .Some(.Crossbow) && !is_cannon && !has_cannot_load_ammo {
-        not_filters.push(vein_trade.TradeStatFilter {
+    if item.category is .Some(.Crossbow) && !is_cannon && !acc.has_cannot_load_ammo {
+        acc.not_filters.push(vein_trade.TradeStatFilter {
             id: vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID
             value: .None
             disabled: false
@@ -532,7 +386,7 @@ priv fn build_stat_groups(
 
     let stats: Vec<vein_trade.TradeStatGroup> = []
     let use_count_match = match min_match_count {
-        .Some(n) => enabled_and_filters.len() >= 2 && n >= 1 && n < enabled_and_filters.len()
+        .Some(n) => acc.enabled_and_filters.len() >= 2 && n >= 1 && n < acc.enabled_and_filters.len()
         .None => false
     }
     if use_count_match {
@@ -540,33 +394,41 @@ priv fn build_stat_groups(
         stats.push(vein_trade.TradeStatGroup {
             group_type: "count"
             value: .Some(vein_trade.FilterRange { min: .Some(min_n), max: .None })
-            filters: enabled_and_filters
+            filters: acc.enabled_and_filters
             disabled: false
         })
-        if !disabled_and_filters.is_empty() {
+        if !acc.disabled_and_filters.is_empty() {
             stats.push(vein_trade.TradeStatGroup {
                 group_type: "and"
                 value: .None
-                filters: disabled_and_filters
+                filters: acc.disabled_and_filters
                 disabled: false
             })
         }
-    } else if !and_filters.is_empty() {
+    } else if !acc.and_filters.is_empty() {
         stats.push(vein_trade.TradeStatGroup {
             group_type: "and"
             value: .None
-            filters: and_filters
+            filters: acc.and_filters
             disabled: false
         })
     }
-    for i in 0..count_groups.len() {
-        stats.push(count_groups[i].clone())
+    for i in 0..acc.count_groups.len() {
+        stats.push(acc.count_groups[i].clone())
     }
-    if !not_filters.is_empty() {
+    if !acc.not_filters.is_empty() {
         stats.push(vein_trade.TradeStatGroup {
             group_type: "not"
             value: .None
-            filters: not_filters
+            filters: acc.not_filters
+            disabled: false
+        })
+    }
+    if stats.is_empty() {
+        stats.push(vein_trade.TradeStatGroup {
+            group_type: "and"
+            value: .None
+            filters: []
             disabled: false
         })
     }
@@ -591,7 +453,10 @@ priv fn build_equipment_filters(
     filters: ItemFilterSpec,
 ) -> Option<vein_trade.FilterSection<vein_trade.EquipmentFilters>> {
     let spirit: Option<vein_trade.FilterRange> = if filters.match_spirit {
-        item.armour.spirit.map { move value => range_min_only(value.to_f64()) }
+        match filters.spirit_min_override {
+            .Some(ov) => .Some(range_min_only(ov))
+            .None => item.armour.spirit.map { move value => range_min_only(value.to_f64()) }
+        }
     } else {
         .None
     }
@@ -673,13 +538,21 @@ priv fn build_misc_filters(
     } else {
         .None
     }
-    let sanctified: Option<vein_trade.FilterOption> = if !item.flags.sanctified && is_non_unique_gear && !item.flags.corrupted {
+    let omit_sanctified_for_corrupted = (item.flags.corrupted && !(item.category is .Some(.Waystone)))
+        || spec.twice_corrupted_false
+        || (spec.corrupted_filter is .Yes)
+    let sanctified: Option<vein_trade.FilterOption> = if !item.flags.sanctified && is_non_unique_gear && !omit_sanctified_for_corrupted {
         .Some(vein_trade.FilterOption { option: "false" })
     } else {
         .None
     }
     let identified: Option<vein_trade.FilterOption> = if spec.identified_false {
         .Some(vein_trade.FilterOption { option: "false" })
+    } else {
+        .None
+    }
+    let veiled: Option<vein_trade.FilterOption> = if spec.veiled_true {
+        .Some(vein_trade.FilterOption { option: "true" })
     } else {
         .None
     }
@@ -697,6 +570,7 @@ priv fn build_misc_filters(
         && mirrored.is_none()
         && sanctified.is_none()
         && identified.is_none()
+        && veiled.is_none()
         && fractured_item.is_none()
         && gem_level.is_none()
         && spec.gem_sockets_filter.is_none()
@@ -712,6 +586,7 @@ priv fn build_misc_filters(
             mirrored: mirrored
             sanctified: sanctified
             identified: identified
+            veiled: veiled
             fractured_item: fractured_item
             gem_level: gem_level
             gem_sockets: spec.gem_sockets_filter

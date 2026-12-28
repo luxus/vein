@@ -283,35 +283,23 @@ priv fn numeric_min_regex(raw: str, max_val: u32) -> Option<str> {
     .Some(digits_at_least_regex(clamped))
 }
 
-priv fn digits_at_least_regex(min: u32) -> str {
-    if min < 10u32 {
-        if min == 9u32 {
-            return "(9|[1-9]\\d+)"
-        }
-        return "([${min}-9]|[1-9]\\d+)"
+priv fn tens_at_least_part(t: u32, o: u32) -> str {
+    if o == 0u32 {
+        return if t == 9u32 { "9\\d" } else { "[${t}-9]\\d" }
     }
-    if min < 100u32 {
-        let t = min / 10u32
-        let o = min % 10u32
-        if o == 0u32 {
-            if t == 9u32 {
-                return "(9\\d|\\d{3,})"
-            }
-            return "([${t}-9]\\d|\\d{3,})"
-        }
-        let digit_tail = if o == 9u32 { "9" } else { "[${o}-9]" }
-        if t == 9u32 {
-            return "(9${digit_tail}|\\d{3,})"
-        }
-        if t == 8u32 {
-            return "(8${digit_tail}|9\\d|\\d{3,})"
-        }
-        return "(${t}${digit_tail}|[${t + 1u32}-9]\\d|\\d{3,})"
+    let digit_tail = if o == 9u32 { "9" } else { "[${o}-9]" }
+    if t == 9u32 {
+        return "9${digit_tail}"
     }
+    if t == 8u32 {
+        return "8${digit_tail}|9\\d"
+    }
+    "${t}${digit_tail}|[${t + 1u32}-9]\\d"
+}
+
+priv fn three_digit_at_least_regex(min: u32) -> str {
     let h = min / 100u32
     let rem = min % 100u32
-    let t = rem / 10u32
-    let o = rem % 10u32
     if rem == 0u32 {
         if h == 1u32 {
             return "\\d{3,}"
@@ -321,16 +309,7 @@ priv fn digits_at_least_regex(min: u32) -> str {
         }
         return "([${h}-9]\\d\\d|\\d{4,})"
     }
-    let ones_tail = if o == 9u32 { "9" } else { "[${o}-9]" }
-    let tens_part = if o == 0u32 {
-        if t == 9u32 { "9\\d" } else { "[${t}-9]\\d" }
-    } else if t == 9u32 {
-        "9${ones_tail}"
-    } else if t == 8u32 {
-        "8${ones_tail}|9\\d"
-    } else {
-        "${t}${ones_tail}|[${t + 1u32}-9]\\d"
-    }
+    let tens_part = tens_at_least_part(rem / 10u32, rem % 10u32)
     if h == 9u32 {
         return "(9(${tens_part})|\\d{4,})"
     }
@@ -340,23 +319,34 @@ priv fn digits_at_least_regex(min: u32) -> str {
     "(${h}(${tens_part})|[${h + 1u32}-9]\\d\\d|\\d{4,})"
 }
 
-priv fn utf8_truncate_bytes(s: str, max_bytes: u64) -> str {
-    if s.len() <= max_bytes {
-        return s.clone()
+priv fn digits_at_least_regex(min: u32) -> str {
+    if min < 10u32 {
+        return if min == 9u32 { "(9|[1-9]\\d+)" } else { "([${min}-9]|[1-9]\\d+)" }
     }
-    let b: [u8] = s
+    if min < 100u32 {
+        let part = tens_at_least_part(min / 10u32, min % 10u32)
+        return "(${part}|\\d{3,})"
+    }
+    three_digit_at_least_regex(min)
+}
+
+priv fn utf8_floor_boundary(bytes: [u8], max_bytes: u64) -> u64 {
+    if max_bytes >= bytes.len() {
+        return bytes.len()
+    }
     let end = max_bytes
-    while end > 0 && (b[end] & 0xC0u8) == 0x80u8 {
+    while end > 0 && (bytes[end] & 0xC0u8) == 0x80u8 {
         end -= 1
     }
-    s[0..end].clone()
+    end
 }
 
 priv fn cap_regex_utf8(move raw: str, max_bytes: u64) -> str {
     if raw.len() <= max_bytes {
         return raw
     }
-    let capped = utf8_truncate_bytes(raw, max_bytes)
+    let end = utf8_floor_boundary(raw, max_bytes)
+    let capped = raw[0..end].clone()
     let b: [u8] = capped
     let quotes: u64 = 0
     for i in 0..b.len() {
@@ -368,7 +358,8 @@ priv fn cap_regex_utf8(move raw: str, max_bytes: u64) -> str {
         return capped
     }
     let limit = if max_bytes > 0u64 { max_bytes - 1u64 } else { 0u64 }
-    let inner = utf8_truncate_bytes(capped, limit)
+    let inner_end = utf8_floor_boundary(capped, limit)
+    let inner = capped[0..inner_end].clone()
     let ib: [u8] = inner
     let end = ib.len()
     // Avoid escaping the closing quote if truncation landed on a trailing backslash.

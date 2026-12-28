@@ -82,7 +82,7 @@ test "Match >= N of M emits native trade2 count group for single-ID mods and pre
 
 test "roll_percentile computes normal, inverted lower-is-better, and None for constant rolls" {
     let m_mid = make_test_mod(.Explicit, "explicit.stat_10", "+50 to Life", 50.0, 40.0, 60.0)
-    let row_mid = ModFilterRow.from_parsed(m_mid, ModFilterBuildOptions {}, .None, .None)
+    let row_mid = test_row_from_parsed(m_mid, ModFilterBuildOptions {})
     let .Some(p_mid) = row_mid.roll_percentile else {
         assert false
         return
@@ -90,7 +90,7 @@ test "roll_percentile computes normal, inverted lower-is-better, and None for co
     assert std.f64.abs(p_mid - 0.5) < 1e-6
 
     let m_max = make_test_mod(.Explicit, "explicit.stat_11", "+60 to Life", 60.0, 40.0, 60.0)
-    let row_max = ModFilterRow.from_parsed(m_max, ModFilterBuildOptions {}, .None, .None)
+    let row_max = test_row_from_parsed(m_max, ModFilterBuildOptions {})
     let .Some(p_max) = row_max.roll_percentile else {
         assert false
         return
@@ -105,7 +105,7 @@ test "roll_percentile computes normal, inverted lower-is-better, and None for co
         lower_is_better: true
         values: [vein_core.ModValue { value: 65.0, min: .Some(25.0), max: .Some(75.0) }]
     }
-    let row_inv = ModFilterRow.from_parsed(m_inv, ModFilterBuildOptions {}, .None, .None)
+    let row_inv = test_row_from_parsed(m_inv, ModFilterBuildOptions {})
     let .Some(p_inv) = row_inv.roll_percentile else {
         assert false
         return
@@ -113,7 +113,7 @@ test "roll_percentile computes normal, inverted lower-is-better, and None for co
     assert std.f64.abs(p_inv - 0.2) < 1e-6
 
     let m_const = make_test_mod(.Explicit, "explicit.stat_12", "+10 to Strength", 10.0, 10.0, 10.0)
-    let row_const = ModFilterRow.from_parsed(m_const, ModFilterBuildOptions {}, .None, .None)
+    let row_const = test_row_from_parsed(m_const, ModFilterBuildOptions {})
     assert row_const.roll_percentile.is_none()
 }
 

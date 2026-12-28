@@ -28,21 +28,6 @@ priv fn v_pt(x: f32, y: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(x, y)
 }
 
-priv fn v_quad(
-    mut c: ui.canvas.Ctx,
-    tl: ui.canvas.Pt,
-    tr: ui.canvas.Pt,
-    br: ui.canvas.Pt,
-    bl: ui.canvas.Pt,
-    c_tl: ui.Color,
-    c_tr: ui.Color,
-    c_br: ui.Color,
-    c_bl: ui.Color,
-) {
-    c.tri(tl, tr, br, c_tl, c_tr, c_br, 0u32)
-    c.tri(tl, br, bl, c_tl, c_br, c_bl, 0u32)
-}
-
 priv fn v_bell(u: f32, center: f32, half_width: f32) -> f32 {
     let dist = if u >= center { u - center } else { center - u }
     if dist >= half_width {
@@ -182,7 +167,7 @@ priv fn draw_vascular_trunk(
         let halo_col = v_mix(halo_rest, halo_peak, heat)
 
         if i > 0 {
-            v_quad(
+            draw_gouraud_quad(
                 mut c,
                 v_pt(prev_x, prev_y - prev_h_up),
                 v_pt(x, y - h_up),
@@ -190,7 +175,7 @@ priv fn draw_vascular_trunk(
                 v_pt(prev_x, prev_y),
                 halo_zero, halo_zero, halo_col, prev_halo,
             )
-            v_quad(
+            draw_gouraud_quad(
                 mut c,
                 v_pt(prev_x, prev_y),
                 v_pt(x, y),
@@ -235,6 +220,61 @@ priv fn draw_vascular_trunk(
     }
 }
 
+@derive(Copy)
+priv struct BranchSpec {
+    pub su: f32
+    pub dir_x: f32
+    pub dir_y: f32
+    pub ang: f32
+    pub seg_l: f32
+    pub root_w: f32
+    pub curve: f32
+    pub surge_u: f32
+    pub pulse: f32
+    pub alpha: f32
+    pub reduced_motion: bool
+    pub symmetric_burst: bool
+}
+
+priv fn draw_single_vascular_branch(
+    mut c: ui.canvas.Ctx,
+    p0x: f32,
+    p0y: f32,
+    spec: BranchSpec,
+) {
+    let cur_x = p0x
+    let cur_y = p0y
+    let cur_ang = spec.ang
+    for s in 0..3 {
+        let delay = (s.to_f32() + 0.4) * 0.045
+        let w_u = if spec.symmetric_burst && spec.su < 0.5 { spec.su - delay } else { spec.su + delay }
+        let wave = if spec.reduced_motion { 0.0 } else { vascular_pressure_wave(w_u, spec.surge_u, spec.symmetric_burst) }
+        let dil = if spec.reduced_motion { 1.0 } else { vascular_dilation_factor(wave, spec.pulse * 0.85) }
+        let taper_flow: f32 = if s == 0 { 1.0 } else if s == 1 { 0.48 } else { 0.14 }
+        let seg_fade: f32 = if s == 0 { 0.92 } else if s == 1 { 0.68 } else { 0.36 }
+        let seg_w = vascular_murray_width(spec.root_w, taper_flow) * dil
+        let nxt_x = cur_x + spec.dir_x * std.f32.cos(cur_ang) * spec.seg_l
+        let nxt_y = cur_y + spec.dir_y * std.f32.sin(cur_ang) * spec.seg_l
+        let heat = clamp01_v(wave * 0.92 + spec.pulse * 0.18)
+
+        c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(v_rgb(.Oxblood, spec.alpha * 0.72 * seg_fade), seg_w + 0.55))
+        c.line(
+            v_pt(cur_x, cur_y),
+            v_pt(nxt_x, nxt_y),
+            v_stroke(v_mix(v_rgb(.VenousDim, spec.alpha * 0.78 * seg_fade), v_rgb(.Caustic, spec.alpha * 0.92 * seg_fade), heat), seg_w),
+        )
+        if heat > 0.28 && seg_w > 0.55 {
+            let gl = v_rgb(.Spark, spec.alpha * (heat - 0.20) * 0.66 * seg_fade)
+            c.line(v_pt(cur_x, cur_y - seg_w * 0.18), v_pt(nxt_x, nxt_y - seg_w * 0.18), v_stroke(gl, 0.38 + heat * 0.20))
+        }
+        cur_x = nxt_x
+        cur_y = nxt_y
+        cur_ang += spec.curve * (if s == 0 { 1.05 } else { 1.35 })
+        if cur_ang < 0.18 { cur_ang = 0.18 }
+        if cur_ang > 1.25 { cur_ang = 1.25 }
+    }
+}
+
 /// Renders 7 curved 3-segment acute-angle (`28°-45°`) tapering Murray's-Law capillary branches
 /// springing off the main meandering vessel. The `lub-dub` dilation wave ripples into each branch
 /// with a progressive phase delay (0 tris).
@@ -253,13 +293,10 @@ priv fn draw_vascular_branches(
     symmetric_burst: bool,
 ) {
     let fill = clamp01_v(fill_frac)
-    if fill <= 0.14 || alpha <= 0.02 || span_w <= 24.0 {
-        return
-    }
+    if fill <= 0.14 || alpha <= 0.02 || span_w <= 24.0 { return }
     let n_src = noise.Noise { seed }
     let slots: [f32; 7] = [0.11, 0.24, 0.37, 0.51, 0.64, 0.77, 0.89]
     let dirs_y: [f32; 7] = [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0]
-    // Acute branching angles in radians (28°–45°)
     let angles: [f32; 7] = [0.56, 0.64, 0.50, 0.72, 0.58, 0.68, 0.53]
     let lens: [f32; 7] = [13.5, 11.0, 16.0, 17.5, 11.5, 15.0, 10.5]
     let flows: [f32; 7] = [0.22, 0.16, 0.26, 0.28, 0.18, 0.24, 0.15]
@@ -267,60 +304,24 @@ priv fn draw_vascular_branches(
 
     for i in 0..7 {
         let su = slots[i]
-        if su > fill - 0.04 {
-            continue
-        }
-        let dir_x: f32 = if symmetric_burst && su < 0.5 { -1.0 } else { 1.0 }
-        let dir_y = dirs_y[i]
-        let ang = angles[i]
-        let total_l = lens[i]
-        let seg_l = total_l / 3.0
-        let root_w = vascular_murray_width(2.2, flows[i])
-
-        let p0_env = std.f32.sin(VASC_PI * su)
+        if su > fill - 0.04 { continue }
         let p0x = start_x + span_w * su
-        let p0y = base_y + vascular_meander(n_src, su, meander_amp) * (0.14 + 0.86 * p0_env)
-        let cur_x = p0x
-        let cur_y = p0y
-        let cur_ang = ang
-
-        for s in 0..3 {
-            let sf = s.to_f32()
-            let delay = (sf + 0.4) * 0.045
-            let w_u = if symmetric_burst && su < 0.5 { su - delay } else { su + delay }
-            let wave = if reduced_motion {
-                0.0
-            } else {
-                vascular_pressure_wave(w_u, surge_u, symmetric_burst)
-            }
-            let dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(wave, pulse * 0.85) }
-            let taper_flow: f32 = if s == 0 { 1.0 } else if s == 1 { 0.48 } else { 0.14 }
-            let seg_fade: f32 = if s == 0 { 0.92 } else if s == 1 { 0.68 } else { 0.36 }
-            let seg_w = vascular_murray_width(root_w, taper_flow) * dil
-            let nxt_x = cur_x + dir_x * std.f32.cos(cur_ang) * seg_l
-            let nxt_y = cur_y + dir_y * std.f32.sin(cur_ang) * seg_l
-            let heat = clamp01_v(wave * 0.92 + pulse * 0.18)
-
-            c.line(v_pt(cur_x, cur_y), v_pt(nxt_x, nxt_y), v_stroke(v_rgb(.Oxblood, alpha * 0.72 * seg_fade), seg_w + 0.55))
-            c.line(
-                v_pt(cur_x, cur_y),
-                v_pt(nxt_x, nxt_y),
-                v_stroke(v_mix(v_rgb(.VenousDim, alpha * 0.78 * seg_fade), v_rgb(.Caustic, alpha * 0.92 * seg_fade), heat), seg_w),
-            )
-            if heat > 0.28 && seg_w > 0.55 {
-                let gl = v_rgb(.Spark, alpha * (heat - 0.20) * 0.66 * seg_fade)
-                c.line(
-                    v_pt(cur_x, cur_y - seg_w * 0.18),
-                    v_pt(nxt_x, nxt_y - seg_w * 0.18),
-                    v_stroke(gl, 0.38 + heat * 0.20),
-                )
-            }
-            cur_x = nxt_x
-            cur_y = nxt_y
-            cur_ang += curves[i] * (if s == 0 { 1.05 } else { 1.35 })
-            if cur_ang < 0.18 { cur_ang = 0.18 }
-            if cur_ang > 1.25 { cur_ang = 1.25 }
+        let p0y = base_y + vascular_meander(n_src, su, meander_amp) * (0.14 + 0.86 * std.f32.sin(VASC_PI * su))
+        let spec = BranchSpec {
+            su
+            dir_x: if symmetric_burst && su < 0.5 { -1.0 } else { 1.0 }
+            dir_y: dirs_y[i]
+            ang: angles[i]
+            seg_l: lens[i] / 3.0
+            root_w: vascular_murray_width(2.2, flows[i])
+            curve: curves[i]
+            surge_u
+            pulse
+            alpha
+            reduced_motion
+            symmetric_burst
         }
+        draw_single_vascular_branch(mut c, p0x, p0y, spec)
     }
 }
 
@@ -448,7 +449,7 @@ pub fn draw_heart_subsurface_glow(
         let cur_m = if i == slices { first_m } else { v_pt(cx + ca * rx * 0.45, cy + sa * ry * 0.45) }
         let cur_p = if i == slices { first_pt } else { v_pt(cx + ca * rx, cy + sa * ry) }
         c.tri(center_pt, prev_m, cur_m, inner_col, mid_col, mid_col, 0u32)
-        v_quad(mut c, prev_m, cur_m, cur_p, prev_pt, mid_col, mid_col, outer_col, outer_col)
+        draw_gouraud_quad(mut c, prev_m, cur_m, cur_p, prev_pt, mid_col, mid_col, outer_col, outer_col)
         prev_m = cur_m
         prev_pt = cur_p
     }
@@ -459,6 +460,104 @@ pub fn stone_channel_y(n_src: noise.Noise, cy: f32, u: f32, amp: f32) -> f32 {
     let end_env = std.f32.sin(VASC_PI * clamp01_v(u))
     let taper = 0.14 + 0.86 * end_env
     cy + vascular_meander(n_src, clamp01_v(u), amp) * taper
+}
+
+priv fn draw_stone_channel_bevels(
+    mut c: ui.canvas.Ctx,
+    n_src: noise.Noise,
+    start_x: f32,
+    span_w: f32,
+    cy: f32,
+    me_amp: f32,
+    e_cl: f32,
+) {
+    let slabs: u64 = 12
+    let pbx = start_x
+    let pby = stone_channel_y(n_src, cy, 0.0, me_amp)
+    let prev_off = 5.4 + 0.85 * std.f32.sin(0.4)
+    for si in 1..=slabs {
+        let u = si.to_f32() / slabs.to_f32()
+        let nx = start_x + span_w * u
+        let ny = stone_channel_y(n_src, cy, u, me_amp)
+        let ch_off = 5.4 + 0.85 * std.f32.sin(u * VASC_TWO_PI * 3.0 + 0.4)
+        c.line(v_pt(pbx, pby - prev_off), v_pt(nx, ny - ch_off), v_stroke(v_rgb(.AshRidge, 0.90 * e_cl), 2.2))
+        c.line(v_pt(pbx, pby - prev_off + 1.4), v_pt(nx, ny - ch_off + 1.4), v_stroke(v_rgb(.AshHigh, 0.46 * e_cl), 0.75))
+        c.line(v_pt(pbx, pby + prev_off), v_pt(nx, ny + ch_off), v_stroke(v_rgb(.AshLit, 0.94 * e_cl), 2.3))
+        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.AshMid, 0.96 * e_cl), 8.2))
+        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.98 * e_cl), 4.8))
+        pbx = nx
+        pby = ny
+        prev_off = ch_off
+    }
+}
+
+priv fn draw_single_stone_crack(
+    mut c: ui.canvas.Ctx,
+    start_x: f32,
+    start_y: f32,
+    ang_in: f32,
+    crack_turn: f32,
+    dy_sign: f32,
+    seg_l: f32,
+    x_scale: f32,
+    flood: f32,
+    c_wave: f32,
+    c_dil: f32,
+    p_val: f32,
+    e_cl: f32,
+) {
+    let cur_x = start_x
+    let cur_y = start_y
+    let ang = ang_in
+    let root_w = vascular_murray_width(1.75, 0.28)
+    for s in 0..3 {
+        let nx = cur_x + std.f32.cos(ang) * seg_l * x_scale
+        let ny = cur_y + dy_sign * std.f32.sin(ang) * seg_l
+        let taper: f32 = if s == 0 { 1.0 } else if s == 1 { 0.56 } else { 0.22 }
+        c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.92 * e_cl), 1.45 * taper + 0.35))
+        c.line(v_pt(cur_x, cur_y - dy_sign * 0.55), v_pt(nx, ny - dy_sign * 0.55), v_stroke(v_rgb(.AshRidge, 0.36 * e_cl), 0.55))
+        if flood > 0.02 {
+            let sw = vascular_murray_width(root_w, taper) * c_dil
+            let seg_a = flood * (if s == 0 { 0.94 } else if s == 1 { 0.72 } else { 0.42 }) * e_cl
+            c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.Oxblood, seg_a * 0.88), sw + 0.55))
+            c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_mix(v_rgb(.CoreDim, seg_a), v_rgb(.Flare, seg_a), clamp01_v(c_wave * 0.90 + p_val * 0.16)), sw))
+        }
+        cur_x = nx
+        cur_y = ny
+        ang += crack_turn
+        if ang < 0.22 { ang = 0.22 }
+        if ang > 1.25 { ang = 1.25 }
+    }
+}
+
+priv fn draw_stone_channel_cracks(
+    mut c: ui.canvas.Ctx,
+    n_src: noise.Noise,
+    start_x: f32,
+    span_w: f32,
+    cy: f32,
+    fill: f32,
+    p_val: f32,
+    surge_u: f32,
+    e_cl: f32,
+    reduced_motion: bool,
+    me_amp: f32,
+) {
+    let crack_us: [f32; 6] = [0.11, 0.24, 0.41, 0.56, 0.72, 0.86]
+    let crack_dy: [f32; 6] = [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]
+    let crack_ang: [f32; 6] = [0.68, 0.78, 0.62, 0.84, 0.70, 0.60]
+    let crack_len: [f32; 6] = [10.5, 11.2, 10.0, 11.5, 9.8, 10.4]
+    let crack_turn: [f32; 6] = [0.22, -0.25, 0.18, -0.22, 0.24, -0.20]
+    for ci in 0..6 {
+        let cu = crack_us[ci]
+        let flood = clamp01_v((fill - cu + 0.02) / 0.08)
+        let c_wave = if reduced_motion || flood <= 0.0 { 0.0 } else { vascular_pressure_wave(cu, surge_u, false) }
+        let c_dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(c_wave, p_val * 0.42) }
+        let x_scale: f32 = if ci % 2 == 0 { 1.0 } else { 0.85 }
+        let cx = start_x + span_w * cu
+        let cy_at = stone_channel_y(n_src, cy, cu, me_amp)
+        draw_single_stone_crack(mut c, cx, cy_at, crack_ang[ci], crack_turn[ci], crack_dy[ci], crack_len[ci] / 3.0, x_scale, flood, c_wave, c_dil, p_val, e_cl)
+    }
 }
 
 /// Renders a carved fractured-obsidian stone channel with cool-slate faceted rock bevels,
@@ -480,77 +579,10 @@ pub fn draw_stone_vein_channel(
     let fill = clamp01_v(fill_frac)
     let p_val = if reduced_motion { 0.25 } else { clamp01_v(pulse) }
     let e_cl = clamp01_v(env)
-    if span_w <= 8.0 || e_cl <= 0.01 {
-        return
-    }
+    if span_w <= 8.0 || e_cl <= 0.01 { return }
     let n_src = noise.Noise { seed }
-
-    // 1. Carved obsidian stone slab housing with continuous cool-slate bevels matching `vein-logo.png` (0 tris)
-    let slabs: u64 = 12
-    let pbx = start_x
-    let pby = stone_channel_y(n_src, cy, 0.0, me_amp)
-    let prev_off = 5.4 + 0.85 * std.f32.sin(0.4)
-    for si in 1..=slabs {
-        let u = si.to_f32() / slabs.to_f32()
-        let nx = start_x + span_w * u
-        let ny = stone_channel_y(n_src, cy, u, me_amp)
-        let ch_off = 5.4 + 0.85 * std.f32.sin(u * VASC_TWO_PI * 3.0 + 0.4)
-        // Outer continuous chiseled cool-slate basalt bevels
-        c.line(v_pt(pbx, pby - prev_off), v_pt(nx, ny - ch_off), v_stroke(v_rgb(.AshRidge, 0.90 * e_cl), 2.2))
-        c.line(v_pt(pbx, pby - prev_off + 1.4), v_pt(nx, ny - ch_off + 1.4), v_stroke(v_rgb(.AshHigh, 0.46 * e_cl), 0.75))
-        c.line(v_pt(pbx, pby + prev_off), v_pt(nx, ny + ch_off), v_stroke(v_rgb(.AshLit, 0.94 * e_cl), 2.3))
-        // Deep dark recessed rock groove
-        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.AshMid, 0.96 * e_cl), 8.2))
-        c.line(v_pt(pbx, pby), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.98 * e_cl), 4.8))
-        pbx = nx
-        pby = ny
-        prev_off = ch_off
-    }
-
-    // 2. Six angled dry rock side-cracks (flooded with tapering crimson capillaries once fill passes)
-    let crack_us: [f32; 6] = [0.11, 0.24, 0.41, 0.56, 0.72, 0.86]
-    let crack_dy: [f32; 6] = [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]
-    let crack_ang: [f32; 6] = [0.68, 0.78, 0.62, 0.84, 0.70, 0.60]
-    let crack_len: [f32; 6] = [10.5, 11.2, 10.0, 11.5, 9.8, 10.4]
-    let crack_turn: [f32; 6] = [0.22, -0.25, 0.18, -0.22, 0.24, -0.20]
-
-    for ci in 0..6 {
-        let cu = crack_us[ci]
-        let cx0 = start_x + span_w * cu
-        let cy0 = stone_channel_y(n_src, cy, cu, me_amp)
-        let dy_sign = crack_dy[ci]
-        let ang = crack_ang[ci]
-        let seg_l = crack_len[ci] / 3.0
-        let root_w = vascular_murray_width(1.75, 0.28)
-        let flood = clamp01_v((fill - cu + 0.02) / 0.08)
-        let c_wave = if reduced_motion || flood <= 0.0 { 0.0 } else { vascular_pressure_wave(cu, surge_u, false) }
-        let c_dil = if reduced_motion { 1.0 } else { vascular_dilation_factor(c_wave, p_val * 0.42) }
-        let cur_x = cx0
-        let cur_y = cy0
-        for s in 0..3 {
-            let nx = cur_x + std.f32.cos(ang) * seg_l * (if ci % 2 == 0 { 1.0 } else { 0.85 })
-            let ny = cur_y + dy_sign * std.f32.sin(ang) * seg_l
-            let taper: f32 = if s == 0 { 1.0 } else if s == 1 { 0.56 } else { 0.22 }
-            // Dry dark stone crack groove (always etched into the basalt)
-            c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.DeepVoid, 0.92 * e_cl), 1.45 * taper + 0.35))
-            c.line(v_pt(cur_x, cur_y - dy_sign * 0.55), v_pt(nx, ny - dy_sign * 0.55), v_stroke(v_rgb(.AshRidge, 0.36 * e_cl), 0.55))
-            if flood > 0.02 {
-                let sw = vascular_murray_width(root_w, taper) * c_dil
-                let seg_a = flood * (if s == 0 { 0.94 } else if s == 1 { 0.72 } else { 0.42 }) * e_cl
-                c.line(v_pt(cur_x, cur_y), v_pt(nx, ny), v_stroke(v_rgb(.Oxblood, seg_a * 0.88), sw + 0.55))
-                c.line(
-                    v_pt(cur_x, cur_y),
-                    v_pt(nx, ny),
-                    v_stroke(v_mix(v_rgb(.CoreDim, seg_a), v_rgb(.Flare, seg_a), clamp01_v(c_wave * 0.90 + p_val * 0.16)), sw),
-                )
-            }
-            cur_x = nx
-            cur_y = ny
-            ang += crack_turn[ci]
-            if ang < 0.22 { ang = 0.22 }
-            if ang > 1.25 { ang = 1.25 }
-        }
-    }
+    draw_stone_channel_bevels(mut c, n_src, start_x, span_w, cy, me_amp, e_cl)
+    draw_stone_channel_cracks(mut c, n_src, start_x, span_w, cy, fill, p_val, surge_u, e_cl, reduced_motion, me_amp)
 
     // 3. Flowing arterial blood vein inside the carved rock channel (14 * 4 = 56 tris)
     if fill > 0.005 {
@@ -569,8 +601,8 @@ pub fn draw_stone_vein_channel(
             let h_r = 5.2 * dil
             let hc = v_mix(halo_rest, halo_hot, clamp01_v(wave))
 
-            v_quad(mut c, v_pt(px, py - h_r), v_pt(nx, ny - h_r), v_pt(nx, ny), v_pt(px, py), halo_zero, halo_zero, hc, hc)
-            v_quad(mut c, v_pt(px, py), v_pt(nx, ny), v_pt(nx, ny + h_r), v_pt(px, py + h_r), hc, hc, halo_zero, halo_zero)
+            draw_gouraud_quad(mut c, v_pt(px, py - h_r), v_pt(nx, ny - h_r), v_pt(nx, ny), v_pt(px, py), halo_zero, halo_zero, hc, hc)
+            draw_gouraud_quad(mut c, v_pt(px, py), v_pt(nx, ny), v_pt(nx, ny + h_r), v_pt(px, py + h_r), hc, hc, halo_zero, halo_zero)
 
             let seg_w = 2.75 * dil
             c.line(v_pt(px, py), v_pt(nx, ny), v_stroke(v_rgb(.Oxblood, 0.96 * e_cl), seg_w + 1.15))

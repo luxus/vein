@@ -29,6 +29,278 @@ priv fn is_magic_crafting_base(
     false
 }
 
+priv fn apply_exclude_runes_q20(item: vein_core.ParsedItem, mut base: ItemFilterToggles) {
+    let tol = base.min_roll_tolerance
+    base.armour = NumericFilterField.new_defence(item.armour_q20_native(true), tol)
+    base.evasion = NumericFilterField.new_defence(item.evasion_q20_native(true), tol)
+    base.energy_shield = NumericFilterField.new_defence(item.energy_shield_q20_native(true), tol)
+    base.phys_dps = NumericFilterField.new_numeric(item.physical_dps_q20_native(true), NumericFieldOptions { tolerance: tol })
+    base.ele_dps = NumericFilterField.new_numeric(item.elemental_dps_native(true), NumericFieldOptions { tolerance: tol })
+    base.total_dps = NumericFilterField.new_numeric(item.total_dps_q20_native(true), NumericFieldOptions { tolerance: tol, start_enabled: true })
+}
+
+priv fn is_non_base_magic_category(cat: vein_core.ItemCat) -> bool {
+    cat == .Waystone || cat == .Tablet || cat == .Flask || cat == .Charm || cat == .Relic
+}
+
+priv fn apply_rarity_and_base_rules(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    rules: vein_core.SmartRuleSet,
+    use_exact: bool,
+    mut base: ItemFilterToggles,
+) {
+    let fcfg = rules.item_filters
+    let is_ee2 = rules.preset_mode == "ee2_pseudo" || rules.preset_mode == "ee2_exact"
+    let is_magic_or_normal = item.rarity is .Some(.Magic) || item.rarity is .Some(.Normal)
+    if (fcfg.disable_defence_on_magic_normal && is_magic_or_normal)
+        || (fcfg.disable_defence_on_unique && item.rarity is .Some(.Unique))
+    {
+        base.armour.mode = .Off
+        base.evasion.mode = .Off
+        base.energy_shield.mode = .Off
+    }
+
+    if fcfg.magic_jewel_exact_rarity && item.rarity is .Some(.Magic) && cat == .Jewel {
+        base.rarity_filter = .Magic
+    } else if is_magic_crafting_base(item, fcfg) {
+        base.rarity_filter = .Magic
+        if fcfg.magic_base_match_base_type {
+            base.match_base_type = true
+        }
+    }
+
+    if fcfg.omit_rarity_on_unique && item.rarity is .Some(.Unique) && item.name is .Some(_) {
+        base.rarity_filter = .Any
+    }
+    if fcfg.waystone_search_by_tier && cat == .Waystone && !(item.rarity is .Some(.Unique)) && item.waystone.tier is .Some(tier) {
+        base.match_base_type = false
+        base.waystone_category_map = true
+        base.map_tier.mode = .Include
+        base.map_tier.min_text = "$tier"
+        base.map_tier.max_text = "$tier"
+    }
+    base.omit_category_when_exact_base = fcfg.omit_category_when_exact_base
+    if !is_ee2 {
+        return
+    }
+    let is_cannon = match item.base_type {
+        .Some(bt) => bt.eq_ignore_ascii_case("Trarthan Cannon")
+        .None => false
+    }
+    if vein_core.is_ee2_exact_base_category(cat) || is_cannon || (use_exact && !base.waystone_category_map) {
+        base.match_base_type = true
+    }
+    if use_exact && item.rarity is .Some(.Magic) && !is_non_base_magic_category(cat) {
+        base.rarity_filter = .Magic
+    } else if use_exact && item.rarity is .Some(.Normal) {
+        base.rarity_filter = .Normal
+    }
+}
+
+priv fn apply_corrupted_ee2_policy(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    mut base: ItemFilterToggles,
+) {
+    let is_eligible_rarity = match item.rarity {
+        .Some(.Normal) | .Some(.Magic) | .Some(.Rare) | .Some(.Unique) | .Some(.Gem) => true
+        _ => false
+    }
+    if cat == .Waystone || cat == .UncutGem || !is_eligible_rarity {
+        base.corrupted_filter = .Any
+        base.twice_corrupted_false = false
+        return
+    }
+    let is_magic_jewel = item.rarity is .Some(.Magic) && cat == .Jewel
+    if !item.flags.corrupted {
+        base.corrupted_filter = .No
+        base.twice_corrupted_false = false
+    } else if is_magic_jewel {
+        base.corrupted_filter = .Yes
+        base.twice_corrupted_false = false
+    } else if !item.flags.twice_corrupted {
+        base.corrupted_filter = .Any
+        base.twice_corrupted_false = true
+    } else {
+        base.corrupted_filter = .Any
+        base.twice_corrupted_false = false
+    }
+}
+
+priv fn apply_ilvl_and_req_lvl(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    rules: vein_core.SmartRuleSet,
+    mut base: ItemFilterToggles,
+) {
+    let fcfg = rules.item_filters
+    let is_ee2 = rules.preset_mode == "ee2_pseudo" || rules.preset_mode == "ee2_exact"
+    if item.item_level is .Some(raw_ilvl) {
+        let cap = vein_core.ee2_ilvl_cap(cat, fcfg)
+        if cap <= 1 || item.rarity is .Some(.Unique) || vein_core.is_coin_item(item) {
+            base.ilvl.mode = .Off
+            base.ilvl.min_text = ""
+        } else {
+            let clamped = if raw_ilvl > cap { cap } else { raw_ilvl }
+            base.ilvl.min_text = "$clamped"
+        }
+    }
+    if fcfg.req_lvl_as_max && item.requirements.level is .Some(rlvl) {
+        if rlvl <= fcfg.req_lvl_show_max && (item.item_level ?? 0) <= fcfg.req_lvl_show_max {
+            base.req_lvl.invert_include_as_max = true
+            base.req_lvl.mode = .Off
+            base.req_lvl.min_text = "$rlvl"
+        } else if is_ee2 {
+            base.req_lvl.mode = .Off
+        }
+    }
+}
+
+priv fn apply_quality_filter(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    fcfg: vein_core.Ee2ItemFilterRules,
+    mut base: ItemFilterToggles,
+) {
+    let .Some(q) = item.quality else { return }
+    if q == 0 {
+        return
+    }
+    let is_gem = item.rarity is .Some(.Gem) || cat == .SkillGem || cat == .SupportGem || cat == .MetaGem
+    let enable_q = if cat == .Flask {
+        q >= fcfg.quality_flask_min_enable
+    } else if cat == .Charm {
+        q >= fcfg.quality_charm_min_enable
+    } else if is_gem {
+        q >= fcfg.quality_gem_min_enable
+    } else {
+        q >= fcfg.quality_gear_min_enable && !(fcfg.quality_gear_disable_on_rare && item.rarity is .Some(.Rare))
+    }
+    if enable_q {
+        base.quality_filter = .Some(vein_trade.FilterRange { min: .Some(q.to_f64()), max: .None })
+    }
+}
+
+priv fn apply_weapon_dps_share(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    fcfg: vein_core.Ee2ItemFilterRules,
+    mut base: ItemFilterToggles,
+) {
+    let excl = fcfg.exclude_runes_from_q20
+    let .Some(tot) = item.total_dps_q20_native(excl) else { return }
+    if tot <= 0.0 {
+        return
+    }
+    let pdps_opt = item.physical_dps_q20_native(excl)
+    let edps_opt = item.elemental_dps_native(excl)
+    let has_ele = edps_opt is .Some(e) && e > 0.0
+    if !has_ele && !fcfg.enable_total_dps_when_pure_phys {
+        base.total_dps.mode = .Off
+    }
+    if edps_opt is .Some(e) && (e / tot) >= fcfg.edps_min_share {
+        base.ele_dps.enable_include()
+    }
+    if pdps_opt is .Some(pd) && vein_core.is_martial_pdps_category(cat) && (pd / tot) >= fcfg.pdps_min_share {
+        base.phys_dps.enable_include()
+    }
+}
+
+priv fn apply_gem_and_trial_filters(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    fcfg: vein_core.Ee2ItemFilterRules,
+    mut base: ItemFilterToggles,
+) {
+    if item.gem.level is .Some(gl) {
+        if cat == .UncutGem {
+            let is_support = match item.base_type {
+                .Some(bt) => bt.eq_ignore_ascii_case("Uncut Support Gem")
+                .None => false
+            }
+            let min_lvl = if !is_support && gl <= fcfg.uncut_bracket_max_level && gl > 1 { gl - 1 } else { gl }
+            let max_lvl: Option<f64> = if !is_support && gl <= fcfg.uncut_bracket_max_level && gl > 1 {
+                .Some((gl + 1).to_f64())
+            } else {
+                .None
+            }
+            base.gem_level_filter = .Some(vein_trade.FilterRange { min: .Some(min_lvl.to_f64()), max: max_lvl })
+        } else if gl >= fcfg.gem_level_min_enable {
+            base.gem_level_filter = .Some(vein_trade.FilterRange { min: .Some(gl.to_f64()), max: .None })
+        }
+    }
+    if item.gem.sockets is .Some(gs) && gs >= fcfg.gem_sockets_min_enable {
+        base.gem_sockets_filter = .Some(vein_trade.FilterRange { min: .Some(gs.to_f64()), max: .None })
+    }
+    if item.area_level is .Some(alvl) && item.base_type is .Some(bt) {
+        if vein_core.ee2_trial_area_bracket_floor(bt, alvl) is .Some(floor_lvl) {
+            base.area_level_filter = .Some(vein_trade.FilterRange { min: .Some(floor_lvl.to_f64()), max: .Some(alvl.to_f64()) })
+        }
+    }
+}
+
+priv fn apply_prop_clamping_rules(
+    item: vein_core.ParsedItem,
+    fcfg: vein_core.Ee2ItemFilterRules,
+    mut base: ItemFilterToggles,
+) {
+    let excl = fcfg.exclude_runes_from_q20
+    base.armour.clamp_min_bound(item.armour_q20_min_bound(excl))
+    base.evasion.clamp_min_bound(item.evasion_q20_min_bound(excl))
+    base.energy_shield.clamp_min_bound(item.energy_shield_q20_min_bound(excl))
+    base.phys_dps.clamp_min_bound(item.physical_dps_q20_min_bound(excl))
+    base.ele_dps.clamp_min_bound(item.elemental_dps_min_bound(excl))
+    base.total_dps.clamp_min_bound(item.total_dps_q20_min_bound(excl))
+    if item.armour.spirit is .Some(sp) {
+        let tol = base.min_roll_tolerance
+        base.spirit_min_override = .Some(vein_core.suggest_min_value_bounded(sp.to_f64(), tol, item.spirit_min_bound(), .None))
+    }
+}
+
+priv fn apply_post_item_filter_rules(
+    item: vein_core.ParsedItem,
+    cat: vein_core.ItemCat,
+    fcfg: vein_core.Ee2ItemFilterRules,
+    is_ee2: bool,
+    use_exact: bool,
+    mut base: ItemFilterToggles,
+) {
+    if item.augment_sockets is .Some(socks) && socks > 0 {
+        if socks > vein_core.normal_augment_sockets(cat, item.name) || item.flags.corrupted {
+            base.rune_sockets.mode = .Include
+        }
+    }
+    let disable_wep_props = (fcfg.disable_weapon_props_on_unique && item.rarity is .Some(.Unique))
+        || (fcfg.disable_props_in_exact && use_exact)
+    if fcfg.disable_props_in_exact && use_exact {
+        base.armour.mode = .Off
+        base.evasion.mode = .Off
+        base.energy_shield.mode = .Off
+    }
+    if disable_wep_props {
+        base.total_dps.mode = .Off
+        base.phys_dps.mode = .Off
+        base.ele_dps.mode = .Off
+        base.match_spirit = false
+    } else if is_ee2 {
+        apply_weapon_dps_share(item, cat, fcfg, mut base)
+    }
+    base.veiled_true = item.flags.veiled && item.rarity is .Some(.Unique)
+    apply_gem_and_trial_filters(item, cat, fcfg, mut base)
+
+    if item.unidentified_tier is .Some(ut) && ut >= fcfg.unidentified_tier_min_enable {
+        base.unidentified_tier_filter = .Some(vein_trade.FilterRange { min: .Some(ut.to_f64()), max: .None })
+    } else if item.flags.unidentified && item.rarity is .Some(.Unique) {
+        base.identified_false = true
+    }
+    if use_exact && !item.flags.fractured { base.fractured_false = true }
+    if item.gem.is_lineage {
+        if base.listing_status == "securable" { base.listing_status = "available" }
+        if !item.flags.corrupted { base.corrupted_filter = .Any }
+    }
+}
+
 /// Picks default item-level filters for a freshly copied PoE 2 item using the active ruleset.
 pub fn ItemFilterToggles.from_item_with_rules(
     item: vein_core.ParsedItem,
@@ -43,186 +315,17 @@ pub fn ItemFilterToggles.from_item_with_rules(
     let is_ee2 = rules.preset_mode == "ee2_pseudo" || rules.preset_mode == "ee2_exact"
 
     if fcfg.exclude_runes_from_q20 {
-        let tol = base.min_roll_tolerance
-        base.armour = NumericFilterField.new_defence(item.armour_q20_native(true), tol)
-        base.evasion = NumericFilterField.new_defence(item.evasion_q20_native(true), tol)
-        base.energy_shield = NumericFilterField.new_defence(item.energy_shield_q20_native(true), tol)
-        base.phys_dps = NumericFilterField.new_numeric(item.physical_dps_q20_native(true), NumericFieldOptions { tolerance: tol })
-        base.ele_dps = NumericFilterField.new_numeric(item.elemental_dps_native(true), NumericFieldOptions { tolerance: tol })
-        base.total_dps = NumericFilterField.new_numeric(item.total_dps_q20_native(true), NumericFieldOptions { tolerance: tol, start_enabled: true })
+        apply_exclude_runes_q20(item, mut base)
     }
-
-    // Crafting bases (Magic/Normal) and Uniques disable Q20 defence chips when enabled by rules to avoid double-filtering.
-    if (fcfg.disable_defence_on_magic_normal && (item.rarity is .Some(.Magic) || item.rarity is .Some(.Normal)))
-        || (fcfg.disable_defence_on_unique && item.rarity is .Some(.Unique))
-    {
-        base.armour.mode = .Off
-        base.evasion.mode = .Off
-        base.energy_shield.mode = .Off
+    if fcfg.clamp_prop_bounds_to_min && item.has_advanced_mods {
+        apply_prop_clamping_rules(item, fcfg, mut base)
     }
-
-    // Magic crafting bases (high ilvl or top-tier native affix) default to Magic rarity (and base type when enabled).
-    if fcfg.magic_jewel_exact_rarity && item.rarity is .Some(.Magic) && cat == .Jewel {
-        base.rarity_filter = .Magic
-    } else if is_magic_crafting_base(item, fcfg) {
-        base.rarity_filter = .Magic
-        if fcfg.magic_base_match_base_type {
-            base.match_base_type = true
-        }
-    }
-
-    base.omit_category_when_exact_base = fcfg.omit_category_when_exact_base
-    if is_ee2 {
-        let exact_cat = vein_core.is_ee2_exact_base_category(cat)
-        let is_cannon = match item.base_type {
-            .Some(bt) => bt.eq_ignore_ascii_case("Trarthan Cannon")
-            .None => false
-        }
-        if exact_cat || is_cannon || use_exact {
-            base.match_base_type = true
-        }
-        if use_exact && item.rarity is .Some(.Magic) && cat != .Waystone && cat != .Tablet && cat != .Flask && cat != .Charm && cat != .Relic {
-            base.rarity_filter = .Magic
-        } else if use_exact && item.rarity is .Some(.Normal) {
-            base.rarity_filter = .Normal
-        }
-    }
-
-    // Corrupted policy: EE2 sends corrupted=false for uncorrupted (excluding Waystones)
-    // and twice_corrupted=false for single-corrupted items.
+    apply_rarity_and_base_rules(item, cat, rules, use_exact, mut base)
     if fcfg.corrupted_ee2_policy {
-        if cat == .Waystone {
-            base.corrupted_filter = .Any
-            base.twice_corrupted_false = false
-        } else if !item.flags.corrupted {
-            base.corrupted_filter = .No
-            base.twice_corrupted_false = false
-        } else if !item.flags.twice_corrupted && !use_exact {
-            base.corrupted_filter = .Any
-            base.twice_corrupted_false = true
-        } else {
-            base.corrupted_filter = .Yes
-            base.twice_corrupted_false = false
-        }
+        apply_corrupted_ee2_policy(item, cat, mut base)
     }
-
-    // ilvl category cap (Wand/Staff 81, Relic 80, default 82, excluded on Jewel/Tablet/Waystone).
-    if item.item_level is .Some(raw_ilvl) {
-        let cap = vein_core.ee2_ilvl_cap(cat, fcfg)
-        if cap <= 1 || item.rarity is .Some(.Unique) {
-            base.ilvl.mode = .Off
-            base.ilvl.min_text = ""
-        } else {
-            let clamped = if raw_ilvl > cap { cap } else { raw_ilvl }
-            base.ilvl.min_text = "$clamped"
-        }
-    }
-
-    // Req level as max bound (disabled) when <= 75 && ilvl <= 75.
-    if fcfg.req_lvl_as_max && item.requirements.level is .Some(rlvl) {
-        if rlvl <= fcfg.req_lvl_show_max && (item.item_level ?? 0) <= fcfg.req_lvl_show_max {
-            base.req_lvl.invert_include_as_max = true
-            base.req_lvl.mode = .Off
-            base.req_lvl.min_text = "$rlvl"
-        } else if is_ee2 {
-            base.req_lvl.mode = .Off
-        }
-    }
-
-    // Quality filter thresholds (Flask > 20, Charm >= 10, Gear > 20 non-Rare, Gem >= 16).
-    if item.quality is .Some(q) && q > 0 {
-        let is_gem = item.rarity is .Some(.Gem) || cat == .SkillGem || cat == .SupportGem || cat == .MetaGem
-        let enable_q = if cat == .Flask {
-            q >= fcfg.quality_flask_min_enable
-        } else if cat == .Charm {
-            q >= fcfg.quality_charm_min_enable
-        } else if is_gem {
-            q >= fcfg.quality_gem_min_enable
-        } else {
-            q >= fcfg.quality_gear_min_enable && !(fcfg.quality_gear_disable_on_rare && item.rarity is .Some(.Rare))
-        }
-        if enable_q {
-            base.quality_filter = .Some(vein_trade.FilterRange { min: .Some(q.to_f64()), max: .None })
-        }
-    }
-
-    // Rune sockets auto-enable when above normal or corrupted.
-    if item.augment_sockets is .Some(socks) && socks > 0 {
-        let normal = vein_core.normal_augment_sockets(cat, item.name)
-        if socks > normal || item.flags.corrupted {
-            base.rune_sockets.mode = .Include
-        }
-    }
-
-    // Weapon DPS share auto-enable (eDPS >= 15%, pDPS >= 67% for martial weapons).
-    if is_ee2 {
-        let tot_opt = item.weapon.total_dps_q20(item.quality, item.is_modifiable())
-        let pdps_opt = item.weapon.physical_dps_q20(item.quality, item.is_modifiable())
-        let edps_opt = item.weapon.elemental_dps()
-        let has_ele = edps_opt is .Some(e) && e > 0.0
-        if tot_opt is .Some(tot) {
-            if tot > 0.0 {
-                if !has_ele && !fcfg.enable_total_dps_when_pure_phys {
-                    base.total_dps.mode = .Off
-                }
-                if edps_opt is .Some(e) && (e / tot) >= fcfg.edps_min_share {
-                    base.ele_dps.mode = .Include
-                }
-                if pdps_opt is .Some(pd) && vein_core.is_martial_pdps_category(cat) && (pd / tot) >= fcfg.pdps_min_share {
-                    base.phys_dps.mode = .Include
-                }
-            }
-        }
-    }
-
-    // Gems & Uncut Gems.
-    if item.gem.level is .Some(gl) {
-        if cat == .UncutGem {
-            let is_support = match item.base_type {
-                .Some(bt) => bt.eq_ignore_ascii_case("Uncut Support Gem")
-                .None => false
-            }
-            if !is_support && gl <= fcfg.uncut_bracket_max_level && gl > 1 {
-                base.gem_level_filter = .Some(vein_trade.FilterRange { min: .Some((gl - 1).to_f64()), max: .Some((gl + 1).to_f64()) })
-            } else {
-                base.gem_level_filter = .Some(vein_trade.FilterRange { min: .Some(gl.to_f64()), max: .None })
-            }
-        } else if gl >= fcfg.gem_level_min_enable {
-            base.gem_level_filter = .Some(vein_trade.FilterRange { min: .Some(gl.to_f64()), max: .None })
-        }
-    }
-
-    // Trials (Djinn Barya / Inscribed Ultimatum) area level brackets.
-    if item.area_level is .Some(alvl) {
-        if item.base_type is .Some(bt) {
-            if vein_core.ee2_trial_area_bracket_floor(bt, alvl) is .Some(floor_lvl) {
-                base.area_level_filter = .Some(vein_trade.FilterRange { min: .Some(floor_lvl.to_f64()), max: .Some(alvl.to_f64()) })
-            }
-        }
-    }
-
-    // Unidentified & Unidentified Tier (>= 5).
-    if item.unidentified_tier is .Some(ut) && ut >= fcfg.unidentified_tier_min_enable {
-        base.unidentified_tier_filter = .Some(vein_trade.FilterRange { min: .Some(ut.to_f64()), max: .None })
-    } else if item.flags.unidentified && item.rarity is .Some(.Unique) {
-        base.identified_false = true
-    }
-
-    // Clean crafting base: exclude fractured items in exact mode when unfractured.
-    if use_exact && !item.flags.fractured {
-        base.fractured_false = true
-    }
-
-    // Lineage Support Gems are exchange-traded items: live GGG trade2 returns
-    // total=0 for `securable` while `available` returns live listings.
-    if item.gem.is_lineage {
-        if base.listing_status == "securable" {
-            base.listing_status = "available"
-        }
-        if !item.flags.corrupted {
-            base.corrupted_filter = .Any
-        }
-    }
-
+    apply_ilvl_and_req_lvl(item, cat, rules, mut base)
+    apply_quality_filter(item, cat, fcfg, mut base)
+    apply_post_item_filter_rules(item, cat, fcfg, is_ee2, use_exact, mut base)
     base
 }

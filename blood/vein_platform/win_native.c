@@ -648,4 +648,25 @@ int32_t vein_platform_spawn_self_arg(const char *arg, void *out_child) {
 int32_t vein_platform_poll_child(uint64_t pid) { (void)pid; return 1; }
 int32_t vein_platform_stop_child(uint64_t pid, int32_t pidfd) { (void)pid; (void)pidfd; return 0; }
 
+static bool win_std_handle_valid(HANDLE h) {
+    return h != NULL && h != INVALID_HANDLE_VALUE;
+}
+
+void vein_platform_win_attach_parent_console(void) {
+    HANDLE orig_in = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE orig_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE orig_err = GetStdHandle(STD_ERROR_HANDLE);
+    bool has_in = win_std_handle_valid(orig_in);
+    bool has_out = win_std_handle_valid(orig_out);
+    bool has_err = win_std_handle_valid(orig_err);
+    if (has_out && has_err) {
+        return;
+    }
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (has_in) SetStdHandle(STD_INPUT_HANDLE, orig_in);
+        if (has_out) SetStdHandle(STD_OUTPUT_HANDLE, orig_out);
+        if (has_err) SetStdHandle(STD_ERROR_HANDLE, orig_err);
+    }
+}
+
 #endif

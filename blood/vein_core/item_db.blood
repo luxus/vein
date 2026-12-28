@@ -28,10 +28,6 @@ pub struct ItemDatabase {
     pub item_indices: Vec<u64> = []
 }
 
-pub fn ItemDatabase.entry_count(db: ItemDatabase) -> u64 {
-    db.entries.len()
-}
-
 /// Maps EE2 `craftable.category` labels to canonical `ItemCat`, falling back to `cat_from_item_class`.
 pub fn cat_from_ee2_category(raw: str) -> ItemCat {
     match ascii_lower_str(raw.trim()) {
@@ -119,82 +115,113 @@ priv fn insert_index(
     }
 }
 
-priv fn parse_ndjson_line(line: [u8]) -> Option<ItemDbEntry> {
-    let root = std.json.Cursor.new(line)
-    if !((try root.kind()) is .Ok(.Object)) { return .None }
-    let name = ""
-    let ns = "I"
-    let cat_str = ""
-    let unique_base: Option<str> = .None
-    let icon_url: Option<str> = .None
-    let tags: Vec<str> = []
-
-    let it = root
+priv fn read_nested_str_field(cur: std.json.Cursor, key: str) -> Option<str> {
+    let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("n") || f.key_eq("name") {
-            if (try f.value.as_str()) is .Ok(s) { name = s }
-        } else if f.key_eq("ns") || f.key_eq("namespace") {
-            if (try f.value.as_str()) is .Ok(s) { ns = s }
-        } else if f.key_eq("c") {
-            if (try f.value.as_str()) is .Ok(s) { cat_str = s }
-        } else if f.key_eq("craftable") {
-            let cit = f.value
-            while (try cit.next_field()) is .Ok(.Some(cf)) {
-                if cf.key_eq("category") {
-                    if (try cf.value.as_str()) is .Ok(s) { cat_str = s }
-                }
-            }
-        } else if f.key_eq("u") {
+        if f.key_eq(key) {
             if (try f.value.as_str()) is .Ok(s) {
                 let t = s.trim()
-                if t != "" { unique_base = .Some(t) }
-            }
-        } else if f.key_eq("unique") {
-            let uit = f.value
-            while (try uit.next_field()) is .Ok(.Some(uf)) {
-                if uf.key_eq("base") {
-                    if (try uf.value.as_str()) is .Ok(s) {
-                        let t = s.trim()
-                        if t != "" { unique_base = .Some(t) }
-                    }
-                }
-            }
-        } else if f.key_eq("i") || f.key_eq("icon") {
-            if (try f.value.as_str()) is .Ok(s) {
-                let t = s.trim()
-                if t != "" && t != "%NOT_FOUND%" { icon_url = .Some(t) }
-            }
-        } else if f.key_eq("t") || f.key_eq("tags") {
-            let tit = f.value
-            while (try tit.next_elem()) is .Ok(.Some(te)) {
-                if (try te.as_str()) is .Ok(ts) {
-                    if ts != "" { tags.push(ts) }
-                }
+                if t != "" { return .Some(t) }
             }
         }
     }
-    let clean_name = name.trim()
+    .None
+}
+
+priv struct NdjsonItemAcc {
+    pub name: str = ""
+    pub ns: str = "I"
+    pub cat_str: str = ""
+    pub unique_base: Option<str> = .None
+    pub icon_url: Option<str> = .None
+    pub tags: Vec<str> = []
+}
+
+priv fn apply_ndjson_core_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
+    if f.key_eq("n") || f.key_eq("name") {
+        json_read_str(f.value, mut acc.name)
+    } else if f.key_eq("ns") || f.key_eq("namespace") {
+        json_read_str(f.value, mut acc.ns)
+    } else if f.key_eq("c") {
+        json_read_str(f.value, mut acc.cat_str)
+    } else if f.key_eq("craftable") {
+        if read_nested_str_field(f.value, "category") is .Some(s) { acc.cat_str = s }
+    }
+}
+
+priv fn apply_ndjson_meta_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
+    if f.key_eq("u") {
+        if (try f.value.as_str()) is .Ok(s) {
+            let t = s.trim()
+            if t != "" { acc.unique_base = .Some(t) }
+        }
+    } else if f.key_eq("unique") {
+        if read_nested_str_field(f.value, "base") is .Some(t) { acc.unique_base = .Some(t) }
+    } else if f.key_eq("i") || f.key_eq("icon") {
+        if (try f.value.as_str()) is .Ok(s) {
+            let t = s.trim()
+            if t != "" && t != "%NOT_FOUND%" { acc.icon_url = .Some(t) }
+        }
+    } else if f.key_eq("t") || f.key_eq("tags") {
+        read_nonempty_strs(f.value, mut acc.tags)
+    }
+}
+
+priv fn apply_ndjson_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
+    apply_ndjson_core_field(f, mut acc)
+    apply_ndjson_meta_field(f, mut acc)
+}
+
+priv fn parse_ndjson_line(line: [u8]) -> Option<ItemDbEntry> {
+    let root = std.json.Cursor.new(line)
+    if !((try root.kind()) is .Ok(.Object)) { return .None }
+    let acc = NdjsonItemAcc {}
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        apply_ndjson_field(f, mut acc)
+    }
+    let clean_name = acc.name.trim()
     if clean_name == "" { return .None }
     .Some(ItemDbEntry {
         name: clean_name.clone()
         name_lower: ascii_lower_str(clean_name)
-        kind: parse_db_kind(ns)
-        category: if cat_str == "" { .Unknown } else { cat_from_ee2_category(cat_str) }
-        unique_base
-        icon_url
-        tags
+        kind: parse_db_kind(acc.ns)
+        category: if acc.cat_str == "" { .Unknown } else { cat_from_ee2_category(acc.cat_str) }
+        unique_base: acc.unique_base
+        icon_url: acc.icon_url
+        tags: acc.tags
     })
+}
+
+priv struct ItemDbBuilder {
+    pub entries: Vec<ItemDbEntry> = []
+    pub by_unique: Map<str, u64> = Map.new()
+    pub by_base: Map<str, u64> = Map.new()
+    pub by_gem: Map<str, u64> = Map.new()
+    pub item_indices: Vec<u64> = []
+}
+
+priv fn insert_ndjson_entry(mut b: ItemDbBuilder, move entry: ItemDbEntry) {
+    let idx = b.entries.len()
+    let key = entry.name_lower.clone()
+    let kind = entry.kind
+    b.entries.push(move entry)
+    match kind {
+        .Unique => insert_index(mut b.by_unique, b.entries, key, idx)
+        .Gem => insert_index(mut b.by_gem, b.entries, key, idx)
+        .Item => {
+            if key != "" {
+                b.item_indices.push(idx)
+            }
+            insert_index(mut b.by_base, b.entries, key, idx)
+        }
+    }
 }
 
 /// Parses compact or full EE2 `items.ndjson` line-by-line into O(1) lookup tables.
 pub fn load_item_database(ndjson: [u8]) -> Option<ItemDatabase> {
     if ndjson.len() == 0 { return .None }
-    let entries: Vec<ItemDbEntry> = []
-    let by_unique: Map<str, u64> = Map.new()
-    let by_base: Map<str, u64> = Map.new()
-    let by_gem: Map<str, u64> = Map.new()
-    let item_indices: Vec<u64> = []
-
+    let b = ItemDbBuilder {}
     let start: u64 = 0
     let i: u64 = 0
     while i <= ndjson.len() {
@@ -202,30 +229,22 @@ pub fn load_item_database(ndjson: [u8]) -> Option<ItemDatabase> {
         if at_end || ndjson[i] == '\n' {
             let end = if i > start && ndjson[i - 1] == '\r' { i - 1 } else { i }
             if end > start {
-                let slice: [u8] = ndjson[start..end]
-                if parse_ndjson_line(slice) is .Some(entry) {
-                    let idx = entries.len()
-                    let key = entry.name_lower.clone()
-                    let kind = entry.kind
-                    entries.push(move entry)
-                    match kind {
-                        .Unique => insert_index(mut by_unique, entries, key, idx)
-                        .Gem => insert_index(mut by_gem, entries, key, idx)
-                        .Item => {
-                            if key != "" {
-                                item_indices.push(idx)
-                            }
-                            insert_index(mut by_base, entries, key, idx)
-                        }
-                    }
+                if parse_ndjson_line(ndjson[start..end]) is .Some(entry) {
+                    insert_ndjson_entry(mut b, move entry)
                 }
             }
             start = i + 1
         }
         i += 1
     }
-    if entries.len() == 0 { return .None }
-    .Some(ItemDatabase { entries, by_unique, by_base, by_gem, item_indices })
+    if b.entries.len() == 0 { return .None }
+    .Some(ItemDatabase {
+        entries: b.entries
+        by_unique: b.by_unique
+        by_base: b.by_base
+        by_gem: b.by_gem
+        item_indices: b.item_indices
+    })
 }
 
 priv fn clone_entry(e: ItemDbEntry) -> ItemDbEntry {
@@ -316,29 +335,34 @@ pub fn ItemDatabase.find_magic_base(
     }
 }
 
+priv fn lookup_unique_entry(db: ItemDatabase, item: ParsedItem) -> Option<ItemDbEntry> {
+    if !(item.rarity is .Some(.Unique)) { return .None }
+    if item.name is .Some(n) { return db.lookup_unique(n) }
+    if item.base_type is .Some(only) { return db.lookup_unique(only) }
+    .None
+}
+
+priv fn lookup_gem_entry(db: ItemDatabase, item: ParsedItem) -> Option<ItemDbEntry> {
+    if !(item.rarity is .Some(.Gem)) { return .None }
+    if item.base_type is .Some(bt) {
+        if db.lookup_gem(bt) is .Some(e) { return .Some(e) }
+    }
+    if item.name is .Some(n) { return db.lookup_gem(n) }
+    .None
+}
+
 /// Resolves the best matching `ItemDbEntry` for a parsed item in O(1) time.
 pub fn ItemDatabase.lookup_item(db: ItemDatabase, item: ParsedItem) -> Option<ItemDbEntry> {
-    if item.rarity is .Some(.Unique) {
-        if item.name is .Some(n) {
-            if db.lookup_unique(n) is .Some(e) { return .Some(e) }
-        } else if item.base_type is .Some(only) {
-            if db.lookup_unique(only) is .Some(e) { return .Some(e) }
-        }
-    }
-    if item.rarity is .Some(.Gem) {
-        if item.base_type is .Some(bt) {
-            if db.lookup_gem(bt) is .Some(e) { return .Some(e) }
-        }
-        if item.name is .Some(n) {
-            if db.lookup_gem(n) is .Some(e) { return .Some(e) }
-        }
-    }
+    if lookup_unique_entry(db, item) is .Some(e) { return .Some(e) }
+    if lookup_gem_entry(db, item) is .Some(e) { return .Some(e) }
     if item.base_type is .Some(bt) {
         if db.lookup_base(bt) is .Some(e) { return .Some(e) }
     }
     if item.name is .Some(n) {
-        if db.lookup_unique(n) is .Some(e) { return .Some(e) }
-        if db.lookup_base(n) is .Some(e) { return .Some(e) }
+        return match db.lookup_unique(n) {
+            .Some(e) => .Some(e)
+            .None => db.lookup_base(n)
+        }
     }
     .None
 }

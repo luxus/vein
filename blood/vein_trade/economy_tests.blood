@@ -214,7 +214,6 @@ test "economy cache round trip staleness age formatting and slug" {
     assert !snap.is_stale(11_000, DEFAULT_ECONOMY_TTL_SECS)
     assert !snap.is_stale(96_399, DEFAULT_ECONOMY_TTL_SECS)
     assert snap.is_stale(96_400, DEFAULT_ECONOMY_TTL_SECS)
-    assert snap.is_stale(10_300, STARTUP_ECONOMY_MIN_AGE_SECS)
     assert EconomySnapshot.format_age(10_000, 10_020) == "just now"
     assert EconomySnapshot.format_age(10_000, 10_300) == "5 min ago"
     assert EconomySnapshot.format_age(10_000, 17_200) == "2 h ago"

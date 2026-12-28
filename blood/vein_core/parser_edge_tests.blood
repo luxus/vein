@@ -387,23 +387,6 @@ Place into a Skill's Support Gem socket in the Skills Panel to apply its effects
         assert lg.modifiers.is_empty()
         assert lg.unparsed.is_empty()
 
-        // JSON encode/decode round-trip preserves gem.is_lineage (and defaults omitted field to false).
-        let encoded = encode_parsed_item_json(lg)
-        assert encoded.contains("\"is_lineage\":true")
-        let .Some(decoded) = decode_parsed_item_json(encoded) else {
-            assert false
-            return
-        }
-        assert decoded.gem.is_lineage
-        let legacy_json = "{\"item_class\":\"Support Gems\",\"category\":\"SupportGem\",\"rarity\":\"Gem\",\"base_type\":\"Test\",\"gem\":{\"level\":10,\"spirit_cost\":30}}"
-        let .Some(legacy) = decode_parsed_item_json(legacy_json) else {
-            assert false
-            return
-        }
-        assert legacy.gem.level is .Some(10u32)
-        assert legacy.gem.spirit_cost is .Some(30u32)
-        assert !legacy.gem.is_lineage
-
         // Support Requirements with slash-separated multi-attributes.
         let multi_req = """
 Item Class: Support Gems

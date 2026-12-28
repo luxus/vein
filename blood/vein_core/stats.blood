@@ -52,12 +52,6 @@ pub struct StatDatabase {
     pub lower_better_suffixes: Set<str> = Set.new()
 }
 
-/// Returns `true` when `stat_id`'s `stat_*` suffix is marked `better: -1` in EE2 stats metadata.
-pub fn StatDatabase.is_lower_better(db: StatDatabase, stat_id: str) -> bool {
-    let suffix: view str = stat_id_suffix_view(stat_id)
-    db.lower_better_suffixes.contains(suffix)
-}
-
 pub fn stats_template_count(db: StatDatabase) -> u64 {
     db.by_template.len()
 }
@@ -120,13 +114,7 @@ priv fn extract_stat_qualifier(text: str) -> (str, StatQualifier) {
 }
 
 pub fn normalize_template(text: str) -> str {
-    let trimmed = text.trim()
-    let stripped = str_strip_prefix(trimmed, "+") ?? (str_strip_prefix(trimmed, "-") ?? trimmed)
-    let r1 = str_replace_all(stripped, "+#", "#")
-    let r2 = str_replace_all(r1, "-#", "#")
-    let toks = split_ws_tokens(r2)
-    let joined = std.text.join(toks, " ")
-    ascii_lower_str(joined)
+    ascii_lower_str(normalize_template_body(text))
 }
 
 priv fn is_singular_word(s: str) -> bool {
@@ -197,59 +185,123 @@ pub fn singularize_template(normalized: str) -> str {
     std.text.join(out, " ")
 }
 
-priv fn index_stat_aliases(
-    mut by_template: Map<str, u64>,
-    mut template_buckets: Vec<Vec<IndexedStatEntry>>,
-    mut by_singular: Map<str, u64>,
-    mut singular_buckets: Vec<Vec<IndexedStatEntry>>,
-    by_suffix: Map<str, u64>,
-    suffix_buckets: Vec<Vec<IndexedStatEntry>>,
-    aliases_json: [u8],
-) {
+priv struct AliasRaw {
+    pub m_text: str = ""
+    pub suffixes: Vec<str> = []
+    pub fixed_v: Option<f64> = .None
+    pub negate: bool = false
+}
+
+priv fn apply_stat_alias_field(f: std.json.Field, mut raw: AliasRaw) {
+    if f.key_eq("m") { json_read_str(f.value, mut raw.m_text) }
+    else if f.key_eq("s") {
+        let sit = f.value
+        while (try sit.next_elem()) is .Ok(.Some(se)) {
+            if (try se.as_str()) is .Ok(sv) { raw.suffixes.push(sv) }
+        }
+    } else if f.key_eq("v") {
+        if !((try f.value.kind()) is .Ok(.Null)) {
+            raw.fixed_v = (try f.value.as_f64()).ok()
+        }
+    } else if f.key_eq("n") {
+        json_read_bool(f.value, mut raw.negate)
+    }
+}
+
+priv fn parse_stat_alias_obj(el: std.json.Cursor) -> AliasRaw {
+    let raw = AliasRaw {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        apply_stat_alias_field(f, mut raw)
+    }
+    raw
+}
+
+priv struct StatDbBuilder {
+    pub by_template: Map<str, u64> = Map.new()
+    pub by_singular: Map<str, u64> = Map.new()
+    pub by_suffix: Map<str, u64> = Map.new()
+    pub template_buckets: Vec<Vec<IndexedStatEntry>> = []
+    pub singular_buckets: Vec<Vec<IndexedStatEntry>> = []
+    pub suffix_buckets: Vec<Vec<IndexedStatEntry>> = []
+}
+
+priv fn index_one_alias(mut b: StatDbBuilder, raw: view AliasRaw) {
+    let alias_key = normalize_template(raw.m_text)
+    if alias_key == "" { return }
+    let alias_singular = singularize_template(alias_key)
+    for si in 0..raw.suffixes.len() {
+        let .Some(bidx) = b.by_suffix.get_cloned(raw.suffixes[si]) else { continue }
+        let targets = b.suffix_buckets[bidx]
+        for ti in 0..targets.len() {
+            let cloned = clone_indexed(targets[ti])
+            cloned.fixed_value = raw.fixed_v
+            cloned.negate = raw.negate
+            cloned.is_alias = true
+            let cloned2 = clone_indexed(cloned)
+            push_bucket(mut b.by_template, mut b.template_buckets, alias_key, move cloned)
+            push_bucket(mut b.by_singular, mut b.singular_buckets, alias_singular, move cloned2)
+        }
+    }
+}
+
+priv fn index_stat_aliases(mut b: StatDbBuilder, aliases_json: [u8]) {
     if aliases_json.len() == 0 { return }
     let root = std.json.Cursor.new(aliases_json)
     if !((try root.kind()) is .Ok(.Array)) { return }
     let it = root
     while (try it.next_elem()) is .Ok(.Some(el)) {
-        let m_text = ""
-        let suffixes: Vec<str> = []
-        let fixed_v: Option<f64> = .None
-        let negate = false
-        let fit = el
-        while (try fit.next_field()) is .Ok(.Some(f)) {
-            if f.key_eq("m") {
-                m_text = match (try f.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-            } else if f.key_eq("s") {
-                let sit = f.value
-                while (try sit.next_elem()) is .Ok(.Some(se)) {
-                    if (try se.as_str()) is .Ok(sv) {
-                        suffixes.push(sv)
-                    }
-                }
-            } else if f.key_eq("v") {
-                if !((try f.value.kind()) is .Ok(.Null)) {
-                    fixed_v = match (try f.value.as_f64()) { .Ok(v) => .Some(v), .Err(_) => .None }
-                }
-            } else if f.key_eq("n") {
-                negate = match (try f.value.as_bool()) { .Ok(v) => v, .Err(_) => false }
-            }
+        let raw = parse_stat_alias_obj(el)
+        index_one_alias(mut b, raw)
+    }
+}
+
+priv fn parse_stat_group_entries(cur: std.json.Cursor) -> Vec<(str, str, str)> {
+    let raw_entries: Vec<(str, str, str)> = []
+    let eit = cur
+    while (try eit.next_elem()) is .Ok(.Some(ent)) {
+        let eid = ""
+        let etext = ""
+        let etype = ""
+        let efit = ent
+        while (try efit.next_field()) is .Ok(.Some(ef)) {
+            if ef.key_eq("id") { eid = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
+            else if ef.key_eq("text") { etext = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
+            else if ef.key_eq("type") { etype = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
         }
-        let alias_key = normalize_template(m_text)
-        if alias_key == "" { continue }
-        let alias_singular = singularize_template(alias_key)
-        for si in 0..suffixes.len() {
-            let .Some(bidx) = by_suffix.get_cloned(suffixes[si]) else { continue }
-            let targets = suffix_buckets[bidx]
-            for ti in 0..targets.len() {
-                let cloned = clone_indexed(targets[ti])
-                cloned.fixed_value = fixed_v
-                cloned.negate = negate
-                cloned.is_alias = true
-                let cloned2 = clone_indexed(cloned)
-                push_bucket(mut by_template, mut template_buckets, alias_key, move cloned)
-                push_bucket(mut by_singular, mut singular_buckets, alias_singular, move cloned2)
-            }
+        raw_entries.push((eid, etext, etype))
+    }
+    raw_entries
+}
+
+priv struct StatGroupEntry {
+    pub grp_id: str
+    pub eid: str
+    pub etext: str
+    pub etype: str
+}
+
+priv fn index_stat_group_entry(mut b: StatDbBuilder, entry: StatGroupEntry) {
+    let kind = if entry.grp_id == "" { entry.etype.clone() } else { entry.grp_id.clone() }
+    let (stripped_base, qualifier) = extract_stat_qualifier(entry.etext)
+    let key = normalize_template(entry.etext)
+    let singular_key = singularize_template(key)
+    let indexed = IndexedStatEntry { id: entry.eid.clone(), text: entry.etext.clone(), kind, qualifier, fixed_value: .None, negate: false, is_alias: false }
+    if entry.grp_id != "pseudo" {
+        if str_split_once(entry.eid, ".") is .Some((_, suf)) {
+            push_bucket(mut b.by_suffix, mut b.suffix_buckets, suf, clone_indexed(indexed))
         }
+    }
+    if qualifier != .None {
+        let base_key = normalize_template(stripped_base)
+        let base_singular = singularize_template(base_key)
+        push_bucket(mut b.by_template, mut b.template_buckets, key, clone_indexed(indexed))
+        push_bucket(mut b.by_singular, mut b.singular_buckets, singular_key, clone_indexed(indexed))
+        push_bucket(mut b.by_template, mut b.template_buckets, base_key, clone_indexed(indexed))
+        push_bucket(mut b.by_singular, mut b.singular_buckets, base_singular, move indexed)
+    } else {
+        push_bucket(mut b.by_template, mut b.template_buckets, key, clone_indexed(indexed))
+        push_bucket(mut b.by_singular, mut b.singular_buckets, singular_key, move indexed)
     }
 }
 
@@ -258,94 +310,30 @@ pub fn load_stat_database(stats_json: [u8], aliases_json: [u8]) -> Option<StatDa
     if !((try root.kind()) is .Ok(.Object)) { return .None }
     let .Ok(result_cur) = (try root.field("result")) else { return .None }
     if !((try result_cur.kind()) is .Ok(.Array)) { return .None }
-
-    let by_template: Map<str, u64> = Map.new()
-    let by_singular: Map<str, u64> = Map.new()
-    let by_suffix: Map<str, u64> = Map.new()
-    let template_buckets: Vec<Vec<IndexedStatEntry>> = []
-    let singular_buckets: Vec<Vec<IndexedStatEntry>> = []
-    let suffix_buckets: Vec<Vec<IndexedStatEntry>> = []
-
+    let b = StatDbBuilder {}
     let git = result_cur
     while (try git.next_elem()) is .Ok(.Some(grp)) {
         let grp_id = ""
         let raw_entries: Vec<(str, str, str)> = []
         let gfit = grp
         while (try gfit.next_field()) is .Ok(.Some(gf)) {
-            if gf.key_eq("id") {
-                grp_id = match (try gf.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-            } else if gf.key_eq("entries") {
-                let eit = gf.value
-                while (try eit.next_elem()) is .Ok(.Some(ent)) {
-                    let eid = ""
-                    let etext = ""
-                    let etype = ""
-                    let efit = ent
-                    while (try efit.next_field()) is .Ok(.Some(ef)) {
-                        if ef.key_eq("id") {
-                            eid = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-                        } else if ef.key_eq("text") {
-                            etext = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-                        } else if ef.key_eq("type") {
-                            etype = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-                        }
-                    }
-                    raw_entries.push((eid, etext, etype))
-                }
-            }
+            if gf.key_eq("id") { grp_id = match (try gf.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
+            else if gf.key_eq("entries") { raw_entries = parse_stat_group_entries(gf.value) }
         }
-        let group_is_pseudo = grp_id == "pseudo"
         for ri in 0..raw_entries.len() {
             let (eid, etext, etype) = raw_entries[ri]
-            let kind = if grp_id == "" { etype.clone() } else { grp_id.clone() }
-            let (stripped_base, qualifier) = extract_stat_qualifier(etext)
-            let key = normalize_template(etext)
-            let singular_key = singularize_template(key)
-            let indexed = IndexedStatEntry {
-                id: eid.clone()
-                text: etext.clone()
-                kind
-                qualifier
-                fixed_value: .None
-                negate: false
-                is_alias: false
-            }
-            if !group_is_pseudo {
-                if str_split_once(eid, ".") is .Some((_, suf)) {
-                    push_bucket(mut by_suffix, mut suffix_buckets, suf, clone_indexed(indexed))
-                }
-            }
-            if qualifier != .None {
-                let base_key = normalize_template(stripped_base)
-                let base_singular = singularize_template(base_key)
-                push_bucket(mut by_template, mut template_buckets, key, clone_indexed(indexed))
-                push_bucket(mut by_singular, mut singular_buckets, singular_key, clone_indexed(indexed))
-                push_bucket(mut by_template, mut template_buckets, base_key, clone_indexed(indexed))
-                push_bucket(mut by_singular, mut singular_buckets, base_singular, move indexed)
-            } else {
-                push_bucket(mut by_template, mut template_buckets, key, clone_indexed(indexed))
-                push_bucket(mut by_singular, mut singular_buckets, singular_key, move indexed)
-            }
+            index_stat_group_entry(mut b, StatGroupEntry { grp_id: grp_id.clone(), eid: eid.clone(), etext: etext.clone(), etype: etype.clone() })
         }
     }
 
-    index_stat_aliases(
-        mut by_template,
-        mut template_buckets,
-        mut by_singular,
-        mut singular_buckets,
-        by_suffix,
-        suffix_buckets,
-        aliases_json,
-    )
-
+    index_stat_aliases(mut b, aliases_json)
     .Some(StatDatabase {
-        by_template
-        by_singular
-        template_buckets
-        singular_buckets
-        by_suffix
-        suffix_buckets
+        by_template: b.by_template
+        by_singular: b.by_singular
+        template_buckets: b.template_buckets
+        singular_buckets: b.singular_buckets
+        by_suffix: b.by_suffix
+        suffix_buckets: b.suffix_buckets
         lower_better_suffixes: Set.new()
     })
 }

@@ -491,17 +491,6 @@ pub fn parse_client_log_line(line: str) -> Option<ClientLogEvent> {
     .None
 }
 
-pub fn parse_client_log_chunk(chunk: str) -> Vec<ClientLogEvent> {
-    let out: Vec<ClientLogEvent> = []
-    let lines = chunk.lines()
-    for line in lines {
-        if parse_client_log_line(line) is .Some(ev) {
-            out.push(ev)
-        }
-    }
-    out
-}
-
 pub fn clean_whisper_sender(raw: str) -> str {
     let trimmed = raw.trim()
     let tb: [u8] = trimmed

@@ -58,23 +58,45 @@ pub fn choose_copy_ctrl_key(held_modifiers: [ModifierKey]) -> ModifierKey {
     }
 }
 
-/// Builds a modifier-clean copy sequence (`Ctrl+C`) using an explicit `ctrl` key.
-pub fn build_copy_sequence_with_ctrl(held_modifiers: [ModifierKey], ctrl: ModifierKey, restore_modifiers: bool) -> Vec<KeyAction> {
-    let actions: Vec<KeyAction> = []
-    release_held(held_modifiers, mut actions)
-    actions.push(KeyAction { key: .Modifier(ctrl), pressed: true })
-    actions.push(KeyAction { key: .C, pressed: true })
-    actions.push(KeyAction { key: .C, pressed: false })
-    actions.push(KeyAction { key: .Modifier(ctrl), pressed: false })
-    if restore_modifiers {
-        restore_held(held_modifiers, mut actions)
+priv fn sleep_before_action(action: KeyAction, timing: CopyTiming) needs { std.sys.Clock } {
+    let is_mod_target = action.key == .A || action.key == .C || action.key == .F || action.key == .V
+    if is_mod_target && action.pressed && timing.modifier_settle_ms > 0 {
+        std.time.sleep(std.time.millis(timing.modifier_settle_ms.to_i64()))
     }
-    actions
 }
 
-/// Builds a modifier-clean copy sequence (`Ctrl+C`) and optionally restores held modifiers.
-pub fn build_copy_sequence(held_modifiers: [ModifierKey], restore_modifiers: bool) -> Vec<KeyAction> {
-    build_copy_sequence_with_ctrl(held_modifiers, choose_copy_ctrl_key(held_modifiers), restore_modifiers)
+priv fn sleep_after_action(
+    action: KeyAction,
+    idx: u64,
+    release_count: u64,
+    ctrl_key: ModifierKey,
+    timing: CopyTiming,
+) needs { std.sys.Clock } {
+    let is_primary = action.key == .A || action.key == .C || action.key == .F || action.key == .V
+        || action.key == .Enter || action.key == .Left || action.key == .Right
+    if idx + 1 == release_count && timing.pre_release_ms > 0 {
+        std.time.sleep(std.time.millis(timing.pre_release_ms.to_i64()))
+    } else if is_primary && action.pressed && timing.key_hold_ms > 0 {
+        std.time.sleep(std.time.millis(timing.key_hold_ms.to_i64()))
+    } else if is_primary && !action.pressed && timing.post_key_ms > 0 {
+        std.time.sleep(std.time.millis(timing.post_key_ms.to_i64()))
+    } else if action.key == .Modifier(ctrl_key) && !action.pressed && idx >= release_count && timing.post_release_ms > 0 {
+        std.time.sleep(std.time.millis(timing.post_release_ms.to_i64()))
+    }
+}
+
+priv fn parse_ipc_line(buf: [u8], len: i32) -> Result<Option<TriggerCommand>, PlatformError> {
+    if len == 0 {
+        return .Ok(.None)
+    }
+    if len < 0 {
+        return .Err(.IpcSocket("poll trigger channel failed"))
+    }
+    let line = std.text.from_utf8_lossy(buf[0..len.to_u64()])
+    if TriggerCommand.parse(line) is .Some(cmd) {
+        return .Ok(.Some(cmd))
+    }
+    .Err(.IpcSocket("unknown trigger command: ${line.trim()}"))
 }
 
 /// Builds a modifier-clean `Ctrl+Alt+C` sequence using an explicit `ctrl` key.

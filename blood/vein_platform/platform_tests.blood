@@ -13,17 +13,19 @@ test "platform errors keep causes distinct" {
 
 test "copy sequence releases held modifiers and picks a non-colliding ctrl" {
     let held: Vec<ModifierKey> = [.LeftCtrl, .LeftShift]
-    let actions = build_copy_sequence(held.view_of(), true)
-    // two releases, ctrl down, C down, C up, ctrl up, two restores
-    assert actions.len() == 8
+    let actions = build_advanced_copy_sequence(held.view_of(), true)
+    // two releases, ctrl down, alt down, C down, C up, alt up, ctrl up, two restores
+    assert actions.len() == 10
     assert actions[0].key == .Modifier(.LeftCtrl) && !actions[0].pressed
     assert actions[1].key == .Modifier(.LeftShift) && !actions[1].pressed
     assert actions[2].key == .Modifier(.RightCtrl) && actions[2].pressed
-    assert actions[3].key == .C && actions[3].pressed
-    assert actions[4].key == .C && !actions[4].pressed
-    assert actions[5].key == .Modifier(.RightCtrl) && !actions[5].pressed
-    assert actions[6].key == .Modifier(.LeftCtrl) && actions[6].pressed
-    assert actions[7].key == .Modifier(.LeftShift) && actions[7].pressed
+    assert actions[3].key == .Modifier(.LeftAlt) && actions[3].pressed
+    assert actions[4].key == .C && actions[4].pressed
+    assert actions[5].key == .C && !actions[5].pressed
+    assert actions[6].key == .Modifier(.LeftAlt) && !actions[6].pressed
+    assert actions[7].key == .Modifier(.RightCtrl) && !actions[7].pressed
+    assert actions[8].key == .Modifier(.LeftCtrl) && actions[8].pressed
+    assert actions[9].key == .Modifier(.LeftShift) && actions[9].pressed
 
     assert choose_copy_ctrl_key([]) == .RightCtrl
     assert choose_copy_ctrl_key([.RightCtrl]) == .LeftCtrl
@@ -78,37 +80,7 @@ test "compositor classification from environment variables" {
     assert detect_compositor_from_vars(.Some(""), .Some("")) is .Unknown
 }
 
-test "windows placement scales cursor and handles a negative secondary monitor" {
-    let monitors: Vec<MonitorInfo> = [
-        MonitorInfo { id: 0, name: "DISPLAY1", x: 0, y: 0, width: 3840, height: 2160, scale: 2.0, focused: true },
-        MonitorInfo { id: 1, name: "DISPLAY2", x: -1920, y: 0, width: 1920, height: 1080, scale: 1.5, focused: false },
-    ]
-    let (name, rect) = windows_placement_for_cursor(
-        CursorPos { x: 1000.0, y: 1800.0 },
-        monitors.view_of(),
-        640.0,
-        500.0,
-    )
-    assert name is .Some("DISPLAY1")
-    assert std.f32.abs(rect.x - 500.0) < 0.01
-    assert std.f32.abs(rect.y - 580.0) < 0.01
-
-    let (name2, rect2) = windows_placement_for_cursor(
-        CursorPos { x: -1620.0, y: 300.0 },
-        monitors.view_of(),
-        640.0,
-        500.0,
-    )
-    assert name2 is .Some("DISPLAY2")
-    assert std.f32.abs(rect2.x - 200.0) < 0.01
-    assert std.f32.abs(rect2.y - 200.0) < 0.01
-    let .Some(height) = windows_monitor_logical_height_for(CursorPos { x: -1620.0, y: 300.0 }, monitors.view_of()) else {
-        assert false
-    }
-    assert std.f32.abs(height - 720.0) < 0.01
-}
-
-test "logical placement clamps to the monitor and expand keeps the bottom edge" {
+test "logical placement clamps to the monitor" {
     let monitors: Vec<MonitorInfo> = [
         MonitorInfo { id: 0, name: "eDP-1", x: 0, y: 0, width: 1920, height: 1080, scale: 1.0, focused: true },
     ]
@@ -116,11 +88,6 @@ test "logical placement clamps to the monitor and expand keeps the bottom edge" 
     assert name is .Some("eDP-1")
     assert rect.x == 1280.0
     assert rect.y == 580.0
-
-    let grown = expand_rect_upward(rect, 900.0, .Some(1080.0))
-    assert grown.height == 900.0
-    assert grown.y == 156.0
-    assert grown.x == rect.x
 }
 
 test "hotkey specs parse modifiers and one key only" {
@@ -164,12 +131,10 @@ test "hotkey matcher ignores repeats and emits hold, locked, and macro events" {
 
     assert matcher.handle_input(.Modifier(.LeftCtrl), true) is .None
     assert matcher.handle_input(.Key(.D), true) is .Some(.PriceCheckHoldPressed { .. })
-    assert matcher.is_key_held(.D)
     for _ in 0..5 {
         assert matcher.handle_input(.Key(.D), true) is .None
     }
     assert matcher.handle_input(.Key(.D), false) is .Some(.PriceCheckHoldReleased)
-    assert !matcher.is_key_held(.D)
 
     assert matcher.handle_input(.Modifier(.LeftAlt), true) is .None
     let locked_event = matcher.handle_input(.Key(.D), true)
@@ -200,17 +165,6 @@ test "hotkey matcher ignores repeats and emits hold, locked, and macro events" {
     assert matcher.handle_input(.Key(.F), false) is .None
     assert matcher.handle_input(.Key(.O), true) is .Some(.OpenSettings)
     assert matcher.handle_input(.Key(.O), false) is .None
-}
-
-test "cancel_hold suppresses the following release" {
-    let .Some(hold) = parse_hotkey_spec("ctrl+d") else { assert false }
-    let config = HotkeyConfig { price_check_hold: .Some(hold) }
-    let matcher = HotkeyMatcher.new(move config)
-    assert matcher.handle_input(.Modifier(.LeftCtrl), true) is .None
-    assert matcher.handle_input(.Key(.D), true) is .Some(.PriceCheckHoldPressed { .. })
-    matcher.cancel_hold()
-    assert !matcher.is_hold_active()
-    assert matcher.handle_input(.Key(.D), false) is .None
 }
 
 test "settings decode legacy hotkey alias and explicit nulls" {
@@ -350,88 +304,6 @@ test "sentinel formatting and PoE 2 item detection" {
     assert !looks_like_poe2_item("")
 }
 
-struct MockClipboard {
-    writes: Vec<str> = []
-    reads: Vec<Option<str>> = []
-    read_idx: u64 = 0
-    current: Option<str> = .None
-}
-
-impl Clipboard for MockClipboard {
-    fn write_text(mut b: Self, text: str) -> Result<(), PlatformError> {
-        b.writes.push(text.clone())
-        b.current = .Some(text.clone())
-        .Ok(())
-    }
-
-    fn read_text(mut b: Self) -> Result<Option<str>, PlatformError> {
-        if b.read_idx < b.reads.len() {
-            b.current = b.reads[b.read_idx].clone()
-            b.read_idx += 1
-        }
-        .Ok(b.current.clone())
-    }
-}
-
-test "copy_item_with_sentinel waits for item and restores previous clipboard" {
-    let item = "Item Class: Rings\nRarity: Rare\n--------\nItem Level: 82"
-    let mock = MockClipboard {
-        reads: [.Some("old text"), .None, .Some(item.clone())]
-        current: .Some("old text")
-    }
-    let injected = false
-
-    provide { std.sys.Clock.Fixed } {
-        let out = copy_item_with_sentinel(
-            mut mock,
-            { =>
-                injected = true
-                Result<(), PlatformError>.Ok(())
-            },
-            100,
-            1,
-            true,
-        )
-        assert injected
-        assert out is .Ok(copied) && copied.text == item
-        assert mock.writes.len() == 2
-        assert mock.writes[0].starts_with("__VEIN_SENTINEL_")
-        assert mock.writes[1] == "old text"
-    }
-}
-
-test "copy_item_with_sentinel rejects non-item clipboard text" {
-    let mock = MockClipboard {
-        reads: [.Some("hello world")]
-    }
-    provide { std.sys.Clock.Fixed } {
-        let res = copy_item_with_sentinel(
-            mut mock,
-            { => Result<(), PlatformError>.Ok(()) },
-            50,
-            1,
-            false,
-        )
-        assert res is .Err(.NoItemCopied)
-    }
-}
-
-test "copy_item_with_sentinel times out when clipboard stays at sentinel" {
-    let mock = MockClipboard {}
-    provide { std.sys.Clock.Test } {
-        // Test clock starts at 0 and auto-advances on sleep when configured.
-        std.sys.Clock.Test.set_step(std.time.millis(10))
-        let res = copy_item_with_sentinel(
-            mut mock,
-            { => Result<(), PlatformError>.Ok(()) },
-            25,
-            1,
-            false,
-        )
-        assert res is .Err(.Timeout)
-    }
-}
-
 test "proc stat and environ parsing handle spaces, parens, and NUL separators" {
     let .Some(stat) = parse_proc_stat("1234 (My Game (2)) S 567 1234 1234 0 -1 4194304") else {
         assert false
@@ -449,7 +321,7 @@ test "proc stat and environ parsing handle spaces, parens, and NUL separators" {
     assert parse_proc_environ_var(env_bytes, "MISSING") is .None
 }
 
-test "detect_gamescope_in and find_running_gamescope_poe2_in follow process tree" {
+test "find_running_gamescope_poe2_in follows process tree" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let dir = std.test.TempDir.with_prefix("vein-proc")?
         defer std.test.TempDir.close_quiet(move dir)
@@ -481,17 +353,12 @@ test "detect_gamescope_in and find_running_gamescope_poe2_in follow process tree
         std.sys.write_text(std.path.join(p300, "stat"), "300 (loop) S 301 1 1\n")?
         std.sys.write_text(std.path.join(p301, "stat"), "301 (loop2) S 300 1 1\n")?
 
-        let detected = detect_gamescope_in(root, 200)
-        let .Ok(gs_opt) = detected else { assert false }
-        let .Some(gs) = gs_opt else { assert false }
+        let scanned = find_running_gamescope_poe2_in(root)
+        let .Some(gs) = scanned else { assert false }
         assert gs.gamescope_pid == 100
         assert gs.inner_display is .Some(":1")
         assert gs.poe2_pid is .Some(200)
         assert gs.headless
-
-        let scanned = find_running_gamescope_poe2_in(root)
-        assert scanned == Option.Some(gs.clone())
-        assert detect_gamescope_in(root, 300) is .Ok(.None)
     }
 }
 
@@ -508,9 +375,6 @@ test "hyprland json parsers and window classifier" {
     assert win.xwayland
     assert is_poe2_window(ActiveWindow { class: "PathOfExileSteam.exe" })
     assert !is_poe2_window(ActiveWindow { class: "firefox", title: "Browser" })
-    assert is_poe2_or_self_window(ActiveWindow { class: "vein", title: "vein" })
-    assert is_poe2_or_self_window(ActiveWindow { class: "steam_app_2694490" })
-    assert !is_poe2_or_self_window(ActiveWindow { class: "firefox", title: "Browser" })
 
     let .Ok(monitors) = parse_monitors(
         "[{\"id\":0,\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1080,\"scale\":1.0,\"focused\":false},{\"id\":1,\"name\":\"DP-2\",\"x\":1920,\"y\":0,\"width\":2560,\"height\":1440,\"scale\":1.0,\"focused\":true}]",

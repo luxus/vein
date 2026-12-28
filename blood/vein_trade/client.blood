@@ -55,28 +55,6 @@ pub fn TradeClient.new(move creds: TradeCredentials) -> Result<TradeClient, Trad
     TradeClient.build(DEFAULT_TRADE_BASE_URL, false, move creds)
 }
 
-/// Creates a client pointing at a loopback mock server for hermetic testing.
-pub fn TradeClient.with_base_url_for_loopback(
-    base_url: str,
-    move creds: TradeCredentials,
-) -> Result<TradeClient, TradeError> {
-    let _ = validate_url(base_url, allowed_trade_hosts(), true)?
-    TradeClient.build(trim_trailing_slash(base_url), true, move creds)
-}
-
-pub fn TradeClient.with_auto_retry_429(client: TradeClient, enabled: bool) -> TradeClient {
-    TradeClient {
-        headers: client.headers.clone()
-        creds: client.creds.clone()
-        base_url: client.base_url.clone()
-        allow_loopback_http: client.allow_loopback_http
-        limiter: client.limiter.clone()
-        policy_aliases: client.policy_aliases.clone()
-        auto_retry_429: enabled
-        last_response_authenticated: client.last_response_authenticated
-    }
-}
-
 /// Returns the resolved server rate-limit policy key currently mapped for an endpoint alias.
 pub fn TradeClient.resolved_policy_for(client: TradeClient, endpoint: str) -> str {
     client.policy_aliases.lookup(endpoint) ?? endpoint.clone()
@@ -92,6 +70,7 @@ priv fn TradeClient.build(
     let user_agent = creds.validated_user_agent()?
     validate_header_value("User-Agent", user_agent)?
     headers.push(("User-Agent", user_agent))
+    headers.push(("Accept", "application/json"))
     if creds.cookie_header()? is .Some(cookie) {
         validate_header_value("Cookie", cookie)?
         headers.push(("Cookie", cookie))
@@ -294,6 +273,83 @@ priv fn send_text_with_headers(
     )
 }
 
+priv fn wait_for_rate_limit(
+    mut client: TradeClient,
+    policy_key: str,
+) needs { std.sys.Clock } {
+    let now_ms = std.sys.Clock.now() / 1_000_000
+    let wait = client.limiter.wait_duration_ms(policy_key, now_ms)
+    if wait > 0 {
+        let max_wait_ms = MAX_RETRY_AFTER_SECS * 1000
+        let sleep_ms = if wait > max_wait_ms { max_wait_ms } else { wait }
+        std.sys.Clock.sleep(wait_ms_to_duration(sleep_ms))
+    }
+    let record_at = std.sys.Clock.now() / 1_000_000
+    client.limiter.record_request(policy_key, record_at)
+}
+
+priv fn update_rate_limit_from_resp(
+    mut client: TradeClient,
+    policy: str,
+    policy_key: str,
+    headers: [(str, str)],
+    now_ms: u64,
+    server_policy_opt: Option<str>,
+    has_rules: bool,
+) -> str {
+    if has_rules {
+        client.last_response_authenticated = has_account_rate_limit_rule(headers)
+    }
+    let resolved_key = policy_key.clone()
+    if server_policy_opt is .Some(server_policy) {
+        let trimmed = server_policy.trim()
+        if !trimmed.is_empty() {
+            resolved_key = trimmed.clone()
+            client.policy_aliases.insert(policy.clone(), resolved_key.clone())
+        }
+    }
+    client.limiter.update_from_headers(resolved_key, headers, now_ms)
+    resolved_key
+}
+
+priv fn handle_429_response(
+    mut client: TradeClient,
+    resolved_key: str,
+    retry_after: Option<u64>,
+    now_ms: u64,
+    attempt: u8,
+) -> Result<(), TradeError> needs { std.sys.Clock } {
+    let wait_secs = retry_after ?? 5
+    if wait_secs == 0 {
+        wait_secs = 1
+    }
+    let record_secs = if wait_secs > 3600 { 3600u64 } else { wait_secs }
+    client.limiter.record_429(resolved_key, record_secs, now_ms)
+    if client.auto_retry_429 && attempt == 0 && wait_secs <= MAX_RETRY_AFTER_SECS {
+        std.sys.Clock.sleep(retry_secs_to_duration(wait_secs))
+        return .Ok(())
+    }
+    .Err(.RateLimited { retry_after_secs: wait_secs, rule: .Some(resolved_key.clone()) })
+}
+
+priv fn check_pre_body_error(
+    status: u16,
+    is_redir: bool,
+    cf_mitigated: Option<str>,
+    browser_url: Option<str>,
+) -> Result<(), TradeError> {
+    if is_redir {
+        return .Err(.InvalidUrl("refused HTTP redirect ($status) from trade API"))
+    }
+    if status == 401 {
+        return .Err(.SessionExpired)
+    }
+    if status == 403 && cf_mitigated is .Some(value) && value.eq_ignore_ascii_case("challenge") {
+        return .Err(.CloudflareChallenge { search_url: browser_url.clone() })
+    }
+    .Ok(())
+}
+
 priv fn send_text_with_hosts(
     mut client: TradeClient,
     method: str,
@@ -308,15 +364,7 @@ priv fn send_text_with_hosts(
     let url = validate_url(raw_url, allowed_hosts, client.allow_loopback_http)?
     for attempt in 0..=1u8 {
         let policy_key = client.resolved_policy_for(policy)
-        let now_ms = std.sys.Clock.now() / 1_000_000
-        let wait = client.limiter.wait_duration_ms(policy_key, now_ms)
-        if wait > 0 {
-            let max_wait_ms = MAX_RETRY_AFTER_SECS * 1000
-            let sleep_ms = if wait > max_wait_ms { max_wait_ms } else { wait }
-            std.sys.Clock.sleep(wait_ms_to_duration(sleep_ms))
-        }
-        let record_at = std.sys.Clock.now() / 1_000_000
-        client.limiter.record_request(policy_key, record_at)
+        wait_for_rate_limit(mut client, policy_key)
 
         let has_body = body_json is .Some(_)
         let body = if body_json is .Some(text) { text.clone() } else { "" }
@@ -335,48 +383,28 @@ priv fn send_text_with_hosts(
         })?
         let status = resp.status
         let now = std.sys.Clock.now() / 1_000_000
-        if resp.header("x-rate-limit-rules").is_some() {
-            client.last_response_authenticated = has_account_rate_limit_rule(resp.headers.view_of())
-        }
-        let resolved_key = policy_key
-        if resp.header("x-rate-limit-policy") is .Some(server_policy) {
-            let trimmed = server_policy.trim()
-            if !trimmed.is_empty() {
-                resolved_key = trimmed.clone()
-                client.policy_aliases.insert(policy.clone(), resolved_key.clone())
-            }
-        }
+        let has_rules = resp.header("x-rate-limit-rules").is_some()
+        let server_policy_opt = resp.header("x-rate-limit-policy")
         let cf_mitigated = resp.header("cf-mitigated")
         let retry_after = parse_retry_after(resp.header("retry-after"))
-        client.limiter.update_from_headers(resolved_key, resp.headers.view_of(), now)
+        let resolved_key = update_rate_limit_from_resp(
+            mut client,
+            policy,
+            policy_key,
+            resp.headers.view_of(),
+            now,
+            server_policy_opt,
+            has_rules,
+        )
 
         if status == 429 {
-            let wait_secs = retry_after ?? 5
-            if wait_secs == 0 {
-                wait_secs = 1
-            }
-            let record_secs = if wait_secs > 3600 { 3600u64 } else { wait_secs }
-            client.limiter.record_429(resolved_key, record_secs, now)
-            if client.auto_retry_429 && attempt == 0 && wait_secs <= MAX_RETRY_AFTER_SECS {
-                std.sys.Clock.sleep(retry_secs_to_duration(wait_secs))
-                continue
-            }
-            return .Err(.RateLimited { retry_after_secs: wait_secs, rule: .Some(resolved_key) })
+            handle_429_response(mut client, resolved_key, retry_after, now, attempt)?
+            continue
         }
 
         let is_redir = resp.is_redirection()
         let is_ok = resp.is_success()
-        if is_redir {
-            return .Err(.InvalidUrl("refused HTTP redirect ($status) from trade API"))
-        }
-        if status == 401 {
-            return .Err(.SessionExpired)
-        }
-        if status == 403 {
-            if cf_mitigated is .Some(value) && value.eq_ignore_ascii_case("challenge") {
-                return .Err(.CloudflareChallenge { search_url: browser_url.clone() })
-            }
-        }
+        check_pre_body_error(status, is_redir, cf_mitigated, browser_url)?
         let text = resp.text()?
         if detect_cloudflare_challenge(status, cf_mitigated, text) {
             return .Err(.CloudflareChallenge { search_url: browser_url.clone() })

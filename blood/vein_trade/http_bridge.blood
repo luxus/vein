@@ -83,12 +83,16 @@ pub fn validate_url_blood(
     .Ok(http.url_text(parsed))
 }
 
+priv fn json_push_str_val(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
 pub fn encode_http_reply_error_json(kind: str, message: str) -> str {
     let out = std.bytes.Bytes.with_capacity(64 + kind.len() + message.len())
     out.push_str("{\"ok\":false,\"kind\":")
-    vein_core.json_push_str_val(mut out, kind)
+    json_push_str_val(mut out, kind)
     out.push_str(",\"message\":")
-    vein_core.json_push_str_val(mut out, message)
+    json_push_str_val(mut out, message)
     out.push_byte('}')
     (try out.to_str()).ok() ?? "{\"ok\":false,\"kind\":\"network\",\"message\":\"encode error\"}"
 }
@@ -104,13 +108,13 @@ pub fn encode_http_reply_meta_json(
         if i > 0 { out.push_byte(',') }
         let (k, v) = headers[i]
         out.push_byte('[')
-        vein_core.json_push_str_val(mut out, k)
+        json_push_str_val(mut out, k)
         out.push_byte(',')
-        vein_core.json_push_str_val(mut out, v)
+        json_push_str_val(mut out, v)
         out.push_byte(']')
     }
     out.push_str("],\"final_url\":")
-    vein_core.json_push_str_val(mut out, final_url)
+    json_push_str_val(mut out, final_url)
     out.push_byte('}')
     (try out.to_str()).ok() ?? "{\"ok\":false,\"kind\":\"network\",\"message\":\"encode error\"}"
 }
@@ -244,19 +248,62 @@ priv fn classify_client_error(err: http.ClientError) -> (str, str) {
     }
 }
 
+priv struct RedirectState {
+    pub current_url: str
+    pub method: http.Method
+    pub headers: Vec<(str, str)>
+    pub send_body: bool
+    pub redirects_done: u64 = 0
+}
+
+priv fn try_follow_redirect(
+    spec: HttpReqSpec,
+    status: u16,
+    location: str,
+    mut state: RedirectState,
+) -> Result<(), BloodHttpReply> {
+    if state.redirects_done >= spec.max_redirects {
+        return .Err(new_error_reply("network", "too many redirects"))
+    }
+    let base_u = match (try http.parse_url(state.current_url)) {
+        .Ok(u) => u
+        .Err(_) => return .Err(new_error_reply("invalid_url", "invalid base URL during redirect"))
+    }
+    let next_u = match (try http.resolve_location(base_u, location)) {
+        .Ok(u) => u
+        .Err(err) => return .Err(new_error_reply("invalid_url", "bad redirect: ${std.text.show(err)}"))
+    }
+    let next_text = http.url_text(next_u)
+    let valid_next = match validate_url_blood(next_text, spec.allowed_hosts, spec.allow_loopback_http) {
+        .Ok(v) => v
+        .Err(msg) => return .Err(new_error_reply("invalid_url", "redirect rejected: $msg"))
+    }
+    if redirect_changes_origin(base_u, next_u) {
+        state.headers = strip_sensitive_redirect_headers(state.headers.view_of())
+    }
+    if http.redirects_to_get(status, state.method) {
+        state.method = http.Method.Get
+        state.send_body = false
+    }
+    state.current_url = valid_next
+    state.redirects_done += 1
+    .Ok(())
+}
+
 pub fn http_execute_request_spec(spec: HttpReqSpec, initial_url: str) -> BloodHttpReply needs { http.Client } {
-    let current_url = initial_url.clone()
     let initial_method = match parse_http_method(spec.method) {
         .Ok(m) => m
         .Err(msg) => return new_error_reply("network", msg)
     }
-    let redirects_done: u64 = 0
-    let active_method = initial_method
-    let active_headers = spec.headers.clone()
-    let send_body = spec.has_body
+    let state = RedirectState {
+        current_url: initial_url.clone()
+        method: initial_method
+        headers: spec.headers.clone()
+        send_body: spec.has_body
+    }
 
     loop {
-        let req = match build_client_request(active_method, current_url, spec, active_headers.view_of(), send_body) {
+        let req = match build_client_request(state.method, state.current_url, spec, state.headers.view_of(), state.send_body) {
             .Ok(r) => move r
             .Err(msg) => return new_error_reply("network", msg)
         }
@@ -269,37 +316,14 @@ pub fn http_execute_request_spec(spec: HttpReqSpec, initial_url: str) -> BloodHt
         }
         if spec.max_redirects > 0 && http.is_redirect(resp.status) {
             if resp.headers.get("location") is .Some(location) {
-                if redirects_done >= spec.max_redirects {
-                    return new_error_reply("network", "too many redirects")
+                if try_follow_redirect(spec, resp.status, location, mut state) is .Err(reply) {
+                    return reply
                 }
-                let base_u = match (try http.parse_url(current_url)) {
-                    .Ok(u) => u
-                    .Err(_) => return new_error_reply("invalid_url", "invalid base URL during redirect")
-                }
-                let next_u = match (try http.resolve_location(base_u, location)) {
-                    .Ok(u) => u
-                    .Err(err) => return new_error_reply("invalid_url", "bad redirect: ${std.text.show(err)}")
-                }
-                let next_text = http.url_text(next_u)
-                match validate_url_blood(next_text, spec.allowed_hosts, spec.allow_loopback_http) {
-                    .Ok(valid_next) => {
-                        if redirect_changes_origin(base_u, next_u) {
-                            active_headers = strip_sensitive_redirect_headers(active_headers.view_of())
-                        }
-                        if http.redirects_to_get(resp.status, active_method) {
-                            active_method = http.Method.Get
-                            send_body = false
-                        }
-                        current_url = valid_next
-                        redirects_done += 1
-                        continue
-                    }
-                    .Err(msg) => return new_error_reply("invalid_url", "redirect rejected: $msg")
-                }
+                continue
             }
         }
         let header_pairs = collect_resp_headers(resp.headers)
-        let meta = encode_http_reply_meta_json(resp.status, header_pairs, current_url)
+        let meta = encode_http_reply_meta_json(resp.status, header_pairs, state.current_url)
         return BloodHttpReply {
             meta_json: meta,
             body: move resp.body,

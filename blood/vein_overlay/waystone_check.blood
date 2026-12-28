@@ -25,6 +25,39 @@ priv fn is_pattern_ws(b: u8) -> bool {
     b == 32 || b == 9 || b == 10 || b == 13
 }
 
+priv fn scan_quoted_token(bytes: [u8], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let n = bytes.len()
+    let i = start + 1
+    while i < n {
+        let b = bytes[i]
+        if b == 92 && i + 1 < n && (bytes[i + 1] == 34 || bytes[i + 1] == 92) {
+            out.push_byte(bytes[i + 1])
+            i += 2
+            continue
+        }
+        if b == 34 {
+            return i + 1
+        }
+        let seg = i
+        i += 1
+        while i < n && bytes[i] != 34 && bytes[i] != 92 {
+            i += 1
+        }
+        out.push_bytes(bytes[seg..i])
+    }
+    i
+}
+
+priv fn scan_bare_token(bytes: [u8], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let n = bytes.len()
+    let i = start
+    while i < n && !is_pattern_ws(bytes[i]) {
+        i += 1
+    }
+    out.push_bytes(bytes[start..i])
+    i
+}
+
 priv fn parse_waystone_tokens(pattern: str) -> Vec<RegexToken> {
     let bytes: [u8] = pattern
     let tokens: Vec<RegexToken> = []
@@ -46,35 +79,10 @@ priv fn parse_waystone_tokens(pattern: str) -> Vec<RegexToken> {
             }
         }
         let out = std.bytes.Bytes.new()
-        if bytes[i] == 34 {
-            i += 1
-            while i < n {
-                let b = bytes[i]
-                if b == 92 && i + 1 < n {
-                    let nb = bytes[i + 1]
-                    if nb == 34 || nb == 92 {
-                        out.push_byte(nb)
-                        i += 2
-                        continue
-                    }
-                }
-                if b == 34 {
-                    i += 1
-                    break
-                }
-                let seg = i
-                i += 1
-                while i < n && bytes[i] != 34 && bytes[i] != 92 {
-                    i += 1
-                }
-                out.push_bytes(bytes[seg..i])
-            }
+        i = if bytes[i] == 34 {
+            scan_quoted_token(bytes, i, mut out)
         } else {
-            let seg = i
-            while i < n && !is_pattern_ws(bytes[i]) {
-                i += 1
-            }
-            out.push_bytes(bytes[seg..i])
+            scan_bare_token(bytes, i, mut out)
         }
         let s = (try out.to_str()).ok() ?? ""
         let trimmed = s.trim().clone()
@@ -101,6 +109,24 @@ priv fn mod_matches_token(raw_lower: str, clean_lower: str, token_text: str) -> 
         }
     }
     false
+}
+
+priv fn record_token_matches(
+    raw_mods: [str],
+    clean_mods: [str],
+    token_text: str,
+    mut target: Vec<u64>,
+) -> bool {
+    let hit = false
+    for mi in 0..raw_mods.len() {
+        if mod_matches_token(raw_mods[mi], clean_mods[mi], token_text) {
+            hit = true
+            if !target.contains(mi) {
+                target.push(mi)
+            }
+        }
+    }
+    hit
 }
 
 /// Evaluates a PoE-style waystone regex filter containing `!negated` and positive
@@ -130,26 +156,9 @@ pub fn evaluate_waystone_regex(
     for ti in 0..tokens.len() {
         let tok = tokens[ti]
         if tok.negated {
-            for mi in 0..raw_mods.len() {
-                if mod_matches_token(raw_mods[mi], clean_mods[mi], tok.text) {
-                    if !offending.contains(mi) {
-                        offending.push(mi)
-                    }
-                }
-            }
-        } else {
-            let hit = false
-            for mi in 0..raw_mods.len() {
-                if mod_matches_token(raw_mods[mi], clean_mods[mi], tok.text) {
-                    hit = true
-                    if !matched_positive.contains(mi) {
-                        matched_positive.push(mi)
-                    }
-                }
-            }
-            if !hit {
-                missing_positive.push(tok.text.clone())
-            }
+            let _ = record_token_matches(raw_mods.view_of(), clean_mods.view_of(), tok.text, mut offending)
+        } else if !record_token_matches(raw_mods.view_of(), clean_mods.view_of(), tok.text, mut matched_positive) {
+            missing_positive.push(tok.text.clone())
         }
     }
 

@@ -51,7 +51,7 @@ test "encodes browser url and summarizes listings" {
         listing("3", "c", 30.0, "exalted"),
         listing("4", "d", 1.0, "divine"),
     ]
-    let .Some(dist) = summarize_listings(listings) else { assert false }
+    let .Some(dist) = summarize_listings_preferred(listings, .None) else { assert false }
     assert dist.currency == "exalted"
     assert dist.count == 3
     assert std.f64.abs(dist.min - 10.0) < std.f64.EPSILON

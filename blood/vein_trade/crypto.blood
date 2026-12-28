@@ -19,8 +19,6 @@ priv const SHA256_K: [u32; 64] = [
     0x90be_fffau32, 0xa450_6cebu32, 0xbef9_a3f7u32, 0xc671_78f2u32,
 ]
 
-priv const BASE64URL_ALPHA: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-
 /// Streaming FIPS 180-4 SHA-256 hasher processing 64-byte blocks with zero full-payload copy.
 pub struct Sha256 {
     priv state: [u32; 8]
@@ -117,13 +115,6 @@ pub fn Sha256.finish_hex(mut hasher: Sha256) -> str {
     hex_encode_lower(digest)
 }
 
-/// Computes raw 32-byte SHA-256 digest per FIPS 180-4 using streaming 64-byte blocks.
-pub fn sha256_bytes(bytes: [u8]) -> [u8; 32] {
-    let h = Sha256.new()
-    h.update(bytes)
-    h.finish()
-}
-
 /// Computes lowercase hex SHA-256 digest per FIPS 180-4 using streaming 64-byte blocks.
 pub fn sha256_hex(bytes: [u8]) -> str {
     let h = Sha256.new()
@@ -142,42 +133,6 @@ pub fn hex_encode_lower(bytes: [u8]) -> str {
         let b = bytes[i]
         out.push_byte(hex_lower_nibble((b >> 4) & 0xfu8))
         out.push_byte(hex_lower_nibble(b & 0xfu8))
-    }
-    (try out.to_str()).ok() ?? ""
-}
-
-/// Encodes `bytes` using RFC 4648 Section 5 URL-safe base64 without padding.
-pub fn base64url_encode(bytes: [u8]) -> str {
-    let n = bytes.len()
-    if n == 0 {
-        return ""
-    }
-    let alpha: [u8] = BASE64URL_ALPHA
-    let out = std.bytes.Bytes.with_capacity(((n + 2) / 3) * 4)
-    let i: u64 = 0
-    while i + 3 <= n {
-        let b0 = bytes[i].to_u32()
-        let b1 = bytes[i + 1].to_u32()
-        let b2 = bytes[i + 2].to_u32()
-        let triple = (b0 << 16) | (b1 << 8) | b2
-        out.push_byte(alpha[((triple >> 18) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[((triple >> 12) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[((triple >> 6) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[(triple & 0x3fu32).to_u64()])
-        i += 3
-    }
-    let rem = n - i
-    if rem == 1 {
-        let b0 = bytes[i].to_u32()
-        out.push_byte(alpha[((b0 >> 2) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[((b0 << 4) & 0x3fu32).to_u64()])
-    } else if rem == 2 {
-        let b0 = bytes[i].to_u32()
-        let b1 = bytes[i + 1].to_u32()
-        let pair = (b0 << 8) | b1
-        out.push_byte(alpha[((pair >> 10) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[((pair >> 4) & 0x3fu32).to_u64()])
-        out.push_byte(alpha[((pair << 2) & 0x3fu32).to_u64()])
     }
     (try out.to_str()).ok() ?? ""
 }

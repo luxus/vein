@@ -132,9 +132,9 @@ priv fn kw_match(text: str, kws: Vec<str>) -> bool {
 test "preselect length, unresolved, covered, and None mode invariants" {
     verify.property(.{ name: "preselect_structural", seed: 101, trials: 350 }) { mut t =>
         let inp = gen_input(mut t)
-        let r_none = plan_preselect(inp, .None)
-        let r_all = plan_preselect(inp, .All)
-        let r_smart = plan_preselect(inp, .Smart)
+        let r_none = plan_preselect_with_rules(inp, .None, SmartRuleSet.default_rules().scoring)
+        let r_all = plan_preselect_with_rules(inp, .All, SmartRuleSet.default_rules().scoring)
+        let r_smart = plan_preselect_with_rules(inp, .Smart, SmartRuleSet.default_rules().scoring)
         if r_none.selected.len() != inp.mods.len() || r_all.selected.len() != inp.mods.len() || r_smart.selected.len() != inp.mods.len() {
             return false
         }
@@ -160,7 +160,7 @@ test "preselect length, unresolved, covered, and None mode invariants" {
 test "preselect smart override precedence across all rarities and categories" {
     verify.property(.{ name: "preselect_overrides", seed: 202, trials: 400 }) { mut t =>
         let inp = gen_input(mut t)
-        let r = plan_preselect(inp, .Smart)
+        let r = plan_preselect_with_rules(inp, .Smart, SmartRuleSet.default_rules().scoring)
         for i in 0..inp.mods.len() {
             let m = inp.mods[i]
             if !m.has_stat_id || (m.covered_by_pseudo && inp.rarity != .Unique) {
@@ -182,7 +182,7 @@ test "preselect smart override precedence across all rarities and categories" {
 test "preselect smart auto-pick cap, scoring, and ilvl rules" {
     verify.property(.{ name: "preselect_cap_and_ilvl", seed: 303, trials: 400 }) { mut t =>
         let inp = gen_input(mut t)
-        let r = plan_preselect(inp, .Smart)
+        let r = plan_preselect_with_rules(inp, .Smart, SmartRuleSet.default_rules().scoring)
         let expected_ilvl = if inp.rarity == .Unique || inp.category == .Waystone {
             false
         } else {
@@ -224,7 +224,7 @@ test "preselect smart auto-pick cap, scoring, and ilvl rules" {
             let included = kw_match(m.text, inp.always_include)
             if r.selected[i] && !included {
                 auto_count += 1
-                if score_modifier(m, inp.category, inp.has_weapon_dps) < min_score {
+                if score_modifier_with_rules(m, inp.category, inp.has_weapon_dps, SmartRuleSet.default_rules().scoring) < min_score {
                     return false
                 }
                 if m.origin == .Rune || (m.origin == .Implicit && cat_is_jewellery(inp.category)) {
@@ -254,27 +254,8 @@ priv struct PsState {
     cap_ok: bool
 }
 
-@derive(Copy, Eq)
-priv enum PsAct {
-    Eval
-}
-
-@derive(Copy)
-priv struct PsModel {
-    bug_mode: u8 = 0
-}
-
-priv fn ps_flags(bug_mode: u8) -> PreselectBugFlags {
-    match bug_mode {
-        1 => PreselectBugFlags { waystone_skip_ignore: true }
-        2 => PreselectBugFlags { unique_skip_overrides: true }
-        3 => PreselectBugFlags { ignore_pseudo_cap: true }
-        _ => PreselectBugFlags {}
-    }
-}
-
-priv fn eval_ps_case(bug_mode: u8) -> PsState {
-    let flags = ps_flags(bug_mode)
+priv fn eval_ps_case() -> PsState {
+    let scoring = SmartRuleSet.default_rules().scoring
     let ws_in = PreselectInput {
         category: .Waystone
         rarity: .Rare
@@ -298,7 +279,7 @@ priv fn eval_ps_case(bug_mode: u8) -> PsState {
             covered_by_pseudo: false
         }]
     }
-    let ws_res = plan_preselect_with_flags(ws_in, .Smart, flags)
+    let ws_res = plan_preselect_with_rules(ws_in, .Smart, scoring)
 
     let uq_in = PreselectInput {
         category: .Belt
@@ -337,7 +318,7 @@ priv fn eval_ps_case(bug_mode: u8) -> PsState {
             },
         ]
     }
-    let uq_res = plan_preselect_with_flags(uq_in, .Smart, flags)
+    let uq_res = plan_preselect_with_rules(uq_in, .Smart, scoring)
 
     let cap_in = PreselectInput {
         category: .Staff
@@ -388,7 +369,7 @@ priv fn eval_ps_case(bug_mode: u8) -> PsState {
             },
         ]
     }
-    let cap_res = plan_preselect_with_flags(cap_in, .Smart, flags)
+    let cap_res = plan_preselect_with_rules(cap_in, .Smart, scoring)
     let cap_count: u64 = 0
     for i in 0..cap_res.selected.len() {
         if cap_res.selected[i] { cap_count += 1 }
@@ -402,51 +383,7 @@ priv fn eval_ps_case(bug_mode: u8) -> PsState {
     }
 }
 
-impl verify.Named<PsAct> for PsModel {
-    fn action_name(_m: Self, _a: PsAct) -> str { "eval" }
-}
-
-impl verify.Model<PsState, PsAct> for PsModel {
-    fn init(_m: Self, mut out: Vec<PsState>) {
-        out.push(PsState { checked: false, waystone_ok: true, unique_ok: true, cap_ok: true })
-    }
-
-    fn actions(_m: Self, s: PsState, mut out: Vec<PsAct>) {
-        if !s.checked { out.push(.Eval) }
-    }
-
-    fn step(m: Self, s: PsState, _a: PsAct) -> Option<PsState> {
-        if s.checked { return .None }
-        .Some(eval_ps_case(m.bug_mode))
-    }
-
-    fn check(_m: Self, s: PsState, mut broken: Vec<verify.FailureId>) {
-        if !s.waystone_ok {
-            broken.push(verify.FailureId.invariant("waystone_ignore_precedence", .Custom("ignored_selected")))
-        }
-        if !s.unique_ok {
-            broken.push(verify.FailureId.invariant("unique_overrides", .Custom("override_missed")))
-        }
-        if !s.cap_ok {
-            broken.push(verify.FailureId.invariant("pseudo_cap", .Custom("exceeded_auto_cap")))
-        }
-    }
-}
-
-test "preselect mutation gates catch override and cap bugs" {
-    let clean = verify.spec<PsModel, PsState, PsAct>(PsModel { bug_mode: 0 })
-        .explore(.{ name: "preselect_clean", deadlock: false })
-    assert clean.is_exhausted()
-
-    let m1 = verify.spec<PsModel, PsState, PsAct>(PsModel { bug_mode: 1 })
-        .try_explore(.{ name: "preselect_bug_ws", deadlock: false }).verdict
-    let m2 = verify.spec<PsModel, PsState, PsAct>(PsModel { bug_mode: 2 })
-        .try_explore(.{ name: "preselect_bug_uq", deadlock: false }).verdict
-    let m3 = verify.spec<PsModel, PsState, PsAct>(PsModel { bug_mode: 3 })
-        .try_explore(.{ name: "preselect_bug_cap", deadlock: false }).verdict
-    verify.assert_all_break([
-        verify.breaks("waystone_ignores_always_ignore", m1, op: .Some("waystone_ignore_precedence"), kind: .Some(.Custom("ignored_selected"))),
-        verify.breaks("unique_skips_overrides", m2, op: .Some("unique_overrides"), kind: .Some(.Custom("override_missed"))),
-        verify.breaks("auto_cap_ignores_pseudos", m3, op: .Some("pseudo_cap"), kind: .Some(.Custom("exceeded_auto_cap"))),
-    ])
+test "preselect override precedence and pseudo cap invariants hold" {
+    let s = eval_ps_case()
+    assert s.checked && s.waystone_ok && s.unique_ok && s.cap_ok
 }

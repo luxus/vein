@@ -328,22 +328,6 @@ pub fn HotkeyMatcher.new(move config: HotkeyConfig) -> HotkeyMatcher {
     HotkeyMatcher { config: config }
 }
 
-/// Clears an active hold session without emitting a release event.
-pub fn HotkeyMatcher.cancel_hold(mut matcher: HotkeyMatcher) {
-    matcher.hold_active = false
-    matcher.hold_key = .None
-}
-
-/// Whether `key` is currently tracked as held down.
-pub fn HotkeyMatcher.is_key_held(matcher: HotkeyMatcher, key: HotkeyKey) -> bool {
-    matcher.held_keys.contains(key)
-}
-
-/// Whether a hold-to-peek session is currently active.
-pub fn HotkeyMatcher.is_hold_active(matcher: HotkeyMatcher) -> bool {
-    matcher.hold_active
-}
-
 /// Whether either `LeftCtrl` or `RightCtrl` is currently held down.
 pub fn HotkeyMatcher.is_ctrl_held(matcher: HotkeyMatcher) -> bool {
     matcher.held_mods[0] || matcher.held_mods[1]
@@ -360,103 +344,83 @@ pub fn HotkeyMatcher.held_modifiers(matcher: HotkeyMatcher) -> Vec<ModifierKey> 
     out
 }
 
-/// Feeds one key press (`pressed = true`) or release (`pressed = false`) event.
-pub fn HotkeyMatcher.handle_input(mut matcher: HotkeyMatcher, input: HotkeyInput, pressed: bool) -> Option<HotkeyEvent> {
-    match input {
-        .Modifier(modifier) => {
-            matcher.held_mods[modifier_index(modifier)] = pressed
-            if !pressed && matcher.hold_active {
-                if matcher.config.price_check_hold is .Some(binding) {
-                    if !modifiers_match(matcher, binding) {
-                        matcher.hold_active = false
-                        matcher.hold_key = .None
-                        return .Some(.PriceCheckHoldReleased)
-                    }
-                }
-            }
-            .None
-        }
-        .Key(key) => {
-            if !pressed {
-                matcher.held_keys.remove(key)
-                if matcher.hold_active {
-                    if matcher.hold_key is .Some(held) && held == key {
-                        matcher.hold_active = false
-                        matcher.hold_key = .None
-                        return .Some(.PriceCheckHoldReleased)
-                    }
-                }
-                return .None
-            }
-            if matcher.held_keys.contains(key) {
-                return .None
-            }
-            matcher.held_keys.insert(key)
+priv fn matches_binding(matcher: HotkeyMatcher, slot: Option<HotkeyBinding>, key: HotkeyKey) -> bool {
+    let .Some(binding) = slot else { return false }
+    key == binding.key && modifiers_match(matcher, binding)
+}
 
-            if matcher.config.price_check_hold is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    matcher.hold_active = true
-                    matcher.hold_key = .Some(key)
-                    return .Some(.PriceCheckHoldPressed { held_modifiers: matcher.held_modifiers() })
-                }
-            }
-            if matcher.config.price_check_locked is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.PriceCheckLocked { held_modifiers: matcher.held_modifiers() })
-                }
-            }
-            if matcher.config.open_settings is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.OpenSettings)
-                }
-            }
-            if matcher.config.item_search is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.ItemSearch)
-                }
-            }
-            if matcher.config.find_item is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.FindItem { held_modifiers: matcher.held_modifiers() })
-                }
-            }
-            if matcher.config.open_wiki is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.OpenWiki)
-                }
-            }
-            if matcher.config.open_coe is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.OpenCoe)
-                }
-            }
-            if matcher.config.widgets_menu is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.ToggleWidgets)
-                }
-            }
-            if matcher.config.stopwatch_toggle is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.StopwatchToggle)
-                }
-            }
-            if matcher.config.stopwatch_reset is .Some(binding) {
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return .Some(.StopwatchReset)
-                }
-            }
-            for i in 0..matcher.config.macros.len() {
-                let (binding, action) = matcher.config.macros[i]
-                if key == binding.key && modifiers_match(matcher, binding) {
-                    return match action {
-                        .ChatCommand(id) => .Some(.ChatCommand(id.clone()))
-                        .RegexHotkey(id) => .Some(.RegexHotkey(id.clone()))
-                    }
-                }
-            }
-            .None
+priv fn release_hold_if_active(mut matcher: HotkeyMatcher) -> Option<HotkeyEvent> {
+    matcher.hold_active = false
+    matcher.hold_key = .None
+    .Some(.PriceCheckHoldReleased)
+}
+
+priv fn match_hotkey_press(mut matcher: HotkeyMatcher, key: HotkeyKey) -> Option<HotkeyEvent> {
+    if matches_binding(matcher, matcher.config.price_check_hold, key) {
+        matcher.hold_active = true
+        matcher.hold_key = .Some(key)
+        return .Some(.PriceCheckHoldPressed { held_modifiers: matcher.held_modifiers() })
+    }
+    if matches_binding(matcher, matcher.config.price_check_locked, key) {
+        return .Some(.PriceCheckLocked { held_modifiers: matcher.held_modifiers() })
+    }
+    if matches_binding(matcher, matcher.config.open_settings, key) { return .Some(.OpenSettings) }
+    if matches_binding(matcher, matcher.config.item_search, key) { return .Some(.ItemSearch) }
+    if matches_binding(matcher, matcher.config.find_item, key) {
+        return .Some(.FindItem { held_modifiers: matcher.held_modifiers() })
+    }
+    if matches_binding(matcher, matcher.config.open_wiki, key) { return .Some(.OpenWiki) }
+    if matches_binding(matcher, matcher.config.open_coe, key) { return .Some(.OpenCoe) }
+    if matches_binding(matcher, matcher.config.widgets_menu, key) { return .Some(.ToggleWidgets) }
+    if matches_binding(matcher, matcher.config.stopwatch_toggle, key) { return .Some(.StopwatchToggle) }
+    if matches_binding(matcher, matcher.config.stopwatch_reset, key) { return .Some(.StopwatchReset) }
+    match_macro_press(matcher, key)
+}
+
+priv fn match_macro_press(matcher: HotkeyMatcher, key: HotkeyKey) -> Option<HotkeyEvent> {
+    for i in 0..matcher.config.macros.len() {
+        let (binding, action) = matcher.config.macros[i]
+        if key != binding.key || !modifiers_match(matcher, binding) {
+            continue
+        }
+        return match action {
+            .ChatCommand(id) => .Some(.ChatCommand(id.clone()))
+            .RegexHotkey(id) => .Some(.RegexHotkey(id.clone()))
         }
     }
+    .None
+}
+
+priv fn handle_modifier_input(mut matcher: HotkeyMatcher, modifier: ModifierKey, pressed: bool) -> Option<HotkeyEvent> {
+    matcher.held_mods[modifier_index(modifier)] = pressed
+    if pressed || !matcher.hold_active {
+        return .None
+    }
+    let .Some(binding) = matcher.config.price_check_hold else { return .None }
+    if modifiers_match(matcher, binding) {
+        return .None
+    }
+    release_hold_if_active(mut matcher)
+}
+
+/// Feeds one key press (`pressed = true`) or release (`pressed = false`) event.
+pub fn HotkeyMatcher.handle_input(mut matcher: HotkeyMatcher, input: HotkeyInput, pressed: bool) -> Option<HotkeyEvent> {
+    let key = match input {
+        .Modifier(modifier) => return handle_modifier_input(mut matcher, modifier, pressed)
+        .Key(k) => k
+    }
+    if !pressed {
+        matcher.held_keys.remove(key)
+        if matcher.hold_active && matcher.hold_key == .Some(key) {
+            return release_hold_if_active(mut matcher)
+        }
+        return .None
+    }
+    if matcher.held_keys.contains(key) {
+        return .None
+    }
+    matcher.held_keys.insert(key)
+    match_hotkey_press(mut matcher, key)
 }
 
 priv fn modifiers_match(matcher: HotkeyMatcher, binding: HotkeyBinding) -> bool {

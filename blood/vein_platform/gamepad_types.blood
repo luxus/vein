@@ -156,14 +156,6 @@ pub fn GamepadRepeatState.deadzone(state: GamepadRepeatState) -> f32 {
     state.deadzone
 }
 
-pub fn GamepadRepeatState.release_deadzone(state: GamepadRepeatState) -> f32 {
-    state.release_zone
-}
-
-pub fn GamepadRepeatState.chord_name(state: GamepadRepeatState) -> str {
-    state.chord.clone()
-}
-
 pub fn GamepadRepeatState.is_chord_held(state: GamepadRepeatState) -> bool {
     if state.chord == "l3+r3" {
         state.l3_held && state.r3_held
@@ -193,93 +185,110 @@ pub fn GamepadRepeatState.reset(mut state: GamepadRepeatState) {
     }
 }
 
+priv fn set_button_held(mut state: GamepadRepeatState, button: GamepadButton, pressed: bool) {
+    match button {
+        .Back => state.back_held = pressed
+        .Rb => state.rb_held = pressed
+        .L3 => state.l3_held = pressed
+        .R3 => state.r3_held = pressed
+        .DpadUp => state.dpad_up = pressed
+        .DpadDown => state.dpad_down = pressed
+        .DpadLeft => state.dpad_left = pressed
+        .DpadRight => state.dpad_right = pressed
+        _ => {}
+    }
+}
+
+priv fn press_button_action(button: GamepadButton) -> Option<GamepadAction> {
+    match button {
+        .South => .Some(.Confirm)
+        .East => .Some(.Cancel)
+        .Lb => .Some(.PrevSection)
+        .Rb => .Some(.NextSection)
+        .West => .Some(.TogglePrimary)
+        .North => .Some(.OpenSearch)
+        .Start => .Some(.Start)
+        .Back => .Some(.Back)
+        _ => .None
+    }
+}
+
+priv fn handle_gamepad_button(mut state: GamepadRepeatState, button: GamepadButton, pressed: bool, now_ms: u64, mut out: Vec<GamepadAction>) {
+    set_button_held(mut state, button, pressed)
+    if state.is_chord_held() {
+        if !state.chord_fired {
+            state.chord_fired = true
+            out.push(.PriceCheckChord)
+        }
+        update_nav_direction(mut state, now_ms, mut out)
+        return
+    }
+    state.chord_fired = false
+    if pressed {
+        if press_button_action(button) is .Some(act) {
+            out.push(act)
+        }
+    }
+    update_nav_direction(mut state, now_ms, mut out)
+}
+
+priv fn handle_trigger_axis(mut active: bool, value: f32) -> bool {
+    if !active && value >= GAMEPAD_TRIGGER_ENGAGE {
+        active = true
+        return true
+    }
+    if active && value <= GAMEPAD_TRIGGER_RELEASE {
+        active = false
+    }
+    false
+}
+
+priv fn handle_gamepad_axis(mut state: GamepadRepeatState, axis: GamepadAxis, raw_value: f32, now_ms: u64, mut out: Vec<GamepadAction>) {
+    let v = if raw_value != raw_value { 0.0 } else { raw_value }
+    match axis {
+        .LeftX => {
+            state.lx = v
+            update_nav_direction(mut state, now_ms, mut out)
+        }
+        .LeftY => {
+            state.ly = v
+            update_nav_direction(mut state, now_ms, mut out)
+        }
+        .RightX => {
+            state.rx = v
+            update_scroll_direction(mut state, now_ms, mut out)
+        }
+        .RightY => {
+            state.ry = v
+            update_scroll_direction(mut state, now_ms, mut out)
+        }
+        .LeftTrigger => {
+            if handle_trigger_axis(mut state.lt_active, v) {
+                out.push(.TriggerLeft)
+            }
+        }
+        .RightTrigger => {
+            if handle_trigger_axis(mut state.rt_active, v) {
+                out.push(.TriggerRight)
+            }
+        }
+        .HatX => {
+            state.hat_x = if v < -0.5 { -1 } else if v > 0.5 { 1 } else { 0 }
+            update_nav_direction(mut state, now_ms, mut out)
+        }
+        .HatY => {
+            state.hat_y = if v < -0.5 { -1 } else if v > 0.5 { 1 } else { 0 }
+            update_nav_direction(mut state, now_ms, mut out)
+        }
+    }
+}
+
 /// Feeds a single raw event at monotonic timestamp `now_ms`, returning any immediately fired actions.
 pub fn GamepadRepeatState.handle_event(mut state: GamepadRepeatState, ev: GamepadRawEvent, now_ms: u64) -> Vec<GamepadAction> {
     let out: Vec<GamepadAction> = []
     match ev {
-        .Button { button, pressed } => {
-            match button {
-                .Back => state.back_held = pressed
-                .Rb => state.rb_held = pressed
-                .L3 => state.l3_held = pressed
-                .R3 => state.r3_held = pressed
-                .DpadUp => state.dpad_up = pressed
-                .DpadDown => state.dpad_down = pressed
-                .DpadLeft => state.dpad_left = pressed
-                .DpadRight => state.dpad_right = pressed
-                _ => {}
-            }
-            let chord_now = state.is_chord_held()
-            if chord_now {
-                if !state.chord_fired {
-                    state.chord_fired = true
-                    out.push(.PriceCheckChord)
-                }
-                update_nav_direction(mut state, now_ms, mut out)
-                return out
-            } else {
-                state.chord_fired = false
-            }
-            if pressed {
-                match button {
-                    .South => out.push(.Confirm)
-                    .East => out.push(.Cancel)
-                    .Lb => out.push(.PrevSection)
-                    .Rb => out.push(.NextSection)
-                    .West => out.push(.TogglePrimary)
-                    .North => out.push(.OpenSearch)
-                    .Start => out.push(.Start)
-                    .Back => out.push(.Back)
-                    _ => {}
-                }
-            }
-            update_nav_direction(mut state, now_ms, mut out)
-        }
-        .Axis { axis, value } => {
-            let v = if value != value { 0.0 } else { value }
-            match axis {
-                .LeftX => {
-                    state.lx = v
-                    update_nav_direction(mut state, now_ms, mut out)
-                }
-                .LeftY => {
-                    state.ly = v
-                    update_nav_direction(mut state, now_ms, mut out)
-                }
-                .RightX => {
-                    state.rx = v
-                    update_scroll_direction(mut state, now_ms, mut out)
-                }
-                .RightY => {
-                    state.ry = v
-                    update_scroll_direction(mut state, now_ms, mut out)
-                }
-                .LeftTrigger => {
-                    if !state.lt_active && v >= GAMEPAD_TRIGGER_ENGAGE {
-                        state.lt_active = true
-                        out.push(.TriggerLeft)
-                    } else if state.lt_active && v <= GAMEPAD_TRIGGER_RELEASE {
-                        state.lt_active = false
-                    }
-                }
-                .RightTrigger => {
-                    if !state.rt_active && v >= GAMEPAD_TRIGGER_ENGAGE {
-                        state.rt_active = true
-                        out.push(.TriggerRight)
-                    } else if state.rt_active && v <= GAMEPAD_TRIGGER_RELEASE {
-                        state.rt_active = false
-                    }
-                }
-                .HatX => {
-                    state.hat_x = if v < -0.5 { -1 } else if v > 0.5 { 1 } else { 0 }
-                    update_nav_direction(mut state, now_ms, mut out)
-                }
-                .HatY => {
-                    state.hat_y = if v < -0.5 { -1 } else if v > 0.5 { 1 } else { 0 }
-                    update_nav_direction(mut state, now_ms, mut out)
-                }
-            }
-        }
+        .Button { button, pressed } => handle_gamepad_button(mut state, button, pressed, now_ms, mut out)
+        .Axis { axis, value } => handle_gamepad_axis(mut state, axis, value, now_ms, mut out)
     }
     out
 }

@@ -97,6 +97,23 @@ priv fn trade_currency_display_name(tag: str) -> Option<str> {
     }
 }
 
+priv fn convert_with_rate(amount: f64, rate: f64) -> Option<f64> {
+    if !is_valid_fx_rate(rate) {
+        return .None
+    }
+    let conv = amount * rate
+    if std.f64.is_finite(conv) { .Some(conv) } else { .None }
+}
+
+priv fn lookup_entry_exalted(
+    snap: vein_trade.EconomySnapshot,
+    name: str,
+    amount: f64,
+) -> Option<f64> {
+    let .Some(entry) = snap.lookup(name, .None) else { return .None }
+    convert_with_rate(amount, entry.exalted_value)
+}
+
 /// Converts a listing price in `currency` to its Exalted Orb equivalent using `EconomySnapshot`.
 /// Returns `.None` when the snapshot is missing or lacks a finite, non-subnormal conversion rate.
 pub fn currency_to_exalted(
@@ -113,41 +130,18 @@ pub fn currency_to_exalted(
     }
     let .Some(snap) = snapshot else { return .None }
     if lower == "divine" || lower == "div" {
-        if is_valid_fx_rate(snap.divine_to_exalted) {
-            let conv = amount * snap.divine_to_exalted
-            if std.f64.is_finite(conv) {
-                return .Some(conv)
-            }
-        }
-        return .None
+        return convert_with_rate(amount, snap.divine_to_exalted)
     }
     if lower == "chaos" || lower == "c" {
         if is_valid_fx_rate(snap.divine_to_exalted) && is_valid_fx_rate(snap.divine_to_chaos) {
-            let rate = snap.divine_to_exalted / snap.divine_to_chaos
-            if is_valid_fx_rate(rate) {
-                let conv = amount * rate
-                if std.f64.is_finite(conv) {
-                    return .Some(conv)
-                }
+            if convert_with_rate(amount, snap.divine_to_exalted / snap.divine_to_chaos) is .Some(v) {
+                return .Some(v)
             }
         }
-        if snap.lookup("Chaos Orb", .None) is .Some(entry) && is_valid_fx_rate(entry.exalted_value) {
-            let conv = amount * entry.exalted_value
-            if std.f64.is_finite(conv) {
-                return .Some(conv)
-            }
-        }
-        return .None
+        return lookup_entry_exalted(snap, "Chaos Orb", amount)
     }
-    if trade_currency_display_name(lower) is .Some(name) {
-        if snap.lookup(name, .None) is .Some(entry) && is_valid_fx_rate(entry.exalted_value) {
-            let conv = amount * entry.exalted_value
-            if std.f64.is_finite(conv) {
-                return .Some(conv)
-            }
-        }
-    }
-    .None
+    let .Some(name) = trade_currency_display_name(lower) else { return .None }
+    lookup_entry_exalted(snap, name, amount)
 }
 
 priv fn sort_f64_asc(mut xs: Vec<f64>) {
@@ -224,6 +218,159 @@ priv fn dominant_currency_tag(listings: [vein_trade.TradeListing]) -> str {
     best
 }
 
+priv fn is_positive_finite(v: f64) -> bool {
+    std.f64.is_finite(v) && v > 0.0
+}
+
+priv fn collect_cluster_values(
+    listings: [vein_trade.TradeListing],
+    normalized_all: [f64],
+    dom_cur: str,
+    use_normalized: bool,
+) -> Vec<f64> {
+    let cluster_vals: Vec<f64> = []
+    if use_normalized {
+        for i in 0..normalized_all.len() {
+            cluster_vals.push(normalized_all[i])
+        }
+    } else {
+        for i in 0..listings.len() {
+            let l = listings[i]
+            if std.text.ascii_lower_str(l.currency.trim()) == dom_cur && is_positive_finite(l.amount) {
+                cluster_vals.push(l.amount)
+            }
+        }
+    }
+    sort_f64_asc(mut cluster_vals)
+    cluster_vals
+}
+
+priv fn classify_listing_fixer(
+    l: vein_trade.TradeListing,
+    price_opt: Option<f64>,
+    ref_price: f64,
+    now_unix: u64,
+    rules: vein_core.MarketAnalysisRules,
+) -> (bool, str) {
+    let .Some(p_val) = price_opt else { return (false, "") }
+    if !is_positive_finite(p_val) {
+        return (false, "")
+    }
+    let ratio = p_val / ref_price
+    if ratio < rules.fixer_extreme_ratio {
+        return (true, "outlier")
+    }
+    let age_h = listing_age_hours(l.indexed, now_unix)
+    if ratio < rules.fixer_price_ratio && (l.listed_times >= 2 || age_h >= rules.fixer_stale_hours) {
+        return (true, if l.listed_times >= 2 { "repeat low" } else { "stale low" })
+    }
+    (false, "")
+}
+
+priv fn resolve_confidence(
+    valid_count: u64,
+    rules: vein_core.MarketAnalysisRules,
+) -> (MarketConfidence, str) {
+    let confidence: MarketConfidence = if valid_count >= rules.solid_min_listings {
+        .Solid
+    } else if valid_count >= rules.moderate_min_listings {
+        .Moderate
+    } else {
+        .Thin
+    }
+    let label = match confidence {
+        .Solid => "Solid"
+        .Moderate => "Moderate"
+        .Thin => "Thin"
+    }
+    (confidence, label)
+}
+
+priv fn resolve_typical_price(
+    clean_norm_prices: [f64],
+    clean_dom_prices: [f64],
+    dom_cur: str,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+) -> (Option<f64>, str, Option<f64>) {
+    if !clean_norm_prices.is_empty() {
+        let typ_ex = sorted_percentile(clean_norm_prices, 0.50)
+        let div_rate = match snapshot {
+            .Some(s) => s.divine_to_exalted
+            .None => 0.0
+        }
+        if is_valid_fx_rate(div_rate) && typ_ex >= div_rate * 0.85 {
+            return (.Some(typ_ex), "divine", .Some(typ_ex / div_rate))
+        }
+        return (.Some(typ_ex), "exalted", .Some(typ_ex))
+    }
+    if !clean_dom_prices.is_empty() {
+        return (.None, dom_cur.clone(), .Some(sorted_percentile(clean_dom_prices, 0.50)))
+    }
+    (.None, "", .None)
+}
+
+priv struct MarketEvalResult {
+    pub per_listing: Vec<ListingAnalysis> = []
+    pub clean_norm_prices: Vec<f64> = []
+    pub clean_dom_prices: Vec<f64> = []
+    pub fixer_count: u64 = 0
+    pub valid_count: u64 = 0
+}
+
+priv fn evaluate_market_listings(
+    listings: [vein_trade.TradeListing],
+    ex_vals: [Option<f64>],
+    dom_cur: str,
+    use_normalized: bool,
+    can_detect_fixers: bool,
+    ref_price: f64,
+    now_unix: u64,
+    rules: vein_core.MarketAnalysisRules,
+) -> MarketEvalResult {
+    let n = listings.len()
+    let eval = MarketEvalResult {
+        per_listing: Vec.with_capacity(n)
+        clean_norm_prices: Vec.with_capacity(n)
+        clean_dom_prices: Vec.with_capacity(n)
+    }
+    for i in 0..n {
+        let l = listings[i]
+        let cur = std.text.ascii_lower_str(l.currency.trim())
+        let eq = ex_vals[i]
+        let price_opt: Option<f64> = if use_normalized {
+            eq
+        } else if cur == dom_cur && is_positive_finite(l.amount) {
+            .Some(l.amount)
+        } else {
+            .None
+        }
+        let (is_fixer, reason) = if can_detect_fixers {
+            classify_listing_fixer(l, price_opt, ref_price, now_unix, rules)
+        } else {
+            (false, "")
+        }
+        if is_fixer {
+            eval.fixer_count += 1
+        } else if price_opt is .Some(p_val) && is_positive_finite(p_val) {
+            eval.valid_count += 1
+            if use_normalized {
+                eval.clean_norm_prices.push(p_val)
+            } else {
+                eval.clean_dom_prices.push(p_val)
+                if eq is .Some(v) && is_positive_finite(v) {
+                    eval.clean_norm_prices.push(v)
+                }
+            }
+        }
+        eval.per_listing.push(ListingAnalysis {
+            exalted_equiv: eq
+            is_price_fixer: is_fixer
+            fixer_reason: reason
+        })
+    }
+    eval
+}
+
 /// Evaluates listing prices with optional live currency normalization, rule-driven
 /// price-fixer outlier detection, and market liquidity confidence scoring.
 pub fn analyze_market(
@@ -249,149 +396,53 @@ pub fn analyze_market(
     let normalized_all: Vec<f64> = Vec.with_capacity(n)
     for i in 0..n {
         let l = result.listings[i]
-        let cur = std.text.ascii_lower_str(l.currency.trim())
-        if cur != first_cur {
+        if std.text.ascii_lower_str(l.currency.trim()) != first_cur {
             mixed = true
         }
         let eq = currency_to_exalted(l.currency, l.amount, snapshot)
-        if eq is .Some(v) && std.f64.is_finite(v) && v > 0.0 {
+        if eq is .Some(v) && is_positive_finite(v) {
             normalized_all.push(v)
         }
         ex_vals.push(eq)
     }
 
-    // Use normalized prices when all listings converted cleanly; otherwise fall back to dominant currency.
     let use_normalized = normalized_all.len() == n
     let dom_cur = dominant_currency_tag(result.listings.view_of())
-    let cluster_vals: Vec<f64> = []
-    if use_normalized {
-        for i in 0..normalized_all.len() {
-            cluster_vals.push(normalized_all[i])
-        }
-    } else {
-        for i in 0..n {
-            let l = result.listings[i]
-            if std.text.ascii_lower_str(l.currency.trim()) == dom_cur
-                && std.f64.is_finite(l.amount)
-                && l.amount > 0.0
-            {
-                cluster_vals.push(l.amount)
-            }
-        }
-    }
-    sort_f64_asc(mut cluster_vals)
+    let cluster_vals = collect_cluster_values(result.listings.view_of(), normalized_all.view_of(), dom_cur, use_normalized)
+    let pct = if cluster_vals.len() >= 4 { 0.60 } else { 0.50 }
+    let ref_price = sorted_percentile(cluster_vals.view_of(), pct)
+    let can_detect_fixers = cluster_vals.len() >= rules.fixer_min_cluster_listings && is_positive_finite(ref_price)
 
-    // Anchor at p60 for clusters >= 4 so 1-2 bait listings do not drag down the reference price.
-    let ref_price = if cluster_vals.len() >= 4 {
-        sorted_percentile(cluster_vals.view_of(), 0.60)
-    } else {
-        sorted_percentile(cluster_vals.view_of(), 0.50)
-    }
-    let can_detect_fixers = cluster_vals.len() >= rules.fixer_min_cluster_listings
-        && std.f64.is_finite(ref_price)
-        && ref_price > 0.0
+    let eval = evaluate_market_listings(
+        result.listings.view_of(),
+        ex_vals.view_of(),
+        dom_cur,
+        use_normalized,
+        can_detect_fixers,
+        ref_price,
+        now_unix,
+        rules,
+    )
 
-    let per_listing: Vec<ListingAnalysis> = Vec.with_capacity(n)
-    let clean_norm_prices: Vec<f64> = Vec.with_capacity(n)
-    let clean_dom_prices: Vec<f64> = Vec.with_capacity(n)
-    let fixer_count: u64 = 0
-    let valid_count: u64 = 0
-
-    for i in 0..n {
-        let l = result.listings[i]
-        let cur = std.text.ascii_lower_str(l.currency.trim())
-        let eq = ex_vals[i]
-        let price_opt: Option<f64> = if use_normalized {
-            eq
-        } else if cur == dom_cur && std.f64.is_finite(l.amount) && l.amount > 0.0 {
-            .Some(l.amount)
-        } else {
-            .None
-        }
-        let is_fixer = false
-        let reason = ""
-        if can_detect_fixers {
-            if price_opt is .Some(p_val) && std.f64.is_finite(p_val) && p_val > 0.0 {
-                let ratio = p_val / ref_price
-                let age_h = listing_age_hours(l.indexed, now_unix)
-                if ratio < rules.fixer_extreme_ratio {
-                    is_fixer = true
-                    reason = "outlier"
-                } else if ratio < rules.fixer_price_ratio && (l.listed_times >= 2 || age_h >= rules.fixer_stale_hours) {
-                    is_fixer = true
-                    reason = if l.listed_times >= 2 { "repeat low" } else { "stale low" }
-                }
-            }
-        }
-        if is_fixer {
-            fixer_count += 1
-        } else if price_opt is .Some(p_val) && std.f64.is_finite(p_val) && p_val > 0.0 {
-            // Only count and aggregate listings that were actually evaluated in the active mode.
-            valid_count += 1
-            if use_normalized {
-                clean_norm_prices.push(p_val)
-            } else {
-                clean_dom_prices.push(p_val)
-                if eq is .Some(v) && std.f64.is_finite(v) && v > 0.0 {
-                    clean_norm_prices.push(v)
-                }
-            }
-        }
-        per_listing.push(ListingAnalysis {
-            exalted_equiv: eq
-            is_price_fixer: is_fixer
-            fixer_reason: reason
-        })
-    }
-
-    let confidence: MarketConfidence = if valid_count >= rules.solid_min_listings {
-        .Solid
-    } else if valid_count >= rules.moderate_min_listings {
-        .Moderate
-    } else {
-        .Thin
-    }
-    let confidence_label = match confidence {
-        .Solid => "Solid"
-        .Moderate => "Moderate"
-        .Thin => "Thin"
-    }
-
-    sort_f64_asc(mut clean_norm_prices)
-    sort_f64_asc(mut clean_dom_prices)
-    let normalized_typical_ex: Option<f64> = if !clean_norm_prices.is_empty() {
-        .Some(sorted_percentile(clean_norm_prices.view_of(), 0.50))
-    } else {
-        .None
-    }
-    let normalized_currency = ""
-    let normalized_amount: Option<f64> = .None
-    if normalized_typical_ex is .Some(typ_ex) {
-        let div_rate = match snapshot {
-            .Some(s) => s.divine_to_exalted
-            .None => 0.0
-        }
-        if is_valid_fx_rate(div_rate) && typ_ex >= div_rate * 0.85 {
-            normalized_currency = "divine"
-            normalized_amount = .Some(typ_ex / div_rate)
-        } else {
-            normalized_currency = "exalted"
-            normalized_amount = .Some(typ_ex)
-        }
-    } else if !clean_dom_prices.is_empty() {
-        normalized_currency = dom_cur
-        normalized_amount = .Some(sorted_percentile(clean_dom_prices.view_of(), 0.50))
-    }
+    let (confidence, confidence_label) = resolve_confidence(eval.valid_count, rules)
+    sort_f64_asc(mut eval.clean_norm_prices)
+    sort_f64_asc(mut eval.clean_dom_prices)
+    let (normalized_typical_ex, normalized_currency, normalized_amount) = resolve_typical_price(
+        eval.clean_norm_prices.view_of(),
+        eval.clean_dom_prices.view_of(),
+        dom_cur,
+        snapshot,
+    )
 
     MarketAnalysis {
         confidence
         confidence_label
-        valid_count
-        fixer_count
+        valid_count: eval.valid_count
+        fixer_count: eval.fixer_count
         normalized_typical_ex
         normalized_currency
         normalized_amount
         mixed_currencies: mixed
-        per_listing
+        per_listing: eval.per_listing
     }
 }

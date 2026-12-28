@@ -60,23 +60,7 @@ pub fn WeaponStats.chaos_dps(stats: WeaponStats) -> Option<f64> {
 }
 
 pub fn WeaponStats.total_dps(stats: WeaponStats) -> Option<f64> {
-    let .Some(aps) = stats.attacks_per_second else { return .None }
-    let total = 0.0
-    let any = false
-    if stats.physical_damage is .Some((lo, hi)) {
-        total += (lo + hi) * 0.5
-        any = true
-    }
-    for i in 0..stats.elemental_damage.len() {
-        let (lo, hi) = stats.elemental_damage[i]
-        total += (lo + hi) * 0.5
-        any = true
-    }
-    if stats.chaos_damage is .Some((lo, hi)) {
-        total += (lo + hi) * 0.5
-        any = true
-    }
-    if any { .Some(total * aps) } else { .None }
+    weapon_total_dps(stats)
 }
 
 pub fn WeaponStats.physical_dps_q20(stats: WeaponStats, quality: Option<u32>, modifiable: bool) -> Option<f64> {
@@ -301,4 +285,169 @@ pub fn ParsedItem.total_dps_q20_native(item: ParsedItem, exclude_runes: bool) ->
         any = true
     }
     if any { .Some(total) } else { .None }
+}
+
+priv fn mod_matches_local_flat(lower: str, kind: str) -> bool {
+    match kind {
+        "armour" => lower.contains("to armour") && !lower.contains("%")
+        "evasion" => lower.contains("to evasion rating") && !lower.contains("%")
+        "energy_shield" => lower.contains("to maximum energy shield") && !lower.contains("%")
+        "physical" => lower.starts_with("adds ") && lower.contains("physical damage") && !lower.contains("to attacks") && !lower.contains("to spells")
+        "elemental" => lower.starts_with("adds ") && !lower.contains("to attacks") && !lower.contains("to spells") && (lower.contains("fire damage") || lower.contains("cold damage") || lower.contains("lightning damage"))
+        _ => false
+    }
+}
+
+priv fn mod_matches_local_incr_ext(lower: str, kind: str) -> bool {
+    if !lower.contains("% increased ") {
+        return false
+    }
+    match kind {
+        "attack_speed" => lower.contains("attack speed")
+        "spirit" => lower.contains("spirit")
+        _ => mod_matches_local_incr(lower, kind)
+    }
+}
+
+priv fn local_flat_and_incr_bounds(
+    modifiers: [ParsedModifier],
+    kind: str,
+    exclude_runes: bool,
+) -> (f64, f64, f64, f64) {
+    let flat_val = 0.0
+    let flat_min = 0.0
+    let incr_val = 0.0
+    let incr_min = 0.0
+    for i in 0..modifiers.len() {
+        let m = modifiers[i]
+        if exclude_runes && m.origin == .Rune {
+            continue
+        }
+        let .Some(eff) = mod_effective_value(m.values.view_of()) else { continue }
+        let mn = eff.min ?? eff.value
+        let lower = ascii_lower_str(m.text)
+        if mod_matches_local_flat(lower, kind) {
+            flat_val += eff.value
+            flat_min += mn
+        } else if mod_matches_local_incr_ext(lower, kind) {
+            incr_val += eff.value
+            incr_min += mn
+        }
+    }
+    (flat_val, flat_min, incr_val, incr_min)
+}
+
+priv fn prop_q20_min_bound(
+    raw: f64,
+    quality: Option<u32>,
+    modifiable: bool,
+    flat_val: f64,
+    flat_min: f64,
+    incr_val: f64,
+    incr_min: f64,
+) -> f64 {
+    let q_cur = (quality ?? 0u32).to_f64()
+    let q_tgt = if modifiable && (quality ?? 0u32) < 20u32 { 20.0 } else { q_cur }
+    let base = raw / (1.0 + q_cur / 100.0) / (1.0 + incr_val / 100.0) - flat_val
+    let mn = (base + flat_min) * (1.0 + incr_min / 100.0) * (1.0 + q_tgt / 100.0)
+    if mn > 0.0 && std.f64.is_finite(mn) { mn } else { 0.0 }
+}
+
+priv fn armour_min_bound_for(value: Option<u32>, item: ParsedItem, kind: str, exclude_runes: bool) -> Option<f64> {
+    if !item.has_advanced_mods {
+        return .None
+    }
+    let .Some(raw) = value else { return .None }
+    let (fv, fm, iv, im) = local_flat_and_incr_bounds(item.modifiers.view_of(), kind, exclude_runes)
+    let mn = prop_q20_min_bound(raw.to_f64(), item.quality, item.is_modifiable(), fv, fm, iv, im)
+    if mn > 0.0 { .Some(mn) } else { .None }
+}
+
+/// Minimum possible Q20 Armour from `(min-max)` roll headers, matching EE2 `propAt20Quality`.
+pub fn ParsedItem.armour_q20_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    armour_min_bound_for(item.armour.armour, item, "armour", exclude_runes)
+}
+
+/// Minimum possible Q20 Evasion from `(min-max)` roll headers, matching EE2 `propAt20Quality`.
+pub fn ParsedItem.evasion_q20_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    armour_min_bound_for(item.armour.evasion, item, "evasion", exclude_runes)
+}
+
+/// Minimum possible Q20 Energy Shield from `(min-max)` roll headers, matching EE2 `propAt20Quality`.
+pub fn ParsedItem.energy_shield_q20_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    armour_min_bound_for(item.armour.energy_shield, item, "energy_shield", exclude_runes)
+}
+
+priv fn weapon_aps_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    let .Some(aps) = item.weapon.attacks_per_second else { return .None }
+    let (_, _, iv, im) = local_flat_and_incr_bounds(item.modifiers.view_of(), "attack_speed", exclude_runes)
+    let base_aps = aps / (1.0 + iv / 100.0)
+    let mn = base_aps * (1.0 + im / 100.0)
+    if mn > 0.0 && std.f64.is_finite(mn) { .Some(mn) } else { .None }
+}
+
+/// Minimum possible Q20 Physical DPS from `(min-max)` roll headers, matching EE2 `calc-q20.ts`.
+pub fn ParsedItem.physical_dps_q20_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    if !item.has_advanced_mods {
+        return .None
+    }
+    let .Some((lo, hi)) = item.weapon.physical_damage else { return .None }
+    let aps_min = weapon_aps_min_bound(item, exclude_runes)?
+    let avg_phys = (lo + hi) * 0.5
+    let (fv, fm, iv, im) = local_flat_and_incr_bounds(item.modifiers.view_of(), "physical", exclude_runes)
+    let phys_min = prop_q20_min_bound(avg_phys, item.quality, item.is_modifiable(), fv, fm, iv, im)
+    let mn = phys_min * aps_min
+    if mn > 0.0 && std.f64.is_finite(mn) { .Some(mn) } else { .None }
+}
+
+/// Minimum possible Elemental DPS from `(min-max)` roll headers, matching EE2 `calc-q20.ts`.
+pub fn ParsedItem.elemental_dps_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    if !item.has_advanced_mods || item.weapon.elemental_damage.is_empty() {
+        return .None
+    }
+    let aps_min = weapon_aps_min_bound(item, exclude_runes)?
+    let sum = 0.0
+    for i in 0..item.weapon.elemental_damage.len() {
+        let (lo, hi) = item.weapon.elemental_damage[i]
+        sum += (lo + hi) * 0.5
+    }
+    let (fv, fm, _, _) = local_flat_and_incr_bounds(item.modifiers.view_of(), "elemental", exclude_runes)
+    let ele_min = sum - fv + fm
+    let mn = ele_min * aps_min
+    if mn > 0.0 && std.f64.is_finite(mn) { .Some(mn) } else { .None }
+}
+
+/// Minimum possible Q20 Total DPS from `(min-max)` roll headers, matching EE2 `calc-q20.ts`.
+pub fn ParsedItem.total_dps_q20_min_bound(item: ParsedItem, exclude_runes: bool) -> Option<f64> {
+    if !item.has_advanced_mods {
+        return .None
+    }
+    let _ = item.weapon.attacks_per_second?
+    let total = 0.0
+    let any = false
+    if item.physical_dps_q20_min_bound(exclude_runes) is .Some(pmin) {
+        total += pmin
+        any = true
+    }
+    if item.elemental_dps_min_bound(exclude_runes) is .Some(emin) {
+        total += emin
+        any = true
+    }
+    if item.weapon.chaos_dps() is .Some(cdps) {
+        total += cdps
+        any = true
+    }
+    if any { .Some(total) } else { .None }
+}
+
+/// Minimum possible Spirit from `(min-max)` roll headers, matching EE2 `calcPropBounds`.
+pub fn ParsedItem.spirit_min_bound(item: ParsedItem) -> Option<f64> {
+    if !item.has_advanced_mods {
+        return .None
+    }
+    let .Some(sp) = item.armour.spirit else { return .None }
+    let (fv, fm, iv, im) = local_flat_and_incr_bounds(item.modifiers.view_of(), "spirit", false)
+    let base = sp.to_f64() / (1.0 + iv / 100.0) - fv
+    let mn = (base + fm) * (1.0 + im / 100.0)
+    if mn > 0.0 && std.f64.is_finite(mn) { .Some(mn) } else { .None }
 }

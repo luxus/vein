@@ -56,33 +56,7 @@ test "P0 req_lvl invert_include_as_max emits max bound even when is_range is tru
     assert std.f64.abs(min_e - 60.0) < 1e-6
 }
 
-test "P0 single-bound NumericFilterField.step_bound(false, ...) writes min_text and preserves 0.01 rounding" {
-    let reload = NumericFilterField.new_numeric(
-        .Some(1.25),
-        NumericFieldOptions {
-            tolerance: 1.0
-            start_enabled: true
-            is_decimal: true
-            invert_include_as_max: true
-        },
-    )
-    assert !reload.is_range
-    assert reload.min_text == "1.25"
-    assert reload.step_bound(false, 1)
-    assert reload.min_text == "1.35"
-    assert reload.max_text.is_empty()
-    let .Some(r) = reload.to_filter_range() else {
-        assert false
-        return
-    }
-    let .Some(max_v) = r.max else {
-        assert false
-        return
-    }
-    assert std.f64.abs(max_v - 1.35) < 1e-6
-}
-
-test "P0 fixed lower-is-better mod stores max_text, NaN roll_percentile is None, decimal step keeps 0.01" {
+test "P0 fixed lower-is-better mod stores max_text and NaN roll_percentile is None" {
     let fixed_inv = vein_core.ParsedModifier {
         origin: .Explicit
         text: "12% reduced Mana Cost of Skills"
@@ -91,11 +65,9 @@ test "P0 fixed lower-is-better mod stores max_text, NaN roll_percentile is None,
         unscalable: true
         values: [vein_core.ModValue { value: 12.0 }]
     }
-    let frow = ModFilterRow.from_parsed(
+    let frow = test_row_from_parsed(
         fixed_inv,
         ModFilterBuildOptions { is_unique: true, has_advanced_mods: true },
-        .None,
-        .None,
     )
     assert frow.fixed_roll
     assert frow.min_text.is_empty()
@@ -105,22 +77,6 @@ test "P0 fixed lower-is-better mod stores max_text, NaN roll_percentile is None,
     assert compute_roll_percentile(.Some(nan_val), .Some(0.0), .Some(10.0), false).is_none()
     assert compute_roll_percentile(.Some(5.0), .Some(nan_val), .Some(10.0), false).is_none()
     assert compute_roll_percentile(.Some(5.0), .Some(0.0), .Some(nan_val), false).is_none()
-
-    let dec_mod = vein_core.ParsedModifier {
-        origin: .Explicit
-        text: "1.25% increased Attack Speed"
-        stat_id: .Some("explicit.stat_aps")
-        values: [vein_core.ModValue { value: 1.25, min: .Some(1.0), max: .Some(2.0) }]
-    }
-    let drow = ModFilterRow.from_parsed(
-        dec_mod,
-        ModFilterBuildOptions { initial_selected: true, tolerance: 1.0 },
-        .None,
-        .None,
-    )
-    drow.min_text = "1.25"
-    assert drow.step_bound(true, 1)
-    assert drow.min_text == "1.35"
 }
 
 test "query_builder suggest_max_bound avoids IEEE-754 ceil off-by-one and guards non-finite" {
@@ -134,7 +90,7 @@ test "query_builder suggest_max_bound avoids IEEE-754 ceil off-by-one and guards
 }
 
 test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exact_origin, recomputes percentile, keeps non-roll parens" {
-    let r_inc = ModFilterRow.from_parsed(
+    let r_inc = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Prefix
             stat_id: .Some("explicit.stat_3299347043")
@@ -142,8 +98,6 @@ test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exac
             values: [vein_core.ModValue { value: 80.0, min: .Some(70.0), max: .Some(90.0) }]
         },
         ModFilterBuildOptions { initial_selected: true, tolerance: 0.9 },
-        .None,
-        .None,
     )
     let r_exc = r_inc.clone()
     r_exc.mode = .Exclude
@@ -153,7 +107,7 @@ test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exac
     assert separated[1].mode is .Exclude
 
     // Non-roll parenthesized text directly after first number must be preserved.
-    let p1 = ModFilterRow.from_parsed(
+    let p1 = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Explicit
             stat_id: .Some("explicit.stat_test_paren")
@@ -161,10 +115,8 @@ test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exac
             values: [vein_core.ModValue { value: 10.0, min: .Some(10.0), max: .Some(20.0) }]
         },
         ModFilterBuildOptions { initial_selected: true, tolerance: 1.0 },
-        .None,
-        .None,
     )
-    let p2 = ModFilterRow.from_parsed(
+    let p2 = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Fractured
             stat_id: .Some("fractured.stat_test_paren")
@@ -172,8 +124,6 @@ test "mod_merge keeps conflicting Include/Exclude separate, preserves match_exac
             values: [vein_core.ModValue { value: 15.0, min: .Some(10.0), max: .Some(20.0) }]
         },
         ModFilterBuildOptions { initial_selected: false, tolerance: 1.0 },
-        .None,
-        .None,
     )
     p2.match_exact_origin = true
     let merged = merge_duplicate_explicit_rows([p1, p2], 1.0)

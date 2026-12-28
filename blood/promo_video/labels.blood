@@ -54,6 +54,64 @@ pub fn text_pixel_width(text: str, scale: u64) -> u64 {
     (text.len() * 6 - 1) * scale
 }
 
+priv fn blend_pixel_rect(
+    mut fb: [u8],
+    fb_w: u64,
+    fb_h: u64,
+    px0: i64,
+    py0: i64,
+    scale: u64,
+    rf: f32,
+    gf: f32,
+    bf: f32,
+    inv: f32,
+) {
+    let fw = fb_w.to_i64()
+    let fh = fb_h.to_i64()
+    for dy in 0..scale {
+        let py = py0 + dy.to_i64()
+        if py < 0 || py >= fh { continue }
+        let row_off = py.to_u64() * fb_w * 4
+        for dx in 0..scale {
+            let px = px0 + dx.to_i64()
+            if px < 0 || px >= fw { continue }
+            let idx = row_off + px.to_u64() * 4
+            fb[idx] = (fb[idx].to_f32() * inv + rf).to_u8()
+            fb[idx + 1] = (fb[idx + 1].to_f32() * inv + gf).to_u8()
+            fb[idx + 2] = (fb[idx + 2].to_f32() * inv + bf).to_u8()
+            fb[idx + 3] = 255
+        }
+    }
+}
+
+priv fn draw_glyph_rgba(
+    mut fb: [u8],
+    fb_w: u64,
+    fb_h: u64,
+    ch: u8,
+    gx: i64,
+    y0: i64,
+    scale: u64,
+    rf: f32,
+    gf: f32,
+    bf: f32,
+    inv: f32,
+) {
+    let upper = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }
+    let rows = glyph_rows(upper)
+    for row in 0..7u64 {
+        let mask = rows[row]
+        if mask == 0 { continue }
+        for col in 0..5u64 {
+            let bit = 16u8 >> col.to_u8()
+            if (mask & bit) == 0 { continue }
+            let px0 = gx + (col * scale).to_i64()
+            let py0 = y0 + (row * scale).to_i64()
+            blend_pixel_rect(mut fb, fb_w, fb_h, px0, py0, scale, rf, gf, bf, inv)
+        }
+    }
+}
+
 pub fn draw_text_rgba(
     mut fb: [u8],
     fb_w: u64,
@@ -75,33 +133,8 @@ pub fn draw_text_rgba(
     let bf = b.to_f32() * a_clamped
     let raw: [u8] = text
     for ci in 0..raw.len() {
-        let ch = if raw[ci] >= 'a' && raw[ci] <= 'z' { raw[ci] - 32 } else { raw[ci] }
-        let rows = glyph_rows(ch)
         let gx = x0 + (ci * 6 * scale).to_i64()
-        for row in 0..7u64 {
-            let mask = rows[row]
-            if mask == 0 { continue }
-            for col in 0..5u64 {
-                let bit = 16u8 >> col.to_u8()
-                if (mask & bit) == 0 { continue }
-                let px0 = gx + (col * scale).to_i64()
-                let py0 = y0 + (row * scale).to_i64()
-                for dy in 0..scale {
-                    let py = py0 + dy.to_i64()
-                    if py < 0 || py >= fb_h.to_i64() { continue }
-                    let row_off = py.to_u64() * fb_w * 4
-                    for dx in 0..scale {
-                        let px = px0 + dx.to_i64()
-                        if px < 0 || px >= fb_w.to_i64() { continue }
-                        let idx = row_off + px.to_u64() * 4
-                        fb[idx] = (fb[idx].to_f32() * inv + rf).to_u8()
-                        fb[idx + 1] = (fb[idx + 1].to_f32() * inv + gf).to_u8()
-                        fb[idx + 2] = (fb[idx + 2].to_f32() * inv + bf).to_u8()
-                        fb[idx + 3] = 255
-                    }
-                }
-            }
-        }
+        draw_glyph_rgba(mut fb, fb_w, fb_h, raw[ci], gx, y0, scale, rf, gf, bf, inv)
     }
 }
 

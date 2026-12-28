@@ -98,6 +98,10 @@ pub fn divider_v(mut v: ui.View<Msg>, key: str, height: f32, p: Palette) {
 
 /// Highlight style for keyboard/controller-navigable rows (subtle arterial crimson wash when focused).
 pub fn interactive_row_style(mut v: ui.View<Msg>, p: Palette, focused: bool) -> ui.StyleId {
+    interactive_row_style_padded(mut v, p, focused, ui.Insets.xy(6.0, 3.0))
+}
+
+pub fn interactive_row_style_padded(mut v: ui.View<Msg>, p: Palette, focused: bool, pad: ui.Insets) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(if focused { p.crimson_wash() } else { ui.Color.clear() })
         hover_bg: .Some(if focused { p.crimson_wash() } else { p.hover })
@@ -105,32 +109,102 @@ pub fn interactive_row_style(mut v: ui.View<Msg>, p: Palette, focused: bool) -> 
         border_w: if focused { 1.0 } else { 0.0 }
         radius: R_ROW
         corners: .Squircle
-        pad: ui.Insets.xy(6.0, 3.0)
+        pad: pad
         transition: detent_spring()
     })
 }
 
-/// Primary arterial crimson CTA button (`Search`, `Save`, `Add command`). Raised with crimson rim glint.
-pub fn btn_primary(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
-    let id = v.scope_id().child(key)
+priv fn primary_btn_style(
+    mut v: ui.View<Msg>,
+    id: ui.Id,
+    p: Palette,
+    font: ui.Font,
+    pad: ui.Insets,
+    include_color: bool,
+) -> ui.StyleId {
     let wp = widget_palette()
-    let st = v.style(ui.Style {
-        font: font_ui(12.0, ui.FACE_SEMIBOLD, .Center)
+    v.style(ui.Style {
+        font: font
         bg: .Some(p.bg_inverse)
         hover_bg: .Some(wp.action_hover)
         pressed_bg: .Some(wp.action_press)
         border: .Some(color_alpha(wp.action_border, 0.72))
         hover_border: .Some(wp.action_hover_border)
         border_w: 1.0
-        color: .Some(p.text_inverse)
+        color: if include_color { .Some(p.text_inverse) } else { .None }
         radius: R_KEY
-        pad: ui.Insets.xy(12.0, 5.0)
+        pad: pad
         shadow_blur: 6.0
         shadow_dy: 2.0
         shadow_alpha: 0.42
         transition: detent_spring()
         focus_for: id
     })
+}
+
+priv fn neutral_btn_style(
+    mut v: ui.View<Msg>,
+    id: ui.Id,
+    p: Palette,
+    font: ui.Font,
+    radius: f32,
+    pad: ui.Insets,
+    clip_children: bool,
+    shadow_blur: f32,
+    shadow_alpha: f32,
+    include_color: bool,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        font: font
+        bg: .Some(p.key)
+        hover_bg: .Some(p.key_hover)
+        pressed_bg: .Some(p.key_press)
+        border: .Some(p.key_edge)
+        hover_border: .Some(p.crimson_edge())
+        border_w: 1.0
+        color: if include_color { .Some(p.text_base) } else { .None }
+        radius: radius
+        clip_children: clip_children
+        pad: pad
+        shadow_blur: shadow_blur
+        shadow_dy: 1.0
+        shadow_alpha: shadow_alpha
+        transition: detent_spring()
+        focus_for: id
+    })
+}
+
+priv fn armed_footer_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    lbl: str,
+    armed: bool,
+    align: ui.TextAlign,
+    p: Palette,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let tc = p.tone(.Accent)
+    let st = v.style(ui.Style {
+        font: font_ui(11.5, if armed { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, align)
+        bg: .Some(if armed { tc.fill } else { ui.Color.clear() })
+        hover_bg: .Some(if armed { tc.fill } else { p.hover })
+        border: .Some(if armed { tc.border } else { ui.Color.clear() })
+        border_w: if armed { 1.0 } else { 0.0 }
+        color: .Some(if armed { tc.ink } else { p.text_muted })
+        hover_color: .Some(if armed { tc.ink } else { p.text_base })
+        radius: 5.0
+        pad: ui.Insets.xy(7.0, 2.0)
+        transition: detent_spring()
+        focus_for: id
+    })
+    v.button_box(key, lbl, .Hug, .Fixed { pt: 21.0 }, st, move msg)
+}
+
+/// Primary arterial crimson CTA button (`Search`, `Save`, `Add command`). Raised with crimson rim glint.
+pub fn btn_primary(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = primary_btn_style(mut v, id, p, font_ui(12.0, ui.FACE_SEMIBOLD, .Center), ui.Insets.xy(12.0, 5.0), true)
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
@@ -146,38 +220,9 @@ pub fn btn_with_kbd(
 ) {
     let id = v.scope_id().child(key)
     let btn_st = if primary {
-        let wp = widget_palette()
-        v.style(ui.Style {
-            bg: .Some(p.bg_inverse)
-            hover_bg: .Some(wp.action_hover)
-            pressed_bg: .Some(wp.action_press)
-            border: .Some(color_alpha(wp.action_border, 0.72))
-            hover_border: .Some(wp.action_hover_border)
-            border_w: 1.0
-            radius: R_KEY
-            pad: ui.Insets.xy(10.0, 0.0)
-            shadow_blur: 6.0
-            shadow_dy: 2.0
-            shadow_alpha: 0.42
-            transition: detent_spring()
-            focus_for: id
-        })
+        primary_btn_style(mut v, id, p, font_desc(), ui.Insets.xy(10.0, 0.0), false)
     } else {
-        v.style(ui.Style {
-            bg: .Some(p.key)
-            hover_bg: .Some(p.key_hover)
-            pressed_bg: .Some(p.key_press)
-            border: .Some(p.key_edge)
-            hover_border: .Some(p.crimson_edge())
-            border_w: 1.0
-            radius: R_KEY
-            pad: ui.Insets.xy(10.0, 0.0)
-            shadow_blur: 1.5
-            shadow_dy: 1.0
-            shadow_alpha: if p.dark { 0.45 } else { 0.10 }
-            transition: detent_spring()
-            focus_for: id
-        })
+        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.xy(10.0, 0.0), false, 1.5, if p.dark { 0.45 } else { 0.10 }, false)
     }
     let ink = if primary { p.text_inverse } else { p.text_base }
     let cap_bg = if primary {
@@ -252,22 +297,7 @@ pub fn btn_with_kbd_shimmer(
             focus_for: id
         })
     } else {
-        v.style(ui.Style {
-            bg: .Some(p.key)
-            hover_bg: .Some(p.key_hover)
-            pressed_bg: .Some(p.key_press)
-            border: .Some(p.key_edge)
-            hover_border: .Some(p.crimson_edge())
-            border_w: 1.0
-            radius: R_KEY
-            clip_children: true
-            pad: ui.Insets.zero()
-            shadow_blur: 1.5
-            shadow_dy: 1.0
-            shadow_alpha: if p.dark { 0.45 } else { 0.10 }
-            transition: detent_spring()
-            focus_for: id
-        })
+        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.zero(), true, 1.5, if p.dark { 0.45 } else { 0.10 }, false)
     }
     let ink = if primary { wp.primary_ink } else { p.text_base }
     let cap_bg = if primary {
@@ -408,46 +438,14 @@ pub fn scroll_box(
 /// Tactile raised neutral `Key` button (`Browser`, `Load Leagues`, `Paste cURL`).
 pub fn btn_neutral(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
     let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        font: font_ui(12.0, ui.FACE_MEDIUM, .Center)
-        bg: .Some(p.key)
-        hover_bg: .Some(p.key_hover)
-        pressed_bg: .Some(p.key_press)
-        border: .Some(p.key_edge)
-        hover_border: .Some(p.crimson_edge())
-        border_w: 1.0
-        color: .Some(p.text_base)
-        radius: R_KEY
-        pad: ui.Insets.xy(11.0, 5.0)
-        shadow_blur: 1.5
-        shadow_dy: 1.0
-        shadow_alpha: if p.dark { 0.45 } else { 0.10 }
-        transition: detent_spring()
-        focus_for: id
-    })
+    let st = neutral_btn_style(mut v, id, p, font_ui(12.0, ui.FACE_MEDIUM, .Center), R_KEY, ui.Insets.xy(11.0, 5.0), false, 1.5, if p.dark { 0.45 } else { 0.10 }, true)
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
 /// Compact raised `Key` button for inline table/listing rows (`Hideout`, `Trade`, `Copy`).
 pub fn btn_small(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
     let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        font: font_ui(11.0, ui.FACE_SEMIBOLD, .Center)
-        bg: .Some(p.key)
-        hover_bg: .Some(p.key_hover)
-        pressed_bg: .Some(p.key_press)
-        border: .Some(p.key_edge)
-        hover_border: .Some(p.crimson_edge())
-        border_w: 1.0
-        color: .Some(p.text_base)
-        radius: R_CELL
-        pad: ui.Insets.xy(9.0, 3.0)
-        shadow_blur: 1.2
-        shadow_dy: 1.0
-        shadow_alpha: if p.dark { 0.40 } else { 0.09 }
-        transition: detent_spring()
-        focus_for: id
-    })
+    let st = neutral_btn_style(mut v, id, p, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), R_CELL, ui.Insets.xy(9.0, 3.0), false, 1.2, if p.dark { 0.40 } else { 0.09 }, true)
     v.button_box(key, label, .Hug, .Fixed { pt: 23.0 }, st, move msg)
 }
 
@@ -563,21 +561,6 @@ pub fn mod_style_toggle(
 /// Clickable footer league link shared across popup, empty popup, and economy search.
 /// First click arms `"Press again to change"`; second click jumps to Settings → General (league focused).
 pub fn footer_league_btn(mut v: ui.View<Msg>, key: str, league: str, armed: bool, p: Palette) {
-    let id = v.scope_id().child(key)
     let lbl = if armed { "Press again to change" } else { league }
-    let tc = p.tone(.Accent)
-    let st = v.style(ui.Style {
-        font: font_ui(11.5, if armed { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Right)
-        bg: .Some(if armed { tc.fill } else { ui.Color.clear() })
-        hover_bg: .Some(if armed { tc.fill } else { p.hover })
-        border: .Some(if armed { tc.border } else { ui.Color.clear() })
-        border_w: if armed { 1.0 } else { 0.0 }
-        color: .Some(if armed { tc.ink } else { p.text_muted })
-        hover_color: .Some(if armed { tc.ink } else { p.text_base })
-        radius: 5.0
-        pad: ui.Insets.xy(7.0, 2.0)
-        transition: detent_spring()
-        focus_for: id
-    })
-    v.button_box(key, lbl, .Hug, .Fixed { pt: 21.0 }, st, .ClickFooterLeague)
+    armed_footer_btn(mut v, key, lbl, armed, .Right, p, .ClickFooterLeague)
 }

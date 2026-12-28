@@ -103,7 +103,8 @@ Item Level: 75
         assert item.armour.evasion is .Some(953)
         assert item.modifiers.len() == 4 && item.unparsed.len() == 0
 
-        let plan = build_preselect_plan_full(item, .Smart, PreselectOverrides {})
+        let defaults = SmartRuleSet.default_rules()
+        let plan = build_preselect_plan_with_rules(item, .Smart, PreselectOverrides {}, defaults, .None)
         assert plan.selected_indices.len() == 4
         assert plan.pseudo_mods.len() >= 1
         assert plan.pseudo_mods[0].stat_id == PSEUDO_TOTAL_ELE_RES_ID
@@ -163,10 +164,6 @@ Used automatically when condition is met. Can only hold charges while in belt. R
             return
         }
         assert ch.unparsed.len() == 0 && ch.modifiers.len() == 3
-
-        let roundtrip = encode_parsed_item_json(item)
-        let decoded = decode_parsed_item_json(roundtrip)
-        assert decoded is .Some(di) && di.modifiers.len() == 4 && di.item_level is .Some(75)
     }
 }
 
@@ -285,7 +282,7 @@ Monsters have 14% increased Effectiveness
 --------
 Can be used in a personal Map Device to add modifiers to a Map.
 """
-    let .Ok(plain) = parse_item_with_db(plain_text, db, .Some(idb)) else {
+    let .Ok(plain) = parse_item_with_locale(plain_text, db, .Some(idb), .None, "en") else {
         assert false
         return
     }
@@ -329,7 +326,7 @@ test "items.ndjson category audit ensures every tradeable category and Tablet ma
         assert false
         return
     }
-    assert idb.entry_count() > 1000
+    assert idb.entries.len() > 1000
 
     let tablet_names: [str; 8] = [
         "Abyss Tablet", "Breach Tablet", "Delirium Tablet", "Expedition Tablet",
@@ -423,14 +420,14 @@ test "real-base Magic item roundtrip strips affixes and recovers canonical base_
         let adv_text = "Item Class: $class_label\nRarity: Magic\n$full\n--------\nItem Level: 75\n--------\n$mod_block"
         let plain_text = "Item Class: $class_label\nRarity: Magic\n$full\n--------\nItem Level: 75\n--------\n+10 to maximum Life\n"
 
-        let adv_ok = match parse_item_with_db(adv_text, stats.clone(), .Some(idb.clone())) {
+        let adv_ok = match parse_item_with_locale(adv_text, stats.clone(), .Some(idb.clone()), .None, "en") {
             .Ok(parsed) => match parsed.base_type {
                 .Some(bt) => bt == base_name
                 .None => false
             }
             .Err(_) => false
         }
-        let plain_ok = match parse_item_with_db(plain_text, stats.clone(), .Some(idb.clone())) {
+        let plain_ok = match parse_item_with_locale(plain_text, stats.clone(), .Some(idb.clone()), .None, "en") {
             .Ok(parsed) => match parsed.base_type {
                 .Some(bt) => {
                     if !pre.is_empty() || !suf.is_empty() {

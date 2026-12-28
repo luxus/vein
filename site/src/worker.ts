@@ -1,8 +1,10 @@
 import { connect } from "cloudflare:sockets";
+import { handleMlLeagues, handleMlPredict, handleMlStatus } from "./ml-proxy.ts";
 
 interface Env {
   ASSETS: Fetcher;
   GITHUB_ISSUES_TOKEN?: string;
+  STASHSAGE_API_KEY?: string;
 }
 
 const MAX_REPORT_BYTES = 24 * 1024;
@@ -86,40 +88,40 @@ interface EconomyResponse {
 }
 
 const FALLBACK_RELEASE: ReleaseResponse = {
-  tag: "v0.9.3",
-  name: "Vein v0.9.3",
-  publishedAt: "2026-12-28T16:30:00Z",
+  tag: "v0.9.4",
+  name: "Vein v0.9.4",
+  publishedAt: "2026-12-28T20:00:00Z",
   htmlUrl: "https://github.com/luxus/vein/releases",
   source: "fallback",
   assets: [
     {
-      name: "vein-0.9.3-x86_64.flatpak",
+      name: "vein-0.9.4-x86_64.flatpak",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.3",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.4",
       platform: "linux-flatpak",
     },
     {
-      name: "vein-0.9.3-x86_64-unknown-linux-gnu.tar.gz",
+      name: "vein-0.9.4-x86_64-unknown-linux-gnu.tar.gz",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.3",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.4",
       platform: "linux-tarball",
     },
     {
-      name: "vein-0.9.3-windows-x86_64-setup.exe",
+      name: "vein-0.9.4-windows-x86_64-setup.exe",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.3",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.4",
       platform: "windows-installer",
     },
     {
-      name: "vein-0.9.3-windows-x86_64.zip",
+      name: "vein-0.9.4-windows-x86_64.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.3",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.4",
       platform: "windows-zip",
     },
     {
       name: "vein-chrome-sync.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.3",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.4",
       platform: "chrome-extension",
     },
   ],
@@ -148,7 +150,7 @@ function classifyPlatform(name: string): NormalizedAsset["platform"] {
   return "other";
 }
 
-function jsonResponse(body: unknown, cacheControl: string, status = 200): Response {
+export function jsonResponse(body: unknown, cacheControl: string, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -336,7 +338,7 @@ async function handleLatestRelease(): Promise<Response> {
     const { status, bodyText } = await githubApiRequest("/repos/luxus/vein/releases/latest", {
       method: "GET",
       headers: {
-        "User-Agent": "vein-site/0.9.3",
+        "User-Agent": "vein-site/0.9.4",
         Accept: "application/vnd.github+json",
       },
       cacheTtl: 300,
@@ -374,7 +376,7 @@ async function handleEconomy(): Promise<Response> {
     const url = "https://api.poe2scout.com/poe2/Leagues";
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "vein-site/0.9.3 (+https://github.com/luxus/vein)",
+        "User-Agent": "vein-site/0.9.4 (+https://github.com/luxus/vein)",
         Accept: "application/json",
       },
       cf: {
@@ -443,16 +445,16 @@ async function handleEconomy(): Promise<Response> {
   }
 }
 
-function getWorkerCache(): Cache | null {
+export function getWorkerCache(): Cache | null {
   return (caches as unknown as { default?: Cache }).default ?? null;
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function isAllowedReportOrigin(request: Request, url: URL): boolean {
+export function isAllowedReportOrigin(request: Request, url: URL): boolean {
   const origin = request.headers.get("Origin")?.trim() ?? "";
   if (!origin) return false;
   if (origin === "https://vein.luxus.ai") return true;
@@ -462,7 +464,7 @@ function isAllowedReportOrigin(request: Request, url: URL): boolean {
   return false;
 }
 
-function looksLikePoe2Item(rawText: string): boolean {
+export function looksLikePoe2Item(rawText: string): boolean {
   if (rawText.length < 20 || rawText.length > 8000) return false;
   if (!/^-{6,}$/m.test(rawText)) return false;
   const nonEmpty = rawText
@@ -620,7 +622,7 @@ async function handleReport(
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        "User-Agent": "vein-site/0.9.3",
+        "User-Agent": "vein-site/0.9.4",
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",
@@ -704,6 +706,15 @@ export default {
     }
     if (url.pathname === "/api/report") {
       return handleReport(request, env, ctx, url);
+    }
+    if (url.pathname === "/api/ml/status") {
+      return handleMlStatus(env);
+    }
+    if (url.pathname === "/api/ml/leagues") {
+      return handleMlLeagues(request, env, ctx, url);
+    }
+    if (url.pathname === "/api/ml/predict") {
+      return handleMlPredict(request, env, ctx, url);
     }
     if (url.pathname.startsWith("/api/")) {
       return jsonResponse({ ok: false, error: "not_found" }, "no-store", 404);

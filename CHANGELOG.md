@@ -4,6 +4,27 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-28
+
+### Added
+
+- **Windows GUI Subsystem (`/SUBSYSTEM:WINDOWS`) + Parent Console Attach:** Links `vein.exe` as a GUI-subsystem binary on Windows (matching `bterm` `#7366` / `#7868`) so launching the overlay never spawns a stray console window, while attaching to the parent console lazily for CLI subcommands (`probe`, `parse`, `eval`, `search`, `trigger`, `import-curl`, `install-chrome-host`, `--help`, `-h`), `--preview`, `--headless-all`, and `--headless`/`--json` without clobbering redirected stdio handles.
+- **StashSage ML Valuation Client & Workers Proxy:** Added `blood/vein_trade/stashsage.blood` (+ `stashsage_tests.blood`) and `site/src/ml-proxy.ts` for rate-limited, cached ML price estimates.
+- **`vein eval` CLI & Declarative Item Overrides:** Added `blood/vein_app/eval_cli.blood` (+ `eval_cli_tests.blood`) and `blood/vein_core/item_overrides.blood` for batch JSONL evaluation and declarative per-unique override rules.
+- **Static Duplication & Cognitive-Complexity Gate:** Added `bandage` (`v0.2.1`) to `flake.nix`, `justfile`, and `.github/workflows/ci.yml` alongside complexity and modularity refactors across the workspace.
+
+### Changed
+
+- **Blood `v0.0.26` & `grisetio/blood-nix` Upgrade:** Upgraded toolchain (`toolchain: "0.0.26"` in `blood/workspace.blood`), manifests, lockfile (18 verified deps), `flake.lock` (`grisetio/blood-nix` `39f16cf1`), CI/Release workflows, `site/build.sh` (`blood-web` `3f1b2592`), and `site/wasm/build.sh` to official Blood `v0.0.26` (`5e39bf1df`). Removed `caps: [.Fs]` from `promo_video`'s `audio`/`audio.sfx` deps (`#7284`).
+- **Full `vendor/{ui,abi}` Sync from `v0.0.26`:** Re-synced `blood/vendor/ui` and `blood/vendor/abi` from `5e39bf1df` (dropping the 3 previously backported patches now upstream in `host/text.blood`, `web/js/host.js`, and `win/d3d12_win.c`) while preserving Vein's direct-`dlopen` EGL 1.5 + GLES 3.0 backend, 16-slot lazy Fontconfig fallback, `wl_shm` boot/suspend, and `Surface.invalidate`.
+- **Probe-Free `View.on_right_click` & `View.on_input_masked` (`#1604`):** Migrated all 6 `v.on_input` handlers in `view_popup_listings.blood`, `view_shell.blood`, and `view_widgets.blood` to declarative `v.on_right_click` and masked `v.on_input_masked` to eliminate scratch `draw` probes on unrelated pointer/key/wheel/focus events.
+- **Web Renderer & `1/64 pt` Scaling Parity (`#7259`, `#5680`):** Synced `site/src/ui-web/{abi,host,editor,trap}.js` byte-for-byte with `blood/vendor/ui/web/js/`, updated `site/src/ui-web/render.js` for `sizeMilli / 64` and `targetPx` uniforms, and updated `blood/vendor/ui/linux/gles_text_measure.c` to `1/64 pt`.
+
+### Fixed
+
+- **Windows D3D12 & Win32 Fixes (via `v0.0.26`):** Non-stalling D3D12 upload ring (`#5317`), dynamic triangle buffer growth past 4096 (`#10394`), retained frame invalidation on image replace/release (`#9457`), opaque window clear using active light/dark theme (`#5253`), 255-byte window titles (`#8097`), and short `clipboard_read` buffer safety (`#5329`).
+- **Linux Wayland, Text & GLES3 Fixes (via `v0.0.26` + local GLES shader port):** Wayland layer-shell remap/close/focus/wake fixes (`#8552`), Wayland clipboard send-buffer snapshot under lock (`#10377`), `Font.line_height` pitch shaping (`#7401`), monospace alias/PostScript resolution (`#7513`), disabled `liga`/`clig` on fixed-width faces (`#7327`), and translucent quad drop-shadow interior masking (`#5429`) in `gles_shaders.h`.
+
 ## [0.9.3] - 2026-12-28
 
 ### Added

@@ -16,7 +16,7 @@ if [[ -z "$UNWRAPPED_CLANG" ]]; then
     exit 1
 fi
 
-echo "==> checking and testing vein_web inside nix develop (blood 0.0.25)"
+echo "==> checking and testing vein_web inside nix develop (blood 0.0.26)"
 nix develop "path:$REPO_ROOT" -c env BLOOD_HOST_CC=clang BLOOD_CC="$REPO_ROOT/blood/cc.sh" bash -c '
     set -euo pipefail
     cd "$1"

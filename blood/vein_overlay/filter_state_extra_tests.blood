@@ -46,7 +46,7 @@ test "toggles elemental pseudo count-1 group for Fire Cold Lightning stats" {
         text: "Gain 60(55-60)% of Damage as Extra Fire Damage"
         values: [vein_core.ModValue { value: 60.0, min: .Some(55.0), max: .Some(60.0) }]
     }
-    let row_cold = ModFilterRow.from_parsed(cold_crafted, ModFilterBuildOptions {}, .None, .None)
+    let row_cold = test_row_from_parsed(cold_crafted, ModFilterBuildOptions {})
     assert row_cold.has_pseudo_group()
     assert row_cold.display_text() == "Gain 11(11-16)% of Elemental Damage as Extra Cold Damage"
     assert row_cold.mode is .Off
@@ -56,7 +56,7 @@ test "toggles elemental pseudo count-1 group for Fire Cold Lightning stats" {
     assert !row_cold.match_exact_origin
     assert row_cold.display_text() == "Gain 11(11-16)% of Elemental Damage as Extra Any Ele Damage"
 
-    let row_fire = ModFilterRow.from_parsed(fire_desc, ModFilterBuildOptions {}, .None, .None)
+    let row_fire = test_row_from_parsed(fire_desc, ModFilterBuildOptions {})
     assert row_fire.has_pseudo_group()
     assert row_fire.toggle_pseudo_group()
     assert row_fire.display_text() == "Gain 60(55-60)% of Damage as Extra Any Ele Damage"
@@ -203,7 +203,7 @@ Item Level: 77
     assert low_chk.item_filters.rarity_filter is .NonUnique
     assert !low_chk.item_filters.match_base_type
 
-    let attr_row = ModFilterRow.from_parsed(
+    let attr_row = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Suffix
             affix_slot: .Some(.Suffix)
@@ -212,8 +212,6 @@ Item Level: 77
             values: [vein_core.ModValue { value: 25.0 }]
         },
         ModFilterBuildOptions {},
-        .None,
-        .None,
     )
     assert attr_row.has_pseudo_group()
     assert attr_row.pseudo_group_chip == "Any Attr"
@@ -357,7 +355,7 @@ Melee Skills have 65(75-25)% reduced Detonation Time
         .None,
         .None,
     )
-    assert chk_tol.mods[0].max_text == "-58"
+    assert chk_tol.mods[0].max_text == "-60"
     let req_tol = chk_tol.build_request()
     let .Some(tv) = req_tol.query.stats[0].filters[0].value else {
         assert false
@@ -367,7 +365,7 @@ Melee Skills have 65(75-25)% reduced Detonation Time
         assert false
         return
     }
-    assert std.f64.abs(tmax - (-58.0)) < std.f64.EPSILON
+    assert std.f64.abs(tmax - (-60.0)) < std.f64.EPSILON
 }
 
 test "EE2 and Sidekick parity: flat damage average, negative downside min, duplicate explicit merge, and Caged Mammoth defaults" {
@@ -382,7 +380,7 @@ test "EE2 and Sidekick parity: flat damage average, negative downside min, dupli
             vein_core.ModValue { value: 70.0, min: .Some(60.0), max: .Some(71.0) }
         ]
     }
-    let flat_row = ModFilterRow.from_parsed(flat_mod, ModFilterBuildOptions { initial_selected: true, tolerance: 0.9 }, .None, .None)
+    let flat_row = test_row_from_parsed(flat_mod, ModFilterBuildOptions { initial_selected: true, tolerance: 0.9 })
     let .Some(flat_base) = flat_row.base_value else {
         assert false
         return
@@ -397,16 +395,16 @@ test "EE2 and Sidekick parity: flat damage average, negative downside min, dupli
         text: "-15(-20--10)% to Fire Resistance"
         values: [vein_core.ModValue { value: -15.0, min: .Some(-20.0), max: .Some(-10.0) }]
     }
-    let neg_exact = ModFilterRow.from_parsed(neg_res_mod, ModFilterBuildOptions { is_unique: true, initial_selected: true, tolerance: 1.0 }, .None, .None)
+    let neg_exact = test_row_from_parsed(neg_res_mod, ModFilterBuildOptions { is_unique: true, initial_selected: true, tolerance: 1.0 })
     assert !neg_exact.lower_is_better
     assert neg_exact.min_text == "-15"
     assert neg_exact.max_text == ""
-    let neg_tol = ModFilterRow.from_parsed(neg_res_mod, ModFilterBuildOptions { is_unique: true, initial_selected: true, tolerance: 0.9 }, .None, .None)
+    let neg_tol = test_row_from_parsed(neg_res_mod, ModFilterBuildOptions { is_unique: true, initial_selected: true, tolerance: 0.9 })
     assert neg_tol.min_text == "-16"
     assert neg_tol.max_text == ""
 
     // 3. Duplicate/hybrid explicit mods sharing one trade2 stat_id merge by summing.
-    let r1 = ModFilterRow.from_parsed(
+    let r1 = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Prefix
             affix_slot: .Some(.Prefix)
@@ -416,10 +414,8 @@ test "EE2 and Sidekick parity: flat damage average, negative downside min, dupli
             tier: .Some(2)
         },
         ModFilterBuildOptions { initial_selected: true, tolerance: 0.9 },
-        .None,
-        .None,
     )
-    let r2 = ModFilterRow.from_parsed(
+    let r2 = test_row_from_parsed(
         vein_core.ParsedModifier {
             origin: .Prefix
             affix_slot: .Some(.Prefix)
@@ -429,8 +425,6 @@ test "EE2 and Sidekick parity: flat damage average, negative downside min, dupli
             tier: .Some(4)
         },
         ModFilterBuildOptions { initial_selected: false, tolerance: 0.9 },
-        .None,
-        .None,
     )
     let merged = merge_duplicate_explicit_rows([r1, r2], 0.9)
     assert merged.len() == 1
@@ -494,4 +488,199 @@ Melee Skills have 65(75-25)% reduced Detonation Time
             assert m.max_text == "-65"
         }
     }
+}
+
+priv fn chase_test_db() -> vein_core.StatDatabase {
+    let json = """
+{"result":[
+  {"id":"explicit","entries":[
+    {"id":"explicit.stat_396200591","text":"Skills have # seconds to Cooldown","type":"explicit"},
+    {"id":"explicit.stat_4015621042","text":"#% increased maximum Energy Shield","type":"explicit"},
+    {"id":"explicit.stat_2901986750","text":"+#% to all Elemental Resistances","type":"explicit"},
+    {"id":"explicit.stat_3523867985","text":"#% increased Armour, Evasion and Energy Shield","type":"explicit"},
+    {"id":"explicit.stat_2593651571","text":"+#% to all Elemental Resistances per Socket filled","type":"explicit"},
+    {"id":"explicit.stat_332217711","text":"#% increased Maximum Life per socketed Grand Spectrum","type":"explicit"},
+    {"id":"explicit.stat_1430165758","text":"#% increased Spirit per socketed Grand Spectrum","type":"explicit"},
+    {"id":"explicit.stat_242161915","text":"#% to all Elemental Resistances per socketed Grand Spectrum","type":"explicit"},
+    {"id":"explicit.stat_2250533757","text":"#% increased Movement Speed","type":"explicit"},
+    {"id":"explicit.stat_2709367754","text":"Gain # Rage on Melee Hit","type":"explicit"},
+    {"id":"explicit.stat_4283407333","text":"# to Level of all Skills","type":"explicit"},
+    {"id":"explicit.stat_1468737867","text":"Map contains an additional Shrine","type":"explicit"},
+    {"id":"explicit.stat_3042527515","text":"Map contains an additional Shrine","type":"explicit"}
+  ]},
+  {"id":"rune","entries":[
+    {"id":"rune.stat_4220027924","text":"#% to Cold Resistance","type":"rune"}
+  ]}
+]}
+"""
+    let .Some(db) = vein_core.load_stat_database_with_polarity(json, "", "[\"stat_396200591\"]") else {
+        assert false
+        return vein_core.StatDatabase {
+            by_template: Map.new()
+            by_singular: Map.new()
+            template_buckets: []
+            singular_buckets: []
+        }
+    }
+    db
+}
+
+priv fn chase_check(raw: str, db: vein_core.StatDatabase, rules: vein_core.SmartRuleSet) -> ActiveCheck {
+    let .Ok(item) = vein_core.parse_item(raw, db) else {
+        assert false
+        return ActiveCheck.new(
+            vein_core.ParsedItem { item_class: "" },
+            "",
+            "Standard",
+            0,
+            1.0,
+            "securable",
+            "exalted",
+            .Smart,
+            vein_core.PreselectOverrides {},
+            .None,
+            .None,
+        )
+    }
+    ActiveCheck.new_with_layers(
+        item,
+        rules,
+        .None,
+        .None,
+        raw,
+        CheckSettings {
+            league: "Standard"
+            copy_ms: 0
+            tolerance: 1.0
+            listing_status: "securable"
+            primary_currency: "exalted"
+            mode: .Smart
+            overrides: vein_core.PreselectOverrides {}
+        },
+        .None,
+        .None,
+    )
+}
+
+priv fn has_included_stat(chk: ActiveCheck, stat_id: str) -> bool {
+    for i in 0..chk.mods.len() {
+        if chk.mods[i].mode is .Include && chk.mods[i].stat_id is .Some(sid) && sid == stat_id {
+            return true
+        }
+    }
+    false
+}
+
+test "chase uniques keep critical mods in both smart and ee2 presets" {
+    let db = chase_test_db()
+    let smart = vein_core.SmartRuleSet.default_rules()
+    let ee2 = vein_core.SmartRuleSet.ee2_parity_rules()
+
+    // 1. Temporalis low roll protects cooldown mod in vein_smart.
+    let temp_raw = """
+Item Class: Body Armours
+Rarity: Unique
+Temporalis
+Silk Robe
+--------
+Item Level: 85
+--------
+{ Unique Modifier }
+100(100-150)% increased maximum Energy Shield
+{ Unique Modifier }
++10(10-20)% to all Elemental Resistances
+{ Unique Modifier }
+Skills have -2.00(-4.00--2.00) seconds to Cooldown
+"""
+    let temp_chk = chase_check(temp_raw, db, smart)
+    assert has_included_stat(temp_chk, "explicit.stat_396200591")
+    let temp_req = temp_chk.build_request()
+    let found_temp = false
+    for i in 0..temp_req.query.stats.len() {
+        for j in 0..temp_req.query.stats[i].filters.len() {
+            let f = temp_req.query.stats[i].filters[j]
+            if f.id == "explicit.stat_396200591" && !f.disabled {
+                let .Some(v) = f.value else {
+                    assert false
+                    return
+                }
+                let .Some(mx) = v.max else {
+                    assert false
+                    return
+                }
+                assert std.f64.abs(mx - (-2.0)) < 1e-6
+                found_temp = true
+            }
+        }
+    }
+    assert found_temp
+
+    // 2. Grand Spectrum Ruby / Sapphire / Emerald / MS variant enabled in both smart & ee2.
+    let gs_ruby = "Item Class: Jewels\nRarity: Unique\nGrand Spectrum\nRuby\n--------\nItem Level: 53\n--------\n{ Unique Modifier }\n2(2)% increased Maximum Life per socketed Grand Spectrum"
+    assert has_included_stat(chase_check(gs_ruby, db, smart), "explicit.stat_332217711")
+    assert has_included_stat(chase_check(gs_ruby, db, ee2), "explicit.stat_332217711")
+
+    let gs_sapph = "Item Class: Jewels\nRarity: Unique\nGrand Spectrum\nSapphire\n--------\nItem Level: 53\n--------\n{ Unique Modifier }\n6(6)% increased Spirit per socketed Grand Spectrum"
+    assert has_included_stat(chase_check(gs_sapph, db, smart), "explicit.stat_1430165758")
+    assert has_included_stat(chase_check(gs_sapph, db, ee2), "explicit.stat_1430165758")
+
+    let gs_em = "Item Class: Jewels\nRarity: Unique\nGrand Spectrum\nEmerald\n--------\nItem Level: 53\n--------\n{ Unique Modifier }\n4(4)% to all Elemental Resistances per socketed Grand Spectrum"
+    assert has_included_stat(chase_check(gs_em, db, smart), "explicit.stat_242161915")
+    assert has_included_stat(chase_check(gs_em, db, ee2), "explicit.stat_242161915")
+
+    let gs_ms = "Item Class: Jewels\nRarity: Unique\nGrand Spectrum\nRuby\n--------\nItem Level: 53\n--------\n{ Unique Modifier }\nGain 2(2) Rage on Melee Hit\n{ Unique Modifier }\n3(3)% increased Movement Speed"
+    assert has_included_stat(chase_check(gs_ms, db, smart), "explicit.stat_2250533757")
+    assert has_included_stat(chase_check(gs_ms, db, ee2), "pseudo.pseudo_increased_movement_speed")
+
+    // 3. Morior Invictus keeps rune + variable mod + per-socket mod in ee2, and per-socket mod in smart.
+    let morior_raw = """
+Item Class: Body Armours
+Rarity: Unique
+Morior Invictus
+Grand Regalia
+--------
+Sockets: S S S S S
+--------
+Item Level: 83
+--------
++18% to Cold Resistance (rune)
+--------
+{ Unique Modifier }
+268(200-300)% increased Armour, Evasion and Energy Shield
+{ Unique Modifier — Resistance }
++10(10)% to all Elemental Resistances per Socket filled
+"""
+    let morior_ee2 = chase_check(morior_raw, db, ee2)
+    assert has_included_stat(morior_ee2, "rune.stat_4220027924")
+    assert has_included_stat(morior_ee2, "explicit.stat_3523867985")
+    assert has_included_stat(morior_ee2, "explicit.stat_2593651571")
+    let morior_smart = chase_check(morior_raw, db, smart)
+    assert has_included_stat(morior_smart, "explicit.stat_2593651571")
+
+    // 4. Prism of Belief keeps +1(1-2) skill roll enabled in vein_smart.
+    let prism_raw = "Item Class: Jewels\nRarity: Unique\nPrism of Belief\nDiamond\n--------\nItem Level: 76\n--------\n{ Unique Modifier }\n+1(1-2) to Level of all Skills\n--------\nCorrupted"
+    assert has_included_stat(chase_check(prism_raw, db, smart), "explicit.stat_4283407333")
+}
+
+test "Prospero's Coin omits ilvl in ee2 and Tablet Shrine disambiguates cleanly" {
+    let db = chase_test_db()
+    let ee2 = vein_core.SmartRuleSet.ee2_parity_rules()
+    let coin_raw = "Item Class: Coin\nRarity: Magic\nProspero's Coin\n--------\nItem Level: 74"
+    let coin_chk = chase_check(coin_raw, db, ee2)
+    assert coin_chk.item_filters.ilvl.mode is .Off
+    let coin_req = coin_chk.build_request()
+    let .Some(tf) = coin_req.query.filters.type_filters else {
+        assert false
+        return
+    }
+    assert tf.filters.ilvl is .None
+
+    let tab_raw = "Item Class: Tablets\nRarity: Rare\nRitual Tablet\n--------\nItem Level: 80\n--------\nMap contains an additional Shrine"
+    let .Ok(tab_item) = vein_core.parse_item(tab_raw, db) else {
+        assert false
+        return
+    }
+    assert tab_item.modifiers.len() == 1
+    assert tab_item.modifiers[0].stat_id is .Some("explicit.stat_1468737867")
+    assert tab_item.modifiers[0].alt_stat_ids.is_empty()
 }

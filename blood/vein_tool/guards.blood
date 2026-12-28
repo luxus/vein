@@ -428,36 +428,37 @@ pub fn check_blood_lint_config(root: str) -> Vec<str> needs { std.sys.Fs } {
     errors
 }
 
+priv fn is_lint_value_flag(tok: str) -> bool {
+    tok == "--entry" || tok == "--db" || tok == "--store-branch" || tok == "--format" || tok == "--color"
+}
+
+priv fn collect_lint_packages_from_line(trimmed: str, mut seen: Set<str>) {
+    if trimmed == "" || trimmed.starts_with("#") { return }
+    let .Ok(pos) = (try trimmed.find("blood lint ")) else { return }
+    let after_view: view str = trimmed[(pos + 11)..trimmed.len()]
+    if after_view.contains("--dead") { return }
+    let after = after_view.to_owned()
+    let skip_next = false
+    for t in after.split(" ") {
+        let tok = t.trim()
+        if tok == "" { continue }
+        if skip_next {
+            skip_next = false
+            continue
+        }
+        if tok == "&&" || tok == "||" || tok == ";" || tok == "|" { break }
+        if is_lint_value_flag(tok) {
+            skip_next = true
+            continue
+        }
+        if !tok.starts_with("-") { let _ = seen.insert(tok) }
+    }
+}
+
 priv fn collect_lint_packages_from_text(text: str) -> Set<str> {
     let seen: Set<str> = Set.new()
-    let lines = text.lines()
-    for i in 0..lines.len() {
-        let trimmed = lines[i].trim()
-        if trimmed == "" || trimmed.starts_with("#") { continue }
-        let pos = match (try trimmed.find("blood lint ")) {
-            .Ok(p) => p
-            .Err(_) => continue
-        }
-        let after_view: view str = trimmed[(pos + 11)..trimmed.len()]
-        if after_view.contains("--dead") { continue }
-        let after = after_view.to_owned()
-        let tokens = after.split(" ")
-        let skip_next = false
-        for t in tokens {
-            let tok = t.trim()
-            if tok == "" { continue }
-            if skip_next {
-                skip_next = false
-                continue
-            }
-            if tok == "&&" || tok == "||" || tok == ";" || tok == "|" { break }
-            if tok == "--entry" || tok == "--db" || tok == "--store-branch" || tok == "--format" || tok == "--color" {
-                skip_next = true
-                continue
-            }
-            if tok.starts_with("-") { continue }
-            let _ = seen.insert(tok)
-        }
+    for line in text.lines() {
+        collect_lint_packages_from_line(line.trim(), mut seen)
     }
     seen
 }

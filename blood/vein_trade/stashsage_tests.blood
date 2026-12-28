@@ -1,0 +1,101 @@
+namespace vein_trade
+
+test "parse_ml_estimate_json handles full normalized payload and ignores unknown keys" {
+    let body = """
+{
+  "ok": true,
+  "cached": true,
+  "provider": "stashsage",
+  "request_id": "req-123",
+  "league_id": "conquerors-of-wraeclast",
+  "league_label": "Conquerors of Wraeclast",
+  "predicted_exalts": 3235.6,
+  "bucket": "High",
+  "bucket_low_exalts": 1576.0,
+  "bucket_high_exalts": 47280.0,
+  "divine_to_exalt": 394,
+  "chaos_to_exalt": 40,
+  "knn_count": 3,
+  "knn_median_exalts": 3100.0,
+  "knn_mean_exalts": 3180.5,
+  "knn_note": "3 of 3 roll weaker mods than this item.",
+  "training_data_as_of": "2026-09-03T14:06:02+00:00",
+  "model_version": "0.5.17",
+  "future_extra_field": "ignored",
+  "neighbors": [
+    { "item_name": "Ghoul Wrap", "price_exalts": 3100.0, "price_simple": "3100e" },
+    { "item_name": "Brimstone Knot", "price_exalts": 3200.0, "price_simple": "8d" }
+  ]
+}
+"""
+    let .Ok(est) = parse_ml_estimate_json(body) else {
+        assert false
+        return
+    }
+    assert est.cached
+    assert est.request_id == "req-123"
+    assert est.league_id == "conquerors-of-wraeclast"
+    assert est.bucket == "High"
+    assert est.knn_count == 3
+    assert est.knn_note == "3 of 3 roll weaker mods than this item."
+    assert est.neighbors.len() == 2
+    assert est.neighbors[0].item_name == "Ghoul Wrap"
+    assert est.neighbors[1].price_simple == "8d"
+    assert est.training_data_as_of == "2026-09-03T14:06:02+00:00"
+    assert est.headline_price_label() == "8.2d (3236e)"
+}
+
+test "parse_ml_estimate_json tolerates null high band and omitted knn summary" {
+    let body = """
+{
+  "ok": true,
+  "predicted_exalts": 142.4,
+  "bucket": "Top",
+  "bucket_low_exalts": 100.0,
+  "bucket_high_exalts": null,
+  "divine_to_exalt": 394,
+  "knn_count": 0
+}
+"""
+    let .Ok(est) = parse_ml_estimate_json(body) else {
+        assert false
+        return
+    }
+    assert est.bucket_high_exalts is .None
+    assert est.knn_median_exalts is .None
+    assert est.knn_count == 0
+    assert est.headline_price_label() == "142e"
+}
+
+test "parse_ml_estimate_json rejects malformed or missing estimate" {
+    assert parse_ml_estimate_json("not-json") is .Err(_)
+    assert parse_ml_estimate_json("{\"ok\":true,\"bucket\":\"Low\"}") is .Err(_)
+    assert parse_ml_estimate_json("{\"ok\":false,\"predicted_exalts\":10}") is .Err(_)
+}
+
+test "parse_ml_error_retry_after prefers header and falls back to JSON" {
+    let hdr_resp = Response {
+        status: 429
+        headers: [("Retry-After", "42")]
+        final_url: "https://vein.luxus.ai/api/ml/predict"
+        body: []
+    }
+    assert parse_ml_error_retry_after(hdr_resp, "{\"retry_after_secs\":10}") == 42
+
+    let body_resp = Response {
+        status: 429
+        headers: []
+        final_url: "https://vein.luxus.ai/api/ml/predict"
+        body: []
+    }
+    assert parse_ml_error_retry_after(body_resp, "{\"retry_after_secs\":27}") == 27
+    assert parse_ml_error_retry_after(body_resp, "{\"retry_after_secs\":9999}") == 300
+    assert parse_ml_error_retry_after(body_resp, "{}") == 15
+}
+
+test "StashSageClient host allowlist rejects non-vein hosts" {
+    let hosts = allowed_ml_hosts()
+    assert validate_url("https://vein.luxus.ai/api/ml/predict", hosts, false) is .Ok(_)
+    assert validate_url("https://stashsage-serve.fly.dev/predict", hosts, false) is .Err(_)
+    assert validate_url("http://vein.luxus.ai/api/ml/predict", hosts, false) is .Err(_)
+}

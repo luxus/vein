@@ -9,12 +9,7 @@ pub struct CountGroupMatch {
 }
 
 priv fn list_contains_str(xs: [str], needle: str) -> bool {
-    for i in 0..xs.len() {
-        if xs[i] == needle {
-            return true
-        }
-    }
-    false
+    vein_core.str_slice_contains(xs, needle)
 }
 
 priv fn make_group_label(mod_text: str, tokens: [str], replacement: str) -> str {

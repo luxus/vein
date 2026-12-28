@@ -66,13 +66,19 @@ pub const STARTUP_SPLASH_H: f32 = 340.0
 pub const STARTUP_SPLASH_DURATION_MS: u64 = 3200
 pub const STARTUP_SPLASH_REDUCED_MS: u64 = 1800
 
-/// Frame state passed to `draw_startup_splash` on the transparent startup HUD window.
-pub struct StartupSplashState {
+/// Shared logo and heart-zone glow textures for the startup splash HUD.
+@derive(Copy)
+pub struct SplashLogos {
     pub logo: Option<ui.ImageId> = .None
     pub logo_glow: Option<ui.ImageId> = .None
     pub logo_glow_core: Option<ui.ImageId> = .None
     pub logo_glow_mid: Option<ui.ImageId> = .None
     pub logo_glow_outer: Option<ui.ImageId> = .None
+}
+
+/// Frame state passed to `draw_startup_splash` on the transparent startup HUD window.
+pub struct StartupSplashState {
+    pub logos: SplashLogos = SplashLogos {}
     pub elapsed_ms: u64 = 0
     pub reduced_motion: bool = false
     pub theme: str = "vein"
@@ -250,6 +256,58 @@ priv fn draw_viscoelastic_neck(
     }
 }
 
+priv fn draw_splash_meniscus(
+    mut c: ui.canvas.Ctx,
+    anchor_x: f32,
+    anchor_y: f32,
+    half_w: f32,
+    env: f32,
+) {
+    let men_hw: f32 = 11.0
+    let prev_x = anchor_x - men_hw
+    let prev_y = splash_edge_y(anchor_y, half_w, -men_hw)
+    for si in 1..=6 {
+        let dx = -men_hw + (si.to_f32() / 6.0) * (men_hw * 2.0)
+        let nx = anchor_x + dx
+        let ny = splash_edge_y(anchor_y, half_w, dx)
+        c.line(fx_pt(prev_x, prev_y), fx_pt(nx, ny), fx_stroke(fx_rgb(.Rim, env * 0.84), 2.3))
+        c.line(fx_pt(prev_x, prev_y), fx_pt(nx, ny), fx_stroke(fx_rgb(.Body, env * 0.90), 1.15))
+        prev_x = nx
+        prev_y = ny
+    }
+}
+
+priv fn draw_splash_drip_falling(
+    mut c: ui.canvas.Ctx,
+    anchor_x: f32,
+    anchor_y: f32,
+    fall_max_y: f32,
+    ft: f32,
+    env: f32,
+    reduced_motion: bool,
+) {
+    let recoil_osc = std.f32.sin(ft * PI_F32 * 5.0) * (1.0 - ft) * (1.0 - ft)
+    let lip_r = 1.15 + (if recoil_osc > 0.0 { recoil_osc * 0.45 } else { 0.0 })
+    draw_blood_drop(mut c, anchor_x, anchor_y + 0.55 + recoil_osc * 0.45, lip_r, 0.0, env)
+    if reduced_motion { return }
+    let start_y = anchor_y + 26.5
+    let max_travel = if fall_max_y > start_y + 4.0 { fall_max_y - start_y } else { 148.0 }
+    let dy = start_y + max_travel * ft * ft
+    let fade_start = start_y + max_travel * 0.62
+    let fade = 1.0 - sub_progress(dy, fade_start, fall_max_y)
+    if dy < fall_max_y && fade > 0.01 {
+        draw_blood_drop(mut c, anchor_x, dy, 4.45 * (1.0 - 0.12 * ft), 4.45 * (1.8 + ft * 1.4), env * fade)
+    }
+    let sat_ft = ft - 0.08
+    if sat_ft > 0.0 {
+        let sy = start_y - 6.0 + max_travel * 0.88 * sat_ft * sat_ft
+        let s_fade = 1.0 - sub_progress(sy, fade_start - 10.0, fall_max_y - 8.0)
+        if sy < fall_max_y && s_fade > 0.01 {
+            draw_blood_drop(mut c, anchor_x, sy, 1.38 * (1.0 - 0.20 * sat_ft), 2.2, env * s_fade * 0.92)
+        }
+    }
+}
+
 /// Heartbeat-synced `3200 ms` (`2 × CARDIAC_PERIOD_MS`) blood droplet ritual anchored at the
 /// logo's bottom root fissure: compact wet meniscus (`±11 pt`) + 2 subtle flanking seepage beads
 /// (`±19 pt`), 2-beat swell -> 6-segment concave viscoelastic neck pinch-off -> trailing satellite
@@ -266,55 +324,31 @@ pub fn draw_splash_drips_at(
 ) {
     if env <= 0.01 { return }
     let period_u64: u64 = CARDIAC_PERIOD_MS * 2u64
-    let period_ms: f32 = period_u64.to_f32()
     let anchor_x = cx - 0.8
     let half_w = if edge_half_w > 6.0 { edge_half_w } else { 34.0 }
-    let cycle_u = if reduced_motion {
-        0.50
-    } else {
-        clamp01_fx((elapsed_ms % period_u64).to_f32() / period_ms)
-    }
+    let cycle_u = if reduced_motion { 0.50 } else { clamp01_fx((elapsed_ms % period_u64).to_f32() / period_u64.to_f32()) }
     let beat = if reduced_motion { 0.25 } else { cardiac_pulse_intensity(elapsed_ms) }
 
-    // Compact dark wet meniscus clinging right under the bottom root fissure (±11 pt)
-    let men_hw: f32 = 11.0
-    let prev_x = anchor_x - men_hw
-    let prev_y = splash_edge_y(anchor_y, half_w, -men_hw)
-    for si in 1..=6 {
-        let dx = -men_hw + (si.to_f32() / 6.0) * (men_hw * 2.0)
-        let nx = anchor_x + dx
-        let ny = splash_edge_y(anchor_y, half_w, dx)
-        c.line(fx_pt(prev_x, prev_y), fx_pt(nx, ny), fx_stroke(fx_rgb(.Rim, env * 0.84), 2.3))
-        c.line(fx_pt(prev_x, prev_y), fx_pt(nx, ny), fx_stroke(fx_rgb(.Body, env * 0.90), 1.15))
-        prev_x = nx
-        prev_y = ny
-    }
-
-    // Two subtle flanking seepage beads (±19 pt) gently pulsing with the stone heartbeat
+    draw_splash_meniscus(mut c, anchor_x, anchor_y, half_w, env)
     let seep_dx: [f32; 2] = [-19.0, 18.5]
     for si in 0..2 {
         let sd = seep_dx[si]
-        let sx = anchor_x + sd
         let sy = splash_edge_y(anchor_y, half_w, sd) + 0.55
         let sr = 0.85 + 0.35 * beat + (if si == 0 { 0.12 } else { 0.0 })
-        draw_blood_drop(mut c, sx, sy, sr, 0.0, env * (0.48 + 0.28 * beat))
+        draw_blood_drop(mut c, anchor_x + sd, sy, sr, 0.0, env * (0.48 + 0.28 * beat))
     }
 
     if cycle_u < 0.28 {
-        // Beat 1: wells out of the bottom root fissure (r: 1.1 -> 2.6)
         let b1 = splash_smoothstep(cycle_u, 0.0, 0.28)
-        let br = 1.1 + 1.5 * b1 + 0.22 * beat
         let by = anchor_y + 0.55 + b1 * 2.1
-        draw_blood_drop(mut c, anchor_x, by, br, by - anchor_y, env)
+        draw_blood_drop(mut c, anchor_x, by, 1.1 + 1.5 * b1 + 0.22 * beat, by - anchor_y, env)
     } else if cycle_u < 0.54 {
-        // Beat 2: pumps into a heavy sagging pear (r: 2.6 -> 4.7)
         let b2 = splash_smoothstep(cycle_u, 0.28, 0.54)
         let br = 2.6 + 2.1 * b2 + 0.28 * beat
         let by = anchor_y + 2.65 + b2 * 6.55
         draw_viscoelastic_neck(mut c, anchor_x, anchor_y - 0.4, by, 2.2 + b2 * 0.8, br, 1.55 - b2 * 0.30, env)
         draw_blood_drop(mut c, anchor_x, by, br, 0.0, env)
     } else if cycle_u < 0.67 {
-        // Viscoelastic 6-segment neck stretches & pinches down to 0.35 pt
         let t = clamp01_fx((cycle_u - 0.54) / 0.13)
         let by = anchor_y + 9.2 + 17.3 * t * t
         let br = 4.7 * (1.0 - 0.06 * t)
@@ -322,35 +356,40 @@ pub fn draw_splash_drips_at(
         draw_viscoelastic_neck(mut c, anchor_x, anchor_y - 0.4, by, 2.4 * (1.0 - 0.35 * t), br, if waist < 0.35 { 0.35 } else { waist }, env)
         draw_blood_drop(mut c, anchor_x, by, br, 0.0, env)
     } else if cycle_u < 0.96 {
-        // Pinch-off, damped lip recoil, gravity fall & trailing satellite bead
-        let ft = clamp01_fx((cycle_u - 0.67) / 0.29)
-        let recoil_osc = std.f32.sin(ft * PI_F32 * 5.0) * (1.0 - ft) * (1.0 - ft)
-        let lip_r = 1.15 + (if recoil_osc > 0.0 { recoil_osc * 0.45 } else { 0.0 })
-        draw_blood_drop(mut c, anchor_x, anchor_y + 0.55 + recoil_osc * 0.45, lip_r, 0.0, env)
-
-        if !reduced_motion {
-            let start_y = anchor_y + 26.5
-            let max_travel = if fall_max_y > start_y + 4.0 { fall_max_y - start_y } else { 148.0 }
-            let dy = start_y + max_travel * ft * ft
-            let fade_start = start_y + max_travel * 0.62
-            let fade = 1.0 - sub_progress(dy, fade_start, fall_max_y)
-            if dy < fall_max_y && fade > 0.01 {
-                draw_blood_drop(mut c, anchor_x, dy, 4.45 * (1.0 - 0.12 * ft), 4.45 * (1.8 + ft * 1.4), env * fade)
-            }
-            // Trailing satellite bead pinched from the filament neck
-            let sat_ft = ft - 0.08
-            if sat_ft > 0.0 {
-                let sy = start_y - 6.0 + max_travel * 0.88 * sat_ft * sat_ft
-                let s_fade = 1.0 - sub_progress(sy, fade_start - 10.0, fall_max_y - 8.0)
-                if sy < fall_max_y && s_fade > 0.01 {
-                    draw_blood_drop(mut c, anchor_x, sy, 1.38 * (1.0 - 0.20 * sat_ft), 2.2, env * s_fade * 0.92)
-                }
-            }
-        }
+        draw_splash_drip_falling(mut c, anchor_x, anchor_y, fall_max_y, clamp01_fx((cycle_u - 0.67) / 0.29), env, reduced_motion)
     } else {
-        // Quiet root bead pooling before the next heartbeat cycle
         draw_blood_drop(mut c, anchor_x, anchor_y + 0.55, 1.1, 0.0, env)
     }
+}
+
+priv fn ash_flake_colors(heat: f32, beat: f32, ea: f32) -> (ui.Color, ui.Color) {
+    let h = if heat > 0.30 { clamp01_fx(heat + (beat - 0.35) * 0.18) } else { heat }
+    let dark_c = fx_rgb(if h > 0.30 { .StoneMid } else { .StoneDark }, ea * 0.94)
+    let edge_c = if h > 0.30 {
+        fx_rgb(if h > 0.72 { .GoldBright } else { .Gold }, ea * (0.68 + h * 0.28))
+    } else {
+        fx_rgb(.Bronze, ea * 0.48)
+    }
+    (dark_c, edge_c)
+}
+
+priv fn draw_ash_flake_quad(
+    mut c: ui.canvas.Ctx,
+    px: f32,
+    py: f32,
+    sz: f32,
+    rot: f32,
+    fy: f32,
+    dark_c: ui.Color,
+    edge_c: ui.Color,
+) {
+    let cr = std.f32.cos(rot)
+    let sr = std.f32.sin(rot)
+    let p0 = fx_pt(px + (-sz * cr + sz * 0.25 * fy * sr), py + (-sz * sr - sz * 0.25 * fy * cr))
+    let p1 = fx_pt(px + (sz * 0.85 * cr + sz * 0.55 * fy * sr), py + (sz * 0.85 * sr - sz * 0.55 * fy * cr))
+    let p2 = fx_pt(px + (sz * 0.55 * cr - sz * 0.60 * fy * sr), py + (sz * 0.55 * sr + sz * 0.60 * fy * cr))
+    let p3 = fx_pt(px + (-sz * 0.55 * cr - sz * 0.50 * fy * sr), py + (-sz * 0.55 * sr + sz * 0.50 * fy * cr))
+    draw_gouraud_quad(mut c, p0, p1, p2, p3, dark_c, edge_c, edge_c, dark_c)
 }
 
 /// 18 tumbling gold/black volcanic ash flakes rising gently around an obsidian emblem (36 tris <= 128).
@@ -380,29 +419,16 @@ pub fn draw_volcanic_ash_flakes(
             if raw >= 1.0 { raw - 1.0 } else { raw }
         }
         let ea = env * clamp01_fx(u / 0.15) * (1.0 - sub_progress(u, 0.72, 1.0)) * (0.72 + (i % 3).to_f32() * 0.10)
-        if ea > 0.03 {
-            let px = (cx + x_rels[i] * spread_x) + n_ash.perlin2((i.to_f32() + 1.0) * 2.17, u * 3.1).value * 18.0 + (u - 0.5) * 14.0
-            let py = (cy + y_rels[i] * spread_y) - u * rises[i]
-            let dir: f32 = if (i % 2) == 0 { 1.0 } else { -1.0 }
-            let rot = (u * TWO_PI * 1.45 + phs[i] * TWO_PI) * dir
-            let tumb = std.f32.cos(u * TWO_PI * (1.2 + (i % 3).to_f32() * 0.45) + phs[i] * 5.0)
-            let fy = if tumb < 0.0 { if -tumb < 0.22 { 0.22 } else { -tumb } } else if tumb < 0.22 { 0.22 } else { tumb }
-            let cr = std.f32.cos(rot)
-            let sr = std.f32.sin(rot)
-            let sz = sizes[i]
-            let p0 = fx_pt(px + (-sz * cr + sz * 0.25 * fy * sr), py + (-sz * sr - sz * 0.25 * fy * cr))
-            let p1 = fx_pt(px + (sz * 0.85 * cr + sz * 0.55 * fy * sr), py + (sz * 0.85 * sr - sz * 0.55 * fy * cr))
-            let p2 = fx_pt(px + (sz * 0.55 * cr - sz * 0.60 * fy * sr), py + (sz * 0.55 * sr + sz * 0.60 * fy * cr))
-            let p3 = fx_pt(px + (-sz * 0.55 * cr - sz * 0.50 * fy * sr), py + (-sz * 0.55 * sr + sz * 0.50 * fy * cr))
-            let h = if heats[i] > 0.30 { clamp01_fx(heats[i] + (beat - 0.35) * 0.18) } else { heats[i] }
-            let dark_c = fx_rgb(if h > 0.30 { .StoneMid } else { .StoneDark }, ea * 0.94)
-            let edge_c = if h > 0.30 {
-                fx_rgb(if h > 0.72 { .GoldBright } else { .Gold }, ea * (0.68 + h * 0.28))
-            } else {
-                fx_rgb(.Bronze, ea * 0.48)
-            }
-            draw_gouraud_quad(mut c, p0, p1, p2, p3, dark_c, edge_c, edge_c, dark_c)
-        }
+        if ea <= 0.03 { continue }
+        let px = (cx + x_rels[i] * spread_x) + n_ash.perlin2((i.to_f32() + 1.0) * 2.17, u * 3.1).value * 18.0 + (u - 0.5) * 14.0
+        let py = (cy + y_rels[i] * spread_y) - u * rises[i]
+        let dir: f32 = if (i % 2) == 0 { 1.0 } else { -1.0 }
+        let rot = (u * TWO_PI * 1.45 + phs[i] * TWO_PI) * dir
+        let tumb = std.f32.cos(u * TWO_PI * (1.2 + (i % 3).to_f32() * 0.45) + phs[i] * 5.0)
+        let abs_t = if tumb < 0.0 { -tumb } else { tumb }
+        let fy = if abs_t < 0.22 { 0.22 } else { abs_t }
+        let (dark_c, edge_c) = ash_flake_colors(heats[i], beat, ea)
+        draw_ash_flake_quad(mut c, px, py, sizes[i], rot, fy, dark_c, edge_c)
     }
 }
 
@@ -450,11 +476,11 @@ pub fn render_startup_splash(s: StartupSplashState, p: Palette, mut v: ui.View<M
                 mut v,
                 "sp_logo_box",
                 logo_size,
-                s.logo,
-                s.logo_glow,
-                s.logo_glow_core,
-                s.logo_glow_mid,
-                s.logo_glow_outer,
+                s.logos.logo,
+                s.logos.logo_glow,
+                s.logos.logo_glow_core,
+                s.logos.logo_glow_mid,
+                s.logos.logo_glow_outer,
                 e_ms,
                 env,
                 entry_scale,

@@ -58,6 +58,36 @@ priv fn sum_opt_f64(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     }
 }
 
+priv fn skip_number_end(bytes: [u8], start: u64) -> u64 {
+    let n = bytes.len()
+    let i = if bytes[start] == 43 || bytes[start] == 45 { start + 1 } else { start }
+    while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+        i += 1
+    }
+    if i + 1 < n && bytes[i] == 46 && bytes[i + 1] >= 48 && bytes[i + 1] <= 57 {
+        i += 1
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+            i += 1
+        }
+    }
+    i
+}
+
+priv fn skip_roll_range_paren(bytes: [u8], start: u64) -> u64 {
+    let n = bytes.len()
+    if start >= n || bytes[start] != 40 {
+        return start
+    }
+    let j: u64 = start + 1
+    while j < n && bytes[j] != 41 {
+        if !is_range_paren_byte(bytes[j]) {
+            return start
+        }
+        j += 1
+    }
+    if j > start + 1 && j < n && bytes[j] == 41 { j + 1 } else { start }
+}
+
 priv fn replace_first_number_in_text(raw: str, new_val_text: str) -> str {
     let bytes: [u8] = raw
     let n = bytes.len()
@@ -66,51 +96,73 @@ priv fn replace_first_number_in_text(raw: str, new_val_text: str) -> str {
         let b = bytes[i]
         let is_signed = (b == 43 || b == 45) && i + 1 < n && bytes[i + 1] >= 48 && bytes[i + 1] <= 57
         let is_digit = b >= 48 && b <= 57
-        if is_signed || is_digit {
-            let start = i
-            if is_signed {
-                i += 1
-            }
-            while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
-                i += 1
-            }
-            if i + 1 < n && bytes[i] == 46 && bytes[i + 1] >= 48 && bytes[i + 1] <= 57 {
-                i += 1
-                while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
-                    i += 1
-                }
-            }
-            // Only skip a parenthesized numeric roll range (e.g. "(10-15)"), preserving non-roll "(...)".
-            if i < n && bytes[i] == 40 {
-                let j: u64 = i + 1
-                let all_range = true
-                while j < n && bytes[j] != 41 {
-                    if !is_range_paren_byte(bytes[j]) {
-                        all_range = false
-                        break
-                    }
-                    j += 1
-                }
-                if all_range && j > i + 1 && j < n && bytes[j] == 41 {
-                    i = j + 1
-                }
-            }
-            let out = std.bytes.Bytes.with_capacity(n + new_val_text.len() + 1)
-            if start > 0 {
-                out.push_bytes(bytes[0..start])
-            }
-            if bytes[start] == 43 && !new_val_text.starts_with("-") && !new_val_text.starts_with("+") {
-                out.push_byte('+')
-            }
-            out.push_str(new_val_text)
-            if i < n {
-                out.push_bytes(bytes[i..n])
-            }
-            return (try out.to_str()).ok() ?? raw.clone()
+        if !is_signed && !is_digit {
+            i += 1
+            continue
         }
-        i += 1
+        let end = skip_roll_range_paren(bytes, skip_number_end(bytes, i))
+        let out = std.bytes.Bytes.with_capacity(n + new_val_text.len() + 1)
+        if i > 0 {
+            out.push_bytes(bytes[0..i])
+        }
+        if bytes[i] == 43 && !new_val_text.starts_with("-") && !new_val_text.starts_with("+") {
+            out.push_byte('+')
+        }
+        out.push_str(new_val_text)
+        if end < n {
+            out.push_bytes(bytes[end..n])
+        }
+        return (try out.to_str()).ok() ?? raw.clone()
     }
     raw.clone()
+}
+
+priv fn find_merge_target(
+    out: [ModFilterRow],
+    key_buckets: view Map<str, Vec<u64>>,
+    key: str,
+    row: ModFilterRow,
+) -> Option<u64> {
+    let .Some(bucket) = key_buckets.get_view(key) else { return .None }
+    for bi in 0..bucket.len() {
+        let idx = bucket[bi]
+        let cand = out[idx]
+        if same_str_list(cand.alt_stat_ids.view_of(), row.alt_stat_ids.view_of())
+            && cand.lower_is_better == row.lower_is_better
+            && !modes_conflict(cand.mode, row.mode)
+        {
+            return .Some(idx)
+        }
+    }
+    .None
+}
+
+priv fn merge_row_into(mut merged: ModFilterRow, row: ModFilterRow, tolerance: f64) {
+    merged.base_value = sum_opt_f64(merged.base_value, row.base_value)
+    merged.roll_min = sum_opt_f64(merged.roll_min, row.roll_min)
+    merged.roll_max = sum_opt_f64(merged.roll_max, row.roll_max)
+    merged.mode = combine_mode(merged.mode, row.mode)
+    merged.filter_chase = merged.filter_chase || row.filter_chase
+    merged.hidden = merged.hidden && row.hidden
+    merged.match_exact_origin = merged.match_exact_origin || row.match_exact_origin
+    if row.origin is .Fractured {
+        merged.origin = .Fractured
+        if row.stat_id is .Some(fid) {
+            merged.stat_id = .Some(fid.clone())
+        }
+    }
+    match (merged.tier, row.tier) {
+        (.Some(a), .Some(b)) => { if b < a { merged.tier = .Some(b) } }
+        (.None, .Some(b)) => { merged.tier = .Some(b) }
+        _ => ()
+    }
+    merged.roll_percentile = compute_roll_percentile(
+        merged.base_value,
+        merged.roll_min,
+        merged.roll_max,
+        merged.lower_is_better,
+    )
+    merged.apply_tolerance(tolerance)
 }
 
 /// Sums duplicate/hybrid explicit-family modifier rows sharing the same normalized `trade2` stat ID
@@ -129,21 +181,7 @@ pub fn merge_duplicate_explicit_rows(rows: Vec<ModFilterRow>, tolerance: f64) ->
             continue
         }
         let key = normalized_merge_key(row)
-        let target: Option<u64> = .None
-        if key_buckets.get_view(key) is .Some(bucket) {
-            for bi in 0..bucket.len() {
-                let idx = bucket[bi]
-                let cand = out[idx]
-                if same_str_list(cand.alt_stat_ids.view_of(), row.alt_stat_ids.view_of())
-                    && cand.lower_is_better == row.lower_is_better
-                    && !modes_conflict(cand.mode, row.mode)
-                {
-                    target = .Some(idx)
-                    break
-                }
-            }
-        }
-        let .Some(idx) = target else {
+        let .Some(idx) = find_merge_target(out.view_of(), key_buckets, key, row) else {
             let new_idx = out.len()
             out.push(row.clone())
             merge_counts.push(1u64)
@@ -153,41 +191,64 @@ pub fn merge_duplicate_explicit_rows(rows: Vec<ModFilterRow>, tolerance: f64) ->
             continue
         }
         let merged = out[idx].clone()
-        let next_count = merge_counts[idx] + 1
-        merged.base_value = sum_opt_f64(merged.base_value, row.base_value)
-        merged.roll_min = sum_opt_f64(merged.roll_min, row.roll_min)
-        merged.roll_max = sum_opt_f64(merged.roll_max, row.roll_max)
-        merged.mode = combine_mode(merged.mode, row.mode)
-        merged.filter_chase = merged.filter_chase || row.filter_chase
-        merged.hidden = merged.hidden && row.hidden
-        merged.match_exact_origin = merged.match_exact_origin || row.match_exact_origin
-        if row.origin is .Fractured {
-            merged.origin = .Fractured
-            if row.stat_id is .Some(fid) {
-                merged.stat_id = .Some(fid.clone())
-            }
-        }
-        match (merged.tier, row.tier) {
-            (.Some(a), .Some(b)) => { if b < a { merged.tier = .Some(b) } }
-            (.None, .Some(b)) => { merged.tier = .Some(b) }
-            _ => ()
-        }
-        merged.roll_percentile = compute_roll_percentile(
-            merged.base_value,
-            merged.roll_min,
-            merged.roll_max,
-            merged.lower_is_better,
-        )
-        merged.apply_tolerance(tolerance)
+        merge_row_into(mut merged, row, tolerance)
         out[idx] = merged
-        merge_counts[idx] = next_count
+        merge_counts[idx] += 1
     }
     for i in 0..out.len() {
-        if merge_counts[i] > 1 {
-            if out[i].base_value is .Some(total) {
-                let updated = replace_first_number_in_text(out[i].text, format_amount(total))
-                out[i].text = "$updated (×${merge_counts[i]})"
-            }
+        if merge_counts[i] > 1 && out[i].base_value is .Some(total) {
+            let updated = replace_first_number_in_text(out[i].text, format_amount(total))
+            out[i].text = "$updated (×${merge_counts[i]})"
+        }
+    }
+    out
+}
+
+priv fn stat_id_matches_prefix(stat_id: str, prefixes: [str]) -> bool {
+    for i in 0..prefixes.len() {
+        if !prefixes[i].is_empty() && stat_id.starts_with(prefixes[i]) {
+            return true
+        }
+    }
+    false
+}
+
+/// Deduplicates option-stat rows matching `prefixes` (e.g. Mageblood `Legacy of ...`)
+/// and converts duplicates into `value.min = count` on the surviving row.
+pub fn collapse_counted_option_rows(move rows: Vec<ModFilterRow>, prefixes: [str]) -> Vec<ModFilterRow> {
+    if prefixes.is_empty() {
+        return rows
+    }
+    let out: Vec<ModFilterRow> = Vec.with_capacity(rows.len())
+    let counts: Vec<u64> = Vec.with_capacity(rows.len())
+    let seen: Map<str, u64> = Map.new()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let eff_id = row.effective_stat_id() ?? ""
+        if eff_id.is_empty() || !stat_id_matches_prefix(eff_id, prefixes) {
+            out.push(row.clone())
+            counts.push(1u64)
+            continue
+        }
+        let .Some(idx) = seen.get_cloned(eff_id) else {
+            seen.insert(eff_id, out.len())
+            out.push(row.clone())
+            counts.push(1u64)
+            continue
+        }
+        out[idx].mode = combine_mode(out[idx].mode, row.mode)
+        out[idx].hidden = out[idx].hidden && row.hidden
+        counts[idx] += 1u64
+    }
+    for i in 0..out.len() {
+        if counts[i] >= 2u64 {
+            let cnt = counts[i]
+            out[i].has_value = true
+            out[i].exact_pseudo = true
+            out[i].base_value = .Some(cnt.to_f64())
+            out[i].min_text = "$cnt"
+            out[i].max_text = ""
+            out[i].text = "${out[i].text} (×$cnt)"
         }
     }
     out

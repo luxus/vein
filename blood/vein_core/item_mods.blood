@@ -63,7 +63,13 @@ priv fn is_non_mod_help_line(line: str, item: ParsedItem) -> bool {
     if item.category is .Some(.Waystone) && line.starts_with("Can be used in a Map Device") {
         return true
     }
-    if item.category is .Some(.Relic) && line.starts_with("Place this item onto the Relic Altar") {
+    if item.category is .Some(.Relic) && (line.starts_with("Place this item onto the Relic Altar") || line.starts_with("Place this item on the Relic Altar")) {
+        return true
+    }
+    if line.starts_with("Take this item to the Trial of the Sekhemas") {
+        return true
+    }
+    if item.category is .Some(.Quiver) && line.starts_with("Can only be equipped if you are wielding a Bow") {
         return true
     }
     (item.category is .Some(.Rune) || item.category is .Some(.SoulCore))
@@ -123,6 +129,47 @@ priv fn join_multiline_mod_locale(lines: Vec<str>, start: u64, span: u64, ls: Lo
     (display, joined)
 }
 
+priv fn incr_roll_value(x: f64, pct: f64, is_decimal: bool) -> f64 {
+    let res = x + (x * pct) / 100.0
+    let scale = if is_decimal { 100.0 } else { 1.0 }
+    std.f64.trunc((res + 1e-9) * scale) / scale
+}
+
+priv fn scale_mod_value_incr(v: ModValue, pct: f64) -> ModValue {
+    let nmin: Option<f64> = match v.min {
+        .Some(lo) => .Some(incr_roll_value(lo, pct, v.is_decimal))
+        .None => .None
+    }
+    let nmax: Option<f64> = match v.max {
+        .Some(hi) => .Some(incr_roll_value(hi, pct, v.is_decimal))
+        .None => .None
+    }
+    ModValue {
+        value: incr_roll_value(v.value, pct, v.is_decimal)
+        min: nmin
+        max: nmax
+        is_decimal: v.is_decimal
+    }
+}
+
+priv fn parse_header_roll_incr(trimmed: str) -> Option<f64> {
+    let inner = if trimmed.starts_with("{") && trimmed.ends_with("}") && trimmed.len() >= 2 {
+        trimmed[1..trimmed.len() - 1].trim()
+    } else {
+        trimmed.trim()
+    }
+    let parts = inner.split("\u{2014}")
+    if parts.len() < 2 {
+        return .None
+    }
+    let last = ascii_lower_str(parts[parts.len() - 1].trim())
+    if !last.contains("% increased") {
+        return .None
+    }
+    let pct = parse_first_f64(last)?
+    if pct > 0.0 && std.f64.is_finite(pct) { .Some(pct) } else { .None }
+}
+
 priv fn push_parsed_modifier(
     origin: ModOrigin,
     affix_slot: Option<AffixSlot>,
@@ -130,6 +177,7 @@ priv fn push_parsed_modifier(
     move matched: Option<StatMatch>,
     tier: Option<u32>,
     name: Option<str>,
+    roll_incr: Option<f64>,
     mut item: ParsedItem,
 ) {
     let stat_id: Option<str> = .None
@@ -159,6 +207,11 @@ priv fn push_parsed_modifier(
     if stat_id is .None {
         item.unparsed.push(text.clone())
     }
+    if roll_incr is .Some(pct) && !unscalable {
+        for vi in 0..values.len() {
+            values[vi] = scale_mod_value_incr(values[vi], pct)
+        }
+    }
     for i in 0..values.len() {
         if values[i].min is .Some(_) || values[i].max is .Some(_) {
             item.has_advanced_mods = true
@@ -187,6 +240,7 @@ priv fn flush_mod_lines_locale(
     default_affix_slot: Option<AffixSlot>,
     tier: Option<u32>,
     name: Option<str>,
+    roll_incr: Option<f64>,
     stats: StatDatabase,
     locale_db: Option<LocaleDb>,
     ls: LocaleStrings,
@@ -224,15 +278,60 @@ priv fn flush_mod_lines_locale(
             }
         }
         if matched_span > 0 {
-            push_parsed_modifier(origin, affix_slot, matched_display, move matched_val, tier, clone_opt_str(name), mut item)
+            push_parsed_modifier(origin, affix_slot, matched_display, move matched_val, tier, clone_opt_str(name), roll_incr, mut item)
             i += matched_span
             continue
         }
         let single = buf[i].clone()
         let single_match = match_mod_locale(single, origin, item.category, stats, locale_db, ls)
-        push_parsed_modifier(origin, affix_slot, single, move single_match, tier, clone_opt_str(name), mut item)
+        push_parsed_modifier(origin, affix_slot, single, move single_match, tier, clone_opt_str(name), roll_incr, mut item)
         i += 1
     }
+}
+
+priv struct ModHeaderState {
+    pub origin: ModOrigin = .Explicit
+    pub affix_slot: Option<AffixSlot> = .None
+    pub tier: Option<u32> = .None
+    pub name: Option<str> = .None
+    pub roll_incr: Option<f64> = .None
+    pub is_veiled: bool = false
+}
+
+priv fn is_veiled_placeholder_line(trimmed: str) -> bool {
+    let lower = ascii_lower_str(trimmed)
+    lower == "desecrated prefix" || lower == "desecrated suffix"
+}
+
+priv fn apply_mod_header_line(trimmed: str, ls: LocaleStrings, mut st: ModHeaderState, mut item: ParsedItem) {
+    item.has_advanced_mods = true
+    let (orig, slot, tier, name) = ls.parse_mod_info(trimmed)
+    let veiled_hdr = match name {
+        .Some(n) => ascii_eq_ci(n.trim(), "Veiled")
+        .None => false
+    }
+    st.origin = orig
+    st.affix_slot = slot
+    st.tier = tier
+    st.name = name
+    st.roll_incr = parse_header_roll_incr(trimmed)
+    st.is_veiled = veiled_hdr
+    if veiled_hdr {
+        return
+    }
+    match slot {
+        .Some(.Prefix) => {
+            item.prefix_count = .Some((item.prefix_count ?? 0u32) + 1u32)
+            if item.suffix_count is .None { item.suffix_count = .Some(0u32) }
+        }
+        .Some(.Suffix) => {
+            item.suffix_count = .Some((item.suffix_count ?? 0u32) + 1u32)
+            if item.prefix_count is .None { item.prefix_count = .Some(0u32) }
+        }
+        .None => ()
+    }
+    if orig == .Fractured { item.flags.fractured = true }
+    else if orig == .Desecrated { item.flags.desecrated = true }
 }
 
 priv fn parse_modifier_section_locale(
@@ -242,10 +341,7 @@ priv fn parse_modifier_section_locale(
     ls: LocaleStrings,
     mut item: ParsedItem,
 ) {
-    let current_origin: ModOrigin = .Explicit
-    let current_affix_slot: Option<AffixSlot> = .None
-    let current_tier: Option<u32> = .None
-    let current_name: Option<str> = .None
+    let st = ModHeaderState {}
     let in_reminder = false
     let pending: Vec<str> = []
 
@@ -253,29 +349,9 @@ priv fn parse_modifier_section_locale(
         let trimmed = normalize_nbsp(lines[i]).trim()
         if trimmed == "" { continue }
         if trimmed.starts_with("{") && trimmed.ends_with("}") {
-            flush_mod_lines_locale(pending, current_origin, current_affix_slot, current_tier, clone_opt_str(current_name), stats, locale_db, ls, mut item)
+            flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, clone_opt_str(st.name), st.roll_incr, stats, locale_db, ls, mut item)
             pending.clear()
-            item.has_advanced_mods = true
-            let (orig, slot, tier, name) = ls.parse_mod_info(trimmed)
-            current_origin = orig
-            current_affix_slot = slot
-            current_tier = tier
-            current_name = name
-            match slot {
-                .Some(.Prefix) => {
-                    let prev = item.prefix_count ?? 0u32
-                    item.prefix_count = .Some(prev + 1u32)
-                    if item.suffix_count is .None { item.suffix_count = .Some(0u32) }
-                }
-                .Some(.Suffix) => {
-                    let prev = item.suffix_count ?? 0u32
-                    item.suffix_count = .Some(prev + 1u32)
-                    if item.prefix_count is .None { item.prefix_count = .Some(0u32) }
-                }
-                .None => ()
-            }
-            if orig == .Fractured { item.flags.fractured = true }
-            else if orig == .Desecrated { item.flags.desecrated = true }
+            apply_mod_header_line(trimmed, ls, mut st, mut item)
             continue
         }
         if in_reminder {
@@ -283,19 +359,31 @@ priv fn parse_modifier_section_locale(
             continue
         }
         if is_reminder_start(trimmed) {
-            flush_mod_lines_locale(pending, current_origin, current_affix_slot, current_tier, clone_opt_str(current_name), stats, locale_db, ls, mut item)
+            flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, clone_opt_str(st.name), st.roll_incr, stats, locale_db, ls, mut item)
             pending.clear()
             if !is_reminder_end(trimmed) { in_reminder = true }
             continue
         }
+        if is_veiled_placeholder_line(trimmed) {
+            flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, clone_opt_str(st.name), st.roll_incr, stats, locale_db, ls, mut item)
+            pending.clear()
+            item.flags.veiled = true
+            item.veiled_count += 1u32
+            continue
+        }
+        if ls.match_flag(trimmed, mut item) {
+            flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, clone_opt_str(st.name), st.roll_incr, stats, locale_db, ls, mut item)
+            pending.clear()
+            continue
+        }
         if is_non_mod_help_line(trimmed, item) {
-            flush_mod_lines_locale(pending, current_origin, current_affix_slot, current_tier, clone_opt_str(current_name), stats, locale_db, ls, mut item)
+            flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, clone_opt_str(st.name), st.roll_incr, stats, locale_db, ls, mut item)
             pending.clear()
             continue
         }
         pending.push(trimmed)
     }
-    flush_mod_lines_locale(pending, current_origin, current_affix_slot, current_tier, current_name, stats, locale_db, ls, mut item)
+    flush_mod_lines_locale(pending, st.origin, st.affix_slot, st.tier, st.name, st.roll_incr, stats, locale_db, ls, mut item)
 }
 
 priv fn parse_granted_skill_section_locale(
@@ -317,13 +405,13 @@ priv fn parse_granted_skill_section_locale(
         let rest = (strip_label_prefix(line, ls.grants_skill_labels) ?? "").trim()
         if rest == "" { continue }
         if match_mod_locale(line, .Skill, item.category, stats, locale_db, ls) is .Some(m) {
-            push_parsed_modifier(.Skill, .None, line, .Some(m), .None, .None, mut item)
+            push_parsed_modifier(.Skill, .None, line, .Some(m), .None, .None, .None, mut item)
         } else {
             let (_, nums) = extract_numbers_and_template(rest)
             if nums.len() == 0 {
                 item.granted_skills.push(rest)
             } else {
-                push_parsed_modifier(.Skill, .None, line, .None, .None, .None, mut item)
+                push_parsed_modifier(.Skill, .None, line, .None, .None, .None, .None, mut item)
             }
         }
     }

@@ -45,9 +45,7 @@ pub struct Palette {
     pub key_press: ui.Color
     // Layers & borders kept for full view compatibility
     pub layer_01: ui.Color
-    pub layer_02: ui.Color
     pub layer_03: ui.Color
-    pub layer_04: ui.Color
     pub border_muted: ui.Color
     pub border_base: ui.Color
     pub border_strong: ui.Color
@@ -105,9 +103,7 @@ pub fn vein_bloody_palette() -> Palette {
         key_hover: rgb(0x2B1B22u32)
         key_press: rgb(0x140D10u32)
         layer_01: rgb(0x140D11u32)
-        layer_02: rgb(0x1F1419u32)
         layer_03: rgb(0x2A1A21u32)
-        layer_04: rgb(0x362029u32)
         border_muted: rgb(0x211419u32)
         border_base: rgb(0x311C25u32)
         border_strong: rgb(0x4B2936u32)

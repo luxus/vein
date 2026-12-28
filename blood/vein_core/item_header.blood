@@ -11,6 +11,18 @@ pub fn clone_opt_str(opt: Option<str>) -> Option<str> {
     }
 }
 
+priv fn flush_section_before_sep(
+    input: str,
+    start: u64,
+    cursor: u64,
+    mut sections: Vec<str>,
+) {
+    let chunk = str_slice_owned(input, start, cursor).trim()
+    if chunk != "" {
+        sections.push(chunk)
+    }
+}
+
 pub fn parse_raw_sections(input: str) -> Vec<str> {
     let raw: [u8] = input
     let sections: Vec<str> = []
@@ -19,26 +31,20 @@ pub fn parse_raw_sections(input: str) -> Vec<str> {
     let i: u64 = 0
     while i <= raw.len() {
         let at_end = i == raw.len()
-        let is_nl = !at_end && raw[i] == '\n'
-        if is_nl || at_end {
+        if at_end || raw[i] == '\n' {
             let line_end = if i > cursor && raw[i - 1] == '\r' { i - 1 } else { i }
             let line: view str = input[cursor..line_end]
+            let next_pos = if at_end { raw.len() } else { i + 1 }
             if line == SECTION_SEPARATOR {
-                let chunk = str_slice_owned(input, start, cursor).trim()
-                if chunk != "" {
-                    sections.push(chunk)
-                }
-                start = if at_end { raw.len() } else { i + 1 }
+                flush_section_before_sep(input, start, cursor, mut sections)
+                start = next_pos
             }
-            cursor = if at_end { raw.len() } else { i + 1 }
+            cursor = next_pos
         }
         i += 1
     }
     if start < raw.len() {
-        let tail = str_slice_owned(input, start, raw.len()).trim()
-        if tail != "" {
-            sections.push(tail)
-        }
+        flush_section_before_sep(input, start, raw.len(), mut sections)
     }
     sections
 }
@@ -129,6 +135,43 @@ priv fn strip_suffix_icase(s: str, suffix: str) -> Option<str> {
     .None
 }
 
+priv fn strip_magic_affix_names(raw_bt: str, modifiers: [ParsedModifier]) -> str {
+    let candidate = raw_bt.clone()
+    for i in 0..modifiers.len() {
+        let m = modifiers[i]
+        let .Some(mname) = m.name else { continue }
+        let trimmed = mname.trim()
+        if trimmed.is_empty() { continue }
+        let is_prefix = m.affix_slot is .Some(.Prefix) || m.origin == .Prefix
+        let is_suffix = m.affix_slot is .Some(.Suffix) || m.origin == .Suffix
+        if is_prefix {
+            if strip_prefix_icase(candidate, "$trimmed ") is .Some(rest) {
+                candidate = rest.trim()
+            }
+        }
+        if is_suffix {
+            if strip_suffix_icase(candidate, " $trimmed") is .Some(rest) {
+                candidate = rest.trim()
+            }
+        }
+    }
+    candidate
+}
+
+priv fn apply_magic_db_fallback(mut item: ParsedItem, items_db: Option<ItemDatabase>) {
+    let .Some(idb) = items_db else { return }
+    let .Some(cur_bt) = item.base_type else { return }
+    if idb.lookup_base(cur_bt) is .Some(_) { return }
+    let .Some(entry) = idb.find_magic_base(cur_bt, item.category) else { return }
+    if item.name is .None {
+        item.name = .Some(cur_bt.clone())
+    }
+    item.base_type = .Some(entry.name.clone())
+    if (item.category is .None || item.category is .Some(.Unknown)) && entry.category != .Unknown {
+        item.category = .Some(entry.category)
+    }
+}
+
 priv fn resolve_magic_base_type(
     mut item: ParsedItem,
     items_db: Option<ItemDatabase>,
@@ -142,34 +185,7 @@ priv fn resolve_magic_base_type(
     if raw_bt.is_empty() {
         return
     }
-
-    // Pass 1: exact affix-header stripping from Ctrl+Alt+C `{ Prefix/Suffix Modifier "..." }`.
-    let candidate = raw_bt.clone()
-    for i in 0..item.modifiers.len() {
-        let m = item.modifiers[i]
-        let is_prefix = m.affix_slot is .Some(.Prefix) || m.origin == .Prefix
-        let is_suffix = m.affix_slot is .Some(.Suffix) || m.origin == .Suffix
-        if is_prefix {
-            if m.name is .Some(pname) {
-                let p = pname.trim()
-                if !p.is_empty() {
-                    if strip_prefix_icase(candidate, "$p ") is .Some(rest) {
-                        candidate = rest.trim()
-                    }
-                }
-            }
-        }
-        if is_suffix {
-            if m.name is .Some(sname) {
-                let s = sname.trim()
-                if !s.is_empty() {
-                    if strip_suffix_icase(candidate, " $s") is .Some(rest) {
-                        candidate = rest.trim()
-                    }
-                }
-            }
-        }
-    }
+    let candidate = strip_magic_affix_names(raw_bt, item.modifiers.view_of())
     if !candidate.is_empty() && candidate != raw_bt {
         item.name = .Some(raw_bt.clone())
         let resolved = if locale_db is .Some(ldb) {
@@ -179,21 +195,5 @@ priv fn resolve_magic_base_type(
         }
         item.base_type = .Some(resolved)
     }
-
-    // Pass 2: ItemDatabase whole-word fallback for plain Ctrl+C without affix headers.
-    if items_db is .Some(idb) {
-        if item.base_type is .Some(cur_bt) {
-            if idb.lookup_base(cur_bt) is .None {
-                if idb.find_magic_base(cur_bt, item.category) is .Some(entry) {
-                    if item.name is .None {
-                        item.name = .Some(cur_bt.clone())
-                    }
-                    item.base_type = .Some(entry.name.clone())
-                    if (item.category is .None || item.category is .Some(.Unknown)) && entry.category != .Unknown {
-                        item.category = .Some(entry.category)
-                    }
-                }
-            }
-        }
-    }
+    apply_magic_db_fallback(mut item, items_db)
 }

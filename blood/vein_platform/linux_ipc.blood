@@ -58,17 +58,7 @@ pub fn TriggerServer.poll_command(server: TriggerServer) -> Result<Option<Trigge
     }
     let buf: Vec<u8> = Vec.filled(MAX_IPC_LINE_BYTES, 0u8)
     let rc = LinuxNative.unix_server_poll(server.fd, mut buf.items.slice_mut(0, MAX_IPC_LINE_BYTES))
-    if rc == 0 {
-        return .Ok(.None)
-    }
-    if rc < 0 {
-        return .Err(.IpcSocket("poll trigger socket failed"))
-    }
-    let line = std.text.from_utf8_lossy(buf.view_of()[0..rc.to_u64()])
-    if TriggerCommand.parse(line) is .Some(cmd) {
-        return .Ok(.Some(cmd))
-    }
-    .Err(.IpcSocket("unknown trigger command: ${line.trim()}"))
+    parse_ipc_line(buf.view_of(), rc)
 }
 
 /// Closes the server socket and unlinks its path.

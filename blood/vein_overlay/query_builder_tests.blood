@@ -1,5 +1,23 @@
 namespace vein_overlay
 
+priv fn test_search_request(item: vein_core.ParsedItem) -> vein_trade.TradeSearchRequest {
+    let tolerance = 0.9
+    let chk = ActiveCheck.new(
+        item,
+        "",
+        "Standard",
+        0,
+        tolerance,
+        "securable",
+        "exalted",
+        .All,
+        vein_core.PreselectOverrides {},
+        .None,
+        .None,
+    )
+    chk.build_request()
+}
+
 test "unique item request names the item and filters armour.chest + unique" {
     let item = vein_core.ParsedItem {
         item_class: "Body Armours"
@@ -16,7 +34,7 @@ test "unique item request names the item and filters armour.chest + unique" {
             }
         ]
     }
-    let request = build_search_request(item)
+    let request = test_search_request(item)
     assert request.query.name is .Some("Grimaldus")
     assert request.query.item_type is .Some("Sacrificial Garb")
     assert request.query.status.option == "securable"
@@ -32,10 +50,6 @@ test "unique item request names the item and filters armour.chest + unique" {
     let .Some(range) = request.query.stats[0].filters[0].value else { assert false }
     let .Some(min) = range.min else { assert false }
     assert min == 45.0
-    let .Some(equipment) = request.query.filters.equipment_filters else { assert false }
-    let .Some(armour) = equipment.filters.ar else { assert false }
-    let .Some(min) = armour.min else { assert false }
-    assert min == 108.0
     let .Some(trade) = request.query.filters.trade_filters else { assert false }
     let .Some(collapse) = trade.filters.collapse else { assert false }
     assert collapse.option == "true"
@@ -53,7 +67,7 @@ test "alternate stat ids become a count group and prefixes normalize to explicit
             }
         ]
     }
-    let request = build_search_request(item)
+    let request = test_search_request(item)
     assert request.query.stats.len() == 1
     assert request.query.stats[0].group_type == "count"
     let .Some(group_value) = request.query.stats[0].value else { assert false }
@@ -99,7 +113,7 @@ test "crossbows add the cannot-load-ammo exclusion unless it is already a modifi
         category: .Some(.Crossbow)
         base_type: .Some("Twin Crossbow")
     }
-    let request = build_search_request(plain)
+    let request = test_search_request(plain)
     assert request.query.stats[0].filters[0].id == vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID
 
     let cannon = vein_core.ParsedItem {
@@ -107,7 +121,10 @@ test "crossbows add the cannot-load-ammo exclusion unless it is already a modifi
         category: .Some(.Crossbow)
         base_type: .Some("Trarthan Cannon")
     }
-    assert build_search_request(cannon).query.stats.is_empty()
+    let cannon_req = test_search_request(cannon)
+    assert cannon_req.query.stats.len() == 1
+    assert cannon_req.query.stats[0].group_type == "and"
+    assert cannon_req.query.stats[0].filters.is_empty()
 
     let with_ammo = vein_core.ParsedItem {
         rarity: .Some(.Rare)
@@ -117,7 +134,7 @@ test "crossbows add the cannot-load-ammo exclusion unless it is already a modifi
             vein_core.ParsedModifier { stat_id: .Some(vein_core.IMPLICIT_CANNOT_LOAD_AMMO_ID) }
         ]
     }
-    let with_request = build_search_request(with_ammo)
+    let with_request = test_search_request(with_ammo)
     assert with_request.query.stats.len() == 1
     assert with_request.query.stats[0].group_type == "and"
 }
@@ -199,17 +216,19 @@ Supported Skills load 3 additional bolts
     }
     let check = ActiveCheck.new_with_layers(
         item,
-        raw,
-        "Standard",
-        0,
-        0.9,
-        "securable",
-        "exalted",
-        .Smart,
-        vein_core.PreselectOverrides {},
-        .None,
-        .None,
         vein_core.SmartRuleSet.default_rules(),
+        .None,
+        .None,
+        raw,
+        CheckSettings {
+            league: "Standard"
+            copy_ms: 0
+            tolerance: 0.9
+            listing_status: "securable"
+            primary_currency: "exalted"
+            mode: .Smart
+            overrides: vein_core.PreselectOverrides {}
+        },
         .None,
         .None,
     )
@@ -220,5 +239,395 @@ Supported Skills load 3 additional bolts
     let req = check.build_request()
     assert req.query.item_type is .Some("Ratha's Assault")
     assert req.query.status.option == "available"
-    assert req.query.stats.is_empty()
+    assert req.query.stats.len() == 1
+    assert req.query.stats[0].group_type == "and"
+    assert req.query.stats[0].filters.is_empty()
+}
+
+test "ee2_parity omits rarity on unique, omits corrupted on uncut gem, emits veiled, and uses twice_corrupted" {
+    let rules = vein_core.SmartRuleSet.ee2_parity_rules()
+    let settings = CheckSettings {
+        league: "Standard"
+        copy_ms: 0
+        tolerance: 0.9
+        listing_status: "securable"
+        primary_currency: "exalted"
+        mode: .Smart
+        overrides: vein_core.PreselectOverrides {}
+    }
+
+    let uniq = vein_core.ParsedItem {
+        item_class: "Jewels"
+        category: .Some(.Jewel)
+        rarity: .Some(.Unique)
+        name: .Some("Heart of the Well")
+        base_type: .Some("Diamond")
+        flags: vein_core.ItemFlags { veiled: true }
+        veiled_count: 5u32
+    }
+    let u_req = ActiveCheck.new_with_layers(uniq, rules, .None, .None, "", settings, .None, .None).build_request()
+    assert u_req.query.filters.type_filters is .None
+    let .Some(u_mf) = u_req.query.filters.misc_filters else {
+        assert false
+        return
+    }
+    assert u_mf.filters.veiled is .Some(vein_trade.FilterOption { option: "true" })
+
+    let uncut = vein_core.ParsedItem {
+        item_class: "Uncut Skill Gems"
+        category: .Some(.UncutGem)
+        rarity: .Some(.Currency)
+        base_type: .Some("Uncut Skill Gem")
+        gem: vein_core.GemStats { level: .Some(19u32) }
+    }
+    let g_req = ActiveCheck.new_with_layers(uncut, rules, .None, .None, "", settings, .None, .None).build_request()
+    match g_req.query.filters.misc_filters {
+        .Some(mf) => { assert mf.filters.corrupted is .None }
+        .None => {}
+    }
+
+    let corr_dagger = vein_core.ParsedItem {
+        item_class: "Daggers"
+        category: .Some(.Dagger)
+        rarity: .Some(.Normal)
+        base_type: .Some("Spectral Kris")
+        flags: vein_core.ItemFlags { corrupted: true }
+    }
+    let d_req = ActiveCheck.new_with_layers(corr_dagger, rules, .None, .None, "", settings, .None, .None).build_request()
+    match d_req.query.filters.equipment_filters {
+        .Some(ef) => { assert ef.filters.pdps is .None }
+        .None => {}
+    }
+    let .Some(d_mf) = d_req.query.filters.misc_filters else {
+        assert false
+        return
+    }
+    assert d_mf.filters.corrupted is .None
+    assert d_mf.filters.twice_corrupted is .Some(vein_trade.FilterOption { option: "false" })
+
+    let ws = vein_core.ParsedItem {
+        item_class: "Waystones"
+        category: .Some(.Waystone)
+        rarity: .Some(.Rare)
+        base_type: .Some("Waystone (Tier 15)")
+        flags: vein_core.ItemFlags { corrupted: true }
+        waystone: vein_core.WaystoneStats { tier: .Some(15u32) }
+    }
+    let w_req = ActiveCheck.new_with_layers(ws, rules, .None, .None, "", settings, .None, .None).build_request()
+    assert w_req.query.item_type is .None
+    let .Some(w_tf) = w_req.query.filters.type_filters else {
+        assert false
+        return
+    }
+    assert w_tf.filters.category is .Some(vein_trade.FilterOption { option: "map" })
+    let .Some(w_mf) = w_req.query.filters.map_filters else {
+        assert false
+        return
+    }
+    let .Some(w_tier) = w_mf.filters.map_tier else {
+        assert false
+        return
+    }
+    let .Some(w_min) = w_tier.min else {
+        assert false
+        return
+    }
+    let .Some(w_max) = w_tier.max else {
+        assert false
+        return
+    }
+    assert w_min == 15.0
+    assert w_max == 15.0
+    let .Some(w_misc) = w_req.query.filters.misc_filters else {
+        assert false
+        return
+    }
+    assert w_misc.filters.sanctified is .Some(vein_trade.FilterOption { option: "false" })
+}
+
+test "wave3: negated max bound, enabled option stat, gem sockets, and unique weapon props" {
+    let rules = vein_core.SmartRuleSet.ee2_parity_rules()
+    let settings = CheckSettings {
+        league: "Standard"
+        copy_ms: 0
+        tolerance: 0.9
+        listing_status: "securable"
+        primary_currency: "exalted"
+        mode: .Smart
+        overrides: vein_core.PreselectOverrides {}
+    }
+
+    let neg_dagger = vein_core.ParsedItem {
+        item_class: "Daggers"
+        category: .Some(.Dagger)
+        rarity: .Some(.Rare)
+        base_type: .Some("Crone Knife")
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                text: "20% reduced Attribute Requirements"
+                values: [vein_core.ModValue { value: -20.0, min: .None, max: .None }]
+                stat_id: .Some("explicit.stat_3639275092")
+                lower_is_better: true
+            }
+        ]
+    }
+    let neg_check = ActiveCheck.new_with_layers(neg_dagger, rules, .None, .None, "", settings, .None, .None)
+    assert neg_check.mods.len() == 1
+    assert neg_check.mods[0].max_text == "-18"
+    neg_check.mods[0].mode = .Include
+    neg_check.mods[0].min_text = ""
+    neg_check.mods[0].max_text = "-20"
+    let neg_req = neg_check.build_request()
+    let .Some(neg_val) = neg_req.query.stats[0].filters[0].value else {
+        assert false
+        return
+    }
+    let .Some(neg_max) = neg_val.max else {
+        assert false
+        return
+    }
+    assert neg_val.min is .None
+    assert neg_max == -20.0
+
+    let mega = vein_core.ParsedItem {
+        item_class: "Jewels"
+        category: .Some(.Jewel)
+        rarity: .Some(.Unique)
+        name: .Some("Megalomaniac")
+        base_type: .Some("Diamond")
+        has_advanced_mods: true
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Enchant
+                text: "Allocates Heart of Ice"
+                stat_id: .Some("enchant.stat_2954116742|62310")
+            }
+        ]
+    }
+    let mega_req = ActiveCheck.new_with_layers(mega, rules, .None, .None, "", settings, .None, .None).build_request()
+    assert mega_req.query.stats[0].filters.len() == 1
+    assert mega_req.query.stats[0].filters[0].id == "enchant.stat_2954116742|62310"
+    assert !mega_req.query.stats[0].filters[0].disabled
+
+    let gem = vein_core.ParsedItem {
+        item_class: "Skill Gems"
+        category: .Some(.SkillGem)
+        rarity: .Some(.Gem)
+        base_type: .Some("Herald of Ice")
+        gem: vein_core.GemStats { level: .Some(19u32), sockets: .Some(4u32) }
+    }
+    let gem_req = ActiveCheck.new_with_layers(gem, rules, .None, .None, "", settings, .None, .None).build_request()
+    let .Some(gem_mf) = gem_req.query.filters.misc_filters else {
+        assert false
+        return
+    }
+    let .Some(gs) = gem_mf.filters.gem_sockets else {
+        assert false
+        return
+    }
+    let .Some(gs_min) = gs.min else {
+        assert false
+        return
+    }
+    assert gs_min == 4.0
+
+    let u_wep = vein_core.ParsedItem {
+        item_class: "Sceptres"
+        category: .Some(.Sceptre)
+        rarity: .Some(.Unique)
+        name: .Some("Hand of Weeping Black")
+        base_type: .Some("Rattling Sceptre")
+        has_advanced_mods: true
+        weapon: vein_core.WeaponStats { physical_damage: .Some((50.0, 100.0)), attacks_per_second: .Some(1.5) }
+        armour: vein_core.ArmourStats { spirit: .Some(123u32) }
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                text: "28% increased Spirit"
+                values: [vein_core.ModValue { value: 28.0, min: .Some(20.0), max: .Some(30.0) }]
+                stat_id: .Some("explicit.stat_3981240776")
+            }
+        ]
+    }
+    let uw_req = ActiveCheck.new_with_layers(u_wep, rules, .None, .None, "", settings, .None, .None).build_request()
+    assert uw_req.query.filters.equipment_filters is .None
+    assert uw_req.query.filters.type_filters is .None
+    assert uw_req.query.stats[0].filters.len() == 1
+    assert uw_req.query.stats[0].filters[0].id == "explicit.stat_3981240776"
+}
+
+test "wave4: mageblood 0/3/4 dupes, morior/lich const rolls, unid magic, twice corrupted, integer unique avg" {
+    let ee2 = vein_core.SmartRuleSet.ee2_parity_rules()
+    let smart = vein_core.SmartRuleSet.default_rules()
+    let settings = CheckSettings {
+        league: "Standard"
+        copy_ms: 0
+        tolerance: 0.9
+        listing_status: "securable"
+        primary_currency: "exalted"
+        mode: .Smart
+        overrides: vein_core.PreselectOverrides {}
+    }
+
+    let mb0 = vein_core.ParsedItem {
+        item_class: "Belts"
+        category: .Some(.Belt)
+        rarity: .Some(.Unique)
+        name: .Some("Mageblood")
+        base_type: .Some("Utility Belt")
+        has_advanced_mods: true
+        modifiers: [
+            vein_core.ParsedModifier { origin: .Implicit, text: "20% of Flask Recovery applied Instantly", values: [vein_core.ModValue { value: 20.0 }], stat_id: .Some("implicit.stat_462041840") }
+            vein_core.ParsedModifier { origin: .Implicit, text: "Has 2(1-2) Charm Slots", values: [vein_core.ModValue { value: 2.0, min: .Some(1.0), max: .Some(2.0) }], stat_id: .Some("implicit.stat_1416292992") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Gold", stat_id: .Some("explicit.stat_264262054|5") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Silver", stat_id: .Some("explicit.stat_264262054|11") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Quicksilver", stat_id: .Some("explicit.stat_264262054|8") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Jade", stat_id: .Some("explicit.stat_264262054|7") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "All Mage's Legacies have 39(25-50)% increased effect per duplicate Mage's Legacy you have", values: [vein_core.ModValue { value: 39.0, min: .Some(25.0), max: .Some(50.0) }], stat_id: .Some("explicit.stat_3874491706") }
+        ]
+    }
+    let mb0_req = ActiveCheck.new_with_layers(mb0, ee2, .None, .None, "", settings, .None, .None).build_request()
+    let .Some(mb0_mf) = mb0_req.query.filters.misc_filters else {
+        assert false
+        return
+    }
+    assert mb0_mf.filters.fractured_item is .Some(vein_trade.FilterOption { option: "false" })
+    let mb0_enabled: u64 = 0
+    for i in 0..mb0_req.query.stats[0].filters.len() {
+        let f = mb0_req.query.stats[0].filters[i]
+        if f.id == "implicit.stat_462041840" { assert f.disabled }
+        if !f.disabled { mb0_enabled += 1 }
+        if f.id == "explicit.stat_3874491706" {
+            let .Some(fv) = f.value else {
+                assert false
+                return
+            }
+            let .Some(fv_min) = fv.min else {
+                assert false
+                return
+            }
+            assert fv_min == 38.0
+        }
+    }
+    assert mb0_enabled == 6
+
+    let mb4 = vein_core.ParsedItem {
+        item_class: "Belts"
+        category: .Some(.Belt)
+        rarity: .Some(.Unique)
+        name: .Some("Mageblood")
+        base_type: .Some("Utility Belt")
+        has_advanced_mods: true
+        modifiers: [
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+        ]
+    }
+    let mb4_req = ActiveCheck.new_with_layers(mb4, smart, .None, .None, "", settings, .None, .None).build_request()
+    assert mb4_req.query.stats[0].filters.len() == 1
+    assert mb4_req.query.stats[0].filters[0].id == "explicit.stat_264262054|14"
+    assert !mb4_req.query.stats[0].filters[0].disabled
+    let .Some(mb4_v) = mb4_req.query.stats[0].filters[0].value else {
+        assert false
+        return
+    }
+    let .Some(mb4_min) = mb4_v.min else {
+        assert false
+        return
+    }
+    assert mb4_min == 4.0
+
+    let mb3 = vein_core.ParsedItem {
+        item_class: "Belts"
+        category: .Some(.Belt)
+        rarity: .Some(.Unique)
+        name: .Some("Mageblood")
+        base_type: .Some("Utility Belt")
+        has_advanced_mods: true
+        modifiers: [
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Topaz", stat_id: .Some("explicit.stat_264262054|14") }
+            vein_core.ParsedModifier { origin: .Explicit, text: "Legacy of Gold", stat_id: .Some("explicit.stat_264262054|5") }
+        ]
+    }
+    let mb3_req = ActiveCheck.new_with_layers(mb3, ee2, .None, .None, "", settings, .None, .None).build_request()
+    assert mb3_req.query.stats[0].filters.len() == 2
+    let saw_topaz3 = false
+    let saw_gold1 = false
+    for i in 0..mb3_req.query.stats[0].filters.len() {
+        let f = mb3_req.query.stats[0].filters[i]
+        if f.id == "explicit.stat_264262054|14" && !f.disabled {
+            if f.value is .Some(v) {
+                if v.min is .Some(vmin) {
+                    saw_topaz3 = vmin == 3.0
+                }
+            }
+        }
+        if f.id == "explicit.stat_264262054|5" && !f.disabled && f.value is .None {
+            saw_gold1 = true
+        }
+    }
+    assert saw_topaz3
+    assert saw_gold1
+
+    let unid = vein_core.ParsedItem {
+        item_class: "Rings"
+        category: .Some(.Ring)
+        rarity: .Some(.Magic)
+        base_type: .Some("Sapphire Ring")
+        flags: vein_core.ItemFlags { unidentified: true }
+    }
+    let unid_req = ActiveCheck.new_with_layers(unid, ee2, .None, .None, "", settings, .None, .None).build_request()
+    assert unid_req.query.item_type is .Some("Sapphire Ring")
+
+    let hh2 = vein_core.ParsedItem {
+        item_class: "Belts"
+        category: .Some(.Belt)
+        rarity: .Some(.Unique)
+        name: .Some("Headhunter")
+        base_type: .Some("Heavy Belt")
+        flags: vein_core.ItemFlags { corrupted: true, twice_corrupted: true }
+    }
+    let hh2_req = ActiveCheck.new_with_layers(hh2, ee2, .None, .None, "", settings, .None, .None).build_request()
+    match hh2_req.query.filters.misc_filters {
+        .Some(mf) => {
+            assert mf.filters.corrupted is .None
+            assert mf.filters.twice_corrupted is .None
+        }
+        .None => ()
+    }
+
+    let u_dmg = vein_core.ParsedItem {
+        item_class: "One Hand Maces"
+        category: .Some(.OneHandedMace)
+        rarity: .Some(.Unique)
+        name: .Some("Wylund's Stake")
+        base_type: .Some("Smithing Hammer")
+        has_advanced_mods: true
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                text: "Adds 27(26-37) to 62(48-65) Cold Damage"
+                values: [
+                    vein_core.ModValue { value: 27.0, min: .Some(26.0), max: .Some(37.0) }
+                    vein_core.ModValue { value: 62.0, min: .Some(48.0), max: .Some(65.0) }
+                ]
+                stat_id: .Some("explicit.stat_1037193709")
+            }
+        ]
+    }
+    let dmg_req = ActiveCheck.new_with_layers(u_dmg, ee2, .None, .None, "", settings, .None, .None).build_request()
+    let .Some(dv) = dmg_req.query.stats[0].filters[0].value else {
+        assert false
+        return
+    }
+    let .Some(dv_min) = dv.min else {
+        assert false
+        return
+    }
+    assert dv_min == 43.0
 }

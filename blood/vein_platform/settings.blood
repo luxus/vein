@@ -74,6 +74,7 @@ pub struct AppSettings {
     pub auto_check_updates: bool = true
     pub update_mode: str = "ask"
     pub reduced_motion: bool = false
+    pub show_startup_splash: bool = true
     pub theme: str = "vein"
     pub dark_mode: bool = true
     pub setup_dismissed: bool = false

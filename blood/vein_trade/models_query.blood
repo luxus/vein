@@ -1,42 +1,36 @@
 namespace vein_trade
 
-priv fn push_mod_to_bucket(
-    bucket: str,
-    move text: str,
-    mut enchant_mods: Vec<str>,
-    mut rune_mods: Vec<str>,
-    mut implicit_mods: Vec<str>,
-    mut fractured_mods: Vec<str>,
-    mut desecrated_mods: Vec<str>,
-    mut explicit_mods: Vec<str>,
-    mut crafted_mods: Vec<str>,
-) {
+priv struct FetchedModBuckets {
+    enchant: Vec<str> = []
+    rune: Vec<str> = []
+    implicit: Vec<str> = []
+    fractured: Vec<str> = []
+    desecrated: Vec<str> = []
+    explicit: Vec<str> = []
+    crafted: Vec<str> = []
+}
+
+priv fn push_mod_to_bucket(mut buckets: FetchedModBuckets, bucket: str, move text: str) {
     if text.is_empty() {
         return
     }
     match bucket {
-        "enchant" => enchant_mods.push(move text)
-        "rune" => rune_mods.push(move text)
-        "implicit" => implicit_mods.push(move text)
-        "fractured" => fractured_mods.push(move text)
-        "desecrated" => desecrated_mods.push(move text)
-        "crafted" => crafted_mods.push(move text)
-        _ => explicit_mods.push(move text)
+        "enchant" => buckets.enchant.push(move text)
+        "rune" => buckets.rune.push(move text)
+        "implicit" => buckets.implicit.push(move text)
+        "fractured" => buckets.fractured.push(move text)
+        "desecrated" => buckets.desecrated.push(move text)
+        "crafted" => buckets.crafted.push(move text)
+        _ => buckets.explicit.push(move text)
     }
 }
 
 priv fn collect_fetched_mods(
+    mut buckets: FetchedModBuckets,
     raw: std.json.Value,
     key: str,
     default_bucket: str,
     allow_reroute: bool,
-    mut enchant_mods: Vec<str>,
-    mut rune_mods: Vec<str>,
-    mut implicit_mods: Vec<str>,
-    mut fractured_mods: Vec<str>,
-    mut desecrated_mods: Vec<str>,
-    mut explicit_mods: Vec<str>,
-    mut crafted_mods: Vec<str>,
 ) {
     let .Some(arr) = raw.get_view(key) else { return }
     if !arr.is_array() {
@@ -47,17 +41,7 @@ priv fn collect_fetched_mods(
         if elem.is_str() {
             if elem.as_str() is .Some(s) {
                 let cleaned = clean_trade_mod_markup(s)
-                push_mod_to_bucket(
-                    default_bucket,
-                    move cleaned,
-                    mut enchant_mods,
-                    mut rune_mods,
-                    mut implicit_mods,
-                    mut fractured_mods,
-                    mut desecrated_mods,
-                    mut explicit_mods,
-                    mut crafted_mods,
-                )
+                push_mod_to_bucket(mut buckets, default_bucket, move cleaned)
             }
         } else if elem.is_object() {
             if json_opt_str(elem, "description") is .Some(desc) {
@@ -67,17 +51,7 @@ priv fn collect_fetched_mods(
                 } else {
                     default_bucket
                 }
-                push_mod_to_bucket(
-                    bucket,
-                    move cleaned,
-                    mut enchant_mods,
-                    mut rune_mods,
-                    mut implicit_mods,
-                    mut fractured_mods,
-                    mut desecrated_mods,
-                    mut explicit_mods,
-                    mut crafted_mods,
-                )
+                push_mod_to_bucket(mut buckets, bucket, move cleaned)
             }
         }
     }
@@ -102,20 +76,21 @@ pub fn preview_from_fetched_item(raw_opt: Option<std.json.Value>) -> Option<List
         .None => ""
     }
     let base_type = if !base_raw.is_empty() { base_raw } else { type_line }
-    let enchant_mods: Vec<str> = []
-    let rune_mods: Vec<str> = []
-    let implicit_mods: Vec<str> = []
-    let fractured_mods: Vec<str> = []
-    let desecrated_mods: Vec<str> = []
-    let explicit_mods: Vec<str> = []
-    let crafted_mods: Vec<str> = []
-    collect_fetched_mods(raw, "enchantMods", "enchant", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "runeMods", "rune", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "implicitMods", "implicit", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "fracturedMods", "fractured", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "desecratedMods", "desecrated", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "explicitMods", "explicit", true, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
-    collect_fetched_mods(raw, "craftedMods", "crafted", false, mut enchant_mods, mut rune_mods, mut implicit_mods, mut fractured_mods, mut desecrated_mods, mut explicit_mods, mut crafted_mods)
+    let buckets = FetchedModBuckets {}
+    collect_fetched_mods(mut buckets, raw, "enchantMods", "enchant", false)
+    collect_fetched_mods(mut buckets, raw, "runeMods", "rune", false)
+    collect_fetched_mods(mut buckets, raw, "implicitMods", "implicit", false)
+    collect_fetched_mods(mut buckets, raw, "fracturedMods", "fractured", false)
+    collect_fetched_mods(mut buckets, raw, "desecratedMods", "desecrated", false)
+    collect_fetched_mods(mut buckets, raw, "explicitMods", "explicit", true)
+    collect_fetched_mods(mut buckets, raw, "craftedMods", "crafted", false)
+    let enchant_mods = buckets.enchant
+    let rune_mods = buckets.rune
+    let implicit_mods = buckets.implicit
+    let fractured_mods = buckets.fractured
+    let desecrated_mods = buckets.desecrated
+    let explicit_mods = buckets.explicit
+    let crafted_mods = buckets.crafted
     let mod_total = enchant_mods.len()
         + rune_mods.len()
         + implicit_mods.len()
@@ -207,11 +182,6 @@ pub fn group_listings(entries: [TradeFetchEntry]) -> Vec<TradeListing> {
         })
     }
     out
-}
-
-/// Summarises listings using the most common asking currency.
-pub fn summarize_listings(listings: [TradeListing]) -> Option<PriceDistribution> {
-    summarize_listings_preferred(listings, .None)
 }
 
 /// Summarises listings, preferring `preferred_currency` when it is meaningfully represented

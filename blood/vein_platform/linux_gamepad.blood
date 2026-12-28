@@ -115,12 +115,7 @@ pub fn LinuxGamepadListener.poll_actions(mut listener: LinuxGamepadListener, now
             break
         }
         if rc < -1 {
-            let idx = (-rc - 2).to_u64()
-            if idx < listener.fds.len() {
-                let single: Vec<i32> = [listener.fds[idx]]
-                LinuxNative.evdev_close_all(single.view_of())
-                listener.fds[idx] = -1
-            }
+            close_evdev_slot(mut listener.fds, rc)
             listener.fsm.reset()
             continue
         }
@@ -211,17 +206,7 @@ priv fn query_abs_ranges(fd: i32) -> GamepadAbsRanges needs { LinuxNative } {
 priv fn open_gamepad_fds() -> Vec<i32> needs { LinuxNative } {
     let buf: Vec<i32> = Vec.filled(MAX_GAMEPAD_FDS, -1i32)
     let count = LinuxNative.evdev_open_gamepads(mut buf.items.slice_mut(0, MAX_GAMEPAD_FDS))
-    if count <= 0 {
-        return []
-    }
-    let out: Vec<i32> = []
-    let n = count.to_u64()
-    for i in 0..n {
-        if buf[i] >= 0 {
-            out.push(buf[i])
-        }
-    }
-    out
+    collect_valid_fds(buf, count)
 }
 
 priv fn compact_gamepad_fds(mut fds: Vec<i32>, mut ranges: Vec<GamepadAbsRanges>) {

@@ -1,6 +1,6 @@
 Package {
     name: "vein_app"
-    version: "0.9.3"
+    version: "0.9.4"
     entry: "vein_app.main"
     windows: Windows {
         icon: "vein.ico"
@@ -35,7 +35,7 @@ Package {
             name: "image"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
                 path: "pkg/image"
             }
         }
@@ -43,7 +43,7 @@ Package {
             name: "http"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
                 path: "pkg/http"
             }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -52,7 +52,7 @@ Package {
             name: "motion"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
                 path: "pkg/motion"
             }
         }
@@ -60,7 +60,7 @@ Package {
             name: "color"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
                 path: "pkg/color"
             }
         }
@@ -68,10 +68,15 @@ Package {
             name: "noise"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
                 path: "pkg/noise"
             }
         }
     ]
-    ffi: Ffi { symbols: ["blood_ui_*", "blood_linux_*", "vein_platform_*", "vein_trade_fs_*"] }
+    ffi: Ffi {
+        symbols: ["blood_ui_*", "blood_linux_*", "vein_platform_*", "vein_trade_fs_*"]
+        windows: Link {
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
 }

@@ -50,7 +50,12 @@ pub struct Ee2ItemFilterRules {
     pub magic_exact_rarity_max_tier: u32 = 0
     pub magic_base_match_base_type: bool = false
     pub disable_defence_on_unique: bool = false
+    pub disable_weapon_props_on_unique: bool = false
     pub exclude_runes_from_q20: bool = true
+    pub omit_rarity_on_unique: bool = false
+    pub disable_props_in_exact: bool = false
+    pub waystone_search_by_tier: bool = false
+    pub clamp_prop_bounds_to_min: bool = false
 }
 
 pub struct Ee2ModSelectionRules {
@@ -70,6 +75,7 @@ pub struct Ee2ModSelectionRules {
     pub empty_mod_hide_in_pseudo: bool = false
     pub exact_tolerance_max_pct: f64 = 2.0
     pub tablet_relic_exact_tolerance: bool = true
+    pub magic_corrupted_exact_tolerance: bool = false
     pub high_value_anoint_oils: Vec<str> = []
     pub hide_runes_except_names: Vec<str> = []
 }
@@ -163,48 +169,49 @@ priv fn cursor_read_strs(cur: std.json.Cursor) -> Vec<str> {
     out
 }
 
+fn json_read_str(cur: std.json.Cursor, mut out: str) {
+    if (try cur.as_str()) is .Ok(s) { out = s }
+}
+
+fn json_read_bool(cur: std.json.Cursor, mut out: bool) {
+    if (try cur.as_bool()) is .Ok(b) { out = b }
+}
+
+fn json_read_i32(cur: std.json.Cursor, mut out: i32) {
+    if (try cur.as_f64()) is .Ok(v) { out = std.f64.round(v).to_i32() }
+}
+
+fn json_read_u32_min(cur: std.json.Cursor, min_v: f64, mut out: u32) {
+    if (try cur.as_f64()) is .Ok(v) && v >= min_v { out = std.f64.round(v).to_u32() }
+}
+
+fn json_read_u64_min(cur: std.json.Cursor, min_v: f64, mut out: u64) {
+    if (try cur.as_f64()) is .Ok(v) && v >= min_v { out = std.f64.round(v).to_u64() }
+}
+
+fn json_read_f64_min(cur: std.json.Cursor, min_v: f64, mut out: f64) {
+    if (try cur.as_f64()) is .Ok(v) && v >= min_v { out = v }
+}
+
+priv fn apply_count_group_field(f: std.json.Field, mut g: CountGroupRuleDef) {
+    if f.key_eq("id") { json_read_str(f.value, mut g.id) }
+    else if f.key_eq("chip_label") { json_read_str(f.value, mut g.chip_label) }
+    else if f.key_eq("active_label") { json_read_str(f.value, mut g.active_label) }
+    else if f.key_eq("replacement") { json_read_str(f.value, mut g.replacement) }
+    else if f.key_eq("replace_tokens") { g.replace_tokens = cursor_read_strs(f.value) }
+    else if f.key_eq("allowed_prefixes") { g.allowed_prefixes = cursor_read_strs(f.value) }
+    else if f.key_eq("target_prefix") { json_read_str(f.value, mut g.target_prefix) }
+    else if f.key_eq("stat_suffixes") { g.stat_suffixes = cursor_read_strs(f.value) }
+}
+
 priv fn parse_count_group_rule(cur: std.json.Cursor) -> Option<CountGroupRuleDef> {
-    let id = ""
-    let chip_label = "Any Ele"
-    let active_label = "Any×3"
-    let replacement = "Any Ele"
-    let replace_tokens: Vec<str> = []
-    let allowed_prefixes: Vec<str> = []
-    let target_prefix = "explicit"
-    let stat_suffixes: Vec<str> = []
+    let g = CountGroupRuleDef { id: "", chip_label: "Any Ele", active_label: "Any×3", replacement: "Any Ele", replace_tokens: [], allowed_prefixes: [], target_prefix: "explicit", stat_suffixes: [] }
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("id") {
-            if (try f.value.as_str()) is .Ok(s) { id = s }
-        } else if f.key_eq("chip_label") {
-            if (try f.value.as_str()) is .Ok(s) { chip_label = s }
-        } else if f.key_eq("active_label") {
-            if (try f.value.as_str()) is .Ok(s) { active_label = s }
-        } else if f.key_eq("replacement") {
-            if (try f.value.as_str()) is .Ok(s) { replacement = s }
-        } else if f.key_eq("replace_tokens") {
-            replace_tokens = cursor_read_strs(f.value)
-        } else if f.key_eq("allowed_prefixes") {
-            allowed_prefixes = cursor_read_strs(f.value)
-        } else if f.key_eq("target_prefix") {
-            if (try f.value.as_str()) is .Ok(s) { target_prefix = s }
-        } else if f.key_eq("stat_suffixes") {
-            stat_suffixes = cursor_read_strs(f.value)
-        }
+        apply_count_group_field(f, mut g)
     }
-    if id.is_empty() || stat_suffixes.len() < 2 {
-        return .None
-    }
-    .Some(CountGroupRuleDef {
-        id
-        chip_label
-        active_label
-        replacement
-        replace_tokens
-        allowed_prefixes
-        target_prefix
-        stat_suffixes
-    })
+    if g.id.is_empty() || g.stat_suffixes.len() < 2 { return .None }
+    .Some(g)
 }
 
 /// Returns the EE2 normal (non-exceptional, uncorrupted) augment socket count for an item.
@@ -222,7 +229,7 @@ pub fn normal_augment_sockets(category: ItemCat, name: Option<str>) -> u32 {
         .BodyArmour | .TwoHandedAxe | .TwoHandedMace | .TwoHandedSword
         | .Crossbow | .Bow | .Quarterstaff | .Staff | .Talisman => 2
         .Helmet | .Gloves | .Boots | .OneHandedAxe | .OneHandedMace | .OneHandedSword
-        | .Claw | .Dagger | .Focus | .Spear | .Flail
+        | .Claw | .Dagger | .Focus | .Spear | .Flail | .Wand | .Sceptre
         | .TowerShield | .Targe | .CrestShield | .Buckler => 1
         _ => 0
     }
@@ -277,21 +284,31 @@ pub fn is_ee2_exact_base_category(category: ItemCat) -> bool {
     }
 }
 
+/// Returns `true` for PoE 2 `Coin` / `Prospero's Coin` items (which omit `ilvl` in EE2).
+@inline
+pub fn is_coin_item(item: ParsedItem) -> bool {
+    ascii_eq_ci(item.item_class.trim(), "Coin")
+}
+
 /// Returns `true` when EE2 automatically picks `preset_exact` instead of `preset_pseudo`.
 pub fn should_use_ee2_exact_preset(item: ParsedItem) -> bool {
     if item.rarity is .Some(.Normal) || item.flags.unidentified {
         return true
     }
-    match item.category {
-        .Some(.Flask) | .Some(.Charm) | .Some(.Relic) | .Some(.Waystone) | .Some(.Tablet) => true
-        _ => {
-            if item.base_type is .Some(bt) {
-                let lower = ascii_lower_str(bt.trim())
-                lower.contains("djinn barya") || lower.contains("inscribed ultimatum")
-            } else {
-                false
-            }
+    if !(item.rarity is .Some(.Unique)) {
+        match item.category {
+            .Some(.Flask) | .Some(.Relic) | .Some(.Waystone) | .Some(.Tablet) => return true
+            _ => ()
         }
+        if ascii_eq_ci(item.item_class.trim(), "Coin") {
+            return true
+        }
+    }
+    if item.base_type is .Some(bt) {
+        let lower = ascii_lower_str(bt.trim())
+        lower.contains("djinn barya") || lower.contains("inscribed ultimatum")
+    } else {
+        false
     }
 }
 
@@ -354,6 +371,7 @@ pub fn SmartRuleSet.ee2_parity_rules() -> SmartRuleSet {
         scoring: base.scoring
         pseudos
         count_groups: default_count_groups()
+        item_overrides: default_item_overrides()
         item_filters: Ee2ItemFilterRules {
             omit_category_when_exact_base: true
             magic_jewel_exact_rarity: true
@@ -389,15 +407,20 @@ pub fn SmartRuleSet.ee2_parity_rules() -> SmartRuleSet {
             magic_exact_rarity_ilvl_min: 0
             magic_exact_rarity_max_tier: 0
             magic_base_match_base_type: false
-            disable_defence_on_unique: false
-            exclude_runes_from_q20: true
+            disable_defence_on_unique: true
+            disable_weapon_props_on_unique: true
+            exclude_runes_from_q20: false
+            omit_rarity_on_unique: true
+            disable_props_in_exact: true
+            waystone_search_by_tier: true
+            clamp_prop_bounds_to_min: true
         }
         mod_selection: Ee2ModSelectionRules {
             exact_explicit_max_tier: 2
             exact_fractured_only_on_fractured: true
             exact_origin_for_fractured: true
             magic_normal_auto_select: false
-            exclude_runes_from_pseudos: true
+            exclude_runes_from_pseudos: false
             unique_min_roll_percentile: 0.0
             unique_hide_const_rolls: true
             unique_auto_enable_max_visible: 3
@@ -409,6 +432,7 @@ pub fn SmartRuleSet.ee2_parity_rules() -> SmartRuleSet {
             empty_mod_hide_in_pseudo: true
             exact_tolerance_max_pct: 2.0
             tablet_relic_exact_tolerance: true
+            magic_corrupted_exact_tolerance: true
             high_value_anoint_oils: [
                 "concentrated liquid isolation",
                 "potent liquid ferocity",
@@ -431,135 +455,99 @@ pub fn parse_market_analysis_rules(cur: std.json.Cursor, mut out: MarketAnalysis
         } else if f.key_eq("fixer_extreme_ratio") {
             if (try f.value.as_f64()) is .Ok(v) && v > 0.0 && v <= 1.0 { out.fixer_extreme_ratio = v }
         } else if f.key_eq("fixer_stale_hours") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.fixer_stale_hours = std.f64.round(v).to_u64() }
+            json_read_u64_min(f.value, 0.0, mut out.fixer_stale_hours)
         } else if f.key_eq("fixer_min_cluster_listings") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 2.0 { out.fixer_min_cluster_listings = std.f64.round(v).to_u64() }
+            json_read_u64_min(f.value, 2.0, mut out.fixer_min_cluster_listings)
         } else if f.key_eq("solid_min_listings") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.solid_min_listings = std.f64.round(v).to_u64() }
+            json_read_u64_min(f.value, 1.0, mut out.solid_min_listings)
         } else if f.key_eq("moderate_min_listings") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.moderate_min_listings = std.f64.round(v).to_u64() }
+            json_read_u64_min(f.value, 1.0, mut out.moderate_min_listings)
         }
     }
+}
+
+priv fn parse_ee2_item_filter_field_a(f: std.json.Field, mut out: Ee2ItemFilterRules) {
+    if f.key_eq("omit_category_when_exact_base") { json_read_bool(f.value, mut out.omit_category_when_exact_base) }
+    else if f.key_eq("magic_jewel_exact_rarity") { json_read_bool(f.value, mut out.magic_jewel_exact_rarity) }
+    else if f.key_eq("corrupted_ee2_policy") { json_read_bool(f.value, mut out.corrupted_ee2_policy) }
+    else if f.key_eq("ilvl_enabled_in_pseudo") { json_read_bool(f.value, mut out.ilvl_enabled_in_pseudo) }
+    else if f.key_eq("ilvl_enabled_in_exact") { json_read_bool(f.value, mut out.ilvl_enabled_in_exact) }
+    else if f.key_eq("ilvl_default_cap") { json_read_u32_min(f.value, 1.0, mut out.ilvl_default_cap) }
+    else if f.key_eq("ilvl_wand_cap") { json_read_u32_min(f.value, 1.0, mut out.ilvl_wand_cap) }
+    else if f.key_eq("ilvl_staff_cap") { json_read_u32_min(f.value, 1.0, mut out.ilvl_staff_cap) }
+    else if f.key_eq("ilvl_relic_cap") { json_read_u32_min(f.value, 1.0, mut out.ilvl_relic_cap) }
+    else if f.key_eq("req_lvl_as_max") { json_read_bool(f.value, mut out.req_lvl_as_max) }
+    else if f.key_eq("req_lvl_show_max") { json_read_u32_min(f.value, 0.0, mut out.req_lvl_show_max) }
+    else if f.key_eq("quality_flask_min_enable") { json_read_u32_min(f.value, 0.0, mut out.quality_flask_min_enable) }
+    else if f.key_eq("quality_charm_min_enable") { json_read_u32_min(f.value, 0.0, mut out.quality_charm_min_enable) }
+    else if f.key_eq("quality_gear_min_enable") { json_read_u32_min(f.value, 0.0, mut out.quality_gear_min_enable) }
+    else if f.key_eq("quality_gear_disable_on_rare") { json_read_bool(f.value, mut out.quality_gear_disable_on_rare) }
+    else if f.key_eq("quality_gem_min_enable") { json_read_u32_min(f.value, 0.0, mut out.quality_gem_min_enable) }
+    else if f.key_eq("gem_level_min_enable") { json_read_u32_min(f.value, 0.0, mut out.gem_level_min_enable) }
+    else if f.key_eq("gem_sockets_min_enable") { json_read_u32_min(f.value, 0.0, mut out.gem_sockets_min_enable) }
+}
+
+priv fn parse_ee2_item_filter_field_b(f: std.json.Field, mut out: Ee2ItemFilterRules) {
+    if f.key_eq("uncut_bracket_max_level") { json_read_u32_min(f.value, 0.0, mut out.uncut_bracket_max_level) }
+    else if f.key_eq("unidentified_tier_min_enable") { json_read_u32_min(f.value, 0.0, mut out.unidentified_tier_min_enable) }
+    else if f.key_eq("edps_min_share") { if (try f.value.as_f64()) is .Ok(v) { out.edps_min_share = v } }
+    else if f.key_eq("hide_edps_below_share") { json_read_bool(f.value, mut out.hide_edps_below_share) }
+    else if f.key_eq("pdps_min_share") { if (try f.value.as_f64()) is .Ok(v) { out.pdps_min_share = v } }
+    else if f.key_eq("hide_pdps_below_share") { json_read_bool(f.value, mut out.hide_pdps_below_share) }
+    else if f.key_eq("enable_total_dps_when_pure_phys") { json_read_bool(f.value, mut out.enable_total_dps_when_pure_phys) }
+    else if f.key_eq("strip_local_defence_mods") { json_read_bool(f.value, mut out.strip_local_defence_mods) }
+    else if f.key_eq("strip_local_weapon_mods") { json_read_bool(f.value, mut out.strip_local_weapon_mods) }
+    else if f.key_eq("waystone_hide_explicit_mods") { json_read_bool(f.value, mut out.waystone_hide_explicit_mods) }
+    else if f.key_eq("waystone_min_mods_pseudo") { json_read_u64_min(f.value, 0.0, mut out.waystone_min_mods_pseudo) }
+}
+
+priv fn parse_ee2_item_filter_field_c(f: std.json.Field, mut out: Ee2ItemFilterRules) {
+    if f.key_eq("rare_ilvl_auto_min") { json_read_u32_min(f.value, 0.0, mut out.rare_ilvl_auto_min) }
+    else if f.key_eq("disable_defence_on_magic_normal") { json_read_bool(f.value, mut out.disable_defence_on_magic_normal) }
+    else if f.key_eq("magic_exact_rarity_ilvl_min") { json_read_u32_min(f.value, 0.0, mut out.magic_exact_rarity_ilvl_min) }
+    else if f.key_eq("magic_exact_rarity_max_tier") { json_read_u32_min(f.value, 0.0, mut out.magic_exact_rarity_max_tier) }
+    else if f.key_eq("magic_base_match_base_type") { json_read_bool(f.value, mut out.magic_base_match_base_type) }
+    else if f.key_eq("disable_defence_on_unique") { json_read_bool(f.value, mut out.disable_defence_on_unique) }
+    else if f.key_eq("disable_weapon_props_on_unique") { json_read_bool(f.value, mut out.disable_weapon_props_on_unique) }
+    else if f.key_eq("exclude_runes_from_q20") { json_read_bool(f.value, mut out.exclude_runes_from_q20) }
+    else if f.key_eq("omit_rarity_on_unique") { json_read_bool(f.value, mut out.omit_rarity_on_unique) }
+    else if f.key_eq("disable_props_in_exact") { json_read_bool(f.value, mut out.disable_props_in_exact) }
+    else if f.key_eq("waystone_search_by_tier") { json_read_bool(f.value, mut out.waystone_search_by_tier) }
+    else if f.key_eq("clamp_prop_bounds_to_min") { json_read_bool(f.value, mut out.clamp_prop_bounds_to_min) }
 }
 
 priv fn parse_ee2_item_filters(cur: std.json.Cursor, mut out: Ee2ItemFilterRules) {
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("omit_category_when_exact_base") {
-            if (try f.value.as_bool()) is .Ok(b) { out.omit_category_when_exact_base = b }
-        } else if f.key_eq("magic_jewel_exact_rarity") {
-            if (try f.value.as_bool()) is .Ok(b) { out.magic_jewel_exact_rarity = b }
-        } else if f.key_eq("corrupted_ee2_policy") {
-            if (try f.value.as_bool()) is .Ok(b) { out.corrupted_ee2_policy = b }
-        } else if f.key_eq("ilvl_enabled_in_pseudo") {
-            if (try f.value.as_bool()) is .Ok(b) { out.ilvl_enabled_in_pseudo = b }
-        } else if f.key_eq("ilvl_enabled_in_exact") {
-            if (try f.value.as_bool()) is .Ok(b) { out.ilvl_enabled_in_exact = b }
-        } else if f.key_eq("ilvl_default_cap") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.ilvl_default_cap = std.f64.round(v).to_u32() }
-        } else if f.key_eq("ilvl_wand_cap") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.ilvl_wand_cap = std.f64.round(v).to_u32() }
-        } else if f.key_eq("ilvl_staff_cap") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.ilvl_staff_cap = std.f64.round(v).to_u32() }
-        } else if f.key_eq("ilvl_relic_cap") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 1.0 { out.ilvl_relic_cap = std.f64.round(v).to_u32() }
-        } else if f.key_eq("req_lvl_as_max") {
-            if (try f.value.as_bool()) is .Ok(b) { out.req_lvl_as_max = b }
-        } else if f.key_eq("req_lvl_show_max") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.req_lvl_show_max = std.f64.round(v).to_u32() }
-        } else if f.key_eq("quality_flask_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.quality_flask_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("quality_charm_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.quality_charm_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("quality_gear_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.quality_gear_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("quality_gear_disable_on_rare") {
-            if (try f.value.as_bool()) is .Ok(b) { out.quality_gear_disable_on_rare = b }
-        } else if f.key_eq("quality_gem_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.quality_gem_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("gem_level_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.gem_level_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("gem_sockets_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.gem_sockets_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("uncut_bracket_max_level") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.uncut_bracket_max_level = std.f64.round(v).to_u32() }
-        } else if f.key_eq("unidentified_tier_min_enable") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.unidentified_tier_min_enable = std.f64.round(v).to_u32() }
-        } else if f.key_eq("edps_min_share") {
-            if (try f.value.as_f64()) is .Ok(v) { out.edps_min_share = v }
-        } else if f.key_eq("hide_edps_below_share") {
-            if (try f.value.as_bool()) is .Ok(b) { out.hide_edps_below_share = b }
-        } else if f.key_eq("pdps_min_share") {
-            if (try f.value.as_f64()) is .Ok(v) { out.pdps_min_share = v }
-        } else if f.key_eq("hide_pdps_below_share") {
-            if (try f.value.as_bool()) is .Ok(b) { out.hide_pdps_below_share = b }
-        } else if f.key_eq("enable_total_dps_when_pure_phys") {
-            if (try f.value.as_bool()) is .Ok(b) { out.enable_total_dps_when_pure_phys = b }
-        } else if f.key_eq("strip_local_defence_mods") {
-            if (try f.value.as_bool()) is .Ok(b) { out.strip_local_defence_mods = b }
-        } else if f.key_eq("strip_local_weapon_mods") {
-            if (try f.value.as_bool()) is .Ok(b) { out.strip_local_weapon_mods = b }
-        } else if f.key_eq("waystone_hide_explicit_mods") {
-            if (try f.value.as_bool()) is .Ok(b) { out.waystone_hide_explicit_mods = b }
-        } else if f.key_eq("waystone_min_mods_pseudo") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.waystone_min_mods_pseudo = std.f64.round(v).to_u64() }
-        } else if f.key_eq("rare_ilvl_auto_min") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.rare_ilvl_auto_min = std.f64.round(v).to_u32() }
-        } else if f.key_eq("disable_defence_on_magic_normal") {
-            if (try f.value.as_bool()) is .Ok(b) { out.disable_defence_on_magic_normal = b }
-        } else if f.key_eq("magic_exact_rarity_ilvl_min") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.magic_exact_rarity_ilvl_min = std.f64.round(v).to_u32() }
-        } else if f.key_eq("magic_exact_rarity_max_tier") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.magic_exact_rarity_max_tier = std.f64.round(v).to_u32() }
-        } else if f.key_eq("magic_base_match_base_type") {
-            if (try f.value.as_bool()) is .Ok(b) { out.magic_base_match_base_type = b }
-        } else if f.key_eq("disable_defence_on_unique") {
-            if (try f.value.as_bool()) is .Ok(b) { out.disable_defence_on_unique = b }
-        } else if f.key_eq("exclude_runes_from_q20") {
-            if (try f.value.as_bool()) is .Ok(b) { out.exclude_runes_from_q20 = b }
-        }
+        parse_ee2_item_filter_field_a(f, mut out)
+        parse_ee2_item_filter_field_b(f, mut out)
+        parse_ee2_item_filter_field_c(f, mut out)
     }
 }
 
 priv fn parse_ee2_mod_selection(cur: std.json.Cursor, mut out: Ee2ModSelectionRules) {
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("exact_explicit_max_tier") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.exact_explicit_max_tier = std.f64.round(v).to_u32() }
-        } else if f.key_eq("exact_fractured_only_on_fractured") {
-            if (try f.value.as_bool()) is .Ok(b) { out.exact_fractured_only_on_fractured = b }
-        } else if f.key_eq("exact_origin_for_fractured") {
-            if (try f.value.as_bool()) is .Ok(b) { out.exact_origin_for_fractured = b }
-        } else if f.key_eq("magic_normal_auto_select") {
-            if (try f.value.as_bool()) is .Ok(b) { out.magic_normal_auto_select = b }
-        } else if f.key_eq("exclude_runes_from_pseudos") {
-            if (try f.value.as_bool()) is .Ok(b) { out.exclude_runes_from_pseudos = b }
-        } else if f.key_eq("unique_min_roll_percentile") {
+        if f.key_eq("exact_explicit_max_tier") { json_read_u32_min(f.value, 0.0, mut out.exact_explicit_max_tier) }
+        else if f.key_eq("exact_fractured_only_on_fractured") { json_read_bool(f.value, mut out.exact_fractured_only_on_fractured) }
+        else if f.key_eq("exact_origin_for_fractured") { json_read_bool(f.value, mut out.exact_origin_for_fractured) }
+        else if f.key_eq("magic_normal_auto_select") { json_read_bool(f.value, mut out.magic_normal_auto_select) }
+        else if f.key_eq("exclude_runes_from_pseudos") { json_read_bool(f.value, mut out.exclude_runes_from_pseudos) }
+        else if f.key_eq("unique_min_roll_percentile") {
             if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 && v <= 1.0 { out.unique_min_roll_percentile = v }
-        } else if f.key_eq("unique_hide_const_rolls") {
-            if (try f.value.as_bool()) is .Ok(b) { out.unique_hide_const_rolls = b }
-        } else if f.key_eq("unique_auto_enable_max_visible") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.unique_auto_enable_max_visible = std.f64.round(v).to_u64() }
-        } else if f.key_eq("hide_runes_on_uniques") {
-            if (try f.value.as_bool()) is .Ok(b) { out.hide_runes_on_uniques = b }
-        } else if f.key_eq("run_pseudos_on_uniques_without_sockets") {
-            if (try f.value.as_bool()) is .Ok(b) { out.run_pseudos_on_uniques_without_sockets = b }
-        } else if f.key_eq("hide_skill_grant_below_min") {
-            if (try f.value.as_bool()) is .Ok(b) { out.hide_skill_grant_below_min = b }
-        } else if f.key_eq("hide_low_value_anoints") {
-            if (try f.value.as_bool()) is .Ok(b) { out.hide_low_value_anoints = b }
-        } else if f.key_eq("empty_mod_enable_in_exact") {
-            if (try f.value.as_bool()) is .Ok(b) { out.empty_mod_enable_in_exact = b }
-        } else if f.key_eq("empty_mod_hide_in_pseudo") {
-            if (try f.value.as_bool()) is .Ok(b) { out.empty_mod_hide_in_pseudo = b }
-        } else if f.key_eq("exact_tolerance_max_pct") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 { out.exact_tolerance_max_pct = v }
-        } else if f.key_eq("tablet_relic_exact_tolerance") {
-            if (try f.value.as_bool()) is .Ok(b) { out.tablet_relic_exact_tolerance = b }
-        } else if f.key_eq("high_value_anoint_oils") {
-            out.high_value_anoint_oils = cursor_read_lower_strs(f.value)
-        } else if f.key_eq("hide_runes_except_names") {
-            out.hide_runes_except_names = cursor_read_lower_strs(f.value)
         }
+        else if f.key_eq("unique_hide_const_rolls") { json_read_bool(f.value, mut out.unique_hide_const_rolls) }
+        else if f.key_eq("unique_auto_enable_max_visible") { json_read_u64_min(f.value, 0.0, mut out.unique_auto_enable_max_visible) }
+        else if f.key_eq("hide_runes_on_uniques") { json_read_bool(f.value, mut out.hide_runes_on_uniques) }
+        else if f.key_eq("run_pseudos_on_uniques_without_sockets") { json_read_bool(f.value, mut out.run_pseudos_on_uniques_without_sockets) }
+        else if f.key_eq("hide_skill_grant_below_min") { json_read_bool(f.value, mut out.hide_skill_grant_below_min) }
+        else if f.key_eq("hide_low_value_anoints") { json_read_bool(f.value, mut out.hide_low_value_anoints) }
+        else if f.key_eq("empty_mod_enable_in_exact") { json_read_bool(f.value, mut out.empty_mod_enable_in_exact) }
+        else if f.key_eq("empty_mod_hide_in_pseudo") { json_read_bool(f.value, mut out.empty_mod_hide_in_pseudo) }
+        else if f.key_eq("exact_tolerance_max_pct") { json_read_f64_min(f.value, 0.0, mut out.exact_tolerance_max_pct) }
+        else if f.key_eq("tablet_relic_exact_tolerance") { json_read_bool(f.value, mut out.tablet_relic_exact_tolerance) }
+        else if f.key_eq("magic_corrupted_exact_tolerance") { json_read_bool(f.value, mut out.magic_corrupted_exact_tolerance) }
+        else if f.key_eq("high_value_anoint_oils") { out.high_value_anoint_oils = cursor_read_lower_strs(f.value) }
+        else if f.key_eq("hide_runes_except_names") { out.hide_runes_except_names = cursor_read_lower_strs(f.value) }
     }
 }

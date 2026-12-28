@@ -19,32 +19,25 @@ priv fn win_join(dir: str, leaf: str) -> str {
     if clean_dir.ends_with("\\") { "${clean_dir}${leaf}" } else { "${clean_dir}\\${leaf}" }
 }
 
-priv fn resolve_chrome_sync_binary(override_opt: Option<str>, is_windows: bool) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.WindowsNative } {
-    if override_opt is .Some(p) && !p.trim().is_empty() {
-        let trimmed = p.trim().clone()
-        return .Ok(if is_windows {
-            win_normalize_slashes(vein_platform.normalize_windows_verbatim_path(trimmed))
-        } else {
-            trimmed
-        })
-    }
-    if is_windows {
-        let exe_raw = match vein_platform.win_exe_path() {
-            .Ok(p) => p
-            .Err(_) => {
-                let sp: Option<str> = try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
-                sp ?? ""
-            }
+priv fn resolve_windows_chrome_sync_binary() -> Result<str, str> needs { std.sys.Fs, std.sys.Process, vein_platform.WindowsNative } {
+    let exe_raw = match vein_platform.win_exe_path() {
+        .Ok(p) => p
+        .Err(_) => {
+            let sp: Option<str> = try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
+            sp ?? ""
         }
-        let exe = win_normalize_slashes(vein_platform.normalize_windows_verbatim_path(exe_raw))
-        if !exe.is_empty() {
-            if win_parent_dir(exe) is .Some(dir) {
-                let sibling = win_join(dir, "vein-chrome-sync.exe")
-                if is_regular_file(sibling) { return .Ok(sibling) }
-            }
-        }
-        return .Err("vein-chrome-sync.exe not found next to vein.exe")
     }
+    let exe = win_normalize_slashes(vein_platform.normalize_windows_verbatim_path(exe_raw))
+    if !exe.is_empty() {
+        if win_parent_dir(exe) is .Some(dir) {
+            let sibling = win_join(dir, "vein-chrome-sync.exe")
+            if is_regular_file(sibling) { return .Ok(sibling) }
+        }
+    }
+    .Err("vein-chrome-sync.exe not found next to vein.exe")
+}
+
+priv fn resolve_linux_chrome_sync_binary() -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let exe_opt: Option<str> = try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
     let exe = exe_opt ?? ""
     if !exe.is_empty() {
@@ -67,6 +60,18 @@ priv fn resolve_chrome_sync_binary(override_opt: Option<str>, is_windows: bool) 
         }
     }
     .Err("vein-chrome-sync binary not found next to vein or on PATH")
+}
+
+priv fn resolve_chrome_sync_binary(override_opt: Option<str>, is_windows: bool) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.WindowsNative } {
+    if override_opt is .Some(p) && !p.trim().is_empty() {
+        let trimmed = p.trim().clone()
+        return .Ok(if is_windows {
+            win_normalize_slashes(vein_platform.normalize_windows_verbatim_path(trimmed))
+        } else {
+            trimmed
+        })
+    }
+    if is_windows { resolve_windows_chrome_sync_binary() } else { resolve_linux_chrome_sync_binary() }
 }
 
 priv fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
@@ -243,6 +248,277 @@ priv fn do_copy_item(
 
 /// Interactive worker loop: handles clipboard price checks, trade searches, hideout travel,
 /// `Ctrl+Alt+F` find-in-stash, `Ctrl+MWheel` arrows, hover wiki/CoE hotkeys, and chat/regex injection.
+priv fn emit_copied_active_check(
+    out: vein_platform.CopyOutcome,
+    settings: vein_platform.AppSettings,
+    stat_db: Option<vein_core.StatDatabase>,
+    item_db: Option<vein_core.ItemDatabase>,
+    anoint_db: Option<vein_core.AnointmentDb>,
+    smart_rules: vein_core.SmartRuleSet,
+    loot_filter: Option<vein_core.LootFilterProfile>,
+    economy: Option<vein_trade.EconomySnapshot>,
+    mut locale_cache: Map<str, vein_core.LocaleDb>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+    seq: u64,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative } {
+    let .Some(db) = stat_db else {
+        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Stat database unavailable" })
+        return
+    }
+    let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
+    match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
+        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
+        .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
+    }
+}
+
+priv fn worker_find_and_search_item(
+    mut uinput_inj: Option<vein_platform.UinputInjector>,
+    settings: vein_platform.AppSettings,
+    held_modifiers: [vein_platform.ModifierKey],
+    stat_db: Option<vein_core.StatDatabase>,
+    item_db: Option<vein_core.ItemDatabase>,
+    anoint_db: Option<vein_core.AnointmentDb>,
+    mut locale_cache: Map<str, vein_core.LocaleDb>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    let prev_clip: Option<str> = if settings.restore_clipboard {
+        if std.os.target() is .Windows {
+            vein_platform.windows_clipboard_read().ok() ?? .None
+        } else {
+            vein_platform.linux_clipboard_read(.None).ok() ?? .None
+        }
+    } else {
+        .None
+    }
+    let .Ok(out) = do_copy_item(mut uinput_inj, held_modifiers, false) else { return }
+    let .Some(db) = stat_db else { return }
+    let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
+    let .Ok(item) = vein_core.parse_item_with_locale(out.text, db, item_db, loc_db, settings.game_language) else { return }
+    let .Some(term) = vein_overlay.extract_find_term(item, anoint_db) else { return }
+    if std.os.target() is .Windows {
+        let _ = vein_platform.windows_clipboard_write(term)
+        std.time.sleep(std.time.millis(15))
+        let _ = vein_platform.windows_send_find_sequence(held_modifiers, vein_platform.CopyTiming {})
+        if settings.restore_clipboard {
+            std.time.sleep(std.time.millis(90))
+            if prev_clip is .Some(old) { let _ = vein_platform.windows_clipboard_write(old) }
+        }
+    } else {
+        let _ = vein_platform.linux_clipboard_write(term, .None)
+        if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
+        if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
+            std.time.sleep(std.time.millis(15))
+            let _ = inj.send_find_sequence(held_modifiers, vein_platform.CopyTiming {})
+            uinput_inj = .Some(inj)
+        }
+        if settings.restore_clipboard {
+            std.time.sleep(std.time.millis(90))
+            if prev_clip is .Some(old) { let _ = vein_platform.linux_clipboard_write(old, .None) }
+        }
+    }
+    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Find: $term" })
+}
+
+priv fn worker_travel_hideout(
+    creds: vein_trade.TradeCredentials,
+    listing_id: str,
+    token: str,
+    referer: Option<str>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { http.Client, std.sys.Clock, vein_platform.LinuxNative, vein_trade.NativeFs } {
+    let has_session = if creds.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
+    if !has_session {
+        let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Hideout travel needs POESESSID" })
+        return
+    }
+    match vein_trade.TradeClient.new(creds.clone()) {
+        .Ok(client) => match client.travel_to_hideout(token, referer) {
+            .Ok(_) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Sent { listing_id: listing_id.clone() }, toast: "Hideout request sent" }) }
+            .Err(.SessionExpired) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Session expired — paste fresh cURL" }) }
+            .Err(err) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id: listing_id.clone(), message: std.text.show(err) }, toast: "Hideout request failed" }) }
+        }
+        .Err(err) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id: listing_id.clone(), message: std.text.show(err) }, toast: "Trade client error" }) }
+    }
+}
+
+priv fn worker_inject_chat(mut uinput_inj: Option<vein_platform.UinputInjector>, text: str, label: str, submit: bool, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    if std.os.target() is .Windows {
+        let _ = vein_platform.windows_clipboard_write(text)
+        std.time.sleep(std.time.millis(20))
+        let ok = vein_platform.windows_send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
+        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
+        return
+    }
+    let _ = vein_platform.linux_clipboard_write(text, .None)
+    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
+    match std.mem.replace(mut uinput_inj, .None) {
+        .Some(inj) => {
+            std.time.sleep(std.time.millis(20))
+            let ok = inj.send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
+            uinput_inj = .Some(inj)
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
+        }
+        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
+    }
+}
+
+priv fn worker_inject_paste(mut uinput_inj: Option<vein_platform.UinputInjector>, text: str, label: str, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    if std.os.target() is .Windows {
+        let _ = vein_platform.windows_clipboard_write(text)
+        std.time.sleep(std.time.millis(20))
+        let ok = vein_platform.windows_send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
+        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
+        return
+    }
+    let _ = vein_platform.linux_clipboard_write(text, .None)
+    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
+    match std.mem.replace(mut uinput_inj, .None) {
+        .Some(inj) => {
+            std.time.sleep(std.time.millis(20))
+            let ok = inj.send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
+            uinput_inj = .Some(inj)
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
+        }
+        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
+    }
+}
+
+priv fn worker_copy_and_check_err(err: vein_platform.PlatformError) -> str {
+    match err {
+        .NoItemCopied | .Timeout => "No item under cursor"
+        .UinputPermissionDenied => "No /dev/uinput access"
+        _ => "Item copy failed"
+    }
+}
+
+priv fn worker_hover_open_external(
+    mut uinput_inj: Option<vein_platform.UinputInjector>,
+    kind: u8,
+    held_modifiers: [vein_platform.ModifierKey],
+    restore_clipboard: bool,
+    stat_db: Option<vein_core.StatDatabase>,
+    item_db: Option<vein_core.ItemDatabase>,
+    mut locale_cache: Map<str, vein_core.LocaleDb>,
+) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    let .Ok(out) = do_copy_item(mut uinput_inj, held_modifiers, restore_clipboard) else { return }
+    if kind == 1u8 {
+        let _ = safe_open_external_url(vein_trade.craft_of_exile_poe2_url(out.text))
+    } else if stat_db is .Some(db) {
+        let loc_db = resolve_locale_db(out.text, "auto", mut locale_cache)
+        if vein_core.parse_item_with_locale(out.text, db, item_db, loc_db, "auto") is .Ok(item) {
+            if vein_overlay.item_wiki_db_query(item) is .Some(name) {
+                let _ = safe_open_external_url(vein_trade.poe2wiki_url(name))
+            }
+        }
+    }
+}
+
+priv struct WorkerState {
+    pub creds: vein_trade.TradeCredentials
+    pub economy: Option<vein_trade.EconomySnapshot>
+    pub stat_db: Option<vein_core.StatDatabase>
+    pub item_db: Option<vein_core.ItemDatabase>
+    pub anoint_db: Option<vein_core.AnointmentDb>
+    pub smart_rules: vein_core.SmartRuleSet
+    pub loot_filter: Option<vein_core.LootFilterProfile>
+    pub locale_cache: Map<str, vein_core.LocaleDb> = Map.new()
+}
+
+priv fn init_worker_state(
+    initial_creds: vein_trade.TradeCredentials,
+    initial_economy: Option<vein_trade.EconomySnapshot>,
+    dbs: StartupDbs,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) -> WorkerState needs { std.sys.Fs, std.sys.Env, std.sys.Process, vein_platform.LinuxNative } {
+    let stat_db = dbs.stat_db.clone()
+    if stat_db is .None {
+        stat_db = match load_stat_database() {
+            .Some(d) => Option.Some(d)
+            .None => empty_stat_database()
+        }
+    }
+    let item_db: Option<vein_core.ItemDatabase> = match dbs.item_db.clone() {
+        .Some(d) => Option.Some(d)
+        .None => load_item_database()
+    }
+    let anoint_db: Option<vein_core.AnointmentDb> = match dbs.anoint_db.clone() {
+        .Some(d) => Option.Some(d)
+        .None => load_anointment_database()
+    }
+    let loot_filter = dbs.loot_filter.clone()
+    if loot_filter is .None && dbs.loot_filter_path is .Some(fp) && !fp.trim().is_empty() {
+        let (prof, summary) = load_loot_filter(.Some(fp.clone()))
+        loot_filter = prof
+        let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok: loot_filter is .Some(_), toast: "" })
+    }
+    WorkerState { creds: initial_creds.clone(), economy: initial_economy.clone(), stat_db, item_db, anoint_db, smart_rules: dbs.smart_rules.clone(), loot_filter }
+}
+
+priv fn worker_check_text(mut ws: WorkerState, text: str, settings: vein_platform.AppSettings, seq: u64, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative } {
+    let .Some(db) = ws.stat_db else {
+        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Stat database unavailable" })
+        return
+    }
+    let loc_db = resolve_locale_db(text, settings.game_language, mut ws.locale_cache)
+    match build_active_check_with_locale(text, settings, db, ws.item_db, loc_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, 0) {
+        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq }) }
+        .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: msg }) }
+    }
+}
+
+priv fn worker_stash_scroll(mut uinput_inj: Option<vein_platform.UinputInjector>, go_left: bool) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    if std.os.target() is .Windows {
+        let _ = vein_platform.windows_send_arrow(go_left, vein_platform.CopyTiming {})
+        return
+    }
+    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
+    if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
+        let _ = inj.send_arrow(go_left, vein_platform.CopyTiming {})
+        uinput_inj = .Some(inj)
+    }
+}
+
+priv fn worker_handle_cmd(move cmd: WorkerCmd, mut ws: WorkerState, mut uinput_inj: Option<vein_platform.UinputInjector>, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
+    match move cmd {
+        .UpdateCreds { creds: next } => ws.creds = next
+        .UpdateEconomy { snapshot } => ws.economy = .Some(snapshot)
+        .UpdateStatDb { db } => ws.stat_db = .Some(db)
+        .UpdateRules { rules } => ws.smart_rules = rules
+        .CheckText { text, settings, seq } => worker_check_text(mut ws, text, settings, seq, ev_tx, wake_tok)
+        .CopyAndCheckItem { settings, held_modifiers, seq } => match do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard) {
+            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, mut ws.locale_cache, ev_tx, wake_tok, seq)
+            .Err(err) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: worker_copy_and_check_err(err) }) }
+        }
+        .CopyAndCheckItemWithFallback { settings, held_modifiers, seq } => match do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard) {
+            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, mut ws.locale_cache, ev_tx, wake_tok, seq)
+            .Err(_) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Select an item in inventory first" }) }
+        }
+        .FindAndSearchItem { settings, held_modifiers } => worker_find_and_search_item(mut uinput_inj, settings, held_modifiers.view_of(), ws.stat_db, ws.item_db, ws.anoint_db, mut ws.locale_cache, ev_tx, wake_tok)
+        .StashScroll { go_left } => worker_stash_scroll(mut uinput_inj, go_left)
+        .HoverOpenExternal { kind, held_modifiers, restore_clipboard } => worker_hover_open_external(mut uinput_inj, kind, held_modifiers.view_of(), restore_clipboard, ws.stat_db, ws.item_db, mut ws.locale_cache)
+        .ReloadLootFilter { path } => {
+            let (next_profile, summary) = load_loot_filter(path)
+            let ok = next_profile is .Some(_) || path is .None
+            ws.loot_filter = next_profile
+            let toast = if path is .None { "Loot filter cleared" } else if ok { "Loaded filter" } else { "Failed to read filter" }
+            let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok, toast })
+        }
+        .PriceSearch { request, league, max_fetch, currency, seq } => {
+            let (outcome, search_ms) = execute_trade_search(ws.creds, league, request, max_fetch, currency)
+            let _ = emit_worker_event(ev_tx, wake_tok, .SearchCompleted { seq, outcome, search_ms })
+        }
+        .TravelHideout { listing_id, token, referer } => worker_travel_hideout(ws.creds, listing_id, token, referer, ev_tx, wake_tok)
+        .InjectChat { text, label, submit } => worker_inject_chat(mut uinput_inj, text, label, submit, ev_tx, wake_tok)
+        .InjectPaste { text, label } => worker_inject_paste(mut uinput_inj, text, label, ev_tx, wake_tok)
+        .Shutdown => {}
+    }
+}
+
 pub fn run_worker_loop(
     cmd_rx: std.sync.Channel<WorkerCmd>,
     ev_tx: std.sync.Sink<WorkerEvent>,
@@ -251,253 +527,17 @@ pub fn run_worker_loop(
     initial_economy: Option<vein_trade.EconomySnapshot>,
     dbs: StartupDbs,
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
-    let creds = initial_creds.clone()
-    let economy = initial_economy.clone()
-    let stat_db = dbs.stat_db.clone()
-    let item_db = dbs.item_db.clone()
-    let anoint_db = dbs.anoint_db.clone()
-    let smart_rules = dbs.smart_rules.clone()
-    let loot_filter = dbs.loot_filter.clone()
-    let locale_cache: Map<str, vein_core.LocaleDb> = Map.new()
-    if stat_db is .None {
-        stat_db = match load_stat_database() {
-            .Some(d) => .Some(d)
-            .None => empty_stat_database()
-        }
-    }
-    if item_db is .None {
-        item_db = load_item_database()
-    }
-    if anoint_db is .None {
-        anoint_db = load_anointment_database()
-    }
-    if loot_filter is .None && dbs.loot_filter_path is .Some(fp) && !fp.trim().is_empty() {
-        let (prof, summary) = load_loot_filter(.Some(fp.clone()))
-        loot_filter = prof
-        let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok: loot_filter is .Some(_), toast: "" })
-    }
-    let uinput_inj: Option<vein_platform.UinputInjector> = if std.os.target() is .Linux {
-        vein_platform.UinputInjector.open().ok()
-    } else {
-        .None
-    }
+    let ws = init_worker_state(initial_creds, initial_economy, dbs, ev_tx, wake_tok)
+    let uinput_inj: Option<vein_platform.UinputInjector> = if std.os.target() is .Linux { vein_platform.UinputInjector.open().ok() } else { .None }
     defer {
-        if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
-            inj.close()
-        }
+        if std.mem.replace(mut uinput_inj, .None) is .Some(inj) { inj.close() }
     }
-
     loop {
         let cmd = match (try cmd_rx.recv()) {
             .Ok(c) => move c
             .Err(_) => break
         }
-        match move cmd {
-            .Shutdown => break
-            .UpdateCreds { creds: next } => creds = next
-            .UpdateEconomy { snapshot } => economy = .Some(snapshot)
-            .UpdateStatDb { db } => stat_db = .Some(db)
-            .UpdateRules { rules } => smart_rules = rules
-            .CheckText { text, settings, seq } => {
-                if stat_db is .Some(db) {
-                    let loc_db = resolve_locale_db(text, settings.game_language, mut locale_cache)
-                    match build_active_check_with_locale(text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, 0) {
-                        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq }) }
-                        .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: msg }) }
-                    }
-                } else {
-                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Stat database unavailable" })
-                }
-            }
-            .CopyAndCheckItem { settings, held_modifiers, seq } => {
-                let copy_res = do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard)
-                match copy_res {
-                    .Ok(out) => {
-                        if stat_db is .Some(db) {
-                            let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
-                            match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
-                                .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
-                                .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
-                            }
-                        } else {
-                            let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Stat database unavailable" })
-                        }
-                    }
-                    .Err(.NoItemCopied) | .Err(.Timeout) => {
-                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "No item under cursor" })
-                    }
-                    .Err(.UinputPermissionDenied) => {
-                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "No /dev/uinput access" })
-                    }
-                    .Err(_) => {
-                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Item copy failed" })
-                    }
-                }
-            }
-            .CopyAndCheckItemWithFallback { settings, held_modifiers, seq } => {
-                let copy_res = do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard)
-                match copy_res {
-                    .Ok(out) => {
-                        if stat_db is .Some(db) {
-                            let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
-                            match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
-                                .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
-                                .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
-                            }
-                        } else {
-                            let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Stat database unavailable" })
-                        }
-                    }
-                    .Err(_) => {
-                        let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Select an item in inventory first" })
-                    }
-                }
-            }
-            .FindAndSearchItem { settings, held_modifiers } => {
-                let prev_clip: Option<str> = if settings.restore_clipboard {
-                    if std.os.target() is .Windows {
-                        vein_platform.windows_clipboard_read().ok() ?? .None
-                    } else {
-                        vein_platform.linux_clipboard_read(.None).ok() ?? .None
-                    }
-                } else {
-                    .None
-                }
-                let copy_res = do_copy_item(mut uinput_inj, held_modifiers.view_of(), false)
-                let .Ok(out) = copy_res else { continue }
-                let .Some(db) = stat_db else { continue }
-                let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
-                let .Ok(item) = vein_core.parse_item_with_locale(out.text, db, item_db, loc_db, settings.game_language) else { continue }
-                let .Some(term) = vein_overlay.extract_find_term(item, anoint_db) else { continue }
-                if std.os.target() is .Windows {
-                    let _ = vein_platform.windows_clipboard_write(term)
-                    std.time.sleep(std.time.millis(15))
-                    let _ = vein_platform.windows_send_find_sequence(held_modifiers.view_of(), vein_platform.CopyTiming {})
-                    if settings.restore_clipboard {
-                        std.time.sleep(std.time.millis(90))
-                        if prev_clip is .Some(old) {
-                            let _ = vein_platform.windows_clipboard_write(old)
-                        }
-                    }
-                } else {
-                    let _ = vein_platform.linux_clipboard_write(term, .None)
-                    if uinput_inj is .None {
-                        uinput_inj = vein_platform.UinputInjector.open().ok()
-                    }
-                    if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
-                        std.time.sleep(std.time.millis(15))
-                        let _ = inj.send_find_sequence(held_modifiers.view_of(), vein_platform.CopyTiming {})
-                        uinput_inj = .Some(inj)
-                    }
-                    if settings.restore_clipboard {
-                        std.time.sleep(std.time.millis(90))
-                        if prev_clip is .Some(old) {
-                            let _ = vein_platform.linux_clipboard_write(old, .None)
-                        }
-                    }
-                }
-                let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Find: $term" })
-            }
-            .StashScroll { go_left } => {
-                if std.os.target() is .Windows {
-                    let _ = vein_platform.windows_send_arrow(go_left, vein_platform.CopyTiming {})
-                } else {
-                    if uinput_inj is .None {
-                        uinput_inj = vein_platform.UinputInjector.open().ok()
-                    }
-                    if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
-                        let _ = inj.send_arrow(go_left, vein_platform.CopyTiming {})
-                        uinput_inj = .Some(inj)
-                    }
-                }
-            }
-            .HoverOpenExternal { kind, held_modifiers, restore_clipboard } => {
-                let copy_res = do_copy_item(mut uinput_inj, held_modifiers.view_of(), restore_clipboard)
-                let .Ok(out) = copy_res else { continue }
-                if kind == 1u8 {
-                    let url = vein_trade.craft_of_exile_poe2_url(out.text)
-                    let _ = safe_open_external_url(url)
-                } else if stat_db is .Some(db) {
-                    let loc_db = resolve_locale_db(out.text, "auto", mut locale_cache)
-                    if vein_core.parse_item_with_locale(out.text, db, item_db, loc_db, "auto") is .Ok(item) {
-                        if vein_overlay.item_wiki_db_query(item) is .Some(name) {
-                            let _ = safe_open_external_url(vein_trade.poe2wiki_url(name))
-                        }
-                    }
-                }
-            }
-            .ReloadLootFilter { path } => {
-                let (next_profile, summary) = load_loot_filter(path)
-                let ok = next_profile is .Some(_) || path is .None
-                loot_filter = next_profile
-                let toast = if path is .None { "Loot filter cleared" } else if ok { "Loaded filter" } else { "Failed to read filter" }
-                let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok, toast })
-            }
-            .PriceSearch { request, league, max_fetch, currency, seq } => {
-                let (outcome, search_ms) = execute_trade_search(creds, league, request, max_fetch, currency)
-                let _ = emit_worker_event(ev_tx, wake_tok, .SearchCompleted { seq, outcome, search_ms })
-            }
-            .TravelHideout { listing_id, token, referer } => {
-                let has_session = if creds.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
-                if !has_session {
-                    let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Hideout travel needs POESESSID" })
-                } else {
-                    match vein_trade.TradeClient.new(creds.clone()) {
-                        .Ok(client) => {
-                            match client.travel_to_hideout(token, referer) {
-                                .Ok(_) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Sent { listing_id }, toast: "Hideout request sent" }) }
-                                .Err(.SessionExpired) => { let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .NeedsAuth, toast: "Session expired — paste fresh cURL" }) }
-                                .Err(err) => {
-                                    let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Hideout request failed" })
-                                }
-                            }
-                        }
-                        .Err(err) => {
-                            let _ = emit_worker_event(ev_tx, wake_tok, .TravelUpdated { status: .Failed { listing_id, message: std.text.show(err) }, toast: "Trade client error" })
-                        }
-                    }
-                }
-            }
-            .InjectChat { text, label, submit } => {
-                if std.os.target() is .Windows {
-                    let _ = vein_platform.windows_clipboard_write(text)
-                    std.time.sleep(std.time.millis(20))
-                    let ok = vein_platform.windows_send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
-                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
-                } else {
-                    let _ = vein_platform.linux_clipboard_write(text, .None)
-                    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-                    match std.mem.replace(mut uinput_inj, .None) {
-                        .Some(inj) => {
-                            std.time.sleep(std.time.millis(20))
-                            let ok = inj.send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
-                            uinput_inj = .Some(inj)
-                            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
-                        }
-                        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
-                    }
-                }
-            }
-            .InjectPaste { text, label } => {
-                if std.os.target() is .Windows {
-                    let _ = vein_platform.windows_clipboard_write(text)
-                    std.time.sleep(std.time.millis(20))
-                    let ok = vein_platform.windows_send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
-                    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
-                } else {
-                    let _ = vein_platform.linux_clipboard_write(text, .None)
-                    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-                    match std.mem.replace(mut uinput_inj, .None) {
-                        .Some(inj) => {
-                            std.time.sleep(std.time.millis(20))
-                            let ok = inj.send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
-                            uinput_inj = .Some(inj)
-                            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
-                        }
-                        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
-                    }
-                }
-            }
-        }
+        if cmd is .Shutdown { break }
+        worker_handle_cmd(move cmd, mut ws, mut uinput_inj, ev_tx, wake_tok)
     }
 }

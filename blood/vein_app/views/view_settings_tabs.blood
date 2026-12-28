@@ -367,295 +367,210 @@ priv fn account_step_badge(mut v: ui.View<Msg>, key: str, num: str, done: bool, 
     }
 }
 
+priv fn render_account_live_card(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.col("sec_account_live", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "al_hdr", .UserShield, "Characters & Online Filters", model.account_status.clone(), p)
+        v.col("al_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
+            v.row("al_top", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                settings_row_copy(mut v, "al_c", "Live PoE 2 Account Sync", "Fetches your characters/levels and online item filters using your saved POESESSID.", p)
+                v.row("al_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    btn_primary(mut v, "btn_sync_acc", if model.account_syncing { "Syncing…" } else { "Sync PoE 2 Characters & Filters" }, p, .SyncAccountData)
+                    btn_neutral(mut v, "btn_open_wealth", "Wealth (F4)", p, .Go(.Wealth))
+                }
+            }
+            render_account_live_meta(model, p, mut v)
+            render_account_live_lists(model, p, mut v)
+        }
+    }
+}
+
+priv fn render_account_live_meta(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let meta = model.account_meta
+    if !meta.source_label.is_empty() || meta.excluded_non_poe2_chars > 0 || meta.excluded_non_poe2_filters > 0 {
+        v.row("al_meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            if !meta.source_label.is_empty() { status_pill(mut v, "al_src", meta.source_label.clone(), .Muted, p) }
+            if meta.excluded_non_poe2_chars > 0 { status_pill(mut v, "al_exc_c", "${meta.excluded_non_poe2_chars} PoE 1 char(s) excluded", .Warning, p) }
+            if meta.excluded_non_poe2_filters > 0 { status_pill(mut v, "al_exc_f", "${meta.excluded_non_poe2_filters} non-PoE 2 filter(s) excluded", .Warning, p) }
+        }
+    }
+    if meta.needs_oauth_for_poe2 || meta.excluded_non_poe2_chars > 0 {
+        let why_hdr = if meta.excluded_non_poe2_chars > 0 {
+            "0 PoE 2 characters shown (${meta.excluded_non_poe2_chars} PoE 1 character(s) filtered out)"
+        } else {
+            "OAuth 2.1 required for real PoE 2 characters"
+        }
+        callout_box(mut v, "acc_poe2_oauth_hint", Tone.Warning, .Key, why_hdr, vein_trade.POE2_OAUTH_DOCS_HINT, p)
+    }
+}
+
+priv fn render_account_live_lists(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    if !model.account_state.characters.is_empty() {
+        divider_h(mut v, "d_al1", p)
+        let chars = model.account_state.characters
+        let clim: u64 = if chars.len() > 6 { 6 } else { chars.len() }
+        for ci in 0..clim {
+            let ch = chars[ci]
+            v.row("ach_$ci", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("cn", vein_overlay.clip_line(ch.name.clone(), 24), text_style(mut v, font_strong(), p.text_base))
+                status_pill(mut v, "clv", "Lv ${ch.level}", .Accent, p)
+                v.text("ccl", ch.class_name.clone(), text_style(mut v, font_desc(), p.text_muted))
+                v.spacer("csp", .Fill, .Fixed { pt: 1.0 })
+                v.text("clg", ch.league.clone(), text_style(mut v, font_meta(), p.text_faint))
+            }
+        }
+    }
+    if !model.account_state.filters.is_empty() {
+        divider_h(mut v, "d_al2", p)
+        v.text("af_hdr", "Online Item Filters (${model.account_state.filters.len()})", text_style(mut v, font_meta(), p.text_faint))
+        let flim: u64 = if model.account_state.filters.len() > 5 { 5 } else { model.account_state.filters.len() }
+        for fi in 0..flim {
+            let fl = model.account_state.filters[fi]
+            v.row("af_$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.text("fn", vein_overlay.clip_line(fl.filter_name.clone(), 34), text_style(mut v, font_desc(), p.text_base))
+                status_pill(mut v, "frlm", fl.realm.clone(), .Muted, p)
+            }
+        }
+    }
+}
+
+priv fn render_chrome_sync_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let chrome_connected = model.has_poesessid && model.creds_from_chrome_sync
+    let bridge_ready = model.chrome_host_registered
+    v.col("sec_chrome", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "ch_hdr", .Puzzle, "Chrome Extension Sync", "Recommended · local only", p)
+        v.col("ch_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            if chrome_connected {
+                v.row("r_connected", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+                    draw_icon(mut v, "ic_ok", .Check, 15.0, p.success)
+                    settings_row_copy(mut v, "rc_c", "Connected via Chrome Sync", "${model.chrome_host_status} · mode 0600", p)
+                    v.row("rc_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        btn_small(mut v, "btn_reg_host", "Re-enable bridge", p, .RegisterChromeHost)
+                        btn_ghost(mut v, "btn_ext_guide", "Guide", p, .OpenChromeGuide)
+                        btn_ghost(mut v, "btn_open_trade", "Trade site", p, .OpenTradeSite)
+                    }
+                }
+                return
+            }
+            v.row("r_ext", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                account_step_badge(mut v, "st_1", "1", false, p)
+                settings_row_copy(mut v, "re_c", "Install Chrome Extension", "Download & unzip, then open chrome://extensions → Developer mode → Load unpacked.", p)
+                v.row("re_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    btn_primary(mut v, "btn_dl_ext", "Download (.zip)", p, .OpenChromeDownload)
+                    btn_ghost(mut v, "btn_ext_guide", "Guide", p, .OpenChromeGuide)
+                }
+            }
+            divider_h(mut v, "d_ch1", p)
+            v.row("r_host", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                account_step_badge(mut v, "st_2", "2", bridge_ready, p)
+                let bridge_desc = if bridge_ready {
+                    "Bridge active — ${model.chrome_host_status}"
+                } else if !model.chrome_host_status.is_empty() {
+                    "Bridge setup failed: ${model.chrome_host_status}"
+                } else {
+                    "Lets the Chrome extension send your PoE 2 session cookie directly to Vein locally (no manual copy-paste). Click once to enable for Chrome, Chromium & Brave."
+                }
+                settings_row_copy(mut v, "rh_c", "Enable Browser Bridge", bridge_desc, p)
+                if bridge_ready { btn_small(mut v, "btn_reg_host", "Re-enable", p, .RegisterChromeHost) } else { btn_primary(mut v, "btn_reg_host", "Enable Bridge", p, .RegisterChromeHost) }
+            }
+            divider_h(mut v, "d_ch2", p)
+            v.row("r_trade", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                account_step_badge(mut v, "st_3", "3", false, p)
+                settings_row_copy(mut v, "rt_c", "Sign in on Path of Exile Trade", "Open pathofexile.com/trade2 while signed in — the extension syncs your session automatically.", p)
+                btn_neutral(mut v, "btn_open_trade", "Open Trade Site", p, .OpenTradeSite)
+            }
+        }
+    }
+}
+
+priv struct SecretFieldSpec {
+    pub row_id: str
+    pub title: str
+    pub desc: str
+    pub fld_id: str
+    pub aria: str
+    pub value: str
+    pub revealed: bool
+    pub show_btn_id: str
+}
+
+priv fn render_secret_input_row(
+    spec: SecretFieldSpec,
+    move toggle_msg: Msg,
+    move clear_btn: Option<(str, Msg)>,
+    on_edit: (move str) -> Msg,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    v.row(spec.row_id, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        settings_row_copy(mut v, "${spec.row_id}_c", spec.title, spec.desc, p)
+        v.row("${spec.row_id}_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if !spec.revealed && !spec.value.is_empty() {
+                let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
+                v.row("${spec.row_id}_mask", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
+                    v.text("${spec.row_id}_mt", mask_secret(spec.value), text_style(mut v, font_mono(), p.text_base))
+                }
+            } else {
+                v.field(spec.fld_id, spec.aria, spec.value, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, on_edit)
+            }
+            if clear_btn is .Some((cid, cmsg)) {
+                if !spec.value.is_empty() {
+                    btn_ghost(mut v, spec.show_btn_id, if spec.revealed { "Hide" } else { "Show" }, p, toggle_msg)
+                    btn_ghost(mut v, cid, "Clear", p, cmsg)
+                }
+            } else {
+                btn_ghost(mut v, spec.show_btn_id, if spec.revealed { "Hide" } else { "Show" }, p, toggle_msg)
+            }
+        }
+    }
+}
+
+priv fn render_manual_session_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let manual_connected = model.has_poesessid && !model.creds_from_chrome_sync
+    let manual_open = model.manual_session_expanded || !model.has_poesessid
+    let desc = if manual_connected && !manual_open {
+        "Connected via manual cURL / cookie · mode 0600"
+    } else if manual_connected {
+        "Active manual session · mode 0600"
+    } else if model.has_poesessid && !manual_open {
+        "Configured — only needed if Chrome Sync isn't used."
+    } else {
+        "Cookie / cURL fallback when Chrome Sync isn't used."
+    }
+    v.col("sec_session", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+        let hdr_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.hover), pad: ui.Insets.xy(14.0, 11.0), transition: detent_spring() })
+        v.row("sess_toggle", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_st }) { mut v =>
+            v.on_click(.ToggleManualSession)
+            draw_icon(mut v, "ic_chev", if manual_open { .ChevronDown } else { .ChevronRight }, 13.0, p.text_muted)
+            if manual_connected { draw_icon(mut v, "ic_ok_m", .Check, 14.0, p.success) } else { draw_icon(mut v, "ic_key", .Key, 13.5, p.text_muted) }
+            settings_row_copy(mut v, "st_c", "Manual Session", desc, p)
+            if manual_open { btn_primary(mut v, "btn_paste_curl", "Paste cURL", p, .PasteCurl) }
+        }
+        if !manual_open { return }
+        divider_h(mut v, "d_ac0", p)
+        let ps_spec = SecretFieldSpec { row_id: "r_poesessid", title: "POESESSID", desc: "Signed-in session cookie (required for Hideout travel).", fld_id: "fld_poesessid", aria: "POESESSID cookie", value: model.creds_poesessid.clone(), revealed: model.show_poesessid, show_btn_id: "btn_show_ps" }
+        render_secret_input_row(ps_spec, move .ToggleShowPoesessid, move .None, |move text| .SetCredsPoesessid(move text), p, mut v)
+        divider_h(mut v, "d_ac1", p)
+        let cf_spec = SecretFieldSpec { row_id: "r_cf", title: "Clearance cookie (optional)", desc: "Only needed if pathofexile.com asks for a browser check.", fld_id: "fld_cf", aria: "cf_clearance cookie", value: model.creds_cf.clone(), revealed: model.show_cf, show_btn_id: "btn_show_cf" }
+        render_secret_input_row(cf_spec, move .ToggleShowCf, move .Some(("btn_clear_cf", .ClearCf)), |move text| .SetCredsCf(move text), p, mut v)
+        divider_h(mut v, "d_ac2", p)
+        v.row("r_ua", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+            settings_row_copy(mut v, "ua_c", "User-Agent", "HTTP User-Agent sent to pathofexile.com.", p)
+            v.row("ua_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.field("fld_ua", "User-Agent header", model.creds_ua, ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetCredsUa(move text))
+                btn_neutral(mut v, "btn_save_creds", "Save", p, .SaveCredentials)
+            }
+        }
+    }
+}
+
 /// Renders the `PoE 2 Account` settings tab: why connecting matters, a clear 3-step Chrome Sync
 /// setup flow (compact when connected), and collapsible `Manual Session` fallback below.
 pub fn render_account_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
-    let chrome_connected = model.has_poesessid && model.creds_from_chrome_sync
-    let bridge_ready = model.chrome_host_registered
-    let manual_connected = model.has_poesessid && !model.creds_from_chrome_sync
-    let manual_open = model.manual_session_expanded || !model.has_poesessid
-
     v.col("tab_account", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-        callout_box(
-            mut v,
-            "acc_why",
-            Tone.Neutral,
-            .UserShield,
-            "Why connect your PoE 2 account?",
-            "Prevents trade search rate-limit timeouts (higher GGG API limits) and enables the one-click Teleport to Hideout button on listings. Credentials are stored locally only (mode 0600).",
-            p,
-        )
-
-        // Live PoE 2 Characters & Online Filters sync card
-        v.col("sec_account_live", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-            settings_section_header(mut v, "al_hdr", .UserShield, "Characters & Online Filters", model.account_status.clone(), p)
-            v.col("al_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
-                v.row("al_top", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-                    settings_row_copy(
-                        mut v,
-                        "al_c",
-                        "Live PoE 2 Account Sync",
-                        "Fetches your characters/levels and online item filters using your saved POESESSID.",
-                        p,
-                    )
-                    v.row("al_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        let sync_lbl = if model.account_syncing { "Syncing…" } else { "Sync PoE 2 Characters & Filters" }
-                        btn_primary(mut v, "btn_sync_acc", sync_lbl, p, .SyncAccountData)
-                        btn_neutral(mut v, "btn_open_wealth", "Wealth (F4)", p, .Go(.Wealth))
-                    }
-                }
-                if !model.account_meta.source_label.is_empty() || model.account_meta.excluded_non_poe2_chars > 0 || model.account_meta.excluded_non_poe2_filters > 0 {
-                    v.row("al_meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        if !model.account_meta.source_label.is_empty() {
-                            status_pill(mut v, "al_src", model.account_meta.source_label.clone(), .Muted, p)
-                        }
-                        if model.account_meta.excluded_non_poe2_chars > 0 {
-                            status_pill(mut v, "al_exc_c", "${model.account_meta.excluded_non_poe2_chars} PoE 1 char(s) excluded", .Warning, p)
-                        }
-                        if model.account_meta.excluded_non_poe2_filters > 0 {
-                            status_pill(mut v, "al_exc_f", "${model.account_meta.excluded_non_poe2_filters} non-PoE 2 filter(s) excluded", .Warning, p)
-                        }
-                    }
-                }
-                if model.account_meta.needs_oauth_for_poe2 || model.account_meta.excluded_non_poe2_chars > 0 {
-                    let why_hdr = if model.account_meta.excluded_non_poe2_chars > 0 {
-                        "0 PoE 2 characters shown (${model.account_meta.excluded_non_poe2_chars} PoE 1 character(s) filtered out)"
-                    } else {
-                        "OAuth 2.1 required for real PoE 2 characters"
-                    }
-                    callout_box(
-                        mut v,
-                        "acc_poe2_oauth_hint",
-                        Tone.Warning,
-                        .Key,
-                        why_hdr,
-                        vein_trade.POE2_OAUTH_DOCS_HINT,
-                        p,
-                    )
-                }
-                if !model.account_state.characters.is_empty() {
-                    divider_h(mut v, "d_al1", p)
-                    let chars = model.account_state.characters
-                    let clim: u64 = if chars.len() > 6 { 6 } else { chars.len() }
-                    for ci in 0..clim {
-                        let ch = chars[ci]
-                        v.row("ach_$ci", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                            v.text("cn", vein_overlay.clip_line(ch.name.clone(), 24), text_style(mut v, font_strong(), p.text_base))
-                            status_pill(mut v, "clv", "Lv ${ch.level}", .Accent, p)
-                            v.text("ccl", ch.class_name.clone(), text_style(mut v, font_desc(), p.text_muted))
-                            v.spacer("csp", .Fill, .Fixed { pt: 1.0 })
-                            v.text("clg", ch.league.clone(), text_style(mut v, font_meta(), p.text_faint))
-                        }
-                    }
-                }
-                if !model.account_state.filters.is_empty() {
-                    divider_h(mut v, "d_al2", p)
-                    v.text("af_hdr", "Online Item Filters (${model.account_state.filters.len()})", text_style(mut v, font_meta(), p.text_faint))
-                    let flim: u64 = if model.account_state.filters.len() > 5 { 5 } else { model.account_state.filters.len() }
-                    for fi in 0..flim {
-                        let fl = model.account_state.filters[fi]
-                        v.row("af_$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.text("fn", vein_overlay.clip_line(fl.filter_name.clone(), 34), text_style(mut v, font_desc(), p.text_base))
-                            status_pill(mut v, "frlm", fl.realm.clone(), .Muted, p)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Honest GGG OAuth 2.1 readiness status
-        callout_box(
-            mut v,
-            "acc_oauth_status",
-            Tone.Warning,
-            .Key,
-            "GGG OAuth 2.1 (Ready when PoE 2 Stash API opens)",
-            "PKCE S256 OAuth flow is wired in vein_trade. ${vein_trade.POE2_STASH_API_PENDING_REASON}",
-            p,
-        )
-
-        // 1. Primary: Chrome Extension Sync
-        v.col("sec_chrome", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-            settings_section_header(mut v, "ch_hdr", .Puzzle, "Chrome Extension Sync", "Recommended · local only", p)
-            v.col("ch_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
-                if chrome_connected {
-                    v.row("r_connected", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
-                        draw_icon(mut v, "ic_ok", .Check, 15.0, p.success)
-                        settings_row_copy(
-                            mut v,
-                            "rc_c",
-                            "Connected via Chrome Sync",
-                            "${model.chrome_host_status} · mode 0600",
-                            p,
-                        )
-                        v.row("rc_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                            btn_small(mut v, "btn_reg_host", "Re-enable bridge", p, .RegisterChromeHost)
-                            btn_ghost(mut v, "btn_ext_guide", "Guide", p, .OpenChromeGuide)
-                            btn_ghost(mut v, "btn_open_trade", "Trade site", p, .OpenTradeSite)
-                        }
-                    }
-                } else {
-                    v.row("r_ext", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                        account_step_badge(mut v, "st_1", "1", false, p)
-                        settings_row_copy(
-                            mut v,
-                            "re_c",
-                            "Install Chrome Extension",
-                            "Download & unzip, then open chrome://extensions → Developer mode → Load unpacked.",
-                            p,
-                        )
-                        v.row("re_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                            btn_primary(mut v, "btn_dl_ext", "Download (.zip)", p, .OpenChromeDownload)
-                            btn_ghost(mut v, "btn_ext_guide", "Guide", p, .OpenChromeGuide)
-                        }
-                    }
-                    divider_h(mut v, "d_ch1", p)
-                    v.row("r_host", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                        account_step_badge(mut v, "st_2", "2", bridge_ready, p)
-                        settings_row_copy(
-                            mut v,
-                            "rh_c",
-                            "Enable Browser Bridge",
-                            if bridge_ready {
-                                "Bridge active — ${model.chrome_host_status}"
-                            } else if !model.chrome_host_status.is_empty() {
-                                "Bridge setup failed: ${model.chrome_host_status}"
-                            } else {
-                                "Lets the Chrome extension send your PoE 2 session cookie directly to Vein locally (no manual copy-paste). Click once to enable for Chrome, Chromium & Brave."
-                            },
-                            p,
-                        )
-                        if bridge_ready {
-                            btn_small(mut v, "btn_reg_host", "Re-enable", p, .RegisterChromeHost)
-                        } else {
-                            btn_primary(mut v, "btn_reg_host", "Enable Bridge", p, .RegisterChromeHost)
-                        }
-                    }
-                    divider_h(mut v, "d_ch2", p)
-                    v.row("r_trade", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                        account_step_badge(mut v, "st_3", "3", false, p)
-                        settings_row_copy(
-                            mut v,
-                            "rt_c",
-                            "Sign in on Path of Exile Trade",
-                            "Open pathofexile.com/trade2 while signed in — the extension syncs your session automatically.",
-                            p,
-                        )
-                        btn_neutral(mut v, "btn_open_trade", "Open Trade Site", p, .OpenTradeSite)
-                    }
-                }
-            }
-        }
-
-        // 2. Fallback: Collapsible Manual Session (collapsed when connected)
-        v.col("sec_session", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
-            let hdr_st = v.style(ui.Style {
-                bg: .Some(ui.Color.clear())
-                hover_bg: .Some(p.hover)
-                pad: ui.Insets.xy(14.0, 11.0)
-                transition: detent_spring()
-            })
-            v.row("sess_toggle", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_st }) { mut v =>
-                v.on_click(.ToggleManualSession)
-                draw_icon(mut v, "ic_chev", if manual_open { .ChevronDown } else { .ChevronRight }, 13.0, p.text_muted)
-                if manual_connected {
-                    draw_icon(mut v, "ic_ok_m", .Check, 14.0, p.success)
-                } else {
-                    draw_icon(mut v, "ic_key", .Key, 13.5, p.text_muted)
-                }
-                settings_row_copy(
-                    mut v,
-                    "st_c",
-                    "Manual Session",
-                    if manual_connected && !manual_open {
-                        "Connected via manual cURL / cookie · mode 0600"
-                    } else if manual_connected {
-                        "Active manual session · mode 0600"
-                    } else if model.has_poesessid && !manual_open {
-                        "Configured — only needed if Chrome Sync isn't used."
-                    } else {
-                        "Cookie / cURL fallback when Chrome Sync isn't used."
-                    },
-                    p,
-                )
-                if manual_open {
-                    btn_primary(mut v, "btn_paste_curl", "Paste cURL", p, .PasteCurl)
-                }
-            }
-
-            if manual_open {
-                divider_h(mut v, "d_ac0", p)
-                v.row("r_poesessid", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                    settings_row_copy(mut v, "ps_c", "POESESSID", "Signed-in session cookie (required for Hideout travel).", p)
-                    v.row("ps_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        if !model.show_poesessid && !model.creds_poesessid.is_empty() {
-                            let mask_st = v.style(ui.Style {
-                                bg: .Some(p.well_sheet)
-                                border: .Some(p.well_edge)
-                                border_w: 1.0
-                                radius: R_KEY
-                                pad: ui.Insets.xy(9.0, 5.0)
-                            })
-                            v.row("ps_mask", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
-                                v.text("pm_t", mask_secret(model.creds_poesessid), text_style(mut v, font_mono(), p.text_base))
-                            }
-                        } else {
-                            v.field(
-                                "fld_poesessid",
-                                "POESESSID cookie",
-                                model.creds_poesessid,
-                                ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                                |move text| .SetCredsPoesessid(move text),
-                            )
-                        }
-                        btn_ghost(mut v, "btn_show_ps", if model.show_poesessid { "Hide" } else { "Show" }, p, .ToggleShowPoesessid)
-                    }
-                }
-                divider_h(mut v, "d_ac1", p)
-                v.row("r_cf", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                    settings_row_copy(mut v, "cf_c", "Clearance cookie (optional)", "Only needed if pathofexile.com asks for a browser check.", p)
-                    v.row("cf_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        if !model.show_cf && !model.creds_cf.is_empty() {
-                            let mask_st = v.style(ui.Style {
-                                bg: .Some(p.well_sheet)
-                                border: .Some(p.well_edge)
-                                border_w: 1.0
-                                radius: R_KEY
-                                pad: ui.Insets.xy(9.0, 5.0)
-                            })
-                            v.row("cf_mask", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
-                                v.text("cm_t", mask_secret(model.creds_cf), text_style(mut v, font_mono(), p.text_base))
-                            }
-                        } else {
-                            v.field(
-                                "fld_cf",
-                                "cf_clearance cookie",
-                                model.creds_cf,
-                                ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                                |move text| .SetCredsCf(move text),
-                            )
-                        }
-                        if !model.creds_cf.is_empty() {
-                            btn_ghost(mut v, "btn_show_cf", if model.show_cf { "Hide" } else { "Show" }, p, .ToggleShowCf)
-                            btn_ghost(mut v, "btn_clear_cf", "Clear", p, .ClearCf)
-                        }
-                    }
-                }
-                divider_h(mut v, "d_ac2", p)
-                v.row("r_ua", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                    settings_row_copy(mut v, "ua_c", "User-Agent", "HTTP User-Agent sent to pathofexile.com.", p)
-                    v.row("ua_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        v.field(
-                            "fld_ua",
-                            "User-Agent header",
-                            model.creds_ua,
-                            ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                            |move text| .SetCredsUa(move text),
-                        )
-                        btn_neutral(mut v, "btn_save_creds", "Save", p, .SaveCredentials)
-                    }
-                }
-            }
-        }
+        callout_box(mut v, "acc_why", Tone.Neutral, .UserShield, "Why connect your PoE 2 account?", "Prevents trade search rate-limit timeouts (higher GGG API limits) and enables the one-click Teleport to Hideout button on listings. Credentials are stored locally only (mode 0600).", p)
+        render_account_live_card(model, p, mut v)
+        callout_box(mut v, "acc_oauth_status", Tone.Warning, .Key, "GGG OAuth 2.1 (Ready when PoE 2 Stash API opens)", "PKCE S256 OAuth flow is wired in vein_trade. ${vein_trade.POE2_STASH_API_PENDING_REASON}", p)
+        render_chrome_sync_section(model, p, mut v)
+        render_manual_session_section(model, p, mut v)
     }
 }

@@ -22,18 +22,51 @@ pub fn ClientLogTailer.open_at_end(move path: str) -> Result<ClientLogTailer, Pl
     .Ok(ClientLogTailer { path: path, offset: len, dev_ino: identity, partial: [], bom_checked: len >= 3 })
 }
 
+priv fn tail_file_rotated(tailer: ClientLogTailer, identity: Option<FileIdentity>) -> bool {
+    let .Some(previous) = tailer.dev_ino else { return false }
+    let .Some(current) = identity else { return false }
+    previous != current
+}
+
+priv fn drain_partial_lines(mut tailer: ClientLogTailer, chunk: Vec<u8>, mut lines: Vec<str>) {
+    tailer.partial.push_bytes(chunk)
+    let start: u64 = 0
+    if !tailer.bom_checked && tailer.partial.len() >= 3 {
+        tailer.bom_checked = true
+        if tailer.partial[0] == 0xEF && tailer.partial[1] == 0xBB && tailer.partial[2] == 0xBF {
+            start = 3
+        }
+    }
+    let plen = tailer.partial.len()
+    for idx in start..plen {
+        if tailer.partial[idx] == 10 {
+            let slice = tailer.partial.view_of()[start..idx]
+            lines.push(trim_carriage_return(std.text.from_utf8_lossy(slice)))
+            start = idx + 1
+        }
+    }
+    compact_partial_buffer(mut tailer.partial, start, plen)
+}
+
+priv fn compact_partial_buffer(mut partial: Vec<u8>, start: u64, plen: u64) {
+    if start >= plen || plen - start > MAX_PARTIAL_BYTES {
+        partial.clear()
+        return
+    }
+    let rem_len = plen - start
+    for j in 0..rem_len {
+        partial[j] = partial[start + j]
+    }
+    partial.truncate(rem_len)
+}
+
 /// Reads newly appended complete lines since the previous poll (up to 256 KB per tick).
 /// Strips a leading UTF-8 BOM at offset 0 and follows symlinks to regular files.
 pub fn ClientLogTailer.poll_lines(mut tailer: ClientLogTailer) -> Result<Vec<str>, PlatformError> needs { std.sys.Fs } {
     let .Some((len, identity)) = stat_regular_file_follow(tailer.path)? else {
         return .Err(.SettingsIo("${tailer.path} disappeared"))
     }
-    let rotated = if tailer.dev_ino is .Some(previous) {
-        if identity is .Some(current) { previous != current } else { false }
-    } else {
-        false
-    }
-    if rotated || len < tailer.offset {
+    if tail_file_rotated(tailer, identity) || len < tailer.offset {
         tailer.offset = 0
         tailer.partial = []
         tailer.bom_checked = false
@@ -42,7 +75,6 @@ pub fn ClientLogTailer.poll_lines(mut tailer: ClientLogTailer) -> Result<Vec<str
     if len == tailer.offset {
         return .Ok([])
     }
-
     let lines: Vec<str> = []
     let drained: u64 = 0
     while tailer.offset < len && drained < MAX_DRAIN_BYTES {
@@ -51,41 +83,10 @@ pub fn ClientLogTailer.poll_lines(mut tailer: ClientLogTailer) -> Result<Vec<str
         let step_cap = if rem_budget < MAX_POLL_BYTES { rem_budget } else { MAX_POLL_BYTES }
         let amount = if rem_file < step_cap { rem_file } else { step_cap }
         let chunk = read_chunk(tailer.path, tailer.offset, amount)?
-        if chunk.is_empty() {
-            break
-        }
+        if chunk.is_empty() { break }
         tailer.offset += chunk.len()
         drained += chunk.len()
-
-        tailer.partial.push_bytes(chunk)
-        let start: u64 = 0
-        if !tailer.bom_checked && tailer.partial.len() >= 3 {
-            tailer.bom_checked = true
-            if tailer.partial[0] == 0xEF && tailer.partial[1] == 0xBB && tailer.partial[2] == 0xBF {
-                start = 3
-            }
-        }
-        let plen = tailer.partial.len()
-        for idx in start..plen {
-            if tailer.partial[idx] == 10 {
-                let slice = tailer.partial.view_of()[start..idx]
-                lines.push(trim_carriage_return(std.text.from_utf8_lossy(slice)))
-                start = idx + 1
-            }
-        }
-        if start < plen {
-            let rem_len = plen - start
-            if rem_len <= MAX_PARTIAL_BYTES {
-                for j in 0..rem_len {
-                    tailer.partial[j] = tailer.partial[start + j]
-                }
-                tailer.partial.truncate(rem_len)
-            } else {
-                tailer.partial.clear()
-            }
-        } else {
-            tailer.partial.clear()
-        }
+        drain_partial_lines(mut tailer, chunk, mut lines)
     }
     .Ok(lines)
 }

@@ -290,6 +290,43 @@ priv fn strip_trailing_mod_tag(raw: str) -> str {
     cur
 }
 
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+priv fn is_signed_digit_at(bytes: [u8], i: u64) -> bool {
+    let b = bytes[i]
+    (b == 43 || b == 45) && i + 1 < bytes.len() && is_ascii_digit_byte(bytes[i + 1])
+}
+
+priv fn skip_number_token(bytes: [u8], start: u64) -> u64 {
+    let n = bytes.len()
+    let i = if is_signed_digit_at(bytes, start) { start + 1 } else { start }
+    while i < n && is_ascii_digit_byte(bytes[i]) {
+        i += 1
+    }
+    if i + 1 < n && bytes[i] == 46 && is_ascii_digit_byte(bytes[i + 1]) {
+        i += 1
+        while i < n && is_ascii_digit_byte(bytes[i]) {
+            i += 1
+        }
+    }
+    i
+}
+
+priv fn scan_plain_segment(bytes: [u8], start: u64) -> u64 {
+    let n = bytes.len()
+    let i = start + 1
+    while i < n {
+        let nb = bytes[i]
+        if is_ws_byte(nb) || is_ascii_digit_byte(nb) || is_signed_digit_at(bytes, i) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
 priv fn replace_numbers_and_spaces(raw: str) -> str {
     let bytes: [u8] = raw
     let n = bytes.len()
@@ -298,44 +335,22 @@ priv fn replace_numbers_and_spaces(raw: str) -> str {
     let prev_space = true
     while i < n {
         let b = bytes[i]
-        if b == 32 || b == 9 || b == 10 || b == 13 {
+        if is_ws_byte(b) {
             if !prev_space {
                 out.push_byte(' ')
                 prev_space = true
             }
             i += 1
-            continue
-        }
-        let is_signed_num = (b == 43 || b == 45) && i + 1 < n && is_ascii_digit_byte(bytes[i + 1])
-        if is_ascii_digit_byte(b) || is_signed_num {
-            if is_signed_num {
-                i += 1
-            }
-            while i < n && is_ascii_digit_byte(bytes[i]) {
-                i += 1
-            }
-            if i + 1 < n && bytes[i] == 46 && is_ascii_digit_byte(bytes[i + 1]) {
-                i += 1
-                while i < n && is_ascii_digit_byte(bytes[i]) {
-                    i += 1
-                }
-            }
+        } else if is_ascii_digit_byte(b) || is_signed_digit_at(bytes, i) {
+            i = skip_number_token(bytes, i)
             out.push_byte('#')
             prev_space = false
-            continue
+        } else {
+            let end = scan_plain_segment(bytes, i)
+            out.push_bytes(bytes[i..end])
+            i = end
+            prev_space = false
         }
-        let seg_start = i
-        i += 1
-        while i < n {
-            let nb = bytes[i]
-            let next_signed = (nb == 43 || nb == 45) && i + 1 < n && is_ascii_digit_byte(bytes[i + 1])
-            if nb == 32 || nb == 9 || nb == 10 || nb == 13 || is_ascii_digit_byte(nb) || next_signed {
-                break
-            }
-            i += 1
-        }
-        out.push_bytes(bytes[seg_start..i])
-        prev_space = false
     }
     let s = (try out.to_str()).ok() ?? ""
     s.trim().clone()

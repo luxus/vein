@@ -17,16 +17,29 @@ priv fn make_stub_client(move routes: Vec<http.StubRoute>) -> http.ClientStubCon
     cfg
 }
 
+priv fn trade_client_loopback(base_url: str, move creds: TradeCredentials) -> Result<TradeClient, TradeError> {
+    let _ = validate_url(base_url, allowed_trade_hosts(), true)?
+    let c = TradeClient.new(move creds)?
+    c.base_url = trim_trailing_slash(base_url)
+    c.allow_loopback_http = true
+    .Ok(c)
+}
+
+priv fn scout_client_loopback(base_url: str) -> Result<Poe2ScoutClient, TradeError> {
+    let _ = validate_url(base_url, allowed_scout_hosts(), true)?
+    .Ok(Poe2ScoutClient {
+        base_url: trim_trailing_slash(base_url)
+        allow_loopback_http: true
+    })
+}
+
 priv fn make_loopback_trade_client(auto_retry_429: bool) -> Result<TradeClient, TradeError> {
-    let c = TradeClient.with_base_url_for_loopback(
+    let c = trade_client_loopback(
         "http://127.0.0.1:18080",
         TradeCredentials { poesessid: .Some("test_sess") },
     )?
-    if auto_retry_429 {
-        .Ok(c.with_auto_retry_429(true))
-    } else {
-        .Ok(c)
-    }
+    c.auto_retry_429 = auto_retry_429
+    .Ok(c)
 }
 
 test "mock-http: 401 returns SessionExpired even with non-UTF-8 body" {
@@ -286,7 +299,7 @@ test "mock-http: search_and_fetch_with_currency succeeds end-to-end and detects 
 }
 
 test "mock-http: poe2scout history 200, 302 redirect, and 500 error paths" {
-    let .Ok(client) = Poe2ScoutClient.with_base_url_for_loopback("http://127.0.0.1:18081") else {
+    let .Ok(client) = scout_client_loopback("http://127.0.0.1:18081") else {
         assert false
         return
     }
@@ -386,14 +399,8 @@ test "mock-http: legacy cookie get-characters excludes PoE 1 chars and flags OAu
         assert res.needs_oauth_for_poe2
         assert res.source_label == "Session Cookie (filtered to poe2)"
 
-        let .Ok(compat) = fetch_poe2_characters(mut client, creds) else {
-            assert false
-            return
-        }
-        assert compat.len() == 0
-
         let reqs = http.ClientStubCtrl.requests()
-        assert reqs.len() == 2
+        assert reqs.len() == 1
         assert reqs[0].url.contains("realm=poe2")
     }
 }
@@ -438,7 +445,7 @@ test "mock-http: OAuth /character/poe2 sends Bearer header and keeps PoE 2 chars
     ])
     provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
         let empty_creds = TradeCredentials {}
-        let .Ok(client) = TradeClient.with_base_url_for_loopback("http://127.0.0.1:18080", empty_creds.clone()) else {
+        let .Ok(client) = trade_client_loopback("http://127.0.0.1:18080", empty_creds.clone()) else {
             assert false
             return
         }
@@ -495,25 +502,19 @@ test "mock-http: account filters exclude pc and omitted realm and keep poe2" {
         assert res.filters[1].id == "f4"
         assert res.excluded_non_poe2 == 2
 
-        let .Ok(compat) = fetch_account_filters(mut client, creds) else {
-            assert false
-            return
-        }
-        assert compat.len() == 2
-
         let empty_creds = TradeCredentials {}
-        let .Ok(oauth_client) = TradeClient.with_base_url_for_loopback("http://127.0.0.1:18080", empty_creds.clone()) else {
+        let .Ok(oauth_client) = trade_client_loopback("http://127.0.0.1:18080", empty_creds.clone()) else {
             assert false
             return
         }
-        let .Ok(oauth_res) = fetch_account_filters_with_oauth(mut oauth_client, empty_creds, .Some("tok_filter")) else {
+        let .Ok(oauth_res) = fetch_account_filters_detailed(mut oauth_client, empty_creds, .Some("tok_filter")) else {
             assert false
             return
         }
-        assert oauth_res.len() == 2
+        assert oauth_res.filters.len() == 2
         let reqs = http.ClientStubCtrl.requests()
-        assert reqs.len() == 3
-        assert reqs[2].url.ends_with("/item-filter")
-        assert reqs[2].headers.get("Authorization") is .Some("Bearer tok_filter")
+        assert reqs.len() == 2
+        assert reqs[1].url.ends_with("/item-filter")
+        assert reqs[1].headers.get("Authorization") is .Some("Bearer tok_filter")
     }
 }

@@ -103,6 +103,16 @@ pub fn extract_anoint_find_term(
     .None
 }
 
+priv fn sanitize_opt_term(raw: Option<str>) -> Option<str> {
+    let .Some(text) = raw else { return .None }
+    sanitize_find_term(text)
+}
+
+priv fn sanitize_base_opt_term(raw: Option<str>) -> Option<str> {
+    let .Some(text) = raw else { return .None }
+    sanitize_find_term(strip_superior_prefix(text))
+}
+
 /// Extracts a sanitized, length-capped (`<= 64` chars) `Ctrl+Alt+F` stash/passive-tree search term.
 /// Prefers `localized_name` when `item.detected_lang` is non-English.
 pub fn extract_find_term(
@@ -113,44 +123,26 @@ pub fn extract_find_term(
 
     if item.rarity is .Some(.Unique) {
         if non_en {
-            if item.localized_name is .Some(loc) {
-                if sanitize_find_term(loc) is .Some(clean) {
-                    return .Some(clean)
-                }
-            }
-        }
-        if item.name is .Some(n) {
-            if sanitize_find_term(n) is .Some(clean) {
+            if sanitize_opt_term(item.localized_name) is .Some(clean) {
                 return .Some(clean)
             }
         }
-        if item.base_type is .Some(bt) {
-            if sanitize_find_term(bt) is .Some(clean) {
-                return .Some(clean)
-            }
+        return match sanitize_opt_term(item.name) {
+            .Some(n) => .Some(n)
+            .None => sanitize_opt_term(item.base_type)
         }
-        return .None
     }
 
     if is_find_base_type_item(item) {
         if non_en {
-            if item.localized_name is .Some(loc) {
-                if sanitize_find_term(strip_superior_prefix(loc)) is .Some(clean) {
-                    return .Some(clean)
-                }
-            }
-        }
-        if item.base_type is .Some(bt) {
-            if sanitize_find_term(strip_superior_prefix(bt)) is .Some(clean) {
+            if sanitize_base_opt_term(item.localized_name) is .Some(clean) {
                 return .Some(clean)
             }
         }
-        if item.name is .Some(n) {
-            if sanitize_find_term(strip_superior_prefix(n)) is .Some(clean) {
-                return .Some(clean)
-            }
+        return match sanitize_base_opt_term(item.base_type) {
+            .Some(b) => .Some(b)
+            .None => sanitize_base_opt_term(item.name)
         }
-        return .None
     }
 
     extract_anoint_find_term(item, anoint_db)

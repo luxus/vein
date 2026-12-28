@@ -1,5 +1,97 @@
 namespace vein_app
 
+@derive(Copy)
+priv struct LoopRuntime {
+    pub is_resident: bool
+    pub is_visible: bool
+    pub pending_deadline_ms: Option<u64> = .None
+    pub mini_toast_deadline_ms: Option<u64> = .None
+    pub copy_in_flight: bool = false
+}
+
+priv fn hide_or_quit(mut rt: LoopRuntime, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    rt.pending_deadline_ms = .None
+    if rt.is_resident {
+        sh.set_visible(false)
+        rt.is_visible = false
+        false
+    } else {
+        true
+    }
+}
+
+priv fn show_screen_trigger(mut model: Model, mut sh: ui.Window, mut rt: LoopRuntime, screen: Screen, focus_search: bool) needs { ui.WindowHost } {
+    model.screen = screen
+    if focus_search { model.focus_search_field = true }
+    if !rt.is_visible {
+        sh.set_visible(true)
+        rt.is_visible = true
+    }
+}
+
+priv fn resolve_trigger_held(held_override: Vec<vein_platform.ModifierKey>, spec: Option<str>) -> Vec<vein_platform.ModifierKey> {
+    if !held_override.is_empty() { held_override } else { held_modifiers_for_spec(spec) }
+}
+
+priv fn dispatch_price_check_trigger(
+    command: vein_platform.TriggerCommand,
+    held_override: Vec<vein_platform.ModifierKey>,
+    mut model: Model,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    mut sh: ui.Window,
+    mut rt: LoopRuntime,
+) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+    rt.mini_toast_deadline_ms = .None
+    if rt.is_visible && model.screen is .Popup {
+        return hide_or_quit(mut rt, mut sh)
+    }
+    let is_hotkey = !held_override.is_empty() || command is .PriceCheckHold || command is .PriceCheckLocked
+    if std.os.target() is .Windows && is_hotkey && rt.is_visible && !vein_platform.win_is_poe2_foreground() {
+        return false
+    }
+    let spec = if command is .PriceCheckHold { model.settings.hotkey_hold.clone() } else { model.settings.hotkey_locked.clone() }
+    let held = resolve_trigger_held(held_override, spec)
+    model.active_request_seq += 1
+    rt.copy_in_flight = true
+    let _ = cmd_tx.try_send(.CopyAndCheckItem {
+        settings: model.settings.clone()
+        held_modifiers: held
+        seq: model.active_request_seq
+    })
+    false
+}
+
+priv fn dispatch_chat_command_trigger(model: Model, id: str, cmd_tx: std.sync.Sink<WorkerCmd>) {
+    for i in 0..model.settings.chat_commands.len() {
+        let entry = model.settings.chat_commands[i]
+        if entry.id == id {
+            let resolved = if model.recent_whisper is .Some(w) {
+                let sender = vein_core.clean_whisper_sender(w.from)
+                entry.command.replace("@last", sender)
+            } else {
+                entry.command.clone()
+            }
+            let _ = cmd_tx.try_send(.InjectChat { text: resolved.clone(), label: resolved, submit: entry.submit })
+            return
+        }
+    }
+}
+
+priv fn dispatch_regex_hotkey_trigger(mut model: Model, id: str, cmd_tx: std.sync.Sink<WorkerCmd>, mut sh: ui.Window) needs { ui.WindowHost } {
+    for i in 0..model.settings.regex_hotkeys.len() {
+        let entry = model.settings.regex_hotkeys[i]
+        if entry.id == id {
+            if entry.paste {
+                let _ = cmd_tx.try_send(.InjectPaste { text: entry.pattern.clone(), label: entry.label.clone() })
+            } else {
+                let _ = sh.clipboard_write(entry.pattern)
+                model.toast = "Copied regex: ${entry.label}"
+            }
+            return
+        }
+    }
+}
+
 priv fn dispatch_trigger_command(
     command: vein_platform.TriggerCommand,
     held_override: Vec<vein_platform.ModifierKey>,
@@ -7,192 +99,89 @@ priv fn dispatch_trigger_command(
     cmd_tx: std.sync.Sink<WorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
     mut sh: ui.Window,
-    is_resident: bool,
-    mut is_visible: bool,
-    mut pending_deadline_ms: Option<u64>,
-    mut mini_toast_deadline_ms: Option<u64>,
-    mut copy_in_flight: bool,
+    mut rt: LoopRuntime,
 ) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
-    let should_quit = false
     match command {
         .PriceCheck | .PriceCheckLocked | .PriceCheckHold => {
-            mini_toast_deadline_ms = .None
-            if is_visible && model.screen is .Popup {
-                pending_deadline_ms = .None
-                if is_resident {
-                    sh.set_visible(false)
-                    is_visible = false
-                } else {
-                    should_quit = true
-                }
-            } else {
-                let is_hotkey = !held_override.is_empty() || command is .PriceCheckHold || command is .PriceCheckLocked
-                if std.os.target() is .Windows && is_hotkey && is_visible && !vein_platform.win_is_poe2_foreground() {
-                    return false
-                }
-                let held = if !held_override.is_empty() {
-                    held_override
-                } else {
-                    let spec = if command is .PriceCheckHold {
-                        model.settings.hotkey_hold.clone()
-                    } else {
-                        model.settings.hotkey_locked.clone()
-                    }
-                    held_modifiers_for_spec(spec)
-                }
-                model.active_request_seq += 1
-                copy_in_flight = true
-                let _ = cmd_tx.try_send(.CopyAndCheckItem {
-                    settings: model.settings.clone()
-                    held_modifiers: held
-                    seq: model.active_request_seq
-                })
-            }
+            return dispatch_price_check_trigger(command, held_override, mut model, cmd_tx, mut sh, mut rt)
         }
-        .PriceCheckHoldRelease => {}
+        .PriceCheckHoldRelease | .Ping => {}
         .FindItem => {
-            let held = if !held_override.is_empty() {
-                held_override
-            } else {
-                held_modifiers_for_spec(.Some(model.settings.hotkey_find_item.clone()))
-            }
-            let _ = cmd_tx.try_send(.FindAndSearchItem {
-                settings: model.settings.clone()
-                held_modifiers: held
-            })
+            let held = resolve_trigger_held(held_override, .Some(model.settings.hotkey_find_item.clone()))
+            let _ = cmd_tx.try_send(.FindAndSearchItem { settings: model.settings.clone(), held_modifiers: held })
         }
         .OpenWiki => {
-            let held = if !held_override.is_empty() {
-                held_override
-            } else {
-                held_modifiers_for_spec(.Some(model.settings.hotkey_open_wiki.clone()))
-            }
-            let _ = cmd_tx.try_send(.HoverOpenExternal {
-                kind: 0u8
-                held_modifiers: held
-                restore_clipboard: model.settings.restore_clipboard
-            })
+            let held = resolve_trigger_held(held_override, .Some(model.settings.hotkey_open_wiki.clone()))
+            let _ = cmd_tx.try_send(.HoverOpenExternal { kind: 0u8, held_modifiers: held, restore_clipboard: model.settings.restore_clipboard })
         }
         .OpenCoe => {
-            let held = if !held_override.is_empty() {
-                held_override
-            } else {
-                held_modifiers_for_spec(.Some(model.settings.hotkey_open_coe.clone()))
-            }
-            let _ = cmd_tx.try_send(.HoverOpenExternal {
-                kind: 1u8
-                held_modifiers: held
-                restore_clipboard: model.settings.restore_clipboard
-            })
+            let held = resolve_trigger_held(held_override, .Some(model.settings.hotkey_open_coe.clone()))
+            let _ = cmd_tx.try_send(.HoverOpenExternal { kind: 1u8, held_modifiers: held, restore_clipboard: model.settings.restore_clipboard })
         }
         .StashScrollLeft => {
             if model.settings.stash_scroll_enabled {
-                let go_left = !model.settings.stash_scroll_reverse
-                let _ = cmd_tx.try_send(.StashScroll { go_left })
+                let _ = cmd_tx.try_send(.StashScroll { go_left: !model.settings.stash_scroll_reverse })
             }
         }
         .StashScrollRight => {
             if model.settings.stash_scroll_enabled {
-                let go_left = model.settings.stash_scroll_reverse
-                let _ = cmd_tx.try_send(.StashScroll { go_left })
+                let _ = cmd_tx.try_send(.StashScroll { go_left: model.settings.stash_scroll_reverse })
             }
         }
         .ToggleOverlay => {
-            mini_toast_deadline_ms = .None
-            pending_deadline_ms = .None
-            is_visible = !is_visible
-            sh.set_visible(is_visible)
+            rt.mini_toast_deadline_ms = .None
+            rt.pending_deadline_ms = .None
+            rt.is_visible = !rt.is_visible
+            sh.set_visible(rt.is_visible)
         }
         .ItemSearch => {
-            mini_toast_deadline_ms = .None
-            if is_visible && model.screen is .Search {
-                pending_deadline_ms = .None
-                if is_resident {
-                    sh.set_visible(false)
-                    is_visible = false
-                } else {
-                    should_quit = true
-                }
-            } else {
-                model.screen = .Search
-                model.focus_search_field = true
-                if !is_visible {
-                    sh.set_visible(true)
-                    is_visible = true
-                }
-            }
+            rt.mini_toast_deadline_ms = .None
+            if rt.is_visible && model.screen is .Search { return hide_or_quit(mut rt, mut sh) }
+            show_screen_trigger(mut model, mut sh, mut rt, .Search, true)
         }
         .Settings => {
-            mini_toast_deadline_ms = .None
-            if is_visible && model.screen is .Settings {
-                pending_deadline_ms = .None
-                if is_resident {
-                    sh.set_visible(false)
-                    is_visible = false
-                } else {
-                    should_quit = true
-                }
-            } else {
-                model.screen = .Settings
-                if !is_visible {
-                    sh.set_visible(true)
-                    is_visible = true
-                }
-            }
+            rt.mini_toast_deadline_ms = .None
+            if rt.is_visible && model.screen is .Settings { return hide_or_quit(mut rt, mut sh) }
+            show_screen_trigger(mut model, mut sh, mut rt, .Settings, false)
         }
         .ToggleWidgets => {
-            mini_toast_deadline_ms = .None
-            if !is_visible {
+            rt.mini_toast_deadline_ms = .None
+            if !rt.is_visible {
                 model.widgets_open = true
                 model.widgets.stopwatch.auto_split_on_zone = model.settings.stopwatch_auto_split
                 sh.set_visible(true)
-                is_visible = true
+                rt.is_visible = true
             } else {
                 apply_widget_msg(mut model, .ToggleModal)
             }
         }
-        .StopwatchToggle => {
-            apply_widget_msg(mut model, .StopwatchToggle)
-        }
-        .StopwatchReset => {
-            apply_widget_msg(mut model, .StopwatchReset)
-        }
-        .ReloadCredentials => {
-            let _ = bg_tx.try_send(.ReloadCredentials)
-        }
-        .Quit => should_quit = true
-        .ChatCommand(id) => {
-            for i in 0..model.settings.chat_commands.len() {
-                let entry = model.settings.chat_commands[i]
-                if entry.id == id {
-                    let resolved = if model.recent_whisper is .Some(w) {
-                        let sender = vein_core.clean_whisper_sender(w.from)
-                        entry.command.replace("@last", sender)
-                    } else {
-                        entry.command.clone()
-                    }
-                    let _ = cmd_tx.try_send(.InjectChat { text: resolved.clone(), label: resolved, submit: entry.submit })
-                    break
-                }
-            }
-        }
-        .RegexHotkey(id) => {
-            for i in 0..model.settings.regex_hotkeys.len() {
-                let entry = model.settings.regex_hotkeys[i]
-                if entry.id == id {
-                    if entry.paste {
-                        let _ = cmd_tx.try_send(.InjectPaste { text: entry.pattern.clone(), label: entry.label.clone() })
-                    } else {
-                        let _ = sh.clipboard_write(entry.pattern)
-                        model.toast = "Copied regex: ${entry.label}"
-                    }
-                    break
-                }
-            }
-        }
-        .Ping => {}
+        .StopwatchToggle => apply_widget_msg(mut model, .StopwatchToggle)
+        .StopwatchReset => apply_widget_msg(mut model, .StopwatchReset)
+        .ReloadCredentials => { let _ = bg_tx.try_send(.ReloadCredentials) }
+        .Quit => return true
+        .ChatCommand(id) => dispatch_chat_command_trigger(model, id, cmd_tx)
+        .RegexHotkey(id) => dispatch_regex_hotkey_trigger(mut model, id, cmd_tx, mut sh)
     }
-    should_quit
+    false
+}
+
+priv fn gamepad_action_to_msg(action: vein_platform.GamepadAction, screen: Screen) -> Option<Msg> {
+    match action {
+        .NavUp => .Some(.NavUp)
+        .NavDown => .Some(.NavDown)
+        .NavLeft => .Some(.NavLeft)
+        .NavRight => .Some(.NavRight)
+        .Confirm => .Some(.NavConfirm)
+        .Cancel => .Some(.DismissPopup)
+        .TogglePrimary => .Some(if screen is .Popup { .TriggerSearch } else { .OpenBrowser })
+        .PrevSection => .Some(.NavPrevScreen)
+        .NextSection => .Some(.NavNextScreen)
+        .ScrollUp => .Some(.ScrollActivePane(-72.0))
+        .ScrollDown => .Some(.ScrollActivePane(72.0))
+        .TriggerLeft => .Some(.AdjustActiveModRoll(-0.05))
+        .TriggerRight => .Some(.AdjustActiveModRoll(0.05))
+        _ => .None
+    }
 }
 
 priv fn dispatch_gamepad_action(
@@ -205,7 +194,6 @@ priv fn dispatch_gamepad_action(
 ) -> bool needs { ui.WindowHost } {
     match action {
         .PriceCheckChord => {
-            // Background PoE 2 chord (default Back+RB): trigger PriceCheckLocked with fallback toast
             model.active_request_seq += 1
             copy_in_flight = true
             let _ = cmd_tx.try_send(.CopyAndCheckItemWithFallback {
@@ -237,82 +225,153 @@ priv fn dispatch_gamepad_action(
             model = apply(move model, .Go(.Wealth))
             return true
         }
-        .NavUp => {
-            if is_visible {
-                model = apply(move model, .NavUp)
+        _ => {}
+    }
+    if !is_visible { return false }
+    if gamepad_action_to_msg(action, model.screen) is .Some(msg) {
+        model = apply(move model, move msg)
+        return true
+    }
+    false
+}
+
+priv fn check_clipboard_item_effect(
+    mut model: Model,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    mut sh: ui.Window,
+    open_popup: bool,
+) needs { ui.WindowHost } {
+    let clip = sh.clipboard_read() ?? ""
+    if vein_platform.looks_like_poe2_item(clip) {
+        if open_popup { model.screen = .Popup }
+        model.active_request_seq += 1
+        let _ = cmd_tx.try_send(.CheckText {
+            text: clip
+            settings: model.settings.clone()
+            seq: model.active_request_seq
+        })
+    } else {
+        model.toast = "Clipboard does not contain a PoE 2 item"
+    }
+}
+
+priv fn move_window_delta_effect(
+    dx: f32,
+    dy: f32,
+    mut sh: ui.Window,
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    my_pid: Option<i64>,
+    mut win_x: f32,
+    mut win_y: f32,
+) needs { ui.WindowHost, vein_platform.LinuxNative } {
+    let idx = std.f32.round(dx).to_i32()
+    let idy = std.f32.round(dy).to_i32()
+    if idx == 0 && idy == 0 { return }
+    win_x += idx.to_f32()
+    win_y += idy.to_f32()
+    if hypr_client is .Some(client) && my_pid is .Some(pid) {
+        client.move_window_relative(pid, idx, idy)
+    } else {
+        let _ = sh.set_panel_origin(win_x, win_y)
+    }
+}
+
+priv struct DrainCtx {
+    pub hypr_client: Option<vein_platform.HyprlandClient> = .None
+    pub my_pid: Option<i64> = .None
+    pub win_x: f32 = 0.0
+    pub win_y: f32 = 0.0
+    pub scroll_changed: bool = false
+}
+
+priv fn apply_one_effect(
+    move eff: Effect,
+    mut model: Model,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    bg_tx: std.sync.Sink<BgWorkerCmd>,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+    mut rt: LoopRuntime,
+    mut ctx: DrainCtx,
+) -> bool needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    match move eff {
+        .CloseApp => {
+            rt.mini_toast_deadline_ms = .None
+            if rt.is_resident {
+                rt.pending_deadline_ms = .None
+                sh.set_visible(false)
+                rt.is_visible = false
+            } else {
                 return true
             }
         }
-        .NavDown => {
-            if is_visible {
-                model = apply(move model, .NavDown)
-                return true
+        .DispatchHotkey(id) => {
+            if hotkey_id_to_trigger(id, model.settings) is .Some(cmd) {
+                if dispatch_trigger_command(cmd, [], mut model, cmd_tx, bg_tx, mut sh, mut rt) {
+                    return true
+                }
             }
         }
-        .NavLeft => {
-            if is_visible {
-                model = apply(move model, .NavLeft)
-                return true
+        .RefreshClipboard => check_clipboard_item_effect(mut model, cmd_tx, mut sh, false)
+        .PasteClipboardItem => check_clipboard_item_effect(mut model, cmd_tx, mut sh, true)
+        .MoveWindowDelta { dx, dy } => move_window_delta_effect(dx, dy, mut sh, ctx.hypr_client, ctx.my_pid, mut ctx.win_x, mut ctx.win_y)
+        .RunPriceSearch { request, league, max_fetch, currency, seq } => {
+            let _ = cmd_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq })
+        }
+        .TravelHideout { listing_id, token, referer } => {
+            let _ = cmd_tx.try_send(.TravelHideout { listing_id, token, referer })
+        }
+        .OpenUrl { url } => { let _ = bg_tx.try_send(.OpenUrl { url }) }
+        .CopyText { text, toast } => {
+            let _ = sh.clipboard_write(text)
+            model.toast = toast
+        }
+        .SaveSettings => { let _ = bg_tx.try_send(.SaveSettings { settings: model.settings.clone() }) }
+        .FetchLeagues => { let _ = bg_tx.try_send(.FetchLeagues) }
+        .RefreshEconomy { league, force } => { let _ = bg_tx.try_send(.RefreshEconomy { league, force }) }
+        .FetchIcons { urls } => { let _ = bg_tx.try_send(.FetchIcons { urls }) }
+        .FetchItemHistory { item_id, item_name, league, currency } => {
+            let _ = bg_tx.try_send(.FetchItemHistory { item_id, item_name, league, currency })
+        }
+        .RequestMlEstimate { raw_text, league, seq } => {
+            let _ = bg_tx.try_send(.RequestMlEstimate { raw_text, league, seq })
+        }
+        .SaveCredentials { poesessid, cf_clearance, user_agent } => {
+            let creds = vein_trade.TradeCredentials {
+                poesessid: if poesessid.trim().is_empty() { .None } else { .Some(poesessid.trim().clone()) }
+                cf_clearance: if cf_clearance.trim().is_empty() { .None } else { .Some(cf_clearance.trim().clone()) }
+                user_agent: if user_agent.trim().is_empty() { vein_trade.DEFAULT_USER_AGENT } else { user_agent.trim().clone() }
+                source: .Some("manual")
+            }
+            let _ = bg_tx.try_send(.SaveCredentials { creds })
+        }
+        .PasteCurl => {
+            let raw = sh.clipboard_read() ?? ""
+            if raw.trim().is_empty() { model.toast = "Clipboard is empty" } else { let _ = bg_tx.try_send(.PasteCurl { raw }) }
+        }
+        .CheckUpdates { auto_download } => { let _ = bg_tx.try_send(.CheckUpdates { auto_download }) }
+        .DownloadUpdate { version, asset, notes_url } => { let _ = bg_tx.try_send(.DownloadUpdate { version, asset, notes_url }) }
+        .InstallUpdate { staged_path, asset_name } => { let _ = bg_tx.try_send(.InstallUpdate { staged_path, asset_name }) }
+        .RegisterChromeHost => { let _ = bg_tx.try_send(.RegisterChromeHost) }
+        .ReloadLootFilter { path } => { let _ = cmd_tx.try_send(.ReloadLootFilter { path }) }
+        .SyncAccount { league } => { let _ = bg_tx.try_send(.SyncAccount { league }) }
+        .LoadWealth { league } => { let _ = bg_tx.try_send(.LoadWealth { league }) }
+        .SaveWealthSnapshot { league, snapshot } => { let _ = bg_tx.try_send(.SaveWealthSnapshot { league, snapshot }) }
+        .SaveNotes { text } => { let _ = bg_tx.try_send(.SaveNotes { text }) }
+        .LoadCheatSheetImage { path } => { let _ = bg_tx.try_send(.LoadCheatSheetImage { path }) }
+        .InjectChat { text, label, submit } => { let _ = cmd_tx.try_send(.InjectChat { text, label, submit }) }
+        .InjectPaste { text, label } => { let _ = cmd_tx.try_send(.InjectPaste { text, label }) }
+        .SetScrollOffset { key, target_y, most } => {
+            let cur_y = scene.scroll_of(ui.Id { bits: key })
+            if scene.eph.scroll_by(ui.Id { bits: key }, target_y - cur_y, most, scene.now_ns) {
+                ctx.scroll_changed = true
             }
         }
-        .NavRight => {
-            if is_visible {
-                model = apply(move model, .NavRight)
-                return true
-            }
-        }
-        .Confirm => {
-            if is_visible {
-                model = apply(move model, .NavConfirm)
-                return true
-            }
-        }
-        .Cancel => {
-            if is_visible {
-                model = apply(move model, .DismissPopup)
-                return true
-            }
-        }
-        .TogglePrimary => {
-            if is_visible {
-                model = if model.screen is .Popup { apply(move model, .TriggerSearch) } else { apply(move model, .OpenBrowser) }
-                return true
-            }
-        }
-        .PrevSection => {
-            if is_visible {
-                model = apply(move model, .NavPrevScreen)
-                return true
-            }
-        }
-        .NextSection => {
-            if is_visible {
-                model = apply(move model, .NavNextScreen)
-                return true
-            }
-        }
-        .ScrollUp => {
-            if is_visible {
-                model = apply(move model, .ScrollActivePane(-72.0))
-                return true
-            }
-        }
-        .ScrollDown => {
-            if is_visible {
-                model = apply(move model, .ScrollActivePane(72.0))
-                return true
-            }
-        }
-        .TriggerLeft => {
-            if is_visible {
-                model = apply(move model, .AdjustActiveModRoll(-0.05))
-                return true
-            }
-        }
-        .TriggerRight => {
-            if is_visible {
-                model = apply(move model, .AdjustActiveModRoll(0.05))
-                return true
+        .ScrollByDelta { key, delta_y } => {
+            if find_scroll_metric(model.scroll_metrics.view_of(), key) is .Some(m) {
+                if scene.eph.scroll_by(ui.Id { bits: key }, delta_y, m.most, scene.now_ns) {
+                    ctx.scroll_changed = true
+                }
             }
         }
     }
@@ -325,175 +384,21 @@ priv fn drain_effects(
     bg_tx: std.sync.Sink<BgWorkerCmd>,
     mut sh: ui.Window,
     mut scene: ui.Scene<Msg>,
-    is_resident: bool,
-    mut is_visible: bool,
-    mut pending_deadline_ms: Option<u64>,
-    mut mini_toast_deadline_ms: Option<u64>,
-    mut copy_in_flight: bool,
+    mut rt: LoopRuntime,
     hypr_client: Option<vein_platform.HyprlandClient>,
     my_pid: Option<i64>,
     mut win_x: f32,
     mut win_y: f32,
 ) -> (bool, bool) needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let effects = std.mem.replace(mut model.pending_effects, [])
+    let ctx = DrainCtx { hypr_client: hypr_client.clone(), my_pid, win_x, win_y }
     let should_quit = false
-    let scroll_changed = false
     for eff in move effects {
-        match move eff {
-            .CloseApp => {
-                mini_toast_deadline_ms = .None
-                if is_resident {
-                    pending_deadline_ms = .None
-                    sh.set_visible(false)
-                    is_visible = false
-                } else {
-                    should_quit = true
-                }
-            }
-            .DispatchHotkey(id) => {
-                if hotkey_id_to_trigger(id, model.settings) is .Some(cmd) {
-                    if dispatch_trigger_command(cmd, [], mut model, cmd_tx, bg_tx, mut sh, is_resident, mut is_visible, mut pending_deadline_ms, mut mini_toast_deadline_ms, mut copy_in_flight) {
-                        should_quit = true
-                    }
-                }
-            }
-            .RefreshClipboard => {
-                let clip = sh.clipboard_read() ?? ""
-                if vein_platform.looks_like_poe2_item(clip) {
-                    model.active_request_seq += 1
-                    let _ = cmd_tx.try_send(.CheckText {
-                        text: clip
-                        settings: model.settings.clone()
-                        seq: model.active_request_seq
-                    })
-                } else {
-                    model.toast = "Clipboard does not contain a PoE 2 item"
-                }
-            }
-            .PasteClipboardItem => {
-                let clip = sh.clipboard_read() ?? ""
-                if vein_platform.looks_like_poe2_item(clip) {
-                    model.screen = .Popup
-                    model.active_request_seq += 1
-                    let _ = cmd_tx.try_send(.CheckText {
-                        text: clip
-                        settings: model.settings.clone()
-                        seq: model.active_request_seq
-                    })
-                } else {
-                    model.toast = "Clipboard does not contain a PoE 2 item"
-                }
-            }
-            .MoveWindowDelta { dx, dy } => {
-                let idx = std.f32.round(dx).to_i32()
-                let idy = std.f32.round(dy).to_i32()
-                if idx != 0 || idy != 0 {
-                    if hypr_client is .Some(client) && my_pid is .Some(pid) {
-                        client.move_window_relative(pid, idx, idy)
-                        win_x += idx.to_f32()
-                        win_y += idy.to_f32()
-                    } else {
-                        win_x += idx.to_f32()
-                        win_y += idy.to_f32()
-                        let _ = sh.set_panel_origin(win_x, win_y)
-                    }
-                }
-            }
-            .RunPriceSearch { request, league, max_fetch, currency, seq } => {
-                let _ = cmd_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq })
-            }
-            .TravelHideout { listing_id, token, referer } => {
-                let _ = cmd_tx.try_send(.TravelHideout { listing_id, token, referer })
-            }
-            .OpenUrl { url } => {
-                let _ = bg_tx.try_send(.OpenUrl { url })
-            }
-            .CopyText { text, toast } => {
-                let _ = sh.clipboard_write(text)
-                model.toast = toast
-            }
-            .SaveSettings => {
-                let _ = bg_tx.try_send(.SaveSettings { settings: model.settings.clone() })
-            }
-            .FetchLeagues => {
-                let _ = bg_tx.try_send(.FetchLeagues)
-            }
-            .RefreshEconomy { league, force } => {
-                let _ = bg_tx.try_send(.RefreshEconomy { league, force })
-            }
-            .FetchIcons { urls } => {
-                let _ = bg_tx.try_send(.FetchIcons { urls })
-            }
-            .FetchItemHistory { item_id, item_name, league, currency } => {
-                let _ = bg_tx.try_send(.FetchItemHistory { item_id, item_name, league, currency })
-            }
-            .SaveCredentials { poesessid, cf_clearance, user_agent } => {
-                let creds = vein_trade.TradeCredentials {
-                    poesessid: if poesessid.trim().is_empty() { .None } else { .Some(poesessid.trim().clone()) }
-                    cf_clearance: if cf_clearance.trim().is_empty() { .None } else { .Some(cf_clearance.trim().clone()) }
-                    user_agent: if user_agent.trim().is_empty() { vein_trade.DEFAULT_USER_AGENT } else { user_agent.trim().clone() }
-                    source: .Some("manual")
-                }
-                let _ = bg_tx.try_send(.SaveCredentials { creds })
-            }
-            .PasteCurl => {
-                let raw = sh.clipboard_read() ?? ""
-                if raw.trim().is_empty() {
-                    model.toast = "Clipboard is empty"
-                } else {
-                    let _ = bg_tx.try_send(.PasteCurl { raw })
-                }
-            }
-            .CheckUpdates { auto_download } => {
-                let _ = bg_tx.try_send(.CheckUpdates { auto_download })
-            }
-            .DownloadUpdate { version, asset, notes_url } => {
-                let _ = bg_tx.try_send(.DownloadUpdate { version, asset, notes_url })
-            }
-            .InstallUpdate { staged_path, asset_name } => {
-                let _ = bg_tx.try_send(.InstallUpdate { staged_path, asset_name })
-            }
-            .RegisterChromeHost => {
-                let _ = bg_tx.try_send(.RegisterChromeHost)
-            }
-            .ReloadLootFilter { path } => {
-                let _ = cmd_tx.try_send(.ReloadLootFilter { path })
-            }
-            .SyncAccount { league } => {
-                let _ = bg_tx.try_send(.SyncAccount { league })
-            }
-            .LoadWealth { league } => {
-                let _ = bg_tx.try_send(.LoadWealth { league })
-            }
-            .SaveWealthSnapshot { league, snapshot } => {
-                let _ = bg_tx.try_send(.SaveWealthSnapshot { league, snapshot })
-            }
-            .SaveNotes { text } => {
-                let _ = bg_tx.try_send(.SaveNotes { text })
-            }
-            .LoadCheatSheetImage { path } => {
-                let _ = bg_tx.try_send(.LoadCheatSheetImage { path })
-            }
-            .InjectChat { text, label, submit } => {
-                let _ = cmd_tx.try_send(.InjectChat { text, label, submit })
-            }
-            .InjectPaste { text, label } => {
-                let _ = cmd_tx.try_send(.InjectPaste { text, label })
-            }
-            .SetScrollOffset { key, target_y, most } => {
-                let cur_y = scene.scroll_of(ui.Id { bits: key })
-                if scene.eph.scroll_by(ui.Id { bits: key }, target_y - cur_y, most, scene.now_ns) {
-                    scroll_changed = true
-                }
-            }
-            .ScrollByDelta { key, delta_y } => {
-                if find_scroll_metric(model.scroll_metrics.view_of(), key) is .Some(m) {
-                    if scene.eph.scroll_by(ui.Id { bits: key }, delta_y, m.most, scene.now_ns) {
-                        scroll_changed = true
-                    }
-                }
-            }
+        if apply_one_effect(move eff, mut model, cmd_tx, bg_tx, mut sh, mut scene, mut rt, mut ctx) {
+            should_quit = true
         }
     }
-    (should_quit, scroll_changed)
+    win_x = ctx.win_x
+    win_y = ctx.win_y
+    (should_quit, ctx.scroll_changed)
 }

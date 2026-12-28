@@ -49,6 +49,34 @@ priv fn is_secret_delim(b: u8) -> bool {
     b == ';' || b == '&' || b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '"' || b == '\'' || b == ',' || b == '}'
 }
 
+priv fn matches_bytes_at(low_b: [u8], key_b: [u8], pos: u64) -> bool {
+    if pos + key_b.len() > low_b.len() { return false }
+    for j in 0..key_b.len() {
+        if low_b[pos + j] != key_b[j] { return false }
+    }
+    true
+}
+
+priv fn redact_after_key(raw: [u8], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let n = raw.len()
+    let i = start
+    while i < n && (raw[i] == ' ' || raw[i] == '\t') {
+        out.push_byte(raw[i])
+        i += 1
+    }
+    if i >= n || (raw[i] != '=' && raw[i] != ':') { return i }
+    out.push_byte(raw[i])
+    i += 1
+    while i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '"' || raw[i] == '\'') {
+        out.push_byte(raw[i])
+        i += 1
+    }
+    let val_start = i
+    while i < n && !is_secret_delim(raw[i]) { i += 1 }
+    if i > val_start { out.push_str("[REDACTED]") }
+    i
+}
+
 priv fn redact_key_value(input: str, key: str) -> str {
     let low = vein_core.ascii_lower_str(input)
     let key_low = vein_core.ascii_lower_str(key)
@@ -63,43 +91,13 @@ priv fn redact_key_value(input: str, key: str) -> str {
     let out = std.bytes.Bytes.with_capacity(n)
     let i: u64 = 0
     while i < n {
-        if i + klen <= n {
-            let matched = for j in 0..klen {
-                if low_b[i + j] != key_b[j] {
-                    break false
-                }
-            } else {
-                true
-            }
-            if matched {
-                out.push_bytes(raw[i..i + klen])
-                i += klen
-                // Skip optional spaces and separator (`=` or `:`)
-                while i < n && (raw[i] == ' ' || raw[i] == '\t') {
-                    out.push_byte(raw[i])
-                    i += 1
-                }
-                if i < n && (raw[i] == '=' || raw[i] == ':') {
-                    out.push_byte(raw[i])
-                    i += 1
-                    while i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '"' || raw[i] == '\'') {
-                        out.push_byte(raw[i])
-                        i += 1
-                    }
-                    let val_start = i
-                    while i < n && !is_secret_delim(raw[i]) {
-                        i += 1
-                    }
-                    if i > val_start {
-                        out.push_str("[REDACTED]")
-                    }
-                    continue
-                }
-                continue
-            }
+        if matches_bytes_at(low_b, key_b, i) {
+            out.push_bytes(raw[i..i + klen])
+            i = redact_after_key(raw, i + klen, mut out)
+        } else {
+            out.push_byte(raw[i])
+            i += 1
         }
-        out.push_byte(raw[i])
-        i += 1
     }
     (try out.to_str()).ok() ?? input.clone()
 }

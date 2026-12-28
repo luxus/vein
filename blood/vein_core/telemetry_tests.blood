@@ -163,7 +163,7 @@ test "telemetry FSM covers campaign, maps, earnings, trials, bosses, reminders, 
     let tel = SessionTelemetry.new()
     tel.set_currency_rate("exalted", 0.01)
     tel.record_waystone_danger_tags(["Reflect", "No Regen"])
-    assert tel.last_waystone_danger_tags().len() == 2
+    assert tel.waystone_dangers.len() == 2
 
     // Campaign zone & level-up
     tel.apply_event(.ZoneGenerating { area_id: "G2_1_Town", level: 20, seed: 1, ts: .None })
@@ -195,8 +195,7 @@ test "telemetry FSM covers campaign, maps, earnings, trials, bosses, reminders, 
     assert tel.map_deaths == 1u32
     assert tel.deathless_streak == 0u32
 
-    // Earnings: priced drop + TradeAccepted whisper; ETradeRpc is activity-only
-    tel.record_priced_drop(200.0, "exalted")
+    // Earnings: TradeAccepted whisper; ETradeRpc is activity-only
     tel.apply_event(.IncomingTradeWhisper {
         from: "Buyer"
         item_name: "Ring"
@@ -210,7 +209,7 @@ test "telemetry FSM covers campaign, maps, earnings, trials, bosses, reminders, 
     tel.apply_event(.ETradeRpc { action: "sync", ts: .None })
     assert tel.etrade_activity_count == 1u32
     assert tel.trade_sales_count == 1u32
-    assert f64_abs(tel.total_earnings_div() - 5.0) < 1e-6
+    assert f64_abs(tel.total_earnings_div() - 3.0) < 1e-6
 
     // Trials & Bosses
     tel.apply_event(.ZoneGenerating { area_id: "Sanctum_Floor1", level: 80, seed: 5, ts: .None })

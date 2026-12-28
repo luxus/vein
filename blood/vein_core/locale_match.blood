@@ -46,6 +46,29 @@ pub fn LocaleStrings.match_flag(ls: LocaleStrings, line: str, mut item: ParsedIt
     false
 }
 
+priv fn classify_mod_origin(head: str, ls: LocaleStrings, is_pre: bool, is_suf: bool) -> ModOrigin {
+    if contains_any(head, ls.mod_fractured_tokens) || head.contains("Fractured") { return .Fractured }
+    if contains_any(head, ls.mod_desecrated_tokens) || head.contains("Desecrated") { return .Desecrated }
+    if contains_any(head, ls.mod_rune_tokens) || head.contains("Rune") { return .Rune }
+    if contains_any(head, ls.mod_implicit_tokens) || head.contains("Implicit") { return .Implicit }
+    if contains_any(head, ls.mod_corrupted_tokens) || head.contains("Corrupted") || head.contains("Corruption") { return .Corrupted }
+    if contains_any(head, ls.mod_enchant_tokens) || head.contains("Enchant") { return .Enchant }
+    if contains_any(head, ls.mod_crafted_tokens) || head.contains("Crafted") { return .Crafted }
+    if is_pre { return .Prefix }
+    if is_suf { return .Suffix }
+    .Explicit
+}
+
+priv fn parse_mod_tier(head: str, tier_tokens: [str]) -> Option<u32> {
+    for i in 0..tier_tokens.len() {
+        if str_split_once(head, tier_tokens[i]) is .Some((_, rest)) {
+            if parse_first_u32_any(rest) is .Some(t) { return .Some(t) }
+        }
+    }
+    let (_, rest) = str_split_once(head, "Tier:") ?? return .None
+    parse_first_u32_any(rest)
+}
+
 pub fn LocaleStrings.parse_mod_info(ls: LocaleStrings, line: str) -> (ModOrigin, Option<AffixSlot>, Option<u32>, Option<str>) {
     let s1 = str_strip_prefix(line, "{") ?? line
     let s2 = str_strip_suffix(s1, "}") ?? s1
@@ -56,17 +79,7 @@ pub fn LocaleStrings.parse_mod_info(ls: LocaleStrings, line: str) -> (ModOrigin,
     }
     let is_pre = contains_any(head, ls.mod_prefix_tokens) || head.contains("Prefix")
     let is_suf = contains_any(head, ls.mod_suffix_tokens) || head.contains("Suffix")
-    let origin: ModOrigin = if contains_any(head, ls.mod_fractured_tokens) || head.contains("Fractured") { .Fractured }
-        else if contains_any(head, ls.mod_desecrated_tokens) || head.contains("Desecrated") { .Desecrated }
-        else if contains_any(head, ls.mod_rune_tokens) || head.contains("Rune") { .Rune }
-        else if contains_any(head, ls.mod_implicit_tokens) || head.contains("Implicit") { .Implicit }
-        else if contains_any(head, ls.mod_corrupted_tokens) || head.contains("Corrupted") || head.contains("Corruption") { .Corrupted }
-        else if contains_any(head, ls.mod_enchant_tokens) || head.contains("Enchant") { .Enchant }
-        else if contains_any(head, ls.mod_crafted_tokens) || head.contains("Crafted") { .Crafted }
-        else if is_pre { .Prefix }
-        else if is_suf { .Suffix }
-        else { .Explicit }
-
+    let origin = classify_mod_origin(head, ls, is_pre, is_suf)
     let affix_slot: Option<AffixSlot> = if origin == .Implicit || origin == .Rune || origin == .Enchant || origin == .Corrupted {
         .None
     } else if is_pre {
@@ -76,7 +89,6 @@ pub fn LocaleStrings.parse_mod_info(ls: LocaleStrings, line: str) -> (ModOrigin,
     } else {
         .None
     }
-
     let name: Option<str> = match str_split_once(head, "\"") {
         .Some((_, rest)) => match str_split_once(rest, "\"") {
             .Some((n, _)) => .Some(n)
@@ -84,20 +96,7 @@ pub fn LocaleStrings.parse_mod_info(ls: LocaleStrings, line: str) -> (ModOrigin,
         }
         .None => .None
     }
-
-    let tier: Option<u32> = .None
-    for i in 0..ls.mod_tier_tokens.len() {
-        if str_split_once(head, ls.mod_tier_tokens[i]) is .Some((_, rest)) {
-            tier = parse_first_u32_any(rest)
-            if tier is .Some(_) { break }
-        }
-    }
-    if tier is .None {
-        if str_split_once(head, "Tier:") is .Some((_, rest)) {
-            tier = parse_first_u32_any(rest)
-        }
-    }
-    (origin, affix_slot, tier, name)
+    (origin, affix_slot, parse_mod_tier(head, ls.mod_tier_tokens.view_of()), name)
 }
 
 pub fn parse_first_u32_any(raw: str) -> Option<u32> {
@@ -145,10 +144,6 @@ pub fn LocaleDb.item_count(db: LocaleDb) -> u64 {
     db.items_unique.len() + db.items_base.len() + db.items_gem.len()
 }
 
-pub fn LocaleDb.stat_template_count(db: LocaleDb) -> u64 {
-    db.by_template.len()
-}
-
 priv fn decode_json_key(key_raw: [u8]) -> str {
     let raw = (try std.text.from_utf8_slice(key_raw)).ok() ?? return ""
     if !raw.contains("\\") {
@@ -188,6 +183,51 @@ priv fn push_locale_stat_bucket(
     }
 }
 
+priv fn load_locale_stat_list(
+    cur: std.json.Cursor,
+    mut by_template: Map<str, u64>,
+    mut template_buckets: Vec<Vec<LocaleStatEntry>>,
+) {
+    let sit = cur
+    while (try sit.next_elem()) is .Ok(.Some(el)) {
+        if parse_locale_stat_entry(el) is .Some((key, entry)) {
+            push_locale_stat_bucket(mut by_template, mut template_buckets, key, move entry)
+        }
+    }
+}
+
+priv struct LocaleStatAcc {
+    pub m_text: str = ""
+    pub suffixes: Vec<str> = []
+    pub fixed_value: Option<f64> = .None
+    pub negate: bool = false
+}
+
+priv fn apply_locale_stat_field(ef: std.json.Field, mut acc: LocaleStatAcc) {
+    if ef.key_eq("m") {
+        json_read_str(ef.value, mut acc.m_text)
+    } else if ef.key_eq("s") {
+        read_nonempty_strs(ef.value, mut acc.suffixes)
+    } else if ef.key_eq("v") {
+        if !((try ef.value.kind()) is .Ok(.Null)) {
+            acc.fixed_value = (try ef.value.as_f64()).ok()
+        }
+    } else if ef.key_eq("n") {
+        json_read_bool(ef.value, mut acc.negate)
+    }
+}
+
+priv fn parse_locale_stat_entry(el: std.json.Cursor) -> Option<(str, LocaleStatEntry)> {
+    let acc = LocaleStatAcc {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(ef)) {
+        apply_locale_stat_field(ef, mut acc)
+    }
+    let key = normalize_template_i18n(acc.m_text)
+    if key == "" || acc.suffixes.len() == 0 { return .None }
+    .Some((key, LocaleStatEntry { suffixes: acc.suffixes, fixed_value: acc.fixed_value, negate: acc.negate }))
+}
+
 /// Parses a compact locale JSON file produced by `vein-tool sync-stats`.
 pub fn load_locale_db(lang: GameLang, locale_json: [u8]) -> Option<LocaleDb> {
     if lang == .Auto || lang == .En || locale_json.len() == 0 {
@@ -210,40 +250,7 @@ pub fn load_locale_db(lang: GameLang, locale_json: [u8]) -> Option<LocaleDb> {
         } else if f.key_eq("g") {
             load_name_map(f.value, mut items_gem)
         } else if f.key_eq("s") {
-            let sit = f.value
-            while (try sit.next_elem()) is .Ok(.Some(el)) {
-                let m_text = ""
-                let suffixes: Vec<str> = []
-                let fixed_value: Option<f64> = .None
-                let negate = false
-                let fit = el
-                while (try fit.next_field()) is .Ok(.Some(ef)) {
-                    if ef.key_eq("m") {
-                        m_text = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
-                    } else if ef.key_eq("s") {
-                        let sfit = ef.value
-                        while (try sfit.next_elem()) is .Ok(.Some(se)) {
-                            if (try se.as_str()) is .Ok(sv) && sv != "" {
-                                suffixes.push(sv)
-                            }
-                        }
-                    } else if ef.key_eq("v") {
-                        if !((try ef.value.kind()) is .Ok(.Null)) {
-                            fixed_value = match (try ef.value.as_f64()) { .Ok(v) => .Some(v), .Err(_) => .None }
-                        }
-                    } else if ef.key_eq("n") {
-                        negate = match (try ef.value.as_bool()) { .Ok(v) => v, .Err(_) => false }
-                    }
-                }
-                let key = normalize_template_i18n(m_text)
-                if key == "" || suffixes.len() == 0 { continue }
-                push_locale_stat_bucket(
-                    mut by_template,
-                    mut template_buckets,
-                    key,
-                    LocaleStatEntry { suffixes, fixed_value, negate },
-                )
-            }
+            load_locale_stat_list(f.value, mut by_template, mut template_buckets)
         }
     }
     .Some(LocaleDb {

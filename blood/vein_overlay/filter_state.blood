@@ -32,25 +32,28 @@ priv fn mod_sort_rank(row: ModFilterRow) -> u8 {
     }
 }
 
-/// Builds and stably sorts modifier filter rows grouped by Pseudo (0), Enchant/Corrupted (1),
-/// Implicit (2), Rune (3), Prefix (4), Empty Prefix (5), Suffix (6), Empty Suffix (7), Other (8).
-pub fn build_sorted_mod_rows(
+/// Builds and stably sorts modifier filter rows using declarative `count_groups` and `item_overrides`.
+pub fn build_sorted_mod_rows_with_rules(
     item: vein_core.ParsedItem,
     plan: vein_core.PreselectPlan,
     tolerance: f64,
     anointment_db: Option<vein_core.AnointmentDb>,
+    rules: vein_core.SmartRuleSet,
 ) -> Vec<ModFilterRow> {
-    let defaults = vein_core.default_count_groups()
-    build_sorted_mod_rows_with_groups(item, plan, tolerance, anointment_db, defaults.view_of())
+    let dup_prefixes: Vec<str> = match vein_core.find_item_override(item, rules.item_overrides.view_of()) {
+        .Some(ov) => ov.count_duplicate_option_prefixes
+        .None => []
+    }
+    build_sorted_mod_rows_inner(item, plan, tolerance, anointment_db, rules.count_groups.view_of(), dup_prefixes.view_of())
 }
 
-/// Builds and stably sorts modifier filter rows using caller-supplied declarative `count_groups`.
-pub fn build_sorted_mod_rows_with_groups(
+priv fn build_sorted_mod_rows_inner(
     item: vein_core.ParsedItem,
     plan: vein_core.PreselectPlan,
     tolerance: f64,
     anointment_db: Option<vein_core.AnointmentDb>,
     count_groups: [vein_core.CountGroupRuleDef],
+    dup_option_prefixes: [str],
 ) -> Vec<ModFilterRow> {
     let is_unique = item.rarity is .Some(.Unique)
     let has_advanced_mods = item.has_advanced_mods
@@ -59,7 +62,7 @@ pub fn build_sorted_mod_rows_with_groups(
 
     // Include ALL pseudo mods (not just preselected ones).
     for i in 0..plan.pseudo_mods.len() {
-        unsorted.push(ModFilterRow.from_pseudo(plan.pseudo_mods[i], tolerance))
+        unsorted.push(ModFilterRow.from_pseudo_with_mode(plan.pseudo_mods[i], tolerance, is_unique))
     }
 
     for i in 0..item.modifiers.len() {
@@ -95,7 +98,8 @@ pub fn build_sorted_mod_rows_with_groups(
     }
 
     // Merge duplicate/hybrid explicit-family rows sharing the same normalized trade2 stat ID.
-    let merged = merge_duplicate_explicit_rows(unsorted, tolerance)
+    let merged_raw = merge_duplicate_explicit_rows(unsorted, tolerance)
+    let merged = collapse_counted_option_rows(move merged_raw, dup_option_prefixes)
 
     // Stable bucket sort for ranks 0..=8 preserving relative order within each group.
     let ranks: Vec<u8> = Vec.with_capacity(merged.len())

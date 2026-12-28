@@ -1,105 +1,104 @@
 namespace vein_app
 
+priv fn render_listing_status_dropdown(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let s = model.settings
+    let ls_open = model.listing_dropdown_open
+    let dd_bg = v.style(ui.Style { bg: .Some(p.well_sheet), pad: ui.Insets.all(6.0) })
+    let opts: [(str, str); 5] = [
+        ("available", "Instant Buyout and In Person"),
+        ("securable", "Instant Buyout"),
+        ("onlineleague", "In Person (Online in League)"),
+        ("online", "In Person (Online)"),
+        ("any", "Any"),
+    ]
+    v.col("listing_dd_panel", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: dd_bg }) { mut v =>
+        for oi in 0..opts.len() {
+            let (oid, olabel) = opts[oi]
+            let active = s.listing_status == oid
+            let kbd_sel = oi == model.settings_listing_dd_cursor
+            let row_st = v.style(ui.Style {
+                bg: .Some(if kbd_sel { p.crimson_wash() } else if active { p.lift } else { ui.Color.clear() })
+                hover_bg: .Some(if active { p.lift } else { p.hover })
+                border: .Some(if kbd_sel { p.crimson_edge() } else { ui.Color.clear() })
+                border_w: if kbd_sel { 1.0 } else { 0.0 }
+                radius: R_ROW
+                pad: ui.Insets.xy(10.0, 0.0)
+                transition: detent_spring()
+            })
+            v.row_ix(oi, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                v.on_click(.SetListing(oid.clone()))
+                v.text("ol", olabel, text_style(mut v, font_ui(12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left), p.text_base))
+                v.spacer("o_sp", .Fill, .Fixed { pt: 1.0 })
+                if active { draw_icon(mut v, "o_chk", .Check, 13.0, p.text_accent) }
+            }
+        }
+    }
+    let _ = ls_open
+}
+
+priv fn render_listing_status_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let s = model.settings
+    let ls_open = model.listing_dropdown_open
+    v.row("r_listing", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        settings_row_copy(mut v, "rl_c", "Listing status", "Default PoE 2 trade availability mode for price checks.", p)
+        let dd_id = v.scope_id().child("listing_dd_trigger")
+        let trig_st = v.style(ui.Style {
+            bg: .Some(p.key)
+            hover_bg: .Some(p.key_hover)
+            pressed_bg: .Some(p.key_press)
+            border: .Some(if ls_open { p.text_accent } else { p.key_edge })
+            border_w: 1.0
+            radius: R_KEY
+            pad: ui.Insets.xy(10.0, 5.0)
+            shadow_blur: 1.2
+            shadow_dy: 1.0
+            shadow_alpha: if p.dark { 0.40 } else { 0.09 }
+            transition: detent_spring()
+            focus_for: dd_id
+        })
+        v.row("listing_dd_trigger", ui.Box { w: .Hug, min_w: 224.0, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: trig_st }) { mut v =>
+            v.on_click(.ToggleListingDropdown)
+            v.text("ls_lbl", vein_overlay.listing_status_full_label(s.listing_status.clone()), text_style(mut v, font_ui(12.5, ui.FACE_MEDIUM, .Left), p.text_base))
+            v.spacer("ls_sp", .Fill, .Fixed { pt: 1.0 })
+            draw_icon(mut v, "ls_chev", if ls_open { .ChevronDown } else { .ChevronRight }, 13.0, p.text_muted)
+        }
+    }
+    if ls_open {
+        divider_h(mut v, "d_ls_dd", p)
+        render_listing_status_dropdown(model, p, mut v)
+    }
+}
+
+priv fn render_auto_search_row(s: vein_platform.AppSettings, p: Palette, mut v: ui.View<Msg>) {
+    v.row("r_auto", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        settings_row_copy(mut v, "ra_c", "Auto search", "Delay lets you adjust filters or cancel before querying trade2.", p)
+        let is_inst = s.auto_search_mode == "instant"
+        let is_500 = s.auto_search_mode == "delay" && s.auto_search_delay_ms <= 750
+        let is_1000 = s.auto_search_mode == "delay" && s.auto_search_delay_ms > 750
+        let is_manual = s.auto_search_mode == "manual"
+        v.row("seg_auto", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+            segment_btn(mut v, "as_i", "Instant", is_inst, p, .SetAutoSearch("instant"))
+            segment_btn(mut v, "as_5", "0.5s", is_500, p, .SetAutoSearch("delay_500"))
+            segment_btn(mut v, "as_10", "1.0s", is_1000, p, .SetAutoSearch("delay_1000"))
+            segment_btn(mut v, "as_m", "Manual", is_manual, p, .SetAutoSearch("manual"))
+        }
+    }
+}
+
 priv fn render_integration_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let s = model.settings
     v.col("sec_integration", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
         settings_section_header(mut v, "ih", .Sliders, "Price Check Defaults", model.smart_rules_status, p)
         v.col("int_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
-            // Listing status (all 5 official PoE 2 trade2 options)
-            let ls_open = model.listing_dropdown_open
-            let ls_label = vein_overlay.listing_status_full_label(s.listing_status.clone())
-            v.row("r_listing", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rl_c", "Listing status", "Default PoE 2 trade availability mode for price checks.", p)
-                let dd_id = v.scope_id().child("listing_dd_trigger")
-                let trig_st = v.style(ui.Style {
-                    bg: .Some(p.key)
-                    hover_bg: .Some(p.key_hover)
-                    pressed_bg: .Some(p.key_press)
-                    border: .Some(if ls_open { p.text_accent } else { p.key_edge })
-                    border_w: 1.0
-                    radius: R_KEY
-                    pad: ui.Insets.xy(10.0, 5.0)
-                    shadow_blur: 1.2
-                    shadow_dy: 1.0
-                    shadow_alpha: if p.dark { 0.40 } else { 0.09 }
-                    transition: detent_spring()
-                    focus_for: dd_id
-                })
-                v.row("listing_dd_trigger", ui.Box { w: .Hug, min_w: 224.0, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: trig_st }) { mut v =>
-                    v.on_click(.ToggleListingDropdown)
-                    v.text("ls_lbl", ls_label, text_style(mut v, font_ui(12.5, ui.FACE_MEDIUM, .Left), p.text_base))
-                    v.spacer("ls_sp", .Fill, .Fixed { pt: 1.0 })
-                    draw_icon(mut v, "ls_chev", if ls_open { .ChevronDown } else { .ChevronRight }, 13.0, p.text_muted)
-                }
-            }
-            if ls_open {
-                divider_h(mut v, "d_ls_dd", p)
-                let dd_bg = v.style(ui.Style {
-                    bg: .Some(p.well_sheet)
-                    pad: ui.Insets.all(6.0)
-                })
-                let opts: [(str, str); 5] = [
-                    ("available", "Instant Buyout and In Person"),
-                    ("securable", "Instant Buyout"),
-                    ("onlineleague", "In Person (Online in League)"),
-                    ("online", "In Person (Online)"),
-                    ("any", "Any"),
-                ]
-                v.col("listing_dd_panel", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: dd_bg }) { mut v =>
-                    for oi in 0..opts.len() {
-                        let (oid, olabel) = opts[oi]
-                        let active = s.listing_status == oid
-                        let kbd_sel = oi == model.settings_listing_dd_cursor
-                        let row_st = v.style(ui.Style {
-                            bg: .Some(if kbd_sel { p.crimson_wash() } else if active { p.lift } else { ui.Color.clear() })
-                            hover_bg: .Some(if active { p.lift } else { p.hover })
-                            border: .Some(if kbd_sel { p.crimson_edge() } else { ui.Color.clear() })
-                            border_w: if kbd_sel { 1.0 } else { 0.0 }
-                            radius: R_ROW
-                            pad: ui.Insets.xy(10.0, 0.0)
-                            transition: detent_spring()
-                        })
-                        v.row_ix(oi, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
-                            v.on_click(.SetListing(oid.clone()))
-                            v.text("ol", olabel, text_style(mut v, font_ui(12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left), p.text_base))
-                            v.spacer("o_sp", .Fill, .Fixed { pt: 1.0 })
-                            if active {
-                                draw_icon(mut v, "o_chk", .Check, 13.0, p.text_accent)
-                            }
-                        }
-                    }
-                }
-            }
+            render_listing_status_row(model, p, mut v)
             divider_h(mut v, "d_i1", p)
-
-            // Auto search
-            v.row("r_auto", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "ra_c", "Auto search", "Delay lets you adjust filters or cancel before querying trade2.", p)
-                let is_inst = s.auto_search_mode == "instant"
-                let is_500 = s.auto_search_mode == "delay" && s.auto_search_delay_ms <= 750
-                let is_1000 = s.auto_search_mode == "delay" && s.auto_search_delay_ms > 750
-                let is_manual = s.auto_search_mode == "manual"
-                v.row("seg_auto", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
-                    segment_btn(mut v, "as_i", "Instant", is_inst, p, .SetAutoSearch("instant"))
-                    segment_btn(mut v, "as_5", "0.5s", is_500, p, .SetAutoSearch("delay_500"))
-                    segment_btn(mut v, "as_10", "1.0s", is_1000, p, .SetAutoSearch("delay_1000"))
-                    segment_btn(mut v, "as_m", "Manual", is_manual, p, .SetAutoSearch("manual"))
-                }
-            }
+            render_auto_search_row(s, p, mut v)
             divider_h(mut v, "d_i2", p)
-
-            // Fill stat values
             v.row("r_fill", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "rf_c", "Fill stat values", "Pre-fills modifier minimums with ±% tolerance or exact value.", p)
                 v.row("fill_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     if s.stat_fill_mode != "exact" {
-                        v.field(
-                            "settings_stat_pct",
-                            "Stat fill tolerance percent",
-                            "${s.stat_fill_percent}",
-                            ui.FieldSpec { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) },
-                            |move text| .SetStatFillPercent(move text),
-                        )
+                        v.field("settings_stat_pct", "Stat fill tolerance percent", "${s.stat_fill_percent}", ui.FieldSpec { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) }, |move text| .SetStatFillPercent(move text))
                         v.text("pct_sym", "%", text_style(mut v, font_desc(), p.text_muted))
                     }
                     v.row("seg_fill", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
@@ -109,16 +108,8 @@ priv fn render_integration_section(model: Model, p: Palette, mut v: ui.View<Msg>
                 }
             }
             divider_h(mut v, "d_i3", p)
-
-            // Rules preset (EE2 parity vs Vein Smart)
             v.row("r_rules_preset", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(
-                    mut v,
-                    "rrp_c",
-                    "Rules preset",
-                    "Vein Smart adds weighted scoring, Magic/Normal base auto-select, and roll-percentile filters; EE2 Parity mirrors Exiled Exchange 2 defaults.",
-                    p,
-                )
+                settings_row_copy(mut v, "rrp_c", "Rules preset", "Vein Smart adds weighted scoring, Magic/Normal base auto-select, and roll-percentile filters; EE2 Parity mirrors Exiled Exchange 2 defaults.", p)
                 let is_ee2 = vein_platform.normalize_rules_preset(s.rules_preset.clone()) == "ee2"
                 v.row("seg_rules", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
                     segment_btn(mut v, "rp_smart", "Vein Smart", !is_ee2, p, .SetRulesPreset("smart"))

@@ -1,0 +1,149 @@
+namespace vein_app
+
+priv struct GlowBuffers {
+    pub need_full: bool
+    pub need_core: bool
+    pub need_mid: bool
+    pub need_outer: bool
+    pub full: Vec<u8> = []
+    pub core: Vec<u8> = []
+    pub mid: Vec<u8> = []
+    pub outer: Vec<u8> = []
+}
+
+priv fn push_rgba_zero(mut buf: Vec<u8>) {
+    buf.push(0u8)
+    buf.push(0u8)
+    buf.push(0u8)
+    buf.push(0u8)
+}
+
+priv fn push_glow_pixel_clamped(mut buf: Vec<u8>, r: u8, g: i32, b: i32, a: f32) {
+    let gg = if g > 255 { 255 } else { g }
+    let bb = if b > 255 { 255 } else { b }
+    buf.push(r)
+    buf.push(gg.to_u8())
+    buf.push(bb.to_u8())
+    buf.push(glow_byte(a))
+}
+
+priv fn push_glow_zero_pixel(mut bufs: GlowBuffers) {
+    if bufs.need_full { push_rgba_zero(mut bufs.full) }
+    if bufs.need_core { push_rgba_zero(mut bufs.core) }
+    if bufs.need_mid { push_rgba_zero(mut bufs.mid) }
+    if bufs.need_outer { push_rgba_zero(mut bufs.outer) }
+}
+
+priv fn push_glow_lit_pixel(
+    mut bufs: GlowBuffers,
+    r: i32,
+    g: i32,
+    b: i32,
+    a: i32,
+    excess: i32,
+    dist: f32,
+) {
+    let raw_k = (excess - 24).to_f32() / 145.0
+    let boosted = if r > 235 && g > 130 { raw_k + 0.35 } else { raw_k }
+    let k = if boosted < 0.0 { 0.0 } else if boosted > 1.0 { 1.0 } else { boosted }
+    let af = a.to_f32() / 255.0
+    if bufs.need_full {
+        push_glow_pixel_clamped(mut bufs.full, 255u8, g + 16, b + 24, k * af * 255.0)
+    }
+    if bufs.need_core {
+        let wm = 1.0 - glow_smoothstep(0.11, 0.27, dist)
+        push_glow_pixel_clamped(mut bufs.core, 255u8, g + 42, b + 38, k * wm * af * 255.0)
+    }
+    if bufs.need_mid {
+        let wm = glow_smoothstep(0.10, 0.24, dist) * (1.0 - glow_smoothstep(0.36, 0.54, dist))
+        push_glow_pixel_clamped(mut bufs.mid, 255u8, g + 20, b + 24, k * wm * af * 255.0)
+    }
+    if bufs.need_outer {
+        let wm = glow_smoothstep(0.34, 0.52, dist)
+        push_glow_pixel_clamped(mut bufs.outer, 248u8, g + 10, b + 16, k * wm * af * 255.0)
+    }
+}
+
+priv fn build_glow_buffers(rgba: [u8], w: u64, h: u64, mut bufs: GlowBuffers) {
+    let wf = if w > 1 { (w - 1).to_f32() } else { 1.0 }
+    let hf = if h > 1 { (h - 1).to_f32() } else { 1.0 }
+    for py in 0..h {
+        let ny = py.to_f32() / hf
+        let dy = (ny - 0.72) * 0.92
+        let row_off = py * w * 4
+        for px in 0..w {
+            let idx = row_off + px * 4
+            if idx + 3 >= rgba.len() { break }
+            let r = rgba[idx].to_i32()
+            let g = rgba[idx + 1].to_i32()
+            let b = rgba[idx + 2].to_i32()
+            let a = rgba[idx + 3].to_i32()
+            let mg = if g > b { g } else { b }
+            let excess = if r > mg { r - mg } else { 0 }
+            if a > 0 && excess > 24 {
+                let dx = (px.to_f32() / wf - 0.50) * 1.15
+                let dist = glow_sqrt_pos(dx * dx + dy * dy)
+                push_glow_lit_pixel(mut bufs, r, g, b, a, excess, dist)
+            } else {
+                push_glow_zero_pixel(mut bufs)
+            }
+        }
+    }
+}
+
+priv fn has_all_brand_logos(store: IconGpuStore) -> bool {
+    store.get("brand:vein") is .Some(_)
+        && store.get("brand:vein_glow") is .Some(_)
+        && store.get("brand:vein_glow_core") is .Some(_)
+        && store.get("brand:vein_glow_mid") is .Some(_)
+        && store.get("brand:vein_glow_outer") is .Some(_)
+}
+
+priv fn load_brand_logo_bytes() -> Option<(Vec<u8>, u64, u64)> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let roots = data_search_roots()
+    let cands: Vec<str> = []
+    for i in 0..roots.len() {
+        if !roots[i].is_empty() {
+            cands.push(std.path.join(roots[i].clone(), "vein-logo.png"))
+        }
+    }
+    cands.push("packaging/vein.png")
+    cands.push("../packaging/vein.png")
+    for i in 0..cands.len() {
+        if (try std.sys.Fs.read_regular_bounded(cands[i], 2 * 1024 * 1024)) is .Ok(bytes) {
+            if decode_icon_rgba(bytes.view_of()) is .Some(decoded) {
+                return .Some(decoded)
+            }
+        }
+    }
+    .None
+}
+
+pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if has_all_brand_logos(store) { return }
+    let .Some((rgba, w, h)) = load_brand_logo_bytes() else { return }
+    if store.get("brand:vein") is .None {
+        store.insert("brand:vein", sh.upload_image(rgba.view_of(), w, h))
+    }
+    let need_full = store.get("brand:vein_glow") is .None
+    let need_core = store.get("brand:vein_glow_core") is .None
+    let need_mid = store.get("brand:vein_glow_mid") is .None
+    let need_outer = store.get("brand:vein_glow_outer") is .None
+    if !(need_full || need_core || need_mid || need_outer) { return }
+    let total = w * h * 4
+    let bufs = GlowBuffers {
+        need_full
+        need_core
+        need_mid
+        need_outer
+        full: if need_full { Vec.with_capacity(total) } else { [] }
+        core: if need_core { Vec.with_capacity(total) } else { [] }
+        mid: if need_mid { Vec.with_capacity(total) } else { [] }
+        outer: if need_outer { Vec.with_capacity(total) } else { [] }
+    }
+    build_glow_buffers(rgba.view_of(), w, h, mut bufs)
+    if bufs.need_full { store.insert("brand:vein_glow", sh.upload_image(bufs.full.view_of(), w, h)) }
+    if bufs.need_core { store.insert("brand:vein_glow_core", sh.upload_image(bufs.core.view_of(), w, h)) }
+    if bufs.need_mid { store.insert("brand:vein_glow_mid", sh.upload_image(bufs.mid.view_of(), w, h)) }
+    if bufs.need_outer { store.insert("brand:vein_glow_outer", sh.upload_image(bufs.outer.view_of(), w, h)) }
+}

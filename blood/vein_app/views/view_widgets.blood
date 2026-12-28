@@ -105,7 +105,7 @@ pub fn render_widgets_modal(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
     let tabs: [WidgetTab; 6] = [.Stopwatch, .Regex, .CheatSheet, .Notepad, .History, .Telemetry]
 
     v.stack("widgets_modal_scrim", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
-        v.on_input { move ev =>
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
             match ev.kind {
                 .Down { button, .. } => if button is .Left { .Send(.Widget(.CloseModal)) } else { .Pass }
                 _ => .Pass
@@ -420,6 +420,43 @@ priv fn contains_ascii_ci(items: [str], target: str) -> bool {
     false
 }
 
+priv fn render_cheat_sheet_pins_card(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let pinned = model.settings.pinned_cheat_sheet_images
+    v.col("cs_pins_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
+        v.row("cp_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("t", "Pinned Local Images (${pinned.len()} / ${vein_platform.MAX_PINNED_CHEAT_SHEET_IMAGES})", text_style(mut v, font_section(), p.text_base))
+            v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("h", "PNG / WebP · max 8 MiB", text_style(mut v, font_meta(), p.text_faint))
+        }
+        v.row("cp_add", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.field(
+                "cp_path",
+                "Path to local cheat-sheet image (PNG or WebP)",
+                model.widgets.pin_image_input,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
+                |move t| .Widget(.SetPinImageInput(move t)),
+            )
+            btn_primary(mut v, "cp_btn", "Pin", p, .Widget(.AddPinnedImage))
+        }
+        for pi in 0..pinned.len() {
+            let img_path = pinned[pi]
+            let img_opt = model.icons.get("sheet:$img_path")
+            let err_opt = model.widgets.sheet_image_errors.get_cloned(img_path)
+            v.col("cp_item_$pi", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                v.row("hdr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("p", vein_overlay.clip_line(img_path.clone(), 58), text_style(mut v, font_mono(), p.text_muted))
+                    v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                    if err_opt is .Some(e) { status_pill(mut v, "err", vein_overlay.clip_line(e, 24), .Danger, p) }
+                    else if img_opt is .None { status_pill(mut v, "ld", "Loading…", .Muted, p) }
+                    icon_btn_danger(mut v, "rm", .Trash, p, .Widget(.RemovePinnedImage(pi)))
+                }
+                if img_opt is .Some(img_id) { v.image("img", ui.Size { w: 620.0, h: 240.0 }, img_id) }
+            }
+            if pi + 1 < pinned.len() { divider_h(mut v, "cp_d_$pi", p) }
+        }
+    }
+}
+
 priv fn render_cheat_sheet_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let sheets = vein_overlay.default_poe2_cheat_sheets()
     let active_id = vein_platform.normalize_cheat_sheet_id(model.settings.active_cheat_sheet)
@@ -441,9 +478,7 @@ priv fn render_cheat_sheet_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
 
     for si in 0..sheets.len() {
         let sh = sheets[si]
-        if sh.id != active_id {
-            continue
-        }
+        if sh.id != active_id { continue }
         v.col("cs_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
             v.col("cs_hdr", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                 v.text("t", sh.title.clone(), text_style(mut v, font_section(), p.text_base))
@@ -458,64 +493,16 @@ priv fn render_cheat_sheet_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     }
                     v.col("v_col", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                         v.text_box("val", row.value.clone(), .Fill, .Hug, text_style(mut v, font_desc(), p.text_base))
-                        if !row.note.is_empty() {
-                            v.text_box("note", row.note.clone(), .Fill, .Hug, text_style(mut v, font_meta(), p.text_faint))
-                        }
+                        if !row.note.is_empty() { v.text_box("note", row.note.clone(), .Fill, .Hug, text_style(mut v, font_meta(), p.text_faint)) }
                     }
                 }
-                if ri + 1 < sh.rows.len() {
-                    divider_h(mut v, "csrd_$ri", p)
-                }
+                if ri + 1 < sh.rows.len() { divider_h(mut v, "csrd_$ri", p) }
             }
         }
         break
     }
 
-    // Pinned local images strip
-    let pinned = model.settings.pinned_cheat_sheet_images
-    v.col("cs_pins_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
-        v.row("cp_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.text("t", "Pinned Local Images (${pinned.len()} / ${vein_platform.MAX_PINNED_CHEAT_SHEET_IMAGES})", text_style(mut v, font_section(), p.text_base))
-            v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
-            v.text("h", "PNG / WebP · max 8 MiB", text_style(mut v, font_meta(), p.text_faint))
-        }
-        v.row("cp_add", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            v.field(
-                "cp_path",
-                "Path to local cheat-sheet image (PNG or WebP)",
-                model.widgets.pin_image_input,
-                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                |move t| .Widget(.SetPinImageInput(move t)),
-            )
-            btn_primary(mut v, "cp_btn", "Pin", p, .Widget(.AddPinnedImage))
-        }
-        if !pinned.is_empty() {
-            for pi in 0..pinned.len() {
-                let img_path = pinned[pi]
-                let store_key = "sheet:$img_path"
-                let img_opt = model.icons.get(store_key)
-                let err_opt = model.widgets.sheet_image_errors.get_cloned(img_path)
-                v.col("cp_item_$pi", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                    v.row("hdr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("p", vein_overlay.clip_line(img_path.clone(), 58), text_style(mut v, font_mono(), p.text_muted))
-                        v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
-                        if err_opt is .Some(e) {
-                            status_pill(mut v, "err", vein_overlay.clip_line(e, 24), .Danger, p)
-                        } else if img_opt is .None {
-                            status_pill(mut v, "ld", "Loading…", .Muted, p)
-                        }
-                        icon_btn_danger(mut v, "rm", .Trash, p, .Widget(.RemovePinnedImage(pi)))
-                    }
-                    if img_opt is .Some(img_id) {
-                        v.image("img", ui.Size { w: 620.0, h: 240.0 }, img_id)
-                    }
-                }
-                if pi + 1 < pinned.len() {
-                    divider_h(mut v, "cp_d_$pi", p)
-                }
-            }
-        }
-    }
+    render_cheat_sheet_pins_card(model, p, mut v)
 }
 
 priv fn render_notepad_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {

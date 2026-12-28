@@ -33,18 +33,8 @@ test "streaming sha256 matches NIST vectors across block boundaries and chunked 
     assert sh.finish_hex() == single
 }
 
-test "base64url encodes RFC 4648 vectors without padding" {
-    assert base64url_encode("") == ""
-    assert base64url_encode("f") == "Zg"
-    assert base64url_encode("fo") == "Zm8"
-    assert base64url_encode("foo") == "Zm9v"
-    assert base64url_encode("foobar") == "Zm9vYmFy"
-    assert base64url_encode([0xfbu8, 0xffu8, 0xfeu8]) == "-__-"
-}
-
-test "url encoding, decoding, and github path prefix checks" {
+test "url encoding and github path prefix checks" {
     assert encode_path_segment("Dawn of the Hunt/1") == "Dawn%20of%20the%20Hunt%2F1"
-    assert decode_query_component("hello+world%21%2Fok") == "hello world!/ok"
     assert url_has_path_prefix(
         "https://github.com/luxus/vein/releases/download/v0.7.1/vein.AppImage",
         "github.com",
@@ -98,42 +88,6 @@ test "account auth modes, RFC 7636 PKCE S256 vector, authorize url, and callback
     let oauth_state = AccountState.from_credentials(cookie_creds, .Some("tok_abc"))
     assert oauth_state.mode == .OAuthPkce
     assert oauth_state.oauth_token_present
-
-    // RFC 7636 Appendix B test vector.
-    let .Ok(pkce) = pkce_pair_from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") else { assert false }
-    assert pkce.method == "S256"
-    assert pkce.challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-    assert pkce_pair_from_verifier("short").is_err()
-    assert pkce_pair_from_verifier("${repeat_char("a", 43)}!").is_err()
-
-    let cfg = OAuthConfig {
-        client_id: "vein-desktop"
-        redirect_uri: "http://127.0.0.1:41920/callback"
-        scopes: ["account:profile", "account:item_filter"]
-    }
-    let .Ok(auth_url) = build_authorize_url(cfg, pkce, "state_xyz 1") else { assert false }
-    assert auth_url.starts_with("https://www.pathofexile.com/oauth/authorize?response_type=code")
-    assert auth_url.contains("&client_id=vein-desktop")
-    assert auth_url.contains("&scope=account%3Aprofile%20account%3Aitem_filter")
-    assert auth_url.contains("&state=state_xyz%201")
-    assert auth_url.contains("&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
-    assert auth_url.contains("&code_challenge_method=S256")
-
-    let evil_cfg = OAuthConfig {
-        client_id: "vein-desktop"
-        redirect_uri: "http://127.0.0.1:41920/callback"
-        auth_endpoint: "https://evil.example/oauth/authorize"
-    }
-    assert build_authorize_url(evil_cfg, pkce, "s").is_err()
-
-    let cb = parse_callback_params("http://127.0.0.1:41920/callback?code=abc%2F123&state=st+1#frag")
-    assert cb.code is .Some("abc/123")
-    assert cb.state is .Some("st 1")
-    assert cb.error.is_none()
-
-    let err_cb = parse_callback_params("?error=access_denied&error_description=User+cancelled")
-    assert err_cb.error is .Some("access_denied")
-    assert err_cb.error_description is .Some("User cancelled")
 }
 
 test "decodes poe2 characters and account item filters json" {

@@ -1,0 +1,288 @@
+namespace vein_trade
+
+pub const DEFAULT_ML_BASE_URL: str = "https://vein.luxus.ai"
+priv const MAX_ML_BYTES: u64 = 262_144
+priv const DEFAULT_ML_RETRY_AFTER_SECS: u64 = 15
+priv const MAX_ML_RETRY_AFTER_SECS: u64 = 300
+
+priv fn allowed_ml_hosts() -> Vec<str> {
+    ["vein.luxus.ai"]
+}
+
+@derive(std.Json)
+priv struct MlPredictRequest {
+    pub item_text: str
+    pub league: str
+    pub source: str
+}
+
+/// Comparable listing returned alongside a StashSage ML estimate.
+pub struct MlNeighbor {
+    pub item_name: str = ""
+    pub price_exalts: Option<f64> = .None
+    pub price_simple: str = ""
+}
+
+/// Normalized StashSage ML estimate returned by `vein.luxus.ai/api/ml/predict`.
+pub struct MlEstimate {
+    pub cached: bool = false
+    pub request_id: str = ""
+    pub league_id: str = ""
+    pub league_label: str = ""
+    pub predicted_exalts: f64 = 0.0
+    pub bucket: str = ""
+    pub bucket_low_exalts: Option<f64> = .None
+    pub bucket_high_exalts: Option<f64> = .None
+    pub divine_to_exalt: f64 = 0.0
+    pub chaos_to_exalt: f64 = 0.0
+    pub knn_count: u64 = 0
+    pub knn_median_exalts: Option<f64> = .None
+    pub knn_mean_exalts: Option<f64> = .None
+    pub knn_note: str = ""
+    pub training_data_as_of: str = ""
+    pub model_version: str = ""
+    pub neighbors: Vec<MlNeighbor> = []
+}
+
+/// HTTPS client calling Vein's server-side StashSage proxy on `vein.luxus.ai`.
+/// Holds zero API keys; secrets remain strictly inside the Cloudflare Worker.
+pub struct StashSageClient {
+    pub base_url: str
+    pub allow_loopback_http: bool
+}
+
+pub fn StashSageClient.new() -> StashSageClient {
+    StashSageClient {
+        base_url: DEFAULT_ML_BASE_URL
+        allow_loopback_http: false
+    }
+}
+
+priv fn format_exalt_whole(value: f64) -> str {
+    if !std.f64.is_finite(value) || value < 0.0 {
+        return "0"
+    }
+    let rounded = std.f64.round(value).to_u64()
+    "$rounded"
+}
+
+priv fn format_one_decimal(value: f64) -> str {
+    if !std.f64.is_finite(value) || value < 0.0 {
+        return "0.0"
+    }
+    let scaled = std.f64.round(value * 10.0).to_u64()
+    let whole = scaled / 10u64
+    let frac = scaled % 10u64
+    "$whole.$frac"
+}
+
+/// Formats the headline ML estimate using response-scoped conversion rates.
+pub fn MlEstimate.headline_price_label(est: MlEstimate) -> str {
+    let ex_s = format_exalt_whole(est.predicted_exalts)
+    if est.divine_to_exalt > 0.0 && est.predicted_exalts >= est.divine_to_exalt * 0.8 {
+        let div_val = est.predicted_exalts / est.divine_to_exalt
+        let div_s = format_one_decimal(div_val)
+        return "${div_s}d (${ex_s}e)"
+    }
+    "${ex_s}e"
+}
+
+priv fn ml_read_str(cur: std.json.Cursor, mut out: str) {
+    if (try cur.as_str()) is .Ok(s) {
+        out = s.clone()
+    }
+}
+
+priv fn ml_read_opt_f64(cur: std.json.Cursor) -> Option<f64> {
+    if (try cur.as_f64()) is .Ok(v) && std.f64.is_finite(v) {
+        .Some(v)
+    } else {
+        .None
+    }
+}
+
+priv fn ml_parse_neighbors(cur: std.json.Cursor) -> Vec<MlNeighbor> {
+    let out: Vec<MlNeighbor> = []
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if out.len() >= 3 {
+            break
+        }
+        if !((try el.kind()) is .Ok(.Object)) {
+            continue
+        }
+        let n = MlNeighbor {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("item_name") { ml_read_str(f.value, mut n.item_name) }
+            else if f.key_eq("price_exalts") { n.price_exalts = ml_read_opt_f64(f.value) }
+            else if f.key_eq("price_simple") { ml_read_str(f.value, mut n.price_simple) }
+        }
+        out.push(n)
+    }
+    out
+}
+
+priv fn apply_ml_estimate_field_core(f: std.json.Field, mut est: MlEstimate, mut has_pred: bool, mut ok_flag: bool) {
+    if f.key_eq("ok") {
+        if (try f.value.as_bool()) is .Ok(b) { ok_flag = b }
+    } else if f.key_eq("cached") {
+        if (try f.value.as_bool()) is .Ok(b) { est.cached = b }
+    } else if f.key_eq("request_id") { ml_read_str(f.value, mut est.request_id) }
+    else if f.key_eq("league_id") { ml_read_str(f.value, mut est.league_id) }
+    else if f.key_eq("league_label") { ml_read_str(f.value, mut est.league_label) }
+    else if f.key_eq("predicted_exalts") {
+        if ml_read_opt_f64(f.value) is .Some(v) && v >= 0.0 {
+            est.predicted_exalts = v
+            has_pred = true
+        }
+    } else if f.key_eq("bucket") { ml_read_str(f.value, mut est.bucket) }
+    else if f.key_eq("bucket_low_exalts") { est.bucket_low_exalts = ml_read_opt_f64(f.value) }
+    else if f.key_eq("bucket_high_exalts") { est.bucket_high_exalts = ml_read_opt_f64(f.value) }
+}
+
+priv fn apply_ml_estimate_field_knn(f: std.json.Field, mut est: MlEstimate) {
+    if f.key_eq("divine_to_exalt") {
+        if ml_read_opt_f64(f.value) is .Some(v) && v >= 0.0 { est.divine_to_exalt = v }
+    } else if f.key_eq("chaos_to_exalt") {
+        if ml_read_opt_f64(f.value) is .Some(v) && v >= 0.0 { est.chaos_to_exalt = v }
+    } else if f.key_eq("knn_count") {
+        if (try f.value.as_u64()) is .Ok(c) { est.knn_count = c }
+    } else if f.key_eq("knn_median_exalts") { est.knn_median_exalts = ml_read_opt_f64(f.value) }
+    else if f.key_eq("knn_mean_exalts") { est.knn_mean_exalts = ml_read_opt_f64(f.value) }
+    else if f.key_eq("knn_note") { ml_read_str(f.value, mut est.knn_note) }
+    else if f.key_eq("training_data_as_of") { ml_read_str(f.value, mut est.training_data_as_of) }
+    else if f.key_eq("model_version") { ml_read_str(f.value, mut est.model_version) }
+    else if f.key_eq("neighbors") { est.neighbors = ml_parse_neighbors(f.value) }
+}
+
+priv fn apply_ml_estimate_field(f: std.json.Field, mut est: MlEstimate, mut has_pred: bool, mut ok_flag: bool) {
+    apply_ml_estimate_field_core(f, mut est, mut has_pred, mut ok_flag)
+    apply_ml_estimate_field_knn(f, mut est)
+}
+
+/// Parses a normalized `/api/ml/predict` response tolerantly (ignoring unknown fields).
+pub fn parse_ml_estimate_json(body: str) -> Result<MlEstimate, TradeError> {
+    let root = std.json.Cursor.new(body)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err(.ApiError { status: 200, code: .None, message: "invalid ML estimate JSON" })
+    }
+    let est = MlEstimate {}
+    let has_pred = false
+    let ok_flag = true
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        apply_ml_estimate_field(f, mut est, mut has_pred, mut ok_flag)
+    }
+    if !ok_flag {
+        return .Err(.ApiError { status: 200, code: .None, message: "ML estimate returned ok=false" })
+    }
+    if !has_pred {
+        return .Err(.ApiError { status: 200, code: .None, message: "ML estimate missing predicted_exalts" })
+    }
+    .Ok(est)
+}
+
+priv fn clamp_retry_after_secs(secs: u64) -> u64 {
+    if secs == 0 {
+        return DEFAULT_ML_RETRY_AFTER_SECS
+    }
+    if secs > MAX_ML_RETRY_AFTER_SECS {
+        return MAX_ML_RETRY_AFTER_SECS
+    }
+    secs
+}
+
+/// Reads `Retry-After` from HTTP headers first, falling back to JSON `retry_after_secs`.
+pub fn parse_ml_error_retry_after(resp: Response, body: str) -> u64 {
+    if resp.header("Retry-After") is .Some(raw) {
+        let parsed: Option<u64> = try std.num.parse_u64(raw.trim())
+        if parsed is .Some(v) && v > 0 {
+            return clamp_retry_after_secs(v)
+        }
+    }
+    let root = std.json.Cursor.new(body)
+    if (try root.kind()) is .Ok(.Object) {
+        let it = root
+        while (try it.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("retry_after_secs") {
+                if (try f.value.as_u64()) is .Ok(v) && v > 0 {
+                    return clamp_retry_after_secs(v)
+                }
+            }
+        }
+    }
+    DEFAULT_ML_RETRY_AFTER_SECS
+}
+
+priv fn extract_ml_error_message(body: str) -> str {
+    let root = std.json.Cursor.new(body)
+    let message = ""
+    let code = ""
+    if (try root.kind()) is .Ok(.Object) {
+        let it = root
+        while (try it.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("message") { ml_read_str(f.value, mut message) }
+            else if f.key_eq("error") { ml_read_str(f.value, mut code) }
+        }
+    }
+    if !message.trim().is_empty() {
+        return first_chars(message.trim().clone(), 140)
+    }
+    if !code.trim().is_empty() {
+        return first_chars(code.trim().clone(), 80)
+    }
+    first_chars(body.trim().clone(), 140)
+}
+
+/// Requests an on-demand StashSage ML price estimate via Vein's Cloudflare Worker proxy.
+pub fn StashSageClient.predict(
+    client: StashSageClient,
+    item_text: str,
+    league: str,
+) -> Result<MlEstimate, TradeError> needs { http.Client } {
+    let raw_url = "${client.base_url}/api/ml/predict"
+    let hosts = allowed_ml_hosts()
+    let url = validate_url(raw_url, hosts, client.allow_loopback_http)?
+    let req_body = std.json.encode(MlPredictRequest {
+        item_text: item_text.clone()
+        league: league.clone()
+        source: "vein-desktop"
+    })
+    let headers: Vec<(str, str)> = [
+        ("User-Agent", DEFAULT_USER_AGENT),
+        ("Accept", "application/json"),
+    ]
+    let resp = send(Request {
+        method: "POST"
+        url: url
+        headers: headers
+        body: req_body
+        has_body: true
+        is_json_body: true
+        connect_ms: 5_000
+        total_ms: 12_000
+        max_bytes: MAX_ML_BYTES
+        max_redirects: 0
+        allowed_hosts: hosts
+        allow_loopback_http: client.allow_loopback_http
+    })?
+    if resp.is_redirection() {
+        return .Err(.InvalidUrl("refused HTTP redirect (${resp.status}) from ML proxy"))
+    }
+    let is_ok = resp.is_success()
+    let status = resp.status
+    let body = resp.text()?
+    if status == 429 {
+        let retry_after_secs = parse_ml_error_retry_after(resp, body)
+        return .Err(.RateLimited { retry_after_secs, rule: .Some("stashsage") })
+    }
+    if !is_ok {
+        return .Err(.ApiError {
+            status
+            code: .None
+            message: extract_ml_error_message(body)
+        })
+    }
+    parse_ml_estimate_json(body)
+}

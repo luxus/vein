@@ -1,0 +1,546 @@
+namespace vein_app
+
+/// JSONL input record for `vein eval` item-evaluation mode.
+@derive(std.Json)
+pub struct EvalInput {
+    pub id: str
+    pub raw_text: str
+}
+
+/// Flattened modifier filter row emitted inside `EvalOutput`.
+@derive(std.Json)
+pub struct EvalModRow {
+    pub stat_id: Option<str> = .None
+    pub origin: str = ""
+    pub tier: Option<u32> = .None
+    pub mode: str = "off"
+    pub hidden: bool = false
+    pub text: str = ""
+    pub min_text: str = ""
+    pub max_text: str = ""
+    pub use_pseudo_group: bool = false
+    pub pseudo_group_chip: str = ""
+}
+
+/// Compact JSONL output record emitted per `(id, preset)` by `vein eval`.
+@derive(std.Json)
+pub struct EvalOutput {
+    pub id: str
+    pub preset: str
+    pub ok: bool
+    pub error: Option<str> = .None
+    pub elapsed_us: u64 = 0
+    pub item_class: str = ""
+    pub category: str = ""
+    pub rarity: str = ""
+    pub name: str = ""
+    pub base_type: str = ""
+    pub ilvl: u64 = 0
+    pub corrupted: bool = false
+    pub has_advanced_mods: bool = false
+    pub total_mods: u64 = 0
+    pub unmapped_mods: u64 = 0
+    pub included_mods: u64 = 0
+    pub hidden_mods: u64 = 0
+    pub pdps: f64 = 0.0
+    pub edps: f64 = 0.0
+    pub dps: f64 = 0.0
+    pub ar: u64 = 0
+    pub ev: u64 = 0
+    pub es: u64 = 0
+    pub match_base_type: bool = false
+    pub ilvl_included: bool = false
+    pub rarity_filter: str = "any"
+    pub corrupted_filter: str = "any"
+    pub mods: Vec<EvalModRow> = []
+    pub relax_zero_hits: Vec<str> = []
+    pub request: Option<vein_trade.TradeSearchRequest> = .None
+}
+
+/// Single listing record inside `MarketReplayInput`.
+@derive(std.Json)
+pub struct MarketReplayListing {
+    pub id: str
+    pub account_name: str = ""
+    pub amount: f64 = 0.0
+    pub currency: str = "exalted"
+    pub indexed: Option<str> = .None
+    pub listed_times: u64 = 1
+    pub has_buyout: bool = true
+}
+
+/// JSONL input record for `vein eval --market-replay`.
+@derive(std.Json)
+pub struct MarketReplayInput {
+    pub id: str
+    pub now_unix: u64 = 0
+    pub divine_to_exalted: f64 = 0.0
+    pub divine_to_chaos: f64 = 0.0
+    pub listings: Vec<MarketReplayListing> = []
+}
+
+/// Compact JSONL output record emitted by `vein eval --market-replay`.
+@derive(std.Json)
+pub struct MarketReplayOutput {
+    pub id: str
+    pub confidence_label: str = "Thin"
+    pub mixed_currencies: bool = false
+    pub valid_count: u64 = 0
+    pub fixer_count: u64 = 0
+    pub flagged_ids: Vec<str> = []
+    pub fixer_reasons: Vec<str> = []
+    pub normalized_currency: str = ""
+    pub normalized_amount: Option<f64> = .None
+    pub normalized_typical_ex: Option<f64> = .None
+}
+
+priv struct EvalConfig {
+    pub rules_mode: str = "both"
+    pub league: str = "Conquerors of Wraeclast"
+    pub tolerance_pct: u32 = 10u32
+    pub listing_status: str = "securable"
+    pub market_replay: bool = false
+}
+
+priv fn parse_eval_value_flag(flag: str, raw: str, mut cfg: EvalConfig) -> Result<(), str> {
+    match flag {
+        "--rules" => {
+            let val = std.text.ascii_lower_str(raw.trim())
+            if val != "smart" && val != "ee2" && val != "both" {
+                return .Err("invalid --rules value '$raw' (expected smart|ee2|both)")
+            }
+            cfg.rules_mode = val
+        }
+        "--league" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--league cannot be empty") }
+            cfg.league = val.clone()
+        }
+        "--tolerance" => {
+            let parsed = (try std.num.parse_u64(raw.trim())).ok()
+            let .Some(pct) = parsed else {
+                return .Err("invalid --tolerance value '$raw' (expected 0..50)")
+            }
+            if pct > 50 { return .Err("invalid --tolerance value '$pct' (expected 0..50)") }
+            cfg.tolerance_pct = pct.to_u32()
+        }
+        "--listing-status" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--listing-status cannot be empty") }
+            cfg.listing_status = vein_platform.normalize_listing_status(val).clone()
+        }
+        other => return .Err("unknown eval flag: $other")
+    }
+    .Ok(())
+}
+
+priv fn parse_eval_args(args: [str]) -> Result<EvalConfig, str> {
+    let cfg = EvalConfig {}
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--market-replay" {
+            cfg.market_replay = true
+            i += 1
+            continue
+        }
+        if arg != "--rules" && arg != "--league" && arg != "--tolerance" && arg != "--listing-status" {
+            return .Err("unknown eval flag: $arg")
+        }
+        if i + 1 >= args.len() {
+            return .Err("missing value for $arg")
+        }
+        if parse_eval_value_flag(arg, args[i + 1], mut cfg) is .Err(msg) {
+            return .Err(msg)
+        }
+        i += 2
+    }
+    .Ok(cfg)
+}
+
+/// Builds a clean, deterministic `AppSettings` without touching user config files.
+pub fn build_eval_settings(
+    league: str,
+    listing_status: str,
+    tolerance_pct: u32,
+    rules_preset: str,
+) -> vein_platform.AppSettings {
+    let clamped_pct = if tolerance_pct > 50u32 { 50u32 } else { tolerance_pct }
+    let min_tol = 1.0 - clamped_pct.to_f64() / 100.0
+    vein_platform.AppSettings {
+        league: league.clone()
+        listing_status: vein_platform.normalize_listing_status(listing_status).clone()
+        min_roll_tolerance: min_tol
+        stat_fill_mode: "percent"
+        stat_fill_percent: clamped_pct
+        preselect_mode: "smart"
+        rules_preset: vein_platform.normalize_rules_preset(rules_preset)
+        game_language: "en"
+        ..vein_platform.AppSettings {}
+    }
+}
+
+priv fn mode_label(mode: vein_overlay.ModFilterMode) -> str {
+    match mode {
+        .Include => "include"
+        .Exclude => "exclude"
+        .Off => "off"
+    }
+}
+
+priv fn rarity_filter_label(f: vein_overlay.RarityFilter) -> str {
+    match f {
+        .Any => "any"
+        .NonUnique => "nonunique"
+        .Normal => "normal"
+        .Magic => "magic"
+        .Rare => "rare"
+        .Unique => "unique"
+    }
+}
+
+priv fn corrupted_filter_label(f: vein_overlay.CorruptedFilter) -> str {
+    match f {
+        .Any => "any"
+        .No => "false"
+        .Yes => "true"
+    }
+}
+
+priv fn opt_f64_to_u64_rounded(v: Option<f64>) -> u64 {
+    match v {
+        .Some(n) => {
+            if std.f64.is_finite(n) && n > 0.0 {
+                std.f64.round(n).to_u64()
+            } else {
+                0
+            }
+        }
+        .None => 0
+    }
+}
+
+priv fn collect_eval_mods(mods: [vein_overlay.ModFilterRow]) -> (Vec<EvalModRow>, u64, u64, u64) {
+    let rows: Vec<EvalModRow> = Vec.with_capacity(mods.len())
+    let unmapped: u64 = 0
+    let included: u64 = 0
+    let hidden: u64 = 0
+    for i in 0..mods.len() {
+        let m = mods[i]
+        if m.stat_id.is_none() {
+            unmapped += 1
+        }
+        if m.mode is .Include {
+            included += 1
+        }
+        if m.hidden {
+            hidden += 1
+        }
+        rows.push(EvalModRow {
+            stat_id: m.stat_id.clone()
+            origin: vein_core.origin_serde_name(m.origin)
+            tier: m.tier
+            mode: mode_label(m.mode)
+            hidden: m.hidden
+            text: m.text.clone()
+            min_text: m.min_text.clone()
+            max_text: m.max_text.clone()
+            use_pseudo_group: m.use_pseudo_group
+            pseudo_group_chip: m.pseudo_group_chip.clone()
+        })
+    }
+    (rows, unmapped, included, hidden)
+}
+
+priv fn collect_relax_labels(check: vein_overlay.ActiveCheck) -> Vec<str> {
+    let actions = vein_overlay.suggest_relax_actions(check, 0)
+    let labels: Vec<str> = Vec.with_capacity(actions.len())
+    for i in 0..actions.len() {
+        labels.push(actions[i].label.clone())
+    }
+    labels
+}
+
+/// Converts a completed `build_active_check_with_locale` result into an `EvalOutput`.
+pub fn eval_item_for_preset(
+    id: str,
+    preset: str,
+    elapsed_us: u64,
+    check_res: Result<vein_overlay.ActiveCheck, str>,
+    req_opt: Option<vein_trade.TradeSearchRequest>,
+) -> EvalOutput {
+    match check_res {
+        .Err(err) => EvalOutput {
+            id: id.clone()
+            preset: preset.clone()
+            ok: false
+            error: .Some(err.clone())
+            elapsed_us: elapsed_us
+        }
+        .Ok(check) => {
+            let (mod_rows, unmapped, included, hidden) = collect_eval_mods(check.mods.view_of())
+            let relax_labels = collect_relax_labels(check)
+            let category = match check.item.category {
+                .Some(c) => vein_core.cat_serde_name(c)
+                .None => ""
+            }
+            let rarity = match check.item.rarity {
+                .Some(r) => vein_core.rarity_serde_name(r)
+                .None => ""
+            }
+            let req_final = match req_opt {
+                .Some(r) => r.clone()
+                .None => check.build_request()
+            }
+            EvalOutput {
+                id: id.clone()
+                preset: preset.clone()
+                ok: true
+                error: .None
+                elapsed_us: elapsed_us
+                item_class: check.item.item_class.clone()
+                category: category
+                rarity: rarity
+                name: check.item.name.clone() ?? ""
+                base_type: check.item.base_type.clone() ?? ""
+                ilvl: (check.item.item_level ?? 0u32).to_u64()
+                corrupted: check.item.flags.corrupted
+                has_advanced_mods: check.item.has_advanced_mods
+                total_mods: check.mods.len()
+                unmapped_mods: unmapped
+                included_mods: included
+                hidden_mods: hidden
+                pdps: check.item_filters.phys_dps.base_value ?? 0.0
+                edps: check.item_filters.ele_dps.base_value ?? 0.0
+                dps: check.item_filters.total_dps.base_value ?? 0.0
+                ar: opt_f64_to_u64_rounded(check.item_filters.armour.base_value)
+                ev: opt_f64_to_u64_rounded(check.item_filters.evasion.base_value)
+                es: opt_f64_to_u64_rounded(check.item_filters.energy_shield.base_value)
+                match_base_type: check.item_filters.match_base_type
+                ilvl_included: check.item_filters.ilvl.mode is .Include
+                rarity_filter: rarity_filter_label(check.item_filters.rarity_filter)
+                corrupted_filter: corrupted_filter_label(check.item_filters.corrupted_filter)
+                mods: mod_rows
+                relax_zero_hits: relax_labels
+                request: .Some(req_final)
+            }
+        }
+    }
+}
+
+priv fn timed_eval_item(
+    id: str,
+    preset: str,
+    raw_text: str,
+    settings: vein_platform.AppSettings,
+    db: vein_core.StatDatabase,
+    item_db: Option<vein_core.ItemDatabase>,
+    anoint_db: Option<vein_core.AnointmentDb>,
+    rules: vein_core.SmartRuleSet,
+) -> EvalOutput needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    let check_res = build_active_check_with_locale(
+        raw_text,
+        settings,
+        db,
+        item_db,
+        .None,
+        anoint_db,
+        rules,
+        .None,
+        .None,
+        0,
+    )
+    let req_opt: Option<vein_trade.TradeSearchRequest> = match check_res {
+        .Ok(check) => {
+            let req = check.build_request()
+            let _encoded = std.json.encode(req)
+            .Some(req)
+        }
+        .Err(_) => .None
+    }
+    let t1 = std.sys.Clock.now()
+    let elapsed_us = if t1 >= t0 { (t1 - t0) / 1000 } else { 0 }
+    eval_item_for_preset(id, preset, elapsed_us, check_res, req_opt)
+}
+
+/// Evaluates one JSONL line in `--market-replay` mode.
+pub fn eval_market_replay_line(
+    line: str,
+    rules: vein_core.MarketAnalysisRules,
+) -> Result<MarketReplayOutput, str> {
+    let input = try {
+        std.json.decode<MarketReplayInput>(line)?
+    } catch {
+        err => return .Err("invalid market replay JSON: ${std.text.show(err)}")
+    }
+    let listings: Vec<vein_trade.TradeListing> = Vec.with_capacity(input.listings.len())
+    for i in 0..input.listings.len() {
+        let l = input.listings[i]
+        listings.push(vein_trade.TradeListing {
+            id: l.id.clone()
+            account_name: l.account_name.clone()
+            amount: l.amount
+            currency: l.currency.clone()
+            indexed: l.indexed.clone()
+            listed_times: l.listed_times
+            hideout_token: .None
+            has_buyout: l.has_buyout
+            item: .None
+        })
+    }
+    let result = vein_trade.PriceCheckResult {
+        query_id: input.id.clone()
+        total: listings.len()
+        browser_url: ""
+        listings: listings
+        distribution: .None
+        session_authenticated: false
+    }
+    let snap = vein_trade.EconomySnapshot {
+        league: "eval"
+        updated_at_unix: input.now_unix
+        divine_to_exalted: input.divine_to_exalted
+        divine_to_chaos: input.divine_to_chaos
+        ninja_count: 0
+        scout_count: 0
+        entries: []
+        name_index: Map.new<str, Vec<u64>>()
+    }
+    let analysis = vein_overlay.analyze_market(result, .Some(snap), input.now_unix, rules)
+    let flagged_ids: Vec<str> = []
+    let fixer_reasons: Vec<str> = []
+    for i in 0..analysis.per_listing.len() {
+        if analysis.per_listing[i].is_price_fixer && i < input.listings.len() {
+            flagged_ids.push(input.listings[i].id.clone())
+            fixer_reasons.push(analysis.per_listing[i].fixer_reason.clone())
+        }
+    }
+    .Ok(MarketReplayOutput {
+        id: input.id.clone()
+        confidence_label: analysis.confidence_label
+        valid_count: analysis.valid_count
+        fixer_count: analysis.fixer_count
+        normalized_typical_ex: analysis.normalized_typical_ex
+        normalized_currency: analysis.normalized_currency
+        normalized_amount: analysis.normalized_amount
+        mixed_currencies: analysis.mixed_currencies
+        flagged_ids: flagged_ids
+        fixer_reasons: fixer_reasons
+    })
+}
+
+priv fn read_all_stdin_text() -> Result<str, str> needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            err => return .Err("failed to read stdin: ${std.text.show(err)}")
+        }
+        if n == 0 {
+            break
+        }
+    }
+    .Ok(std.text.from_utf8_lossy(buf.view_of()))
+}
+
+priv fn selected_presets(rules_mode: str) -> Vec<str> {
+    match rules_mode {
+        "ee2" => ["ee2"]
+        "smart" => ["smart"]
+        _ => ["ee2", "smart"]
+    }
+}
+
+priv fn run_market_replay(cfg: EvalConfig, stdin_text: str) -> u8 needs { std.sys.Host, std.sys.Stdio } {
+    let preset = if cfg.rules_mode == "ee2" { "ee2" } else { "smart" }
+    let (rules, _) = load_bundled_smart_rules_for_preset(preset)
+    let lines = stdin_text.split("\n")
+    let had_error = false
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        match eval_market_replay_line(trimmed, rules.market_analysis) {
+            .Ok(out) => write_line(std.json.encode(out))
+            .Err(err) => {
+                std.sys.Stdio.eprintln("vein eval: line ${i + 1}: $err")
+                had_error = true
+            }
+        }
+    }
+    if had_error { 1u8 } else { 0u8 }
+}
+
+priv fn run_item_eval(cfg: EvalConfig, stdin_text: str) -> u8 needs { std.sys.Host, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let .Some(db) = load_stat_database() else {
+        std.sys.Stdio.eprintln("vein eval: failed to load stat database (set VEIN_DATA)")
+        return 1u8
+    }
+    let item_db = load_item_database()
+    let anoint_db = load_anointment_database()
+    let (ee2_rules, _) = load_bundled_smart_rules_for_preset("ee2")
+    let (smart_rules, _) = load_bundled_smart_rules_for_preset("smart")
+    let ee2_settings = build_eval_settings(cfg.league, cfg.listing_status, cfg.tolerance_pct, "ee2")
+    let smart_settings = build_eval_settings(cfg.league, cfg.listing_status, cfg.tolerance_pct, "smart")
+    let presets = selected_presets(cfg.rules_mode)
+    let lines = stdin_text.split("\n")
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let decoded: Result<EvalInput, std.json.Bad> = try std.json.decode<EvalInput>(trimmed)
+        match decoded {
+            .Err(err) => {
+                let msg = "invalid JSON input on line ${i + 1}: ${std.text.show(err)}"
+                for p in 0..presets.len() {
+                    let out = EvalOutput {
+                        id: ""
+                        preset: presets[p].clone()
+                        ok: false
+                        error: .Some(msg.clone())
+                    }
+                    write_line(std.json.encode(out))
+                }
+            }
+            .Ok(input) => {
+                for p in 0..presets.len() {
+                    let preset = presets[p]
+                    let out = if preset == "ee2" {
+                        timed_eval_item(input.id, "ee2", input.raw_text, ee2_settings, db, item_db, anoint_db, ee2_rules)
+                    } else {
+                        timed_eval_item(input.id, "smart", input.raw_text, smart_settings, db, item_db, anoint_db, smart_rules)
+                    }
+                    write_line(std.json.encode(out))
+                }
+            }
+        }
+    }
+    0u8
+}
+
+/// Runs the pure-Blood batch evaluation CLI (`vein eval`).
+pub fn cli_eval(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let cfg = match parse_eval_args(args) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein eval: $err")
+            return 2u8
+        }
+    }
+    let stdin_text = match read_all_stdin_text() {
+        .Ok(t) => t
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein eval: $err")
+            return 1u8
+        }
+    }
+    if cfg.market_replay {
+        run_market_replay(cfg, stdin_text)
+    } else {
+        run_item_eval(cfg, stdin_text)
+    }
+}

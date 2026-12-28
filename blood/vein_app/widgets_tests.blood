@@ -48,7 +48,8 @@ test "widget modal toggles, switches tabs, and Esc closes modal before app" {
     assert !m.widgets_open
     assert m.pending_effects.is_empty()
 
-    m = apply(move m, .Widget(.OpenModal(.Regex)))
+    m = apply(move m, .Widget(.ToggleModal))
+    m = apply(move m, .Widget(.SetTab(.Regex)))
     assert m.widgets_open
     assert m.widgets.active_tab == .Regex
     m = apply(move m, .Widget(.CloseModal))

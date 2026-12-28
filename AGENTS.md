@@ -10,8 +10,8 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 > [!WARNING]
 > **Toolchain trap:** the host `PATH` may contain an older `blood` (e.g.
 > `0.0.22`/`0.0.23`). Run **every** `blood`, `just`, and build command inside
-> `nix develop path:.`, which provides Blood **`v0.0.25`** via
-> `grisetio/blood-nix` (`v0.6.0` / `ce933903`). On Linux, `pkg/ui` renders via
+> `nix develop path:.`, which provides Blood **`v0.0.26`** via
+> `grisetio/blood-nix` (`39f16cf1`). On Linux, `pkg/ui` renders via
 > direct-`dlopen` EGL 1.5 + OpenGL ES 3.0 (zero `wgpu`/Vulkan/EGL `DT_NEEDED`).
 
 ## Read First, in Order
@@ -33,7 +33,7 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 | `vein_chrome_sync` | First-Party (`strict`) | Standalone Chrome Native Messaging host (`io.vein.sync`). |
 | `vein_web_ui` | First-Party (`strict`) | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports). |
 | `promo_video` | First-Party (`strict`) | Deterministic 10s 1080p60 showcase video generator. |
-| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.24` (`41b020de0`, unchanged in `v0.0.25` / `427981f4d`) plus documented local patches (`gles_linux.c`, `gles_shaders.h`, `gles_prog_cache.h`, `gles_icon_atlas.h`, `gles_text_measure.c`, `wl_shm` boot/suspend). Do not edit unless backporting an upstream fix or maintaining the GLES3 Linux backend. |
+| `vendor/ui`, `vendor/abi` | Vendored | `pkg/ui` (plus `web`, `authority`, `doc`, `handoff`, `render_plan`, `tokens`) and `abi`, synced from Blood `v0.0.26` (`5e39bf1df`) plus documented local patches (`gles_linux.c`, `gles_shaders.h`, `gles_prog_cache.h`, `gles_icon_atlas.h`, `gles_text_measure.c`, `wl_shm` boot/suspend). Do not edit unless backporting an upstream fix or maintaining the GLES3 Linux backend. |
 | `site/` (`vein_site_app`, `vein_site_builder`, `vein_web`) | First-Party (`strict`) | `blood-web` SSR + lazy WASM islands (`site/build.sh` → `site/dist/assets/`), pure Blood-WASM FX/parser engine (`site/wasm/build.sh` → `site/public/vein-web.wasm` + `vein-ui.wasm`), thin ES-module bridges (`site/src/bridge/`), and Cloudflare Workers API (`site/src/worker.ts`, `cf` CLI + `cloudflare.config.ts`). |
 
 Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
@@ -67,8 +67,8 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
   every package directory `<= 40` `.blood` files.
 - **Keep `site/src/ui-web/{host,render}.js` in sync** with
   `blood/vendor/ui/web/js/{host,render}.js` whenever `blood/vendor/ui/` changes
-  (for example `size_milli` 1/16 pt scaling: `sizeMilli / 16` at official
-  `v0.0.24` / `v0.0.25`).
+  (for example `size_milli` 1/64 pt scaling: `sizeMilli / 64` at official
+  `v0.0.26`, plus `targetPx` uniform binding).
 - **Check web targets when changing shared UI/parser code:** lint
   `vein_web_ui`, run `bash site/wasm/build.sh` (verifies zero host imports),
   and run `cd site && npm run typecheck`.
@@ -83,7 +83,7 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 | Rule | Enforcer |
 |---|---|
 | Type safety, zero warnings, zero `allow` suppressions | `blood check` + `blood lint` + `blood/blood-lint.json` (`just blood-check`) |
-| Strict package boundaries & single pinned Blood release (`v0.0.25` / `427981f4d`) | `blood/package.lock` + `vein_tool guards` (incl. lockfile rev parity) |
+| Strict package boundaries & single pinned Blood release (`v0.0.26` / `5e39bf1df`) | `blood/package.lock` + `vein_tool guards` (incl. lockfile rev parity) |
 | No blocking I/O, FFI/net needles, or `sleep` inside UI view/FX/widget/palette/scroll modules (recursive) | `vein_tool guards` (`guards_purity.blood`) + `purity_tests.blood` |
 | No raw `ui.Color.*` outside `palette.blood` and zero packed semicolons | `vein_tool guards` (`guards_purity.blood`) + `purity_tests.blood` |
 | No Rust, no Cargo | `vein_tool guards` (`run_all_checks`) |
@@ -96,7 +96,7 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 
 Run inside `nix develop path:.` before reporting a change complete:
 
-- `nix develop path:.` — Blood `v0.0.25` + Linux runtime deps (`libglvnd` / `wayland` for runtime `dlopen` EGL 1.5 + GLES 3.0) via `grisetio/blood-nix` `v0.6.0` (`ce933903`)
+- `nix develop path:.` — Blood `v0.0.26` + Linux runtime deps (`libglvnd` / `wayland` for runtime `dlopen` EGL 1.5 + GLES 3.0) via `grisetio/blood-nix` (`39f16cf1`)
 - `nix develop path:. -c just blood-check` — `blood check` + `blood lint` (incl. `vein_web_ui`)
 - `nix develop path:. -c just blood-dead` — dead-code audit
 - `nix develop path:. -c just blood-test` — `blood test` (`pkg/verify` proofs, mock-HTTP tests, `@budget` & `purity_tests.blood` suites)
