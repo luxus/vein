@@ -27,3 +27,17 @@ test "credentials validation rejects control characters and merges safely" {
     let parsed = parse_credentials_json(json)
     assert parsed is .Ok(p) && p.poesessid is .Some("sess2") && p.cf_clearance is .Some("cf1") && p.source is .Some("chrome_sync")
 }
+
+test "resolve_socket_path_for returns Windows named pipe or Unix XDG socket" {
+    assert match resolve_socket_path_for(true, .None) {
+        .Some(p) => p == WIN_PIPE_NAME
+        .None => false
+    }
+    assert match resolve_socket_path_for(true, .Some("/run/user/1000")) {
+        .Some(p) => p == WIN_PIPE_NAME
+        .None => false
+    }
+    assert resolve_socket_path_for(false, .None) is .None
+    assert resolve_socket_path_for(false, .Some("   ")) is .None
+    assert resolve_socket_path_for(false, .Some("/run/user/1000")) is .Some("/run/user/1000/vein.sock")
+}

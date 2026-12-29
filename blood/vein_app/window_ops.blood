@@ -54,6 +54,100 @@ pub fn centered_card_origin(w: f32, h: f32, canvas_w: f32, canvas_h: f32) -> (f3
     clamp_card_origin((canvas_w - w) * 0.5, (canvas_h - h) * 0.5, w, h, canvas_w, canvas_h)
 }
 
+/// Clamps a native panel's `(x, y)` origin inside `bounds` with an `8pt` margin (supports negative origins).
+pub fn clamp_panel_origin_in_rect(x: f32, y: f32, w: f32, h: f32, bounds: ui.Rect) -> (f32, f32) {
+    let margin = 8.0
+    let min_x = bounds.x + margin
+    let max_x_raw = bounds.x + bounds.w - w - margin
+    let max_x = if max_x_raw > min_x { max_x_raw } else { min_x }
+    let min_y = bounds.y + margin
+    let max_y_raw = bounds.y + bounds.h - h - margin
+    let max_y = if max_y_raw > min_y { max_y_raw } else { min_y }
+    let cx = if x < min_x { min_x } else if x > max_x { max_x } else { x }
+    let cy = if y < min_y { min_y } else if y > max_y { max_y } else { y }
+    (cx, cy)
+}
+
+/// Centers a native panel of size `(w x h)` inside `bounds` and clamps it with an `8pt` margin.
+pub fn centered_panel_origin_in_rect(w: f32, h: f32, bounds: ui.Rect) -> (f32, f32) {
+    let x = bounds.x + (bounds.w - w) * 0.5
+    let y = bounds.y + (bounds.h - h) * 0.5
+    clamp_panel_origin_in_rect(x, y, w, h, bounds)
+}
+
+/// Converts a physical Windows cursor coordinate into a clamped logical panel origin matching
+/// `ui_win_resolve_panel_origin` (monitor anchored at physical `frame.(x, y)`, extents scaled by `1 / scale`).
+pub fn windows_cursor_to_panel_origin(
+    cursor: vein_platform.CursorPos,
+    frame: ui.Rect,
+    visible: ui.Rect,
+    scale: f32,
+    w: f32,
+    h: f32,
+) -> (f32, f32) {
+    let sc = if scale > 0.0 && !(scale != scale) { scale } else { 1.0 }
+    let lx = frame.x + (cursor.x - frame.x) / sc
+    let ly = frame.y + (cursor.y - frame.y) / sc
+    clamp_panel_origin_in_rect(lx, ly, w, h, visible)
+}
+
+/// Moves a native panel to `(nx, ny)` and syncs tracked `(win_x, win_y)` to the host-confirmed origin.
+pub fn sync_panel_origin_state(
+    mut sh: ui.Window,
+    nx: f32,
+    ny: f32,
+    mut win_x: f32,
+    mut win_y: f32,
+) needs { ui.WindowHost } {
+    let _ = sh.set_panel_origin(nx, ny)
+    if sh.panel_origin() is .Some((ax, ay)) {
+        win_x = ax
+        win_y = ay
+    } else {
+        win_x = nx
+        win_y = ny
+    }
+}
+
+/// Positions a native Windows panel at the cursor for `.Popup` or centered on the pointer's
+/// monitor for other screens, keeping it clamped inside the monitor's usable work area.
+pub fn position_windows_panel_for_screen(
+    screen: Screen,
+    mut sh: ui.Window,
+    want_w: f32,
+    want_h: f32,
+    mut win_x: f32,
+    mut win_y: f32,
+) needs { ui.WindowHost, vein_platform.WindowsNative } {
+    if !(std.os.target() is .Windows) {
+        return
+    }
+    let disp_opt: Option<ui.DisplayMetrics> = match sh.display_at_pointer() {
+        .Some(d) => .Some(d)
+        .None => sh.window_display()
+    }
+    let (nx, ny) = match screen {
+        .Popup => match vein_platform.win_cursor_pos() {
+            .Ok(pos) => match disp_opt {
+                .Some(disp) => {
+                    let sc = vein_platform.win_monitor_scale_at(pos.x.to_i32(), pos.y.to_i32())
+                    windows_cursor_to_panel_origin(pos, disp.frame_rect(), disp.visible_rect(), sc, want_w, want_h)
+                }
+                .None => (pos.x, pos.y)
+            }
+            .Err(_) => match disp_opt {
+                .Some(disp) => centered_panel_origin_in_rect(want_w, want_h, disp.visible_rect())
+                .None => (win_x, win_y)
+            }
+        }
+        _ => match disp_opt {
+            .Some(disp) => centered_panel_origin_in_rect(want_w, want_h, disp.visible_rect())
+            .None => (win_x, win_y)
+        }
+    }
+    sync_panel_origin_state(mut sh, nx, ny, mut win_x, mut win_y)
+}
+
 /// Picks the monitor matching `win_mon_id`, or containing `(x, y)`, or the focused/first monitor.
 pub fn select_monitor_for_pos(
     monitors: [vein_platform.MonitorInfo],

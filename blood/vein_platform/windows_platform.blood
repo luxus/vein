@@ -140,6 +140,12 @@ pub fn win_cursor_pos() -> Result<CursorPos, PlatformError> needs { WindowsNativ
     .Ok(CursorPos { x: x.value.to_f32(), y: y.value.to_f32() })
 }
 
+/// Queries the effective DPI scale factor (`dpi / 96.0`) of the Windows monitor at physical `(x, y)`.
+pub fn win_monitor_scale_at(x: i32, y: i32) -> f32 needs { WindowsNative } {
+    let dpi = WindowsNative.monitor_dpi(x, y)
+    if dpi >= 48 { dpi.to_f32() / 96.0 } else { 1.0 }
+}
+
 /// Returns `true` when Path of Exile 2 is the active foreground window on Windows.
 pub fn win_is_poe2_foreground() -> bool needs { WindowsNative } {
     WindowsNative.is_poe2_foreground() != 0

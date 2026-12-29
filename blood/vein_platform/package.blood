@@ -25,6 +25,7 @@ Package {
             "vein_platform_evdev_gamepad_abs_info",
             "vein_platform_evdev_gamepad_poll",
             "vein_platform_win_cursor_pos",
+            "vein_platform_win_monitor_dpi",
             "vein_platform_win_is_poe2_foreground",
             "vein_platform_win_send_vk",
             "vein_platform_win_key_down",

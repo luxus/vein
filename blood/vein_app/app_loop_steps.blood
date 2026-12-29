@@ -413,14 +413,13 @@ priv fn apply_gamepad_action_batch(
     acts: [vein_platform.GamepadAction],
     mut cur: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
-    mut sh: ui.Window,
     mut rt: LoopRuntime,
     mut gamepad_held: bool,
-) -> bool needs { ui.WindowHost } {
+) -> bool {
     gamepad_held = !acts.is_empty()
     let changed = false
     for ai in 0..acts.len() {
-        if dispatch_gamepad_action(acts[ai], mut cur, cmd_tx, mut sh, mut rt.is_visible, mut rt.copy_in_flight) { changed = true }
+        if dispatch_gamepad_action(acts[ai], mut cur, cmd_tx, mut rt.is_visible, mut rt.copy_in_flight) { changed = true }
     }
     changed
 }
@@ -452,7 +451,7 @@ priv fn poll_linux_gamepad(
         if pf.settings_reloaded { gp.set_config(cur.settings.gamepad_deadzone, cur.settings.gamepad_chord) }
         let acts = gp.poll_actions(pf.now_ms_tick)
         cur.gamepad_connected = gp.device_count() > 0
-        changed = apply_gamepad_action_batch(acts.view_of(), mut cur, cmd_tx, mut sh, mut rt, mut ts.gamepad_held)
+        changed = apply_gamepad_action_batch(acts.view_of(), mut cur, cmd_tx, mut rt, mut ts.gamepad_held)
         h.linux_gamepad = .Some(gp)
     } else if rt.is_visible && pf.window_focused && pf.now_ms_tick >= ts.last_gp_rescan_ms + 2000 {
         ts.last_gp_rescan_ms = pf.now_ms_tick
@@ -466,16 +465,15 @@ priv fn poll_win_gamepad(
     mut h: LoopHostHandles,
     mut cur: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
-    mut sh: ui.Window,
     mut rt: LoopRuntime,
     pf: GamepadPollFlags,
     mut gamepad_held: bool,
-) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+) -> bool needs { vein_platform.WindowsNative } {
     let .Some(wgp) = std.mem.replace(mut h.win_gamepad, .None) else { return false }
     if pf.settings_reloaded { wgp.set_config(cur.settings.gamepad_deadzone, cur.settings.gamepad_chord) }
     let acts = wgp.poll_actions(pf.now_ms_tick)
     if !acts.is_empty() { cur.gamepad_connected = true }
-    let changed = apply_gamepad_action_batch(acts.view_of(), mut cur, cmd_tx, mut sh, mut rt, mut gamepad_held)
+    let changed = apply_gamepad_action_batch(acts.view_of(), mut cur, cmd_tx, mut rt, mut gamepad_held)
     h.win_gamepad = .Some(wgp)
     changed
 }
@@ -497,7 +495,7 @@ priv fn poll_gamepad_sources(
     if std.os.target() is .Linux {
         poll_linux_gamepad(mut h, mut cur, cmd_tx, mut sh, mut rt, pf, mut ts)
     } else {
-        poll_win_gamepad(mut h, mut cur, cmd_tx, mut sh, mut rt, pf, mut ts.gamepad_held)
+        poll_win_gamepad(mut h, mut cur, cmd_tx, mut rt, pf, mut ts.gamepad_held)
     }
 }
 
@@ -582,12 +580,13 @@ priv fn sync_canvas_viewport_clamp(mut cur: Model, scene: ui.Scene<Msg>, use_can
 priv fn handle_window_become_visible(
     mut cur: Model,
     mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
     mut ts: LoopTickState,
     mut splash: StartupSplashHolder,
     hypr_client: Option<vein_platform.HyprlandClient>,
     want_w: f32,
     want_h: f32,
-) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative } {
+) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     ensure_ui_assets_loaded(mut ts.ui_assets_loaded, mut sh, mut cur)
     if cur.screen is .Search { cur.focus_search_field = true }
     if splash_is_active(splash) { splash_close_and_reset(mut splash) }
@@ -595,7 +594,17 @@ priv fn handle_window_become_visible(
         position_canvas_card_on_show(mut cur, hypr_client, want_w, want_h)
         ts.last_w = want_w
         ts.last_h = want_h
+    } else {
+        if want_w != ts.last_w || want_h != ts.last_h {
+            sh.set_logical_size(want_w.to_u32(), want_h.to_u32())
+            scene.slab.v.vw = want_w
+            scene.slab.v.vh = want_h
+            ts.last_w = want_w
+            ts.last_h = want_h
+        }
+        position_windows_panel_for_screen(cur.screen, mut sh, want_w, want_h, mut ts.win_x, mut ts.win_y)
     }
+    sh.set_visible(true)
 }
 
 priv fn tick_telemetry_and_widgets(mut cur: Model, mut sh: ui.Window, mut rt: LoopRuntime, mut ts: LoopTickState, now_unix_tick: u64, now_ms_tick: u64) -> bool needs { ui.WindowHost } {
@@ -637,7 +646,7 @@ priv fn finalize_post_poll_view(
     let focus_needed = rt.is_visible && !(cur.phase is .NoItem { .. }) && (!was_visible || cur.screen != ts.last_screen)
     let (want_w, want_h) = desired_window_size(cur)
     if !was_visible && rt.is_visible {
-        handle_window_become_visible(mut cur, mut sh, mut ts, mut splash, hypr_client, want_w, want_h)
+        handle_window_become_visible(mut cur, mut sh, mut scene, mut ts, mut splash, hypr_client, want_w, want_h)
     }
     let search_key = "${cur.item_search.category_index}:${cur.item_search.query}"
     if worker_changed || cur.screen != ts.last_screen || search_key != ts.last_search_key {
@@ -655,7 +664,7 @@ priv fn finalize_post_poll_view(
     let anim_changed = tick_vein_timers(mut cur, now_ms_tick)
     let toast_changed = tick_toast_timer(mut cur, now_ms_tick)
     let size_changed = want_w != ts.last_w || want_h != ts.last_h
-    if size_changed { apply_overlay_resize(mut cur, mut sh, mut scene, ts.use_canvas, want_w, want_h, mut ts.last_w, mut ts.last_h, mut ts.win_x, ts.win_y) }
+    if size_changed { apply_overlay_resize(mut cur, mut sh, mut scene, ts.use_canvas, want_w, want_h, mut ts.last_w, mut ts.last_h, mut ts.win_x, mut ts.win_y) }
     if std.os.target() is .Windows && focus_needed { let _ = vein_platform.win_focus_own_window() }
     sync_power_visibility(mut power, was_visible, rt.is_visible, std.sys.Clock.now())
     let ambient_tick = power.window_focused && has_ambient_ui_animation(cur, rt.is_visible)

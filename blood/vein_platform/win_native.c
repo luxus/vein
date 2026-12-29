@@ -208,6 +208,34 @@ int32_t vein_platform_win_cursor_pos(int32_t *out_x, int32_t *out_y) {
     return 0;
 }
 
+typedef HRESULT (WINAPI *VeinGetDpiForMonitorFn)(HMONITOR, int, UINT *, UINT *);
+
+int32_t vein_platform_win_monitor_dpi(int32_t x, int32_t y) {
+    POINT pt;
+    pt.x = (LONG)x;
+    pt.y = (LONG)y;
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (mon) {
+        HMODULE shcore = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (shcore) {
+            VeinGetDpiForMonitorFn get_dpi =
+                (VeinGetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+            UINT dx = 96u;
+            UINT dy = 96u;
+            HRESULT hr = get_dpi ? get_dpi(mon, 0, &dx, &dy) : E_FAIL;
+            FreeLibrary(shcore);
+            if (SUCCEEDED(hr) && dx >= 48u) {
+                return (int32_t)dx;
+            }
+        }
+    }
+    UINT sys_dpi = GetDpiForSystem();
+    if (sys_dpi >= 48u) {
+        return (int32_t)sys_dpi;
+    }
+    return 96;
+}
+
 int32_t vein_platform_win_is_poe2_foreground(void) {
     HWND hwnd = GetForegroundWindow();
     if (!hwnd) {
@@ -427,10 +455,19 @@ int32_t vein_platform_win_pipe_send(
     if (utf8_to_wide(pipe_name, wpipe, 512) < 0) {
         return -1;
     }
-    if (!WaitNamedPipeW(wpipe, 500)) {
-        return -1;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        h = CreateFileW(wpipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        if (GetLastError() != ERROR_PIPE_BUSY) {
+            return -1;
+        }
+        if (!WaitNamedPipeW(wpipe, 500)) {
+            return -1;
+        }
     }
-    HANDLE h = CreateFileW(wpipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         return -1;
     }
@@ -466,11 +503,14 @@ static bool pipe_rearm(WinPipeServer *srv) {
     if (!srv) {
         return false;
     }
-    if (srv->pipe != INVALID_HANDLE_VALUE) {
-        DisconnectNamedPipe(srv->pipe);
-        CloseHandle(srv->pipe);
-        srv->pipe = INVALID_HANDLE_VALUE;
+    HANDLE old_pipe = srv->pipe;
+    bool old_pending = srv->pending;
+    if (old_pipe != INVALID_HANDLE_VALUE && old_pending) {
+        CancelIoEx(old_pipe, &srv->ov);
+        DWORD cancel_dummy = 0;
+        (void)GetOverlappedResult(old_pipe, &srv->ov, &cancel_dummy, TRUE);
     }
+    srv->pipe = INVALID_HANDLE_VALUE;
     ResetEvent(srv->ev);
     memset(&srv->ov, 0, sizeof(srv->ov));
     srv->ov.hEvent = srv->ev;
@@ -487,23 +527,26 @@ static bool pipe_rearm(WinPipeServer *srv) {
         NULL
     );
     if (h == INVALID_HANDLE_VALUE) {
+        if (old_pipe != INVALID_HANDLE_VALUE) {
+            DisconnectNamedPipe(old_pipe);
+            CloseHandle(old_pipe);
+        }
         return false;
     }
     srv->pipe = h;
     BOOL ok = ConnectNamedPipe(h, &srv->ov);
-    if (ok) {
+    DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+    if (old_pipe != INVALID_HANDLE_VALUE) {
+        DisconnectNamedPipe(old_pipe);
+        CloseHandle(old_pipe);
+    }
+    if (ok || err == ERROR_PIPE_CONNECTED) {
         srv->pending = false;
         SetEvent(srv->ev);
         return true;
     }
-    DWORD err = GetLastError();
     if (err == ERROR_IO_PENDING) {
         srv->pending = true;
-        return true;
-    }
-    if (err == ERROR_PIPE_CONNECTED) {
-        srv->pending = false;
-        SetEvent(srv->ev);
         return true;
     }
     CloseHandle(h);

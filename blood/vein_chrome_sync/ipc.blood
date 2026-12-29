@@ -1,14 +1,24 @@
 namespace vein_chrome_sync
 
+pub const WIN_PIPE_NAME: str = "\\\\.\\pipe\\vein_ipc"
+
 extern service UnixIpc {
     fn send(sock_path: std.ffi.CStr, payload: [u8]) -> i32 = "vein_unix_send"
     fn set_stdio_binary() = "vein_stdio_set_binary"
 }
 
+pub fn resolve_socket_path_for(is_windows: bool, xdg_runtime_dir: Option<str>) -> Option<str> {
+    if is_windows {
+        return .Some(WIN_PIPE_NAME)
+    }
+    let .Some(rt) = xdg_runtime_dir else { return .None }
+    let trimmed = rt.trim()
+    if trimmed == "" { return .None }
+    .Some(std.path.join(trimmed, "vein.sock"))
+}
+
 pub fn resolve_socket_path() -> Option<str> needs { std.sys.Env } {
-    let .Some(rt) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return .None }
-    if rt.trim() == "" { return .None }
-    .Some(std.path.join(rt, "vein.sock"))
+    resolve_socket_path_for(std.os.target() is .Windows, std.sys.Env.var("XDG_RUNTIME_DIR"))
 }
 
 pub fn send_daemon_command(cmd: str) -> bool needs { std.sys.Env, UnixIpc } {

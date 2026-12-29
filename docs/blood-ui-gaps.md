@@ -1,9 +1,9 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.4`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.5`** +
 Blood **`v0.0.26`** (`5e39bf1df33b6f948a10ad29dc8060682bf0233d`) +
 `grisetio/blood-nix` (`39f16cf1e8253857508411dc90cf9fdd732ca3b1`)
-(2026-12-28): signature Vein Bloody obsidian-crimson UI, transparent
+(2026-12-29): signature Vein Bloody obsidian-crimson UI, transparent
 click-through startup splash HUD, Awakening ritual + 4-step onboarding wizard,
 Telemetry & Whisper Mini-HUD, Wealth tracker, Linux evdev / Windows XInput
 gamepad support, Sidekick-style shortcuts, 10-language PoE 2 support,

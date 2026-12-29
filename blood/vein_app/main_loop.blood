@@ -564,7 +564,6 @@ priv fn poll_system_tray_actions(
                 rt.mini_toast_deadline_ms = .None
                 cur.screen = .Popup
                 if !rt.is_visible {
-                    sh.set_visible(true)
                     rt.is_visible = true
                 }
                 cur.pending_effects.push(.RefreshClipboard)
@@ -575,7 +574,6 @@ priv fn poll_system_tray_actions(
                 cur.screen = .Search
                 cur.focus_search_field = true
                 if !rt.is_visible {
-                    sh.set_visible(true)
                     rt.is_visible = true
                 }
             }
@@ -584,7 +582,6 @@ priv fn poll_system_tray_actions(
                 rt.mini_toast_deadline_ms = .None
                 cur.screen = .Settings
                 if !rt.is_visible {
-                    sh.set_visible(true)
                     rt.is_visible = true
                 }
             }
@@ -647,7 +644,7 @@ priv fn apply_overlay_resize(
     mut last_w: f32,
     mut last_h: f32,
     mut win_x: f32,
-    win_y: f32,
+    mut win_y: f32,
 ) needs { ui.WindowHost } {
     let old_w = last_w
     last_w = want_w
@@ -672,9 +669,13 @@ priv fn apply_overlay_resize(
         scene.slab.v.vh = want_h
         if std.os.target() is .Windows {
             let pos = vein_platform.normalize_results_position(cur.settings.results_position)
-            if pos == "left" {
-                win_x -= want_w - old_w
-                let _ = sh.set_panel_origin(win_x, win_y)
+            let next_x = if cur.screen is .Popup && pos == "left" { win_x - (want_w - old_w) } else { win_x }
+            let (nx, ny) = match sh.window_display() {
+                .Some(disp) => clamp_panel_origin_in_rect(next_x, win_y, want_w, want_h, disp.visible_rect())
+                .None => (next_x, win_y)
+            }
+            if nx != win_x || ny != win_y {
+                sync_panel_origin_state(mut sh, nx, ny, mut win_x, mut win_y)
             }
         }
     }

@@ -7,7 +7,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-0.9.4}"
+version="${1:-0.9.5}"
 
 if [[ ! -f "$root/blood/target/vein" ]]; then
   echo "error: blood/target/vein not found" >&2

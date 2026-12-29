@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.5" date="2026-12-29">
+      <description>
+        <p>Fixed Windows overlay positioning (cursor-anchored with per-monitor DPI scaling and work-area clamping, centered non-popup screens on pointer monitor, resize/move before show to prevent flashing) and fixed Windows Chrome Native Messaging daemon detection by targeting \\.\pipe\vein_ipc with bounded ERROR_PIPE_BUSY retries and seamless Named Pipe listener rearming.</p>
+      </description>
+    </release>
     <release version="0.9.4" date="2026-12-28">
       <description>
         <p>Upgraded to Blood v0.0.26 (blood-nix 39f16cf1) with full vendor/ui and vendor/abi sync, Windows GUI subsystem (/SUBSYSTEM:WINDOWS with parent console attach for CLI), non-stalling D3D12 upload ring (#5317) and >4096 triangle buffer growth (#10394), Wayland layer-shell remap/close/focus/wake fixes (#8552), Wayland clipboard send-buffer lock (#10377), 1/64 pt text quantization (#7259), translucent quad drop-shadow masking (#5429), probe-free View.on_right_click and View.on_input_masked (#1604), StashSage ML valuation client and Workers proxy, vein eval CLI, declarative item_overrides, and bandage CI gate.</p>

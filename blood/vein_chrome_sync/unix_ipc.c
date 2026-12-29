@@ -176,10 +176,19 @@ int vein_unix_send(const char *sock_path, const uint8_t *payload, size_t payload
         return -1;
     }
     const wchar_t *pipe_name = L"\\\\.\\pipe\\vein_ipc";
-    if (!WaitNamedPipeW(pipe_name, 500)) {
-        return -1;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        h = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        if (GetLastError() != ERROR_PIPE_BUSY) {
+            return -1;
+        }
+        if (!WaitNamedPipeW(pipe_name, 500)) {
+            return -1;
+        }
     }
-    HANDLE h = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         return -1;
     }
@@ -197,7 +206,7 @@ int vein_unix_send(const char *sock_path, const uint8_t *payload, size_t payload
     DWORD got = 0;
     BOOL ok = ReadFile(h, reply, sizeof(reply), &got, NULL);
     CloseHandle(h);
-    return ok ? 0 : -1;
+    return (ok && got > 0) ? 0 : -1;
 }
 
 void vein_stdio_set_binary(void) {

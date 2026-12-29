@@ -20,11 +20,10 @@ priv fn hide_or_quit(mut rt: LoopRuntime, mut sh: ui.Window) -> bool needs { ui.
     }
 }
 
-priv fn show_screen_trigger(mut model: Model, mut sh: ui.Window, mut rt: LoopRuntime, screen: Screen, focus_search: bool) needs { ui.WindowHost } {
+priv fn show_screen_trigger(mut model: Model, mut rt: LoopRuntime, screen: Screen, focus_search: bool) {
     model.screen = screen
     if focus_search { model.focus_search_field = true }
     if !rt.is_visible {
-        sh.set_visible(true)
         rt.is_visible = true
     }
 }
@@ -132,24 +131,25 @@ priv fn dispatch_trigger_command(
             rt.mini_toast_deadline_ms = .None
             rt.pending_deadline_ms = .None
             rt.is_visible = !rt.is_visible
-            sh.set_visible(rt.is_visible)
+            if !rt.is_visible {
+                sh.set_visible(false)
+            }
         }
         .ItemSearch => {
             rt.mini_toast_deadline_ms = .None
             if rt.is_visible && model.screen is .Search { return hide_or_quit(mut rt, mut sh) }
-            show_screen_trigger(mut model, mut sh, mut rt, .Search, true)
+            show_screen_trigger(mut model, mut rt, .Search, true)
         }
         .Settings => {
             rt.mini_toast_deadline_ms = .None
             if rt.is_visible && model.screen is .Settings { return hide_or_quit(mut rt, mut sh) }
-            show_screen_trigger(mut model, mut sh, mut rt, .Settings, false)
+            show_screen_trigger(mut model, mut rt, .Settings, false)
         }
         .ToggleWidgets => {
             rt.mini_toast_deadline_ms = .None
             if !rt.is_visible {
                 model.widgets_open = true
                 model.widgets.stopwatch.auto_split_on_zone = model.settings.stopwatch_auto_split
-                sh.set_visible(true)
                 rt.is_visible = true
             } else {
                 apply_widget_msg(mut model, .ToggleModal)
@@ -188,10 +188,9 @@ priv fn dispatch_gamepad_action(
     action: vein_platform.GamepadAction,
     mut model: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
-    mut sh: ui.Window,
     mut is_visible: bool,
     mut copy_in_flight: bool,
-) -> bool needs { ui.WindowHost } {
+) -> bool {
     match action {
         .PriceCheckChord => {
             model.active_request_seq += 1
@@ -207,7 +206,6 @@ priv fn dispatch_gamepad_action(
             model.screen = .Search
             model.focus_search_field = true
             if !is_visible {
-                sh.set_visible(true)
                 is_visible = true
             }
             return true
@@ -215,7 +213,6 @@ priv fn dispatch_gamepad_action(
         .Start => {
             model = apply(move model, .Go(.Settings))
             if !is_visible {
-                sh.set_visible(true)
                 is_visible = true
             }
             return true
@@ -272,7 +269,9 @@ priv fn move_window_delta_effect(
     if hypr_client is .Some(client) && my_pid is .Some(pid) {
         client.move_window_relative(pid, idx, idy)
     } else {
-        let _ = sh.set_panel_origin(win_x, win_y)
+        let nx = win_x
+        let ny = win_y
+        sync_panel_origin_state(mut sh, nx, ny, mut win_x, mut win_y)
     }
 }
 

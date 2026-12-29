@@ -4,6 +4,13 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-29
+
+### Fixed
+
+- **Windows Cursor-Anchored Overlay Positioning:** Position `.Popup` overlays at the physical cursor converted with per-monitor DPI scaling (`GetDpiForMonitor` / `GetDpiForSystem`) and clamped inside the monitor work area (supporting multi-monitor and negative-origin layouts); center non-popup screens on the pointer's monitor; defer `set_visible(true)` until after resize and move so the panel opens cleanly without flashing at a stale position; clamp left/bottom resizes and sync dragged panel origins.
+- **Windows Chrome Native Messaging Daemon Detection & Pipe Hardening:** Fix `vein_chrome_sync` `resolve_socket_path()` on Windows to target `\\.\pipe\vein_ipc` instead of failing on unset `XDG_RUNTIME_DIR` (restoring `daemon_running: true` and `reload-credentials` delivery), add bounded `ERROR_PIPE_BUSY` connect retries in both `vein_chrome_sync/unix_ipc.c` and `vein_platform/win_native.c`, and rearm the Windows Named Pipe listener before closing the previous instance to eliminate transient `ERROR_FILE_NOT_FOUND` gaps.
+
 ## [0.9.4] - 2026-12-28
 
 ### Added

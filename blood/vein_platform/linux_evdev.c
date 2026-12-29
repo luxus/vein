@@ -362,6 +362,10 @@ int32_t vein_platform_win_cursor_pos(int32_t *out_x, int32_t *out_y) {
     (void)out_x; (void)out_y;
     return -1;
 }
+int32_t vein_platform_win_monitor_dpi(int32_t x, int32_t y) {
+    (void)x; (void)y;
+    return 96;
+}
 int32_t vein_platform_win_is_poe2_foreground(void) { return 0; }
 int32_t vein_platform_win_send_vk(int32_t vk, int32_t extended, int32_t pressed) {
     (void)vk; (void)extended; (void)pressed;

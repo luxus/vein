@@ -20,7 +20,7 @@ const PER_IP_RATE_MAX = 6;
 const GLOBAL_RATE_MAX = 26;
 const DEFAULT_RETRY_AFTER_SEC = 15;
 const MAX_RETRY_AFTER_SEC = 300;
-const USER_AGENT = "vein-site/0.9.4";
+const USER_AGENT = "vein-site/0.9.5";
 
 const LEAGUES_CACHE_KEY = "https://vein-ml-cache.internal/leagues/v1";
 const COOLDOWN_CACHE_KEY = "https://vein-ml-cache.internal/cooldown/v1";

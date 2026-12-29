@@ -180,6 +180,9 @@ priv fn run_app() -> u8 needs {
     }
     let startup_dbs = load_initial_startup_dbs(read_initial_item_text(start_hidden, screen, mut sh), settings, cached_economy, mut model)
     let (init_w, init_h) = finalize_startup_model(mut model, screen, use_canvas, mut canvas_w, mut canvas_h, win_x, win_y, mut sh)
+    if !use_canvas && std.os.target() is .Windows {
+        position_windows_panel_for_screen(screen, mut sh, init_w, init_h, mut win_x, mut win_y)
+    }
     let ts = LoopTickState { use_canvas, ui_assets_loaded, last_w: init_w, last_h: init_h, win_x, win_y, last_search_key: "${model.item_search.category_index}:${model.item_search.query}", last_screen: model.screen }
     let missing_startup_urls = collect_missing_startup_icons(model.icons, startup_urls.view_of(), mut ts.requested_icon_urls)
     let init_update_mode = vein_platform.normalize_update_mode(settings.update_mode)

@@ -295,6 +295,29 @@ test "canvas overlay drag updates card coordinates clamped to output bounds" {
     assert m.card_x == 964.0 && m.card_y == 8.0
 }
 
+test "windows_cursor_to_panel_origin scales DPI, handles negative monitors, and clamps to work area" {
+    let f1 = ui.Rect.new(0.0, 0.0, 1920.0, 1080.0)
+    let v1 = ui.Rect.new(0.0, 0.0, 1920.0, 1040.0)
+    let (x1, y1) = windows_cursor_to_panel_origin(vein_platform.CursorPos { x: 400.0, y: 300.0 }, f1, v1, 1.0, 540.0, 330.0)
+    assert x1 == 400.0 && y1 == 300.0
+    let (cx1, cy1) = windows_cursor_to_panel_origin(vein_platform.CursorPos { x: 1850.0, y: 1000.0 }, f1, v1, 1.0, 540.0, 330.0)
+    assert cx1 == 1372.0 && cy1 == 702.0
+
+    let f2 = ui.Rect.new(0.0, 0.0, 2560.0, 1440.0)
+    let v2 = ui.Rect.new(0.0, 0.0, 2560.0, 1392.0)
+    let (x2, y2) = windows_cursor_to_panel_origin(vein_platform.CursorPos { x: 1500.0, y: 900.0 }, f2, v2, 1.5, 540.0, 330.0)
+    assert x2 == 1000.0 && y2 == 600.0
+
+    let f3 = ui.Rect.new(-1920.0, 0.0, 1536.0, 864.0)
+    let v3 = ui.Rect.new(-1920.0, 0.0, 1536.0, 832.0)
+    let (x3, y3) = windows_cursor_to_panel_origin(vein_platform.CursorPos { x: -1000.0, y: 400.0 }, f3, v3, 1.25, 540.0, 330.0)
+    assert x3 == -1184.0 && y3 == 320.0
+
+    let v4 = ui.Rect.new(0.0, 40.0, 1920.0, 1040.0)
+    let (mx, my) = centered_panel_origin_in_rect(880.0, 640.0, v4)
+    assert mx == 520.0 && my == 240.0
+}
+
 test "compute_scroll_into_view follows selection up and down and clamps cleanly" {
     // Already visible inside [0, 300]
     assert compute_scroll_into_view(0.0, 300.0, 2000.0, 47.0, 93.0, 6.0) is .None

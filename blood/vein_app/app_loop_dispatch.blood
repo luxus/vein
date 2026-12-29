@@ -61,12 +61,11 @@ priv fn apply_checked_item_event(
     seq: u64,
     cmd_tx: std.sync.Sink<WorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
-    mut sh: ui.Window,
     now_ms: u64,
     mut pending_deadline_ms: Option<u64>,
     mut mini_toast_deadline_ms: Option<u64>,
     mut is_visible: bool,
-) needs { ui.WindowHost } {
+) {
     if seq < model.active_request_seq {
         return
     }
@@ -111,7 +110,6 @@ priv fn apply_checked_item_event(
     model.phase = .Active { check }
     record_check_history(mut model, hist_check)
     if !is_visible {
-        sh.set_visible(true)
         is_visible = true
     }
 }
@@ -301,7 +299,7 @@ priv fn apply_one_worker_event(
     match move ev {
         .ItemChecked { check, seq } | .CopiedItemReady { check, seq } => {
             rt.copy_in_flight = false
-            apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, mut sh, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible)
+            apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible)
         }
         .CopyFailed { detail } => {
             rt.copy_in_flight = false
@@ -311,7 +309,6 @@ priv fn apply_one_worker_event(
             model.phase = .NoItem { detail }
             rt.mini_toast_deadline_ms = .Some(now_ms + 1800)
             if !rt.is_visible {
-                sh.set_visible(true)
                 rt.is_visible = true
             }
         }

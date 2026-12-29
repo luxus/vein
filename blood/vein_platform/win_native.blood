@@ -4,6 +4,7 @@ namespace vein_platform
 /// HKCU registry Native Messaging registration, and Named Pipe IPC).
 pub shareable extern service WindowsNative {
     fn cursor_pos(mut out_x: NativeI32, mut out_y: NativeI32) -> i32 = "vein_platform_win_cursor_pos"
+    fn monitor_dpi(x: i32, y: i32) -> i32 = "vein_platform_win_monitor_dpi"
     fn is_poe2_foreground() -> i32 = "vein_platform_win_is_poe2_foreground"
     fn send_vk(vk: i32, extended: i32, pressed: i32) -> i32 = "vein_platform_win_send_vk"
     fn key_down(vk: i32) -> i32 = "vein_platform_win_key_down"
