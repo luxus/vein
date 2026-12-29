@@ -1,0 +1,150 @@
+namespace vein_trade
+
+test "sanitize_trade_account_name trims and strips control chars" {
+    assert sanitize_trade_account_name("  Exile#1234\r\n ") == "Exile#1234"
+    assert sanitize_trade_account_name("Foo\0Bar") == "FooBar"
+    assert sanitize_trade_account_name("") == ""
+}
+
+test "build_account_listings_request encodes account and price filters" {
+    let req = build_account_listings_request_opts("Exile#1234", .Some(5.0), .None, .Some("divine"), "any", .None, .None, "price", "asc")
+    let json = std.json.encode(req)
+    assert json.contains("\"account\":{\"input\":\"Exile#1234\"}")
+    assert json.contains("\"min\":5")
+    assert json.contains("\"option\":\"divine\"")
+    assert json.contains("\"price\":\"asc\"")
+}
+
+test "convert_listing_price_triple values divine, exalted, chaos, vaal, and mirror" {
+    let rates = ListingCurrencyRates {
+        divine_to_exalt: 100.0
+        chaos_to_exalt: 2.0
+        vaal_to_exalt: 5.0
+        mirror_to_exalt: 10000.0
+    }
+    let (v_div, v_ex, v_ch, v_ok) = convert_listing_price_triple(95.0, "vaal", rates)
+    assert v_ok
+    assert std.f64.abs(v_ex - 475.0) < 0.001
+    assert std.f64.abs(v_div - 4.75) < 0.001
+    assert std.f64.abs(v_ch - 237.5) < 0.001
+
+    let (m_div, m_ex, m_ch, m_ok) = convert_listing_price_triple(1.0, "mirror", rates)
+    assert m_ok
+    assert std.f64.abs(m_ex - 10000.0) < 0.001
+    assert std.f64.abs(m_div - 100.0) < 0.001
+    assert std.f64.abs(m_ch - 5000.0) < 0.001
+
+    let (_, _, _, unk_ok) = convert_listing_price_triple(10.0, "alch", rates)
+    assert !unk_ok
+
+    let zero_rates = ListingCurrencyRates { divine_to_exalt: 100.0, chaos_to_exalt: 2.0 }
+    let (_, _, _, vaal_zero_ok) = convert_listing_price_triple(95.0, "vaal", zero_rates)
+    assert !vaal_zero_ok
+}
+
+test "wealth_snapshot_from_account_listings groups by stash tab and rolls up currencies" {
+    let rates = ListingCurrencyRates {
+        divine_to_exalt: 120.0
+        chaos_to_exalt: 2.0
+        vaal_to_exalt: 4.0
+        mirror_to_exalt: 2400.0
+    }
+    let res = AccountListingSyncResult {
+        account_name: "Exile#1234"
+        league: "Standard"
+        total_reported: 5
+        items: [
+            AccountListingSyncItem { id: "a", name: "Headhunter", base_type: .Some("Heavy Belt"), amount: 2.0, currency: "divine", ilvl: 82, tab_name: "1", stash_x: 9, stash_y: 4 },
+            AccountListingSyncItem { id: "b", name: "Gold Ring", base_type: .Some("Gold Ring"), amount: 120.0, currency: "exalted", ilvl: 75, tab_name: "1", stash_x: 1, stash_y: 2 },
+            AccountListingSyncItem { id: "c", name: "Entropy Veil", base_type: .Some("Swiftstalker Coat"), amount: 30.0, currency: "exalted", ilvl: 77, tab_name: "2", stash_x: 0, stash_y: 0 },
+            AccountListingSyncItem { id: "d", name: "Quad Item", base_type: .Some("Attuned Wand"), amount: 95.0, currency: "vaal", ilvl: 81, tab_name: "~price 95 vaal", stash_x: 0, stash_y: 0 },
+            AccountListingSyncItem { id: "e", name: "Mirror Trophy", base_type: .Some("Solar Amulet"), amount: 1.0, currency: "mirror", ilvl: 82, tab_name: "~price 1 mirror", stash_x: 0, stash_y: 0 },
+        ]
+        pages_fetched: 1
+        truncated: false
+    }
+    let snap = wealth_snapshot_from_account_listings("Standard", 1700000000, res, rates)
+    assert snap.source == .Trade2Listings
+    assert snap.tabs.len() == 4
+    // Sorted by total_chaos_value desc: Mirror (1200c) -> ~price 95 vaal (190c) -> 1 (180c) -> 2 (15c)
+    assert snap.tabs[0].tab_name == "~price 1 mirror"
+    assert std.f64.abs(snap.tabs[0].total_chaos_value - 1200.0) < 0.001
+    assert snap.tabs[0].items[0].listed_amount is .Some(v0) && std.f64.abs(v0 - 1.0) < 0.001
+    assert snap.tabs[0].items[0].listed_currency is .Some("mirror")
+    assert snap.tabs[1].tab_name == "~price 95 vaal"
+    assert std.f64.abs(snap.tabs[1].total_chaos_value - 190.0) < 0.001
+    assert snap.tabs[1].items[0].listed_amount is .Some(v1) && std.f64.abs(v1 - 95.0) < 0.001
+    assert snap.tabs[1].items[0].listed_currency is .Some("vaal")
+    assert snap.tabs[2].tab_name == "1"
+    assert snap.tabs[2].item_count == 2
+    assert snap.tabs[3].tab_name == "2"
+    assert snap.tabs[3].item_count == 1
+    assert snap.unvalued_item_count == 0
+}
+
+test "diff_sold_listings detects removed items across Trade2Listings snapshots" {
+    let rates = ListingCurrencyRates { divine_to_exalt: 120.0, chaos_to_exalt: 2.0 }
+    let prev_res = AccountListingSyncResult {
+        account_name: "Exile#1234"
+        league: "Standard"
+        total_reported: 2
+        items: [
+            AccountListingSyncItem { id: "a", name: "Headhunter", amount: 2.0, currency: "divine", tab_name: "1" },
+            AccountListingSyncItem { id: "b", name: "Gold Ring", amount: 120.0, currency: "exalted", tab_name: "1" },
+        ]
+    }
+    let curr_res = AccountListingSyncResult {
+        account_name: "Exile#1234"
+        league: "Standard"
+        total_reported: 1
+        items: [
+            AccountListingSyncItem { id: "b", name: "Gold Ring", amount: 120.0, currency: "exalted", tab_name: "1" },
+        ]
+    }
+    let prev = wealth_snapshot_from_account_listings("Standard", 1000, prev_res, rates)
+    let curr = wealth_snapshot_from_account_listings("Standard", 2000, curr_res, rates)
+    let sold = diff_sold_listings(prev, curr, 2000)
+    assert sold.len() == 1
+    assert sold[0].item_name == "Headhunter"
+    assert sold[0].tab_name == "1"
+    assert std.f64.abs(sold[0].divine_value - 2.0) < 0.001
+
+    // Partial/truncated snapshots must never fabricate sold events.
+    let trunc_prev = prev.clone()
+    trunc_prev.truncated = true
+    assert diff_sold_listings(trunc_prev, curr, 2000).is_empty()
+    let trunc_curr = curr.clone()
+    trunc_curr.truncated = true
+    assert diff_sold_listings(prev, trunc_curr, 2000).is_empty()
+}
+
+test "trim_wealth_history_to_bytes drops oldest snapshots to fit size limit" {
+    let s1 = WealthSnapshot { league: "Standard", captured_at_unix: 100, source: .Trade2Listings, tabs: [WealthTabSummary { tab_name: "old", item_count: 1, items: [WealthItemEntry { name: "Very Long Old Item Name For Trimming Test 1234567890", quantity: 1 }] }] }
+    let s2 = WealthSnapshot { league: "Standard", captured_at_unix: 200, source: .Trade2Listings, tabs: [WealthTabSummary { tab_name: "new", item_count: 1, items: [WealthItemEntry { name: "New", quantity: 1 }] }] }
+    let hist = WealthHistory { league: "Standard", snapshots: [s1, s2] }
+    let full_len = std.json.encode(hist).len()
+    trim_wealth_history_to_bytes(mut hist, full_len - 1)
+    assert hist.snapshots.len() == 1
+    assert hist.snapshots[0].captured_at_unix == 200
+}
+
+test "account sync helpers compute exact ilvl filters, price bounds, and step sizes" {
+    let req = build_account_listings_request_opts("Exile#1", .Some(95.0), .Some(95.0), .Some("vaal"), "any", .Some(70), .Some(82), "indexed", "desc")
+    let j = std.json.encode(req)
+    assert j.contains("\"ilvl\":") && j.contains("\"min\":70") && j.contains("\"max\":82")
+    assert j.contains("\"option\":\"vaal\"")
+    assert j.contains("\"indexed\":\"desc\"")
+
+    let prices: Map<str, f64> = Map.new<str, f64>()
+    prices.insert("a", 95.0)
+    prices.insert("b", 95.0)
+    let (lo1, hi1) = page_price_bounds(["a", "b"], prices)
+    assert std.f64.abs(lo1 - 95.0) < 0.001 && std.f64.abs(hi1 - 95.0) < 0.001
+    prices.insert("c", 99.0)
+    let (lo2, hi2) = page_price_bounds(["a", "c"], prices)
+    assert std.f64.abs(lo2 - 95.0) < 0.001 && std.f64.abs(hi2 - 99.0) < 0.001
+
+    assert std.f64.abs(price_step_above("vaal", 95.0) - 96.0) < 0.001
+    assert std.f64.abs(price_step_above("mirror", 1.0) - 1.1) < 0.001
+    assert std.f64.abs(price_step_above("divine", 10.0) - 10.1) < 0.001
+}

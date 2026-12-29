@@ -119,6 +119,29 @@ pub fn EconomySnapshot.build_name_index(entries: [EconomyEntry]) -> Map<str, Vec
     idx
 }
 
+/// Extracts league conversion rates (to Exalted Orb) for pricing public Trade 2 listings.
+pub fn EconomySnapshot.listing_currency_rates(snapshot: EconomySnapshot) -> ListingCurrencyRates {
+    let div_to_ex = finite_pos_or_zero(snapshot.divine_to_exalted)
+    let ch_to_ex = match snapshot.lookup("Chaos Orb", .None) {
+        .Some(e) => finite_pos_or_zero(e.exalted_value)
+        .None => 0.0
+    }
+    let vaal_to_ex = match snapshot.lookup("Vaal Orb", .None) {
+        .Some(e) => finite_pos_or_zero(e.exalted_value)
+        .None => 0.0
+    }
+    let mirror_to_ex = match snapshot.lookup("Mirror of Kalandra", .None) {
+        .Some(e) => finite_pos_or_zero(e.exalted_value)
+        .None => 0.0
+    }
+    ListingCurrencyRates {
+        divine_to_exalt: div_to_ex
+        chaos_to_exalt: ch_to_ex
+        vaal_to_exalt: vaal_to_ex
+        mirror_to_exalt: mirror_to_ex
+    }
+}
+
 /// Populates `snapshot.name_index` from `snapshot.entries`.
 pub fn EconomySnapshot.rebuild_index(mut snapshot: EconomySnapshot) {
     snapshot.name_index = EconomySnapshot.build_name_index(snapshot.entries.view_of())

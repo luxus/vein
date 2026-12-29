@@ -98,7 +98,7 @@ priv fn apply_search_screen_msg(mut model: Model, move msg: Msg) {
 
 priv fn apply_loot_and_update_msg(mut model: Model, move msg: Msg) {
     match move msg {
-        .SetLootFilterPath(text) => model.settings.loot_filter_path = opt_text(text)
+        .SetLootFilterPath(text) => model.settings.loot_filter_path = vein_platform.opt_non_empty(text)
         .PickLootFilter(path) => {
             let trimmed = path.trim().clone()
             if !trimmed.is_empty() {
@@ -139,6 +139,105 @@ priv fn apply_loot_and_update_msg(mut model: Model, move msg: Msg) {
         }
         .OpenUpdateNotes(url) => model.pending_effects.push(.OpenUrl { url })
         other => apply_settings_msg(mut model, move other)
+    }
+}
+
+priv fn apply_mcp_msg(mut model: Model, move msg: Msg) {
+    let tok_opt = vein_platform.opt_non_empty(model.creds_mcp_token)
+    match move msg {
+        .ToggleMcpHttp(on) => {
+            model.settings.mcp_http_enabled = on
+            model.mcp_status = if on { "Starting…" } else { "Stopping…" }
+            model.mcp_error = ""
+            model.pending_effects.push(.ReconfigureMcp {
+                enabled: on
+                bind: model.settings.mcp_http_bind.clone()
+                port: model.settings.mcp_http_port.to_u16()
+                auth_token: tok_opt
+            })
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetMcpHttpBind(raw) => {
+            let norm = vein_platform.normalize_mcp_http_bind(raw)
+            model.settings.mcp_http_bind = norm.clone()
+            model.mcp_error = ""
+            if model.settings.mcp_http_enabled { model.mcp_status = "Restarting…" }
+            model.pending_effects.push(.ReconfigureMcp {
+                enabled: model.settings.mcp_http_enabled
+                bind: norm
+                port: model.settings.mcp_http_port.to_u16()
+                auth_token: tok_opt
+            })
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetMcpPortDraft(text) => model.mcp_port_draft = text
+        .SaveMcpHttpPort => {
+            let parsed = (try std.num.parse_u64(model.mcp_port_draft.trim())).ok() ?? 47311u64
+            let port = vein_platform.normalize_mcp_http_port(parsed.to_u32())
+            model.settings.mcp_http_port = port
+            model.mcp_port_draft = "$port"
+            model.mcp_error = ""
+            model.pending_effects.push(.ReconfigureMcp {
+                enabled: model.settings.mcp_http_enabled
+                bind: model.settings.mcp_http_bind.clone()
+                port: port.to_u16()
+                auth_token: tok_opt
+            })
+            model.toast = "MCP port set to $port"
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetCredsMcpToken(text) => {
+            model.creds_mcp_token = text
+            model.show_mcp_token = true
+        }
+        .ToggleShowMcpToken => model.show_mcp_token = !model.show_mcp_token
+        .CopyMcpAuthToken => {
+            if tok_opt is .Some(tok) { model.pending_effects.push(.CopyText { text: tok, toast: "Copied MCP token" }) }
+        }
+        .GenerateMcpAuthToken => {
+            model.show_mcp_token = false
+            model.pending_effects.push(.GenerateMcpAuthToken)
+        }
+        .CopyMcpUrl => {
+            if !model.mcp_url.is_empty() { model.pending_effects.push(.CopyText { text: model.mcp_url.clone(), toast: "Copied MCP URL" }) }
+        }
+        .CopyMcpOpenCodeJson => {
+            if !model.mcp_url.is_empty() {
+                let snippet = vein_trade.format_mcp_opencode_snippet(model.mcp_url, tok_opt)
+                model.pending_effects.push(.CopyText { text: snippet, toast: "Copied OpenCode MCP JSON" })
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn apply_ai_triage_msg(mut model: Model, move msg: Msg) {
+    match move msg {
+        .SetAiTriageMode(value) => {
+            model.settings.ai_triage_mode = vein_platform.normalize_ai_triage_mode(value)
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetAiTriageUrl(raw) => model.settings.ai_triage_url = raw
+        .SetAiTriageModel(raw) => model.settings.ai_triage_model = raw
+        .PickAiTriagePreset(url, model_name) => {
+            model.settings.ai_triage_url = vein_trade.resolve_jev_endpoint_url(vein_platform.sanitize_ai_triage_url(url))
+            model.settings.ai_triage_model = vein_platform.sanitize_ai_triage_model(model_name)
+            model.toast = if model.settings.ai_triage_url == vein_trade.OPENCODE_GO_JEV_URL {
+                "AI Triage endpoint: OpenCode Go"
+            } else if vein_trade.jev_url_uses_opencode_host(model.settings.ai_triage_url) {
+                "AI Triage endpoint: OpenCode Console"
+            } else {
+                "AI Triage endpoint: TypeSafe"
+            }
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SaveAiTriageEndpoint => {
+            model.settings.ai_triage_url = vein_trade.resolve_jev_endpoint_url(vein_platform.sanitize_ai_triage_url(model.settings.ai_triage_url))
+            model.settings.ai_triage_model = vein_platform.sanitize_ai_triage_model(model.settings.ai_triage_model)
+            model.toast = "AI Triage endpoint saved"
+            model.pending_effects.push(.SaveSettings)
+        }
+        _ => {}
     }
 }
 
@@ -195,10 +294,26 @@ priv fn apply_secondary(move model: Model, move msg: Msg) -> Model {
                     model.settings.auto_search_mode = "delay"
                     model.settings.auto_search_delay_ms = 1000
                 }
+                "triage" => model.settings.auto_search_mode = "triage"
                 _ => model.settings.auto_search_mode = "manual"
             }
             model.pending_effects.push(.SaveSettings)
         }
+        .SetAiTriageMode(value) => apply_ai_triage_msg(mut model, .SetAiTriageMode(value))
+        .SetAiTriageUrl(raw) => apply_ai_triage_msg(mut model, .SetAiTriageUrl(raw))
+        .SetAiTriageModel(raw) => apply_ai_triage_msg(mut model, .SetAiTriageModel(raw))
+        .PickAiTriagePreset(url, model_name) => apply_ai_triage_msg(mut model, .PickAiTriagePreset(url, model_name))
+        .SaveAiTriageEndpoint => apply_ai_triage_msg(mut model, .SaveAiTriageEndpoint)
+        .ToggleMcpHttp(on) => apply_mcp_msg(mut model, .ToggleMcpHttp(on))
+        .SetMcpHttpBind(raw) => apply_mcp_msg(mut model, .SetMcpHttpBind(raw))
+        .SetMcpPortDraft(text) => apply_mcp_msg(mut model, .SetMcpPortDraft(text))
+        .SaveMcpHttpPort => apply_mcp_msg(mut model, .SaveMcpHttpPort)
+        .SetCredsMcpToken(text) => apply_mcp_msg(mut model, .SetCredsMcpToken(text))
+        .ToggleShowMcpToken => apply_mcp_msg(mut model, .ToggleShowMcpToken)
+        .CopyMcpAuthToken => apply_mcp_msg(mut model, .CopyMcpAuthToken)
+        .GenerateMcpAuthToken => apply_mcp_msg(mut model, .GenerateMcpAuthToken)
+        .CopyMcpUrl => apply_mcp_msg(mut model, .CopyMcpUrl)
+        .CopyMcpOpenCodeJson => apply_mcp_msg(mut model, .CopyMcpOpenCodeJson)
         .SetStatFillMode(value) => {
             model.settings.stat_fill_mode = vein_platform.normalize_stat_fill_mode(value)
             if model.phase is .Active { check } {
@@ -252,7 +367,7 @@ priv fn apply_secondary(move model: Model, move msg: Msg) -> Model {
             model.settings.auto_check_updates = norm != "off"
             model.pending_effects.push(.SaveSettings)
         }
-        .SetClientPath(text) => model.settings.client_txt_path = opt_text(text)
+        .SetClientPath(text) => model.settings.client_txt_path = vein_platform.opt_non_empty(text)
         .DetectClientPath => {
             if model.detected_client_txt is .Some(found) {
                 model.settings.client_txt_path = .Some(found.clone())

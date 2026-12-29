@@ -31,7 +31,10 @@ pub enum Effect {
     FetchIcons { urls: Vec<str> }
     FetchItemHistory { item_id: u64, item_name: str, league: str, currency: str }
     RequestMlEstimate { raw_text: str, league: str, seq: u64 }
-    SaveCredentials { poesessid: str, cf_clearance: str, user_agent: str }
+    RequestAiTriage { input: vein_trade.JevTriageInput, url: str, model: str, cache_key: str, seq: u64 }
+    ReconfigureMcp { enabled: bool, bind: str, port: u16, auth_token: Option<str> }
+    GenerateMcpAuthToken
+    SaveCredentials { poesessid: str, cf_clearance: str, user_agent: str, vein_api_token: str, typesafe_api_key: str, mcp_auth_token: str }
     PasteCurl
     CheckUpdates { auto_download: bool }
     DownloadUpdate { version: str, asset: vein_trade.ReleaseAssetInfo, notes_url: str }
@@ -39,6 +42,8 @@ pub enum Effect {
     RegisterChromeHost
     ReloadLootFilter { path: Option<str> }
     SyncAccount { league: str }
+    SyncAccountListings { league: str, account_name: str, rates: vein_trade.ListingCurrencyRates }
+    SendToPwa { req: vein_trade.PwaPinnedItemRequest }
     LoadWealth { league: str }
     SaveWealthSnapshot { league: str, snapshot: vein_trade.WealthSnapshot }
     SaveNotes { text: str }
@@ -95,6 +100,18 @@ pub struct Model {
     pub has_poesessid: bool = false
     pub creds_poesessid: str = ""
     pub creds_cf: str = ""
+    pub creds_vein_token: str = ""
+    pub show_vein_token: bool = false
+    pub creds_typesafe_key: str = ""
+    pub show_typesafe_key: bool = false
+    pub has_typesafe_env_key: bool = false
+    pub creds_mcp_token: str = ""
+    pub show_mcp_token: bool = false
+    pub mcp_port_draft: str = "47311"
+    pub mcp_running: bool = false
+    pub mcp_url: str = ""
+    pub mcp_status: str = "Stopped"
+    pub mcp_error: str = ""
     pub creds_ua: str = ""
     pub show_poesessid: bool = false
     pub show_cf: bool = false
@@ -129,6 +146,7 @@ pub struct Model {
     pub toast_until_ms: u64 = 0
     pub active_request_seq: u64 = 0
     pub ml_request_seq: u64 = 0
+    pub ai_request_seq: u64 = 0
     pub popup_focus_pane: u8 = 0
     pub popup_mod_cursor: u64 = 0
     pub popup_listing_cursor: u64 = 0
@@ -171,6 +189,9 @@ pub struct Model {
     pub account_meta: AccountSyncMeta = AccountSyncMeta {}
     pub account_status: str = "Not synced yet"
     pub account_syncing: bool = false
+    pub account_listings_syncing: bool = false
+    pub account_listings_status: str = ""
+    pub sold_events: Vec<vein_trade.SoldListingEvent> = []
     pub widgets_open: bool = false
     pub widgets: WidgetsState = WidgetsState {}
     pub wealth_history: vein_trade.WealthHistory = vein_trade.WealthHistory { league: "Standard" }
@@ -254,10 +275,14 @@ pub enum Msg {
     SetModMax(u64, str)
     TriggerSearch
     RequestMlEstimate
+    RequestAiTriage
+    ApplyAiModPicks
+    OpenAiSettings
     OpenBrowser
     OpenWiki
     OpenDb
     OpenCoE
+    SendActiveToPwa
     OpenNinja(str)
     CycleListingStatus
     ToggleCollapseSellers
@@ -287,6 +312,21 @@ pub enum Msg {
     LoadLeagues
     SetListing(str)
     SetAutoSearch(str)
+    SetAiTriageMode(str)
+    SetAiTriageUrl(str)
+    SetAiTriageModel(str)
+    PickAiTriagePreset(str, str)
+    SaveAiTriageEndpoint
+    ToggleMcpHttp(bool)
+    SetMcpHttpBind(str)
+    SetMcpPortDraft(str)
+    SaveMcpHttpPort
+    SetCredsMcpToken(str)
+    ToggleShowMcpToken
+    CopyMcpAuthToken
+    GenerateMcpAuthToken
+    CopyMcpUrl
+    CopyMcpOpenCodeJson
     SetStatFillMode(str)
     SetStatFillPercent(str)
     SetPreselect(str)
@@ -354,6 +394,10 @@ pub enum Msg {
     // Settings — Account & Chrome Sync
     SetCredsPoesessid(str)
     SetCredsCf(str)
+    SetCredsVeinToken(str)
+    ToggleShowVeinToken
+    SetCredsTypesafeKey(str)
+    ToggleShowTypesafeKey
     SetCredsUa(str)
     ToggleShowPoesessid
     ToggleShowCf
@@ -379,6 +423,8 @@ pub enum Msg {
     ToggleWhisperHud(bool)
     ToggleZoneReminder(bool)
     SyncAccountData
+    SetTradeAccountName(str)
+    SyncAccountListings
     LogActiveWealthItem
     SaveWealthSnapshot
     CopyDiagnostics

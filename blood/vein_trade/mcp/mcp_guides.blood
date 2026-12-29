@@ -1,0 +1,597 @@
+namespace vein_trade
+
+priv const MCP_MAX_GUIDE_BYTES: u64 = 4 * 1024 * 1024
+priv const MCP_MAX_GUIDE_SCAN_DEPTH: u64 = 3
+priv const MCP_MAX_GUIDE_FILES: u64 = 128
+
+@derive(std.Json)
+pub struct McpGuideSlot {
+    pub inventory_id: str = ""
+    @std.Json(omit_empty: true) pub unique_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub recommended_base: Option<str> = .None
+    pub affixes: Vec<str> = []
+    @std.Json(omit_empty: true) pub additional_text: Option<str> = .None
+    @std.Json(omit_empty: true) pub level_min: Option<u64> = .None
+    @std.Json(omit_empty: true) pub level_max: Option<u64> = .None
+}
+
+@derive(std.Json)
+pub struct McpGuideSkill {
+    pub name: str = ""
+    pub raw_id: str = ""
+    @std.Json(omit_empty: true) pub level_min: Option<u64> = .None
+    @std.Json(omit_empty: true) pub level_max: Option<u64> = .None
+    pub supports: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct McpGuideSummary {
+    pub name: str = ""
+    pub author: str = ""
+    pub ascendancy: str = ""
+    pub source: str = "local_build"
+    @std.Json(omit_empty: true) pub guide_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_updated: Option<str> = .None
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    pub slot_count: u64 = 0
+    pub skill_count: u64 = 0
+    pub passive_count: u64 = 0
+    pub file_path: str = ""
+}
+
+@derive(std.Json)
+pub struct McpGuideDetail {
+    pub file_path: str = ""
+    @std.Json(omit_empty: true) pub guide_id: Option<str> = .None
+    pub name: str = ""
+    @std.Json(omit_empty: true) pub last_updated: Option<str> = .None
+    pub author: str = ""
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    pub ascendancy: str = ""
+    pub source: str = "local_build"
+    pub inventory_slots: Vec<McpGuideSlot> = []
+    pub skills: Vec<McpGuideSkill> = []
+    pub passive_count: u64 = 0
+    @std.Json(omit_empty: true) pub passives: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+pub struct McpGuideListResponse {
+    pub guides_dirs: Vec<str> = []
+    pub count: u64 = 0
+    pub guides: Vec<McpGuideSummary> = []
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+}
+
+priv struct GuideFileEntry {
+    pub path: str
+    pub source: str
+}
+
+priv fn guide_json_str(obj: view std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = obj.get_view(key) else { return .None }
+    if v.as_str() is .Some(s) {
+        let trimmed = s.trim()
+        if !trimmed.is_empty() {
+            return .Some(trimmed.clone())
+        }
+    }
+    .None
+}
+
+priv fn json_item_u64(item: view std.json.Value) -> Option<u64> {
+    if item.as_i64() is .Some(n) && n >= 0 {
+        .Some(n.to_u64())
+    } else if item.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 {
+        .Some(f.to_u64())
+    } else {
+        .None
+    }
+}
+
+priv fn guide_level_interval(obj: view std.json.Value) -> (Option<u64>, Option<u64>) {
+    let .Some(std.json.Value.List { items }) = obj.get_view("level_interval") else {
+        return (.None, .None)
+    }
+    if items.len() < 2 {
+        return (.None, .None)
+    }
+    (json_item_u64(items.get(0)), json_item_u64(items.get(1)))
+}
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn is_ascii_lower_or_digit(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+}
+
+priv fn format_camel_case_name(raw: str) -> str {
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 8)
+    for i in 0..bytes.len() {
+        let ch = bytes[i]
+        if i > 0 && is_ascii_upper(ch) {
+            let prev = bytes[i - 1]
+            let next_lower = i + 1 < bytes.len() && bytes[i + 1] >= 'a' && bytes[i + 1] <= 'z'
+            if is_ascii_lower_or_digit(prev) || (is_ascii_upper(prev) && next_lower) {
+                out.push_byte(' ')
+            }
+        }
+        out.push_byte(ch)
+    }
+    (try out.to_str()).ok() ?? raw.clone()
+}
+
+/// Converts a PoE 2 metadata gem path like `Metadata/Items/Gems/SkillGemSpark` to `"Spark"`.
+pub fn format_guide_gem_name(raw_id: str) -> str {
+    let leaf = mcp_basename_view(raw_id.replace("\\", "/")).to_owned()
+    let trimmed = if leaf.starts_with("SkillGem") && leaf.len() > 8 {
+        let s: view str = leaf[8..leaf.len()]
+        s.to_owned()
+    } else if leaf.starts_with("SupportGem") && leaf.len() > 10 {
+        let s: view str = leaf[10..leaf.len()]
+        s.to_owned()
+    } else {
+        leaf.clone()
+    }
+    format_camel_case_name(trimmed)
+}
+
+priv fn strip_numbered_prefix(line: str) -> str {
+    let bytes: [u8] = line
+    let i: u64 = 0
+    while i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9' {
+        i += 1
+    }
+    if i > 0 && i + 1 < bytes.len() && bytes[i] == '.' && bytes[i + 1] == ' ' {
+        return line[(i + 2)..line.len()].trim()
+    }
+    line.clone()
+}
+
+priv fn parse_guide_additional_text(text: str) -> (Option<str>, Vec<str>) {
+    let raw_lines = text.lines()
+    let recommended_base: Option<str> = .None
+    let affixes: Vec<str> = []
+    for i in 0..raw_lines.len() {
+        let line = raw_lines[i].trim()
+        if line.is_empty() {
+            continue
+        }
+        let cleaned = strip_numbered_prefix(line)
+        let is_numbered = cleaned != line
+        if recommended_base.is_none() && !is_numbered {
+            recommended_base = .Some(line.clone())
+        } else {
+            affixes.push(cleaned)
+        }
+    }
+    (recommended_base, affixes)
+}
+
+priv fn parse_guide_slots(content: view std.json.Value) -> Vec<McpGuideSlot> {
+    let out: Vec<McpGuideSlot> = []
+    let .Some(std.json.Value.List { items }) = content.get_view("inventory_slots") else {
+        return out
+    }
+    for i in 0..items.len() {
+        let item_val = items.get(i)
+        if !item_val.is_object() {
+            continue
+        }
+        let inventory_id = guide_json_str(item_val, "inventory_id") ?? ""
+        let unique_name = guide_json_str(item_val, "unique_name")
+        let additional_text = guide_json_str(item_val, "additional_text")
+        let (recommended_base, affixes): (Option<str>, Vec<str>) = match additional_text {
+            .Some(txt) => parse_guide_additional_text(txt)
+            .None => (.None, [])
+        }
+        let (level_min, level_max) = guide_level_interval(item_val)
+        out.push(McpGuideSlot {
+            inventory_id: inventory_id
+            unique_name: unique_name
+            recommended_base: recommended_base
+            affixes: affixes
+            additional_text: additional_text
+            level_min: level_min
+            level_max: level_max
+        })
+    }
+    out
+}
+
+priv fn parse_guide_supports(skill_val: view std.json.Value) -> Vec<str> {
+    let supports: Vec<str> = []
+    let .Some(std.json.Value.List { items }) = skill_val.get_view("support_skills") else {
+        return supports
+    }
+    for i in 0..items.len() {
+        let sup = items.get(i)
+        if guide_json_str(sup, "id") is .Some(raw_id) {
+            supports.push(format_guide_gem_name(raw_id))
+        }
+    }
+    supports
+}
+
+priv fn parse_guide_skills(content: view std.json.Value) -> Vec<McpGuideSkill> {
+    let out: Vec<McpGuideSkill> = []
+    let .Some(std.json.Value.List { items }) = content.get_view("skills") else {
+        return out
+    }
+    for i in 0..items.len() {
+        let skill_val = items.get(i)
+        if !skill_val.is_object() {
+            continue
+        }
+        let raw_id = guide_json_str(skill_val, "id") ?? ""
+        if raw_id.is_empty() {
+            continue
+        }
+        let (level_min, level_max) = guide_level_interval(skill_val)
+        out.push(McpGuideSkill {
+            name: format_guide_gem_name(raw_id)
+            raw_id: raw_id
+            level_min: level_min
+            level_max: level_max
+            supports: parse_guide_supports(skill_val)
+        })
+    }
+    out
+}
+
+priv fn parse_guide_passives(content: view std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(std.json.Value.List { items }) = content.get_view("passives") else {
+        return out
+    }
+    for i in 0..items.len() {
+        let p = items.get(i)
+        if guide_json_str(p, "id") is .Some(pid) {
+            out.push(pid)
+        }
+    }
+    out
+}
+
+priv fn stem_without_guide_ext(path: str) -> str {
+    let base = mcp_basename_view(path).to_owned()
+    let low = std.text.ascii_lower_str(base)
+    if low.ends_with(".build") && base.len() > 6 {
+        let s: view str = base[0..(base.len() - 6)]
+        return s.to_owned()
+    }
+    if low.ends_with(".json") && base.len() > 5 {
+        let s: view str = base[0..(base.len() - 5)]
+        return s.to_owned()
+    }
+    base
+}
+
+priv fn unwrap_guide_envelope(
+    root: std.json.Value,
+    fallback_name: str,
+) -> Option<(view std.json.Value, str, Option<str>, Option<str>)> {
+    if root.get_view("build") is .Some(wrap) && wrap.is_object() {
+        let guide_id = guide_json_str(wrap, "id")
+        let last_updated = guide_json_str(wrap, "lastUpdate")
+        let wrap_name = guide_json_str(wrap, "name")
+        if wrap.get_view("content") is .Some(content) && content.is_object() {
+            let name = guide_json_str(content, "name") ?? (wrap_name ?? fallback_name.clone())
+            return .Some((content, name, guide_id, last_updated))
+        }
+    }
+    if root.is_object() && (root.get_view("inventory_slots").is_some() || root.get_view("skills").is_some() || root.get_view("passives").is_some()) {
+        let name = guide_json_str(root, "name") ?? fallback_name.clone()
+        return .Some((root, name, .None, .None))
+    }
+    .None
+}
+
+/// Parses a PoE 2 `.build` JSON or cached `OnlineBuildPlans/*.json` payload into guide details.
+pub fn parse_build_guide_json(
+    raw_json: str,
+    file_path: str,
+    source: str,
+) -> Result<McpGuideDetail, str> {
+    let root = match (try std.json.decode<std.json.Value>(raw_json)) {
+        .Ok(v) => v
+        .Err(_) => return .Err("invalid build guide JSON in $file_path")
+    }
+    let fallback_name = stem_without_guide_ext(file_path)
+    let .Some((content, name, guide_id, last_updated)) = unwrap_guide_envelope(root, fallback_name) else {
+        return .Err("unrecognized PoE 2 build guide format in $file_path")
+    }
+    let passives = parse_guide_passives(content)
+    .Ok(McpGuideDetail {
+        name: name
+        author: guide_json_str(content, "author") ?? ""
+        ascendancy: guide_json_str(content, "ascendancy") ?? ""
+        source: source.clone()
+        guide_id: guide_id
+        last_updated: last_updated
+        link: guide_json_str(content, "link")
+        file_path: file_path.clone()
+        inventory_slots: parse_guide_slots(content)
+        skills: parse_guide_skills(content)
+        passive_count: passives.len()
+        passives: .Some(passives)
+    })
+}
+
+priv fn guide_summary_of(detail: McpGuideDetail) -> McpGuideSummary {
+    McpGuideSummary {
+        name: detail.name.clone()
+        author: detail.author.clone()
+        ascendancy: detail.ascendancy.clone()
+        source: detail.source.clone()
+        guide_id: detail.guide_id.clone()
+        last_updated: detail.last_updated.clone()
+        link: detail.link.clone()
+        slot_count: detail.inventory_slots.len()
+        skill_count: detail.skills.len()
+        passive_count: detail.passive_count
+        file_path: detail.file_path.clone()
+    }
+}
+
+priv fn guide_default_dirs(explicit_dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    if init_default_dirs(explicit_dir, "VEIN_POE2_GUIDES_DIR", mut seen, mut out) {
+        return out
+    }
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var("USERPROFILE") is .Some(profile) {
+            push_unique_existing_dir(std.path.join(profile, "Documents/My Games/Path of Exile 2"), mut seen, mut out)
+            push_unique_existing_dir(std.path.join(profile, "OneDrive/Documents/My Games/Path of Exile 2"), mut seen, mut out)
+        }
+        return out
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        push_unique_existing_dir(std.path.join(home, ".local/share/Steam/steamapps/compatdata/2694490/pfx/drive_c/users/steamuser/Documents/My Games/Path of Exile 2"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, ".steam/steam/steamapps/compatdata/2694490/pfx/drive_c/users/steamuser/Documents/My Games/Path of Exile 2"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/compatdata/2694490/pfx/drive_c/users/steamuser/Documents/My Games/Path of Exile 2"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, "Documents/My Games/Path of Exile 2"), mut seen, mut out)
+    }
+    out
+}
+
+priv fn should_skip_guide_dir(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    name.starts_with(".") || low == "logs" || low == "screenshots"
+}
+
+priv fn collect_guide_files(
+    dir: str,
+    depth: u64,
+    in_online_cache: bool,
+    mut out: Vec<GuideFileEntry>,
+) needs { std.sys.Fs } {
+    if depth > MCP_MAX_GUIDE_SCAN_DEPTH || out.len() >= MCP_MAX_GUIDE_FILES {
+        return
+    }
+    let entries = (try std.sys.Fs.list(dir)).ok() ?? return
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for entry in entries {
+        if out.len() >= MCP_MAX_GUIDE_FILES {
+            return
+        }
+        if should_skip_guide_dir(entry.name) {
+            continue
+        }
+        let full = std.path.join(dir, entry.name)
+        let low = std.text.ascii_lower_str(entry.name)
+        match entry.kind {
+            .Dir => {
+                let next_online = in_online_cache || low == "onlinebuildplans"
+                collect_guide_files(full, depth + 1, next_online, mut out)
+            }
+            .File => {
+                if low.ends_with(".build") {
+                    out.push(GuideFileEntry { path: full, source: "local_build" })
+                } else if in_online_cache && low.ends_with(".json") {
+                    out.push(GuideFileEntry { path: full, source: "online_cache" })
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+priv fn read_guide_file_lossy(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = match (try std.sys.Fs.read_regular_bounded_nofollow(path, MCP_MAX_GUIDE_BYTES)) {
+        .Ok(b) => b
+        .Err(_) => return .Err("failed reading build guide file: $path")
+    }
+    match (try std.text.from_utf8_slice(bytes.view_of())) {
+        .Ok(text) => .Ok(text)
+        .Err(_) => .Ok(std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move bytes)))
+    }
+}
+
+priv fn guide_dedup_key(d: McpGuideDetail) -> str {
+    let id_or_name = match d.guide_id {
+        .Some(gid) => gid.clone()
+        .None => d.name.clone()
+    }
+    "${d.source}\t${id_or_name}\t${d.author}\t${d.inventory_slots.len()}\t${d.skills.len()}\t${d.passive_count}"
+}
+
+priv fn load_discovered_guides(guides_dir: str) -> (Vec<str>, Vec<McpGuideDetail>) needs { std.sys.Env, std.sys.Fs } {
+    let dirs = guide_default_dirs(guides_dir)
+    let seen_guides: Set<str> = Set.new()
+    let details: Vec<McpGuideDetail> = []
+    for di in 0..dirs.len() {
+        let dir = dirs[di]
+        let is_online_root = std.text.ascii_lower_str(mcp_basename_view(dir).to_owned()) == "onlinebuildplans"
+        let files: Vec<GuideFileEntry> = []
+        collect_guide_files(dir, 0, is_online_root, mut files)
+        for fi in 0..files.len() {
+            let entry = files[fi]
+            if read_guide_file_lossy(entry.path) is .Ok(raw) {
+                if parse_build_guide_json(raw, entry.path, entry.source) is .Ok(detail) {
+                    let key = guide_dedup_key(detail)
+                    if seen_guides.insert(key) {
+                        details.push(detail)
+                    }
+                }
+            }
+        }
+    }
+    details.sort_by { a, b =>
+        let a_local = a.source == "local_build"
+        let b_local = b.source == "local_build"
+        if a_local && !b_local {
+            .Less
+        } else if !a_local && b_local {
+            .Greater
+        } else {
+            let au = a.last_updated ?? ""
+            let bu = b.last_updated ?? ""
+            if au != bu { bu.cmp(au) } else { a.name.cmp(b.name) }
+        }
+    }
+    (dirs, details)
+}
+
+/// Lists local PoE 2 `.build` files and cached `OnlineBuildPlans/*.json` guides.
+pub fn mcp_list_build_guides_text(guides_dir: str, source_filter: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let (dirs, details) = load_discovered_guides(guides_dir)
+    let src_lc = std.text.ascii_lower_str(source_filter.trim())
+    let summaries: Vec<McpGuideSummary> = []
+    for i in 0..details.len() {
+        if !src_lc.is_empty() && std.text.ascii_lower_str(details[i].source) != src_lc {
+            continue
+        }
+        summaries.push(guide_summary_of(details[i]))
+    }
+    let note: Option<str> = if summaries.is_empty() {
+        .Some("No local PoE 2 build guides found. Place .build files in My Games/Path of Exile 2/BuildPlanner or pass guides_dir.")
+    } else {
+        .None
+    }
+    std.json.encode(McpGuideListResponse {
+        guides_dirs: dirs
+        count: summaries.len()
+        guides: summaries
+        note: note
+    })
+}
+
+priv fn interval_matches_level(min_opt: Option<u64>, max_opt: Option<u64>, level_opt: Option<u64>) -> bool {
+    let .Some(level) = level_opt else { return true }
+    if min_opt is .Some(lo) && level < lo {
+        return false
+    }
+    if max_opt is .Some(hi) && level > hi {
+        return false
+    }
+    true
+}
+
+priv fn filter_and_encode_guide(
+    mut detail: McpGuideDetail,
+    slot_filter: str,
+    level_opt: Option<u64>,
+    include_passives: bool,
+) -> str {
+    let slot_lc = std.text.ascii_lower_str(slot_filter.trim())
+    if !slot_lc.is_empty() || level_opt.is_some() {
+        let kept_slots: Vec<McpGuideSlot> = []
+        for i in 0..detail.inventory_slots.len() {
+            let s = detail.inventory_slots[i]
+            let slot_ok = slot_lc.is_empty() || std.text.ascii_lower_str(s.inventory_id).contains(slot_lc)
+            let lvl_ok = interval_matches_level(s.level_min, s.level_max, level_opt)
+            if slot_ok && lvl_ok {
+                kept_slots.push(s.clone())
+            }
+        }
+        detail.inventory_slots = kept_slots
+    }
+    if level_opt.is_some() {
+        let kept_skills: Vec<McpGuideSkill> = []
+        for i in 0..detail.skills.len() {
+            let sk = detail.skills[i]
+            if interval_matches_level(sk.level_min, sk.level_max, level_opt) {
+                kept_skills.push(sk.clone())
+            }
+        }
+        detail.skills = kept_skills
+    }
+    if !include_passives {
+        detail.passives = .None
+    }
+    std.json.encode(detail)
+}
+
+priv fn match_guide_detail(details: [McpGuideDetail], q: str) -> Option<McpGuideDetail> {
+    let q_lc = std.text.ascii_lower_str(q)
+    for i in 0..details.len() {
+        if details[i].guide_id is .Some(gid) && std.text.ascii_lower_str(gid) == q_lc {
+            return .Some(details[i].clone())
+        }
+    }
+    for i in 0..details.len() {
+        if details[i].name == q {
+            return .Some(details[i].clone())
+        }
+    }
+    for i in 0..details.len() {
+        if std.text.ascii_lower_str(details[i].name) == q_lc {
+            return .Some(details[i].clone())
+        }
+    }
+    for i in 0..details.len() {
+        let d = details[i]
+        if std.text.ascii_lower_str(d.name).contains(q_lc)
+            || std.text.ascii_lower_str(d.author).contains(q_lc)
+            || std.text.ascii_lower_str(d.ascendancy).contains(q_lc)
+        {
+            return .Some(d.clone())
+        }
+    }
+    .None
+}
+
+/// Returns recommended gear slots, affixes, uniques, and skills from a local PoE 2 build guide.
+pub fn mcp_get_build_guide_text(
+    guide_query: str,
+    slot_filter: str,
+    level_opt: Option<u64>,
+    include_passives: bool,
+    guides_dir: str,
+) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let q = guide_query.trim()
+    if !q.is_empty() && mcp_is_file(q) {
+        let raw = read_guide_file_lossy(q)?
+        let low = std.text.ascii_lower_str(q)
+        let source = if low.ends_with(".build") { "local_build" } else { "online_cache" }
+        let detail = parse_build_guide_json(raw, q, source)?
+        return .Ok(filter_and_encode_guide(mut detail, slot_filter, level_opt, include_passives))
+    }
+    let (_, details) = load_discovered_guides(guides_dir)
+    if details.is_empty() {
+        return .Err("no local PoE 2 build guides found")
+    }
+    if q.is_empty() {
+        if details.len() == 1 {
+            return .Ok(filter_and_encode_guide(mut details[0].clone(), slot_filter, level_opt, include_passives))
+        }
+        let names: Vec<str> = []
+        for i in 0..details.len() {
+            names.push(details[i].name.clone())
+        }
+        return .Err("multiple build guides found; pass guide name or id: ${std.text.join(names, ", ")}")
+    }
+    let .Some(found) = match_guide_detail(details.view_of(), q) else {
+        let names: Vec<str> = []
+        for i in 0..details.len() {
+            names.push(details[i].name.clone())
+        }
+        return .Err("no build guide matched '$q'; available: ${std.text.join(names, ", ")}")
+    }
+    .Ok(filter_and_encode_guide(mut found, slot_filter, level_opt, include_passives))
+}

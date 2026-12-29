@@ -1,10 +1,26 @@
 import { connect } from "cloudflare:sockets";
+import { handleAdminTokens, handleAdminUi } from "./auth.ts";
 import { handleMlLeagues, handleMlPredict, handleMlStatus } from "./ml-proxy.ts";
+import {
+  handleMobileManifest,
+  handleMobilePage,
+  handleMobileSw,
+  handlePinnedItems,
+  handlePresence,
+  handlePushSubscribe,
+  handleSoldEvents,
+  handleVapidPublicKey,
+} from "./push.ts";
 
 interface Env {
   ASSETS: Fetcher;
   GITHUB_ISSUES_TOKEN?: string;
   STASHSAGE_API_KEY?: string;
+  VEIN_API_TOKEN?: string;
+  ADMIN_TOKEN?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  DB?: D1Database;
 }
 
 const MAX_REPORT_BYTES = 24 * 1024;
@@ -88,40 +104,40 @@ interface EconomyResponse {
 }
 
 const FALLBACK_RELEASE: ReleaseResponse = {
-  tag: "v0.9.5",
-  name: "Vein v0.9.5",
-  publishedAt: "2026-12-29T00:00:00Z",
+  tag: "v0.9.6",
+  name: "Vein v0.9.6",
+  publishedAt: "2026-12-29T14:00:00Z",
   htmlUrl: "https://github.com/luxus/vein/releases",
   source: "fallback",
   assets: [
     {
-      name: "vein-0.9.5-x86_64.flatpak",
+      name: "vein-0.9.6-x86_64.flatpak",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.5",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
       platform: "linux-flatpak",
     },
     {
-      name: "vein-0.9.5-x86_64-unknown-linux-gnu.tar.gz",
+      name: "vein-0.9.6-x86_64-unknown-linux-gnu.tar.gz",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.5",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
       platform: "linux-tarball",
     },
     {
-      name: "vein-0.9.5-windows-x86_64-setup.exe",
+      name: "vein-0.9.6-windows-x86_64-setup.exe",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.5",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
       platform: "windows-installer",
     },
     {
-      name: "vein-0.9.5-windows-x86_64.zip",
+      name: "vein-0.9.6-windows-x86_64.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.5",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
       platform: "windows-zip",
     },
     {
       name: "vein-chrome-sync.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.5",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
       platform: "chrome-extension",
     },
   ],
@@ -338,7 +354,7 @@ async function handleLatestRelease(): Promise<Response> {
     const { status, bodyText } = await githubApiRequest("/repos/luxus/vein/releases/latest", {
       method: "GET",
       headers: {
-        "User-Agent": "vein-site/0.9.5",
+        "User-Agent": "vein-site/0.9.6",
         Accept: "application/vnd.github+json",
       },
       cacheTtl: 300,
@@ -376,7 +392,7 @@ async function handleEconomy(): Promise<Response> {
     const url = "https://api.poe2scout.com/poe2/Leagues";
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "vein-site/0.9.5 (+https://github.com/luxus/vein)",
+        "User-Agent": "vein-site/0.9.6 (+https://github.com/luxus/vein)",
         Accept: "application/json",
       },
       cf: {
@@ -622,7 +638,7 @@ async function handleReport(
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        "User-Agent": "vein-site/0.9.5",
+        "User-Agent": "vein-site/0.9.6",
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",
@@ -715,6 +731,36 @@ export default {
     }
     if (url.pathname === "/api/ml/predict") {
       return handleMlPredict(request, env, ctx, url);
+    }
+    if (url.pathname === "/mobile" || url.pathname === "/mobile/") {
+      return handleMobilePage();
+    }
+    if (url.pathname === "/mobile/manifest.webmanifest") {
+      return handleMobileManifest(url);
+    }
+    if (url.pathname === "/mobile/sw.js") {
+      return handleMobileSw();
+    }
+    if (url.pathname === "/api/push/vapid-public-key") {
+      return handleVapidPublicKey(env);
+    }
+    if (url.pathname === "/api/push/subscribe") {
+      return handlePushSubscribe(request, env, ctx);
+    }
+    if (url.pathname === "/api/sold-events") {
+      return handleSoldEvents(request, env, ctx);
+    }
+    if (url.pathname === "/api/presence" || url.pathname === "/api/presence/ping") {
+      return handlePresence(request, env, ctx);
+    }
+    if (url.pathname === "/api/pinned-items" || url.pathname.startsWith("/api/pinned-items/")) {
+      return handlePinnedItems(request, env, ctx, url);
+    }
+    if (url.pathname === "/api/admin" || url.pathname === "/api/admin/") {
+      return handleAdminUi(request, env);
+    }
+    if (url.pathname === "/api/admin/tokens" || url.pathname.startsWith("/api/admin/tokens/")) {
+      return handleAdminTokens(request, env, url);
     }
     if (url.pathname.startsWith("/api/")) {
       return jsonResponse({ ok: false, error: "not_found" }, "no-store", 404);

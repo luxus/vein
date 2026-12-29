@@ -1,0 +1,624 @@
+namespace vein_trade
+
+priv const MCP_PROTOCOL_VERSION: str = "2024-11-05"
+priv const MCP_MAX_WEALTH_BYTES: u64 = 8 * 1024 * 1024
+priv const MCP_MAX_LINE_BYTES: u64 = 256 * 1024
+
+@derive(std.Json)
+priv struct McpItemRecord {
+    pub name: str = ""
+    @std.Json(omit_empty: true) pub base_type: Option<str> = .None
+    pub quantity: u64 = 1
+    @std.Json(omit_empty: true) pub listed_amount: Option<f64> = .None
+    @std.Json(omit_empty: true) pub listed_currency: Option<str> = .None
+    pub total_divine_value: f64 = 0.0
+    pub total_exalted_value: f64 = 0.0
+    pub total_chaos_value: f64 = 0.0
+}
+
+@derive(std.Json)
+priv struct McpTabRecord {
+    pub tab_name: str = ""
+    pub item_count: u64 = 0
+    pub total_divine_value: f64 = 0.0
+    pub total_exalted_value: f64 = 0.0
+    pub total_chaos_value: f64 = 0.0
+    pub items: Vec<McpItemRecord> = []
+}
+
+@derive(std.Json)
+priv struct McpSnapshotRecord {
+    pub league: str = ""
+    pub captured_at_unix: u64 = 0
+    pub source: str = ""
+    pub total_divine_value: f64 = 0.0
+    pub total_exalted_value: f64 = 0.0
+    pub total_chaos_value: f64 = 0.0
+    pub truncated: bool = false
+    pub tabs: Vec<McpTabRecord> = []
+}
+
+@derive(std.Json)
+priv struct McpWealthFile {
+    pub league: str = ""
+    pub snapshots: Vec<McpSnapshotRecord> = []
+}
+
+@derive(std.Json)
+priv struct McpSoldRecord {
+    pub tab_name: str
+    pub item_name: str
+    pub chaos_value: f64
+    pub exalted_value: f64
+    pub divine_value: f64
+}
+
+@derive(std.Json)
+priv struct McpTabSummaryOut {
+    pub tab_name: str
+    pub item_count: u64
+    pub chaos: f64
+    pub exalted: f64
+    pub divine: f64
+}
+
+@derive(std.Json)
+priv struct McpItemMatchOut {
+    pub tab_name: str
+    pub name: str
+    @std.Json(omit_empty: true) pub base_type: Option<str> = .None
+    pub quantity: u64
+    @std.Json(omit_empty: true) pub listed_amount: Option<f64> = .None
+    @std.Json(omit_empty: true) pub listed_currency: Option<str> = .None
+    pub chaos: f64
+    pub exalted: f64
+    pub divine: f64
+}
+
+/// Returns whether `path` is a regular file.
+pub fn mcp_is_file(path: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => st.kind is .File
+        .Err(_) => false
+    }
+}
+
+/// Returns whether `path` is a directory.
+pub fn mcp_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => st.kind is .Dir
+        .Err(_) => false
+    }
+}
+
+/// Returns the final path segment of `rel` as a zero-copy view.
+pub fn mcp_basename_view(rel: str) -> view str {
+    let b: [u8] = rel
+    let i = b.len()
+    while i > 0 {
+        i -= 1
+        if b[i] == '/' {
+            return rel[(i + 1)..rel.len()]
+        }
+    }
+    rel[0..rel.len()]
+}
+
+priv fn mcp_write_out_line(line: str) needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out(line)) is .Err(_) {
+        return
+    }
+    if (try std.sys.Stdio.write_out("\n")) is .Err(_) {
+        return
+    }
+}
+
+priv fn mcp_negotiate_protocol_version(params_opt: Option<view std.json.Value>) -> str {
+    let requested = mcp_opt_str_arg(params_opt, "protocolVersion", "")
+    if requested == "2025-06-18" || requested == "2025-03-26" || requested == "2024-11-05" {
+        requested
+    } else {
+        MCP_PROTOCOL_VERSION
+    }
+}
+
+priv fn mcp_league_slug(league: str) -> str {
+    let lower = std.text.ascii_lower_str(league.trim())
+    let out: Vec<u8> = []
+    let prev_us = false
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        let is_alnum = (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+        if is_alnum {
+            out.push(b)
+            prev_us = false
+        } else if !prev_us && !out.is_empty() {
+            out.push(95)
+            prev_us = true
+        }
+    }
+    while !out.is_empty() && out[out.len() - 1] == 95 {
+        if (try out.pop()) is .Err(_) {
+            break
+        }
+    }
+    if out.is_empty() {
+        "standard"
+    } else {
+        (try std.text.from_utf8(out)).ok() ?? "standard"
+    }
+}
+
+priv fn mcp_state_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_STATE_HOME") is .Some(xdg) {
+        let t = xdg.trim()
+        if !t.is_empty() {
+            return .Some(std.path.join(t, "vein"))
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let t = home.trim()
+        if !t.is_empty() {
+            return .Some(std.path.join(t, ".local/state/vein"))
+        }
+    }
+    .None
+}
+
+priv fn mcp_config_dir() -> Option<str> needs { std.sys.Env } {
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var("APPDATA") is .Some(appdata) {
+            let t = appdata.trim()
+            if !t.is_empty() {
+                return .Some(std.path.join(t, "vein"))
+            }
+        }
+        return .None
+    }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) {
+        let t = xdg.trim()
+        if !t.is_empty() {
+            return .Some(std.path.join(t, "vein"))
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let t = home.trim()
+        if !t.is_empty() {
+            return .Some(std.path.join(t, ".config/vein"))
+        }
+    }
+    .None
+}
+
+priv fn mcp_settings_str_field(key: str, fallback: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = mcp_config_dir() else { return fallback.clone() }
+    let path = std.path.join(dir, "settings.json")
+    let raw_res: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded_nofollow(path, 256 * 1024)
+    let .Ok(bytes) = raw_res else { return fallback.clone() }
+    let .Ok(text) = (try std.text.from_utf8_slice(bytes.view_of())) else { return fallback.clone() }
+    let .Ok(root) = (try std.json.decode<std.json.Value>(text)) else { return fallback.clone() }
+    let .Some(v) = root.get_view(key) else { return fallback.clone() }
+    if v.as_str() is .Some(s) {
+        let t = s.trim()
+        if !t.is_empty() { return t.clone() }
+    }
+    fallback.clone()
+}
+
+priv fn mcp_default_league() -> str needs { std.sys.Env, std.sys.Fs } {
+    mcp_settings_str_field("league", "Conquerors of Wraeclast")
+}
+
+priv fn mcp_settings_account_name() -> str needs { std.sys.Env, std.sys.Fs } {
+    mcp_settings_str_field("trade_account_name", "")
+}
+
+priv fn mcp_load_wealth(league: str) -> Result<McpWealthFile, str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(base) = mcp_state_dir() else {
+        return .Err("could not resolve XDG_STATE_HOME / HOME")
+    }
+    let slug = mcp_league_slug(league)
+    let path = std.path.join(std.path.join(base, "wealth"), "$slug.json")
+    let raw_res: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded_nofollow(path, MCP_MAX_WEALTH_BYTES)
+    match raw_res {
+        .Ok(bytes) => {
+            let text = match try std.text.from_utf8_slice(bytes.view_of()) {
+                .Ok(t) => t
+                .Err(_) => return .Err("invalid UTF-8 in $path")
+            }
+            match try std.json.decode<McpWealthFile>(text) {
+                .Ok(wf) => .Ok(wf)
+                .Err(_) => .Err("invalid JSON in $path")
+            }
+        }
+        .Err(_) => .Ok(McpWealthFile { league: league.clone(), snapshots: [] })
+    }
+}
+
+priv fn mcp_json_escape(s: str) -> str {
+    std.json.encode(s)
+}
+
+priv fn mcp_tool_result(id_json: str, payload_text: str, is_error: bool) -> str {
+    let escaped = mcp_json_escape(payload_text)
+    let err_flag = if is_error { "true" } else { "false" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{\"isError\":$err_flag,\"content\":[{\"type\":\"text\",\"text\":$escaped}]}}"
+}
+
+priv fn mcp_error_response(id_json: str, code: i64, message: str) -> str {
+    let escaped = mcp_json_escape(message)
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"error\":{\"code\":$code,\"message\":$escaped}}"
+}
+
+priv fn mcp_list_tabs_text(wf: McpWealthFile) -> str {
+    if wf.snapshots.is_empty() {
+        return "{\"tabs\":[],\"total_chaos\":0,\"total_divine\":0,\"note\":\"no wealth snapshots saved yet\"}"
+    }
+    let latest = wf.snapshots[wf.snapshots.len() - 1]
+    let out: Vec<McpTabSummaryOut> = []
+    for i in 0..latest.tabs.len() {
+        let t = latest.tabs[i]
+        out.push(McpTabSummaryOut {
+            tab_name: t.tab_name.clone()
+            item_count: t.item_count
+            chaos: t.total_chaos_value
+            exalted: t.total_exalted_value
+            divine: t.total_divine_value
+        })
+    }
+    let tabs_json = std.json.encode(out)
+    "{\"league\":${mcp_json_escape(latest.league)},\"source\":${mcp_json_escape(latest.source)},\"total_chaos\":${latest.total_chaos_value},\"total_exalted\":${latest.total_exalted_value},\"total_divine\":${latest.total_divine_value},\"tabs\":$tabs_json}"
+}
+
+priv fn mcp_query_items_text(wf: McpWealthFile, tab_filter: str, search: str, min_chaos: f64) -> str {
+    if wf.snapshots.is_empty() {
+        return "[]"
+    }
+    let latest = wf.snapshots[wf.snapshots.len() - 1]
+    let tab_lc = std.text.ascii_lower_str(tab_filter.trim())
+    let search_lc = std.text.ascii_lower_str(search.trim())
+    let out: Vec<McpItemMatchOut> = []
+    for ti in 0..latest.tabs.len() {
+        let t = latest.tabs[ti]
+        if !tab_lc.is_empty() && !std.text.ascii_lower_str(t.tab_name).contains(tab_lc) {
+            continue
+        }
+        for ii in 0..t.items.len() {
+            let it = t.items[ii]
+            if it.total_chaos_value < min_chaos {
+                continue
+            }
+            let name_hit = std.text.ascii_lower_str(it.name).contains(search_lc)
+            let base_hit = match it.base_type {
+                .Some(bt) => std.text.ascii_lower_str(bt).contains(search_lc)
+                .None => false
+            }
+            if !search_lc.is_empty() && !name_hit && !base_hit {
+                continue
+            }
+            out.push(McpItemMatchOut {
+                tab_name: t.tab_name.clone()
+                name: it.name.clone()
+                base_type: it.base_type.clone()
+                quantity: it.quantity
+                listed_amount: it.listed_amount
+                listed_currency: it.listed_currency.clone()
+                chaos: it.total_chaos_value
+                exalted: it.total_exalted_value
+                divine: it.total_divine_value
+            })
+        }
+    }
+    std.json.encode(out)
+}
+
+priv fn mcp_sold_items_text(wf: McpWealthFile) -> str {
+    let trade_snaps: Vec<McpSnapshotRecord> = []
+    for i in 0..wf.snapshots.len() {
+        if wf.snapshots[i].source == "Trade2Listings" {
+            trade_snaps.push(wf.snapshots[i].clone())
+        }
+    }
+    if trade_snaps.len() < 2 {
+        return "[]"
+    }
+    let prev = trade_snaps[trade_snaps.len() - 2]
+    let curr = trade_snaps[trade_snaps.len() - 1]
+    if prev.truncated || curr.truncated {
+        return "[]"
+    }
+    let rem: Map<str, u64> = Map.new<str, u64>()
+    for ti in 0..curr.tabs.len() {
+        let t = curr.tabs[ti]
+        for ii in 0..t.items.len() {
+            let it = t.items[ii]
+            let key = "${t.tab_name}\t${it.name}"
+            let next_count = (rem.lookup(key) ?? 0u64) + it.quantity
+            rem.insert(key, next_count)
+        }
+    }
+    let sold: Vec<McpSoldRecord> = []
+    for ti in 0..prev.tabs.len() {
+        let t = prev.tabs[ti]
+        for ii in 0..t.items.len() {
+            let it = t.items[ii]
+            let key = "${t.tab_name}\t${it.name}"
+            let avail = rem.lookup(key) ?? 0u64
+            if avail >= it.quantity {
+                rem.insert(key, avail - it.quantity)
+            } else {
+                rem.insert(key, 0u64)
+                sold.push(McpSoldRecord {
+                    tab_name: t.tab_name.clone()
+                    item_name: it.name.clone()
+                    chaos_value: it.total_chaos_value
+                    exalted_value: it.total_exalted_value
+                    divine_value: it.total_divine_value
+                })
+            }
+        }
+    }
+    std.json.encode(sold)
+}
+
+priv fn mcp_extract_id(root: std.json.Value) -> Option<str> {
+    let .Some(idv) = root.get_view("id") else { return .None }
+    if idv.is_str() {
+        if idv.as_str() is .Some(s) { return .Some(mcp_json_escape(s)) }
+    } else if idv.is_number() {
+        if idv.as_i64() is .Some(n) { return .Some("$n") }
+    }
+    .None
+}
+
+priv fn mcp_opt_str_arg(args_opt: Option<view std.json.Value>, key: str, fallback: str) -> str {
+    let .Some(args) = args_opt else { return fallback.clone() }
+    let .Some(v) = args.get_view(key) else { return fallback.clone() }
+    if v.as_str() is .Some(s) { s.clone() } else { fallback.clone() }
+}
+
+priv fn mcp_opt_f64_arg(args_opt: Option<view std.json.Value>, key: str, fallback: f64) -> f64 {
+    let .Some(args) = args_opt else { return fallback }
+    let .Some(v) = args.get_view(key) else { return fallback }
+    if v.as_f64() is .Some(n) && std.f64.is_finite(n) { n } else { fallback }
+}
+
+priv fn mcp_opt_bool_arg(args_opt: Option<view std.json.Value>, key: str, fallback: bool) -> bool {
+    let .Some(args) = args_opt else { return fallback }
+    let .Some(v) = args.get_view(key) else { return fallback }
+    if v.as_bool() is .Some(b) { b } else { fallback }
+}
+
+priv fn mcp_opt_u64_arg(args_opt: Option<view std.json.Value>, key: str, fallback: u64) -> u64 {
+    let .Some(args) = args_opt else { return fallback }
+    let .Some(v) = args.get_view(key) else { return fallback }
+    if v.as_i64() is .Some(n) && n >= 0 {
+        n.to_u64()
+    } else if v.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 {
+        f.to_u64()
+    } else {
+        fallback
+    }
+}
+
+priv fn mcp_opt_u64_some(args_opt: Option<view std.json.Value>, key: str) -> Option<u64> {
+    let .Some(args) = args_opt else { return .None }
+    let .Some(v) = args.get_view(key) else { return .None }
+    if v.as_i64() is .Some(n) && n >= 0 {
+        .Some(n.to_u64())
+    } else if v.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 {
+        .Some(f.to_u64())
+    } else {
+        .None
+    }
+}
+
+priv fn dispatch_mcp_tool_call(
+    id_json: str,
+    params_opt: Option<view std.json.Value>,
+    wf: McpWealthFile,
+) -> Option<str> {
+    let tool_name = mcp_opt_str_arg(params_opt, "name", "")
+    let args_opt: Option<view std.json.Value> = match params_opt {
+        .Some(p) => p.get_view("arguments")
+        .None => .None
+    }
+    if tool_name == "list_stash_tabs" {
+        return .Some(mcp_tool_result(id_json, mcp_list_tabs_text(wf), false))
+    }
+    if tool_name == "query_stash_items" {
+        let tab = mcp_opt_str_arg(args_opt, "tab", "")
+        let search = mcp_opt_str_arg(args_opt, "search", "")
+        let min_chaos = mcp_opt_f64_arg(args_opt, "min_chaos", 0.0)
+        return .Some(mcp_tool_result(id_json, mcp_query_items_text(wf, tab, search, min_chaos), false))
+    }
+    if tool_name == "get_sold_items" {
+        return .Some(mcp_tool_result(id_json, mcp_sold_items_text(wf), false))
+    }
+    if tool_name == "sync_stash_listings" {
+        return .Some(mcp_tool_result(id_json, "sync_stash_listings requires live Vein HTTP MCP mode", true))
+    }
+    if tool_name == "get_character_items" {
+        let pob_code = mcp_opt_str_arg(args_opt, "pob_code", "")
+        if !pob_code.trim().is_empty() {
+            let slot = mcp_opt_str_arg(args_opt, "slot", "")
+            let include_unequipped = mcp_opt_bool_arg(args_opt, "include_unequipped", false)
+            let include_skills = mcp_opt_bool_arg(args_opt, "include_skills", true)
+            return mcp_result_reply(id_json, mcp_character_items_from_code(pob_code, slot, include_unequipped, include_skills))
+        }
+    }
+    .Some(mcp_error_response(id_json, -32601, "unknown tool: $tool_name"))
+}
+
+priv fn mcp_root_method(root: std.json.Value) -> str {
+    match root.get_view("method") {
+        .Some(mv) => if mv.as_str() is .Some(s) { s.clone() } else { "" }
+        .None => ""
+    }
+}
+
+priv fn mcp_params_args(params_opt: Option<view std.json.Value>) -> Option<view std.json.Value> {
+    match params_opt {
+        .Some(p) => p.get_view("arguments")
+        .None => .None
+    }
+}
+
+/// Pure JSON-RPC dispatcher for the local read-only Vein MCP server.
+pub fn dispatch_mcp_request_line(line: str, wf: McpWealthFile) -> Option<str> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() { return .None }
+    let root = match try std.json.decode<std.json.Value>(trimmed) {
+        .Ok(v) => v
+        .Err(_) => return .Some(mcp_error_response("null", -32700, "parse error"))
+    }
+    let .Some(id_json) = mcp_extract_id(root) else { return .None }
+    let method = mcp_root_method(root)
+    if method == "initialize" {
+        let ver = mcp_negotiate_protocol_version(root.get_view("params"))
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{\"protocolVersion\":\"$ver\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"vein-mcp\",\"version\":\"0.1.0\"}}}")
+    }
+    if method == "ping" {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{}}")
+    }
+    if method == "tools/list" {
+        let tools = "[{\"name\":\"list_stash_tabs\",\"description\":\"List synced stash tabs and Chaos/Exalted/Divine totals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"query_stash_items\",\"description\":\"Filter items from the latest synced stash snapshot.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"tab\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"min_chaos\":{\"type\":\"number\"}}}},{\"name\":\"get_sold_items\",\"description\":\"Diff the two newest Trade2Listings snapshots to list sold or unlisted items.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"sync_stash_listings\",\"description\":\"Trigger a live public Trade 2 stash listing sync across all currencies and tabs (HTTP MCP mode only).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"account_name\":{\"type\":\"string\"},\"max_items\":{\"type\":\"integer\"}}}},{\"name\":\"list_characters\",\"description\":\"List local Path of Building 2 (.xml) character builds with class, ascendancy, level, and key stats.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_character_items\",\"description\":\"Get equipped items (with runes, implicits, explicits), skill gems, and key stats from a local Path of Building 2 build or raw share code.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\"},\"pob_code\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"include_unequipped\":{\"type\":\"boolean\"},\"include_skills\":{\"type\":\"boolean\"},\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_recent_checks\",\"description\":\"Read recently price-checked items persisted in stash.sqlite (with trade prices, listing counts, and Jev verdicts).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"rarity\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"include_raw_text\":{\"type\":\"boolean\"},\"db_path\":{\"type\":\"string\"}}}},{\"name\":\"list_build_guides\",\"description\":\"List local PoE 2 BuildPlanner (.build) files and cached OnlineBuildPlans guides.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guides_dir\":{\"type\":\"string\"},\"source\":{\"type\":\"string\"}}}},{\"name\":\"get_build_guide\",\"description\":\"Get recommended gear slots, affixes, uniques, and skill gems from a local PoE 2 build guide.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guide\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"level\":{\"type\":\"integer\"},\"include_passives\":{\"type\":\"boolean\"},\"guides_dir\":{\"type\":\"string\"}}}}]"
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{\"tools\":$tools}}")
+    }
+    if method == "tools/call" {
+        return dispatch_mcp_tool_call(id_json, root.get_view("params"), wf)
+    }
+    .Some(mcp_error_response(id_json, -32601, "method not found: $method"))
+}
+
+priv fn mcp_result_reply(id_json: str, res: Result<str, str>) -> Option<str> {
+    match res {
+        .Ok(payload) => .Some(mcp_tool_result(id_json, payload, false))
+        .Err(err) => .Some(mcp_tool_result(id_json, err, true))
+    }
+}
+
+priv fn dispatch_local_mcp_tool(
+    tool_name: str,
+    id_json: str,
+    args_opt: Option<view std.json.Value>,
+) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if tool_name == "list_characters" {
+        let builds_dir = mcp_opt_str_arg(args_opt, "builds_dir", "")
+        return .Some(mcp_tool_result(id_json, mcp_list_characters_text(builds_dir), false))
+    }
+    if tool_name == "get_character_items" {
+        let character = mcp_opt_str_arg(args_opt, "character", "")
+        let pob_code = mcp_opt_str_arg(args_opt, "pob_code", "")
+        let slot = mcp_opt_str_arg(args_opt, "slot", "")
+        let include_unequipped = mcp_opt_bool_arg(args_opt, "include_unequipped", false)
+        let include_skills = mcp_opt_bool_arg(args_opt, "include_skills", true)
+        let builds_dir = mcp_opt_str_arg(args_opt, "builds_dir", "")
+        return mcp_result_reply(
+            id_json,
+            mcp_get_character_items_text(character, pob_code, slot, include_unequipped, include_skills, builds_dir),
+        )
+    }
+    if tool_name == "get_recent_checks" {
+        let league = mcp_opt_str_arg(args_opt, "league", "")
+        let search = mcp_opt_str_arg(args_opt, "search", "")
+        let rarity = mcp_opt_str_arg(args_opt, "rarity", "")
+        let limit = mcp_opt_u64_arg(args_opt, "limit", 15u64)
+        let include_raw_text = mcp_opt_bool_arg(args_opt, "include_raw_text", true)
+        let db_path = mcp_opt_str_arg(args_opt, "db_path", "")
+        return mcp_result_reply(
+            id_json,
+            mcp_get_recent_checks_text(league, search, rarity, limit, include_raw_text, db_path),
+        )
+    }
+    if tool_name == "list_build_guides" {
+        let guides_dir = mcp_opt_str_arg(args_opt, "guides_dir", "")
+        let source = mcp_opt_str_arg(args_opt, "source", "")
+        return .Some(mcp_tool_result(id_json, mcp_list_build_guides_text(guides_dir, source), false))
+    }
+    if tool_name == "get_build_guide" {
+        let guide = mcp_opt_str_arg(args_opt, "guide", "")
+        let slot = mcp_opt_str_arg(args_opt, "slot", "")
+        let level_opt = mcp_opt_u64_some(args_opt, "level")
+        let include_passives = mcp_opt_bool_arg(args_opt, "include_passives", false)
+        let guides_dir = mcp_opt_str_arg(args_opt, "guides_dir", "")
+        return mcp_result_reply(
+            id_json,
+            mcp_get_build_guide_text(guide, slot, level_opt, include_passives, guides_dir),
+        )
+    }
+    .None
+}
+
+priv fn is_local_mcp_tool(name: str) -> bool {
+    name == "list_characters"
+        || name == "get_character_items"
+        || name == "get_recent_checks"
+        || name == "list_build_guides"
+        || name == "get_build_guide"
+}
+
+/// Handles a single JSON-RPC line by dispatching local tools or loading the league wealth file.
+pub fn handle_mcp_request_line(line: str) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let league = mcp_default_league()
+    if (try std.json.decode<std.json.Value>(trimmed)) is .Ok(root) {
+        let method = mcp_root_method(root)
+        let params_opt = root.get_view("params")
+        let args_opt = mcp_params_args(params_opt)
+        if method == "tools/call" {
+            let tool_name = mcp_opt_str_arg(params_opt, "name", "")
+            if is_local_mcp_tool(tool_name) {
+                let .Some(id_json) = mcp_extract_id(root) else { return .None }
+                return dispatch_local_mcp_tool(tool_name, id_json, args_opt)
+            }
+        }
+        league = mcp_opt_str_arg(args_opt, "league", league)
+    }
+    let wf = match mcp_load_wealth(league) {
+        .Ok(w) => w
+        .Err(_) => McpWealthFile { league: league, snapshots: [] }
+    }
+    dispatch_mcp_request_line(line, wf)
+}
+
+priv fn mcp_flush_pending_line(mut pending: Vec<u8>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if pending.is_empty() {
+        return
+    }
+    if (try std.text.from_utf8_slice(pending.view_of())) is .Ok(line) {
+        if handle_mcp_request_line(line) is .Some(reply) {
+            mcp_write_out_line(reply)
+        }
+    }
+    pending.clear()
+}
+
+/// Runs the local read-only stdio MCP loop until EOF.
+pub fn run_mcp_stdio() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let pending: Vec<u8> = []
+    let tmp = std.bytes.Bytes.new()
+    while true {
+        tmp.clear()
+        let got = match try std.sys.Stdio.read_in(mut tmp) {
+            .Ok(n) => n
+            .Err(_) => return 1
+        }
+        if got == 0 {
+            break
+        }
+        for i in 0..tmp.len() {
+            let b = tmp.byte(i)
+            if b == 10 {
+                mcp_flush_pending_line(mut pending)
+            } else if pending.len() < MCP_MAX_LINE_BYTES {
+                pending.push(b)
+            }
+        }
+    }
+    mcp_flush_pending_line(mut pending)
+    0
+}

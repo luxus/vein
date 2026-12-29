@@ -73,6 +73,12 @@ priv fn bind_shell_untyped_keys(screen: Screen, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .OpenBrowser)
         v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods {}, .OpenBrowser)
         v.key(ui.KeyIn.Char { ch: 66u32 }, ui.Mods { shift: true }, .OpenBrowser)
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods {}, .RequestMlEstimate)
+        v.key(ui.KeyIn.Char { ch: 70u32 }, ui.Mods {}, .RequestMlEstimate)
+        v.key(ui.KeyIn.Char { ch: 70u32 }, ui.Mods { shift: true }, .RequestMlEstimate)
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, .RequestAiTriage)
+        v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods {}, .RequestAiTriage)
+        v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods { shift: true }, .RequestAiTriage)
         v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, .NavSecondary)
         v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods {}, .NavSecondary)
     } else if screen is .Search {

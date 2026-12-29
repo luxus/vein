@@ -148,7 +148,7 @@ pub fn position_windows_panel_for_screen(
     sync_panel_origin_state(mut sh, nx, ny, mut win_x, mut win_y)
 }
 
-/// Picks the monitor matching `win_mon_id`, or containing `(x, y)`, or the focused/first monitor.
+/// Picks the usable monitor matching `win_mon_id`, or containing `(x, y)`, or the focused/first non-`0x0` monitor.
 pub fn select_monitor_for_pos(
     monitors: [vein_platform.MonitorInfo],
     win_mon_id: Option<i64>,
@@ -157,28 +157,64 @@ pub fn select_monitor_for_pos(
 ) -> Option<vein_platform.MonitorInfo> {
     if win_mon_id is .Some(mid) {
         for i in 0..monitors.len() {
-            if monitors[i].id == mid {
+            let (mw, mh) = monitors[i].logical_size()
+            if monitors[i].id == mid && mw > 0.0 && mh > 0.0 {
                 return .Some(monitors[i].clone())
             }
         }
     }
     for i in 0..monitors.len() {
         let m = monitors[i]
-        let sc = if m.scale > 0.0 { m.scale } else { 1.0 }
+        let (mw, mh) = m.logical_size()
+        if mw <= 0.0 || mh <= 0.0 { continue }
         let x0 = m.x.to_f32()
         let y0 = m.y.to_f32()
-        let x1 = x0 + m.width.to_f32() / sc
-        let y1 = y0 + m.height.to_f32() / sc
+        let x1 = x0 + mw
+        let y1 = y0 + mh
         if x >= x0 && x < x1 && y >= y0 && y < y1 {
             return .Some(m.clone())
         }
     }
     for i in 0..monitors.len() {
-        if monitors[i].focused {
+        let (mw, mh) = monitors[i].logical_size()
+        if monitors[i].focused && mw > 0.0 && mh > 0.0 {
             return .Some(monitors[i].clone())
         }
     }
-    if monitors.is_empty() { .None } else { .Some(monitors[0].clone()) }
+    for i in 0..monitors.len() {
+        let (mw, mh) = monitors[i].logical_size()
+        if mw > 0.0 && mh > 0.0 {
+            return .Some(monitors[i].clone())
+        }
+    }
+    .None
+}
+
+/// Resolves the active Hyprland target monitor, logical canvas size, and card origin `(name, canvas_w, canvas_h, card_x, card_y)`.
+pub fn resolve_hypr_target_monitor(
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    screen: Screen,
+    want_w: f32,
+    want_h: f32,
+) -> Option<(str, f32, f32, f32, f32)> needs { vein_platform.LinuxNative } {
+    let .Some(client) = hypr_client else { return .None }
+    let .Ok(mons) = client.monitors() else { return .None }
+    let cursor_opt = client.cursor_pos().ok()
+    let mon_opt = match cursor_opt {
+        .Some(pos) => select_monitor_for_pos(mons.view_of(), .None, pos.x, pos.y)
+        .None => select_monitor_for_pos(mons.view_of(), .None, -1.0e9, -1.0e9)
+    }
+    let .Some(mon) = mon_opt else { return .None }
+    let (mw, mh) = mon.logical_size()
+    if mw <= 100.0 || mh <= 100.0 { return .None }
+    let (cx, cy) = match cursor_opt {
+        .Some(pos) if screen is .Popup => {
+            let rect = vein_platform.translate_to_output(pos.x, pos.y, mon.x.to_f32(), mon.y.to_f32(), want_w, want_h)
+            clamp_card_origin(rect.x, rect.y, want_w, want_h, mw, mh)
+        }
+        _ => centered_card_origin(want_w, want_h, mw, mh)
+    }
+    .Some((mon.name.clone(), mw, mh, cx, cy))
 }
 
 /// Queues background fetches for up to 60 visible economy search icons not yet loaded or queued.

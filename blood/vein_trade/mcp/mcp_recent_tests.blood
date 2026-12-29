@@ -1,0 +1,55 @@
+namespace vein_trade
+
+test "mcp_recent_checks_query_db handles empty memory sqlite cleanly" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        provide { sql.sqlite.Memory } {
+            let res = mcp_recent_checks_query_db("", "", "", 10, true, ":memory:")
+            assert res is .Ok(text) && text.contains("\"count\":0") && text.contains("recent_checks table not created yet")
+        }
+    }
+}
+
+test "handle_mcp_request_line queries recent_checks sqlite with filters and missing file safety" {
+    provide { std.sys.Host } {
+        match (try std.r#test.TempDir.with_prefix("vein-mcp-recent-")) {
+            .Ok(dir) => {
+                let missing_db = std.path.join(dir.path(), "missing.sqlite")
+                let missing_req = "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_checks\",\"arguments\":{\"db_path\":${mcp_json_escape(missing_db)}}}}"
+                let missing_reply = handle_mcp_request_line(missing_req)
+                assert missing_reply is .Some(s) && s.contains("\"isError\":false") && s.contains("No stash.sqlite database found yet")
+                assert !mcp_is_file(missing_db)
+
+                let db_path = std.path.join(dir.path(), "stash.sqlite")
+                let seed_res: Result<(), sql.Error> = try {
+                    provide { sql.sqlite.Open(db_path, sql.sqlite.OpenOptions {}) } {
+                        let _ = sql.exec(
+                            "CREATE TABLE IF NOT EXISTS recent_checks (item_hash TEXT PRIMARY KEY, league TEXT NOT NULL, item_name TEXT NOT NULL, base_type TEXT NOT NULL, item_class TEXT NOT NULL, rarity TEXT NOT NULL, ilvl INTEGER NOT NULL, price_label TEXT NOT NULL, listing_count INTEGER NOT NULL, trade_url TEXT NOT NULL, ai_verdict TEXT NOT NULL, ai_craft_action TEXT NOT NULL, ai_archetype TEXT NOT NULL, raw_text TEXT NOT NULL, checked_at INTEGER NOT NULL)",
+                            [],
+                        )?
+                        let _ = sql.exec(
+                            "INSERT INTO recent_checks VALUES ('h1','Standard','Storm Wand','Attuned Wand','Wands','Rare',81,'3 div',12,'https://example.invalid/1','Sellable (85%)','exalt','spark_caster','Rarity: Rare\nStorm Wand',1700000200)",
+                            [],
+                        )?
+                        let _ = sql.exec(
+                            "INSERT INTO recent_checks VALUES ('h2','Dawn','Gold Ring','Gold Ring','Rings','Unique',70,'40 ex',5,'https://example.invalid/2','','','','Rarity: Unique\nGold Ring',1700000100)",
+                            [],
+                        )?
+                    }
+                }
+                assert seed_res.is_ok()
+
+                let q_req = "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_checks\",\"arguments\":{\"league\":\"standard\",\"rarity\":\"rare\",\"search\":\"spark\",\"limit\":5,\"include_raw_text\":false,\"db_path\":${mcp_json_escape(db_path)}}}}"
+                let q_reply = handle_mcp_request_line(q_req)
+                assert q_reply is .Some(s)
+                    && s.contains("Storm Wand")
+                    && s.contains("3 div")
+                    && s.contains("Sellable (85%)")
+                    && !s.contains("Gold Ring")
+                    && !s.contains("raw_text")
+
+                let _ = try std.r#test.TempDir.close(move dir)
+            }
+            .Err(_) => assert false
+        }
+    }
+}

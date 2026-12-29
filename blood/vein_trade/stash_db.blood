@@ -1,0 +1,339 @@
+namespace vein_trade
+
+pub const MAX_RECENT_CHECKS_ROWS: u64 = 200
+
+/// Persisted price-check history record stored in `recent_checks` inside `stash.sqlite`.
+@derive(Eq, std.Json, sql.Row)
+pub struct RecentCheckRecord {
+    pub item_hash: str
+    pub league: str
+    pub item_name: str
+    pub base_type: str
+    pub item_class: str
+    pub rarity: str
+    pub ilvl: i64
+    pub price_label: str
+    pub listing_count: i64
+    pub trade_url: str
+    pub ai_verdict: str
+    pub ai_craft_action: str
+    pub ai_archetype: str
+    pub raw_text: str
+    pub checked_at: i64
+}
+
+/// Computes a stable dedup key for a checked item within a league.
+pub fn recent_check_hash(league: str, raw_text: str) -> str {
+    let key = "${league.trim()}\n${raw_text.trim()}"
+    let bytes: [u8] = key
+    sha256_hex(bytes)
+}
+
+/// Returns the default local SQLite path (`~/.local/state/vein/stash.sqlite`).
+pub fn stash_db_default_path() -> Result<str, TradeError> needs { std.sys.Env } {
+    let state_dir = default_state_dir() ?? {
+        return .Err(.CacheIo(state_dir_missing_error()))
+    }
+    .Ok(std.path.join(state_dir, "stash.sqlite"))
+}
+
+/// Creates the `listings`, `sold_events`, `ml_estimates`, and `recent_checks` tables if absent.
+pub fn stash_db_init() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS listings (id TEXT PRIMARY KEY, league TEXT NOT NULL, tab_name TEXT NOT NULL, stash_x INTEGER NOT NULL, stash_y INTEGER NOT NULL, name TEXT NOT NULL, base_type TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, chaos_value REAL NOT NULL, divine_value REAL NOT NULL, exalted_value REAL NOT NULL, ilvl INTEGER NOT NULL, indexed TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS sold_events (id INTEGER PRIMARY KEY AUTOINCREMENT, league TEXT NOT NULL, tab_name TEXT NOT NULL, item_name TEXT NOT NULL, chaos_value REAL NOT NULL, exalted_value REAL NOT NULL, divine_value REAL NOT NULL, detected_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS ml_estimates (item_hash TEXT PRIMARY KEY, league TEXT NOT NULL, predicted_exalts REAL NOT NULL, bucket TEXT NOT NULL, model_version TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS recent_checks (item_hash TEXT PRIMARY KEY, league TEXT NOT NULL, item_name TEXT NOT NULL, base_type TEXT NOT NULL, item_class TEXT NOT NULL, rarity TEXT NOT NULL, ilvl INTEGER NOT NULL, price_label TEXT NOT NULL, listing_count INTEGER NOT NULL, trade_url TEXT NOT NULL, ai_verdict TEXT NOT NULL, ai_craft_action TEXT NOT NULL, ai_archetype TEXT NOT NULL, raw_text TEXT NOT NULL, checked_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS idx_listings_league_tab ON listings (league, tab_name)", [])?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS idx_sold_league_ts ON sold_events (league, detected_at DESC)", [])?
+    let _ = sql.exec("CREATE INDEX IF NOT EXISTS idx_recent_checks_ts ON recent_checks (checked_at DESC)", [])?
+}
+
+/// Upserts synced public listings into `listings` by listing `id`.
+pub fn stash_db_upsert_listings(
+    league: str,
+    items: [AccountListingSyncItem],
+    rates: ListingCurrencyRates,
+    updated_at_unix: u64,
+) needs { sql.Db } fails { sql.Error } {
+    for i in 0..items.len() {
+        let it = items[i]
+        let (u_div, u_ex, u_chaos, _) = convert_listing_price_triple(it.amount, it.currency, rates)
+        let tab = if it.tab_name.trim().is_empty() { "Public Listings" } else { it.tab_name.trim() }
+        let base_s = match it.base_type {
+            .Some(b) => b.clone()
+            .None => ""
+        }
+        let idx_s = match it.indexed {
+            .Some(s) => s.clone()
+            .None => ""
+        }
+        let _ = sql.exec(
+            "INSERT OR REPLACE INTO listings (id, league, tab_name, stash_x, stash_y, name, base_type, amount, currency, chaos_value, divine_value, exalted_value, ilvl, indexed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                .Text(it.id.clone()),
+                .Text(league.clone()),
+                .Text(tab.clone()),
+                .Int(it.stash_x.to_i64()),
+                .Int(it.stash_y.to_i64()),
+                .Text(it.name.clone()),
+                .Text(base_s),
+                .Real(finite_pos_or_zero(it.amount)),
+                .Text(it.currency.clone()),
+                .Real(u_chaos),
+                .Real(u_div),
+                .Real(u_ex),
+                .Int(it.ilvl.to_i64()),
+                .Text(idx_s),
+                .Int(updated_at_unix.to_i64()),
+            ],
+        )?
+    }
+}
+
+/// Inserts newly detected sold/unlisted events into `sold_events`.
+pub fn stash_db_record_sold_events(events: [SoldListingEvent]) needs { sql.Db } fails { sql.Error } {
+    for i in 0..events.len() {
+        let ev = events[i]
+        let _ = sql.exec(
+            "INSERT INTO sold_events (league, tab_name, item_name, chaos_value, exalted_value, divine_value, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                .Text(ev.league.clone()),
+                .Text(ev.tab_name.clone()),
+                .Text(ev.item_name.clone()),
+                .Real(finite_pos_or_zero(ev.chaos_value)),
+                .Real(finite_pos_or_zero(ev.exalted_value)),
+                .Real(finite_pos_or_zero(ev.divine_value)),
+                .Int(ev.detected_at_unix.to_i64()),
+            ],
+        )?
+    }
+}
+
+/// Upserts a recent price-check record keyed by `item_hash` and prunes rows beyond `MAX_RECENT_CHECKS_ROWS`.
+pub fn stash_db_upsert_recent_check(record: RecentCheckRecord) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "INSERT OR REPLACE INTO recent_checks (item_hash, league, item_name, base_type, item_class, rarity, ilvl, price_label, listing_count, trade_url, ai_verdict, ai_craft_action, ai_archetype, raw_text, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            .Text(record.item_hash.clone()),
+            .Text(record.league.clone()),
+            .Text(record.item_name.clone()),
+            .Text(record.base_type.clone()),
+            .Text(record.item_class.clone()),
+            .Text(record.rarity.clone()),
+            .Int(record.ilvl),
+            .Text(record.price_label.clone()),
+            .Int(record.listing_count),
+            .Text(record.trade_url.clone()),
+            .Text(record.ai_verdict.clone()),
+            .Text(record.ai_craft_action.clone()),
+            .Text(record.ai_archetype.clone()),
+            .Text(record.raw_text.clone()),
+            .Int(record.checked_at),
+        ],
+    )?
+    let _ = sql.exec(
+        "DELETE FROM recent_checks WHERE item_hash NOT IN (SELECT item_hash FROM recent_checks ORDER BY checked_at DESC LIMIT ?)",
+        [.Int(MAX_RECENT_CHECKS_ROWS.to_i64())],
+    )?
+}
+
+priv fn recent_check_matches_search(row: RecentCheckRecord, search_lc: str) -> bool {
+    if search_lc.is_empty() {
+        return true
+    }
+    std.text.ascii_lower_str(row.item_name).contains(search_lc)
+        || std.text.ascii_lower_str(row.base_type).contains(search_lc)
+        || std.text.ascii_lower_str(row.item_class).contains(search_lc)
+        || std.text.ascii_lower_str(row.raw_text).contains(search_lc)
+        || std.text.ascii_lower_str(row.ai_verdict).contains(search_lc)
+        || std.text.ascii_lower_str(row.ai_archetype).contains(search_lc)
+}
+
+priv fn stash_db_recent_checks(league: str, search: str, limit: u64) -> Vec<RecentCheckRecord> needs { sql.Db } fails { sql.Error } {
+    let clamped = if limit == 0 {
+        15u64
+    } else if limit > 100 {
+        100u64
+    } else {
+        limit
+    }
+    let search_lc = std.text.ascii_lower_str(search.trim())
+    let fetch_cap = if search_lc.is_empty() { clamped } else { MAX_RECENT_CHECKS_ROWS }
+    let league_trimmed = league.trim()
+    let rows = if league_trimmed.is_empty() {
+        sql.query_as<RecentCheckRecord>(
+            "SELECT item_hash, league, item_name, base_type, item_class, rarity, ilvl, price_label, listing_count, trade_url, ai_verdict, ai_craft_action, ai_archetype, raw_text, checked_at FROM recent_checks ORDER BY checked_at DESC LIMIT ?",
+            [.Int(fetch_cap.to_i64())],
+        )?
+    } else {
+        sql.query_as<RecentCheckRecord>(
+            "SELECT item_hash, league, item_name, base_type, item_class, rarity, ilvl, price_label, listing_count, trade_url, ai_verdict, ai_craft_action, ai_archetype, raw_text, checked_at FROM recent_checks WHERE league = ? COLLATE NOCASE ORDER BY checked_at DESC LIMIT ?",
+            [.Text(league_trimmed.clone()), .Int(fetch_cap.to_i64())],
+        )?
+    }
+    let out: Vec<RecentCheckRecord> = []
+    for i in 0..rows.len() {
+        if out.len() >= clamped {
+            break
+        }
+        if recent_check_matches_search(rows[i], search_lc) {
+            out.push(rows[i].clone())
+        }
+    }
+    out
+}
+
+priv fn prepare_stash_db_path() -> Result<str, TradeError> needs { std.sys.Env, std.sys.Fs } {
+    let path = stash_db_default_path()?
+    let dir = try {
+        std.path.parent(path)?
+    } catch {
+        NotFound { .. } => return .Err(.CacheIo("stash.sqlite path has no parent"))
+    }
+    if (try std.sys.Fs.make_dir_all(dir)) is .Err(err) {
+        return .Err(.CacheIo("failed creating stash db dir: ${std.text.show(err)}"))
+    }
+    .Ok(path)
+}
+
+/// Opens `~/.local/state/vein/stash.sqlite` via pure-Blood `sql.sqlite` and persists
+/// one recent price-check record.
+pub fn stash_db_persist_recent_check(record: RecentCheckRecord) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = prepare_stash_db_path()?
+    let res: Result<(), sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            stash_db_init()?
+            stash_db_upsert_recent_check(record)?
+        }
+    }
+    match res {
+        .Ok(()) => .Ok(())
+        .Err(err) => .Err(.CacheIo("stash.sqlite error: ${std.text.show(err)}"))
+    }
+}
+
+@derive(sql.Row)
+priv struct StashDbListingRow {
+    pub id: str
+    pub name: str
+    pub base_type: str
+    pub amount: f64
+    pub currency: str
+    pub indexed: str
+    pub ilvl: i64
+    pub tab_name: str
+    pub stash_x: i64
+    pub stash_y: i64
+}
+
+@derive(sql.Row)
+priv struct StashDbTableCheckRow {
+    pub name: str
+}
+
+/// Loads previously persisted listings for `league` from an open `sql.Db` connection,
+/// keyed by listing `id`, so unchanged Trade 2 IDs can be reused without re-fetching.
+pub fn stash_db_query_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
+    let tables = sql.query_as<StashDbTableCheckRow>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'listings'",
+        [],
+    )?
+    if tables.is_empty() {
+        return out
+    }
+    let rows = sql.query_as<StashDbListingRow>(
+        "SELECT id, name, base_type, amount, currency, indexed, ilvl, tab_name, stash_x, stash_y FROM listings WHERE league = ?",
+        [.Text(league.clone())],
+    )?
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let base_opt: Option<str> = if r.base_type.trim().is_empty() { .None } else { .Some(r.base_type.clone()) }
+        let idx_opt: Option<str> = if r.indexed.trim().is_empty() { .None } else { .Some(r.indexed.clone()) }
+        out.insert(r.id.clone(), AccountListingSyncItem {
+            id: r.id.clone()
+            name: r.name.clone()
+            base_type: base_opt
+            amount: finite_pos_or_zero(r.amount)
+            currency: r.currency.clone()
+            indexed: idx_opt
+            ilvl: if r.ilvl > 0 { r.ilvl.to_u64() } else { 0u64 }
+            tab_name: r.tab_name.clone()
+            stash_x: if r.stash_x > 0 { r.stash_x.to_u64() } else { 0u64 }
+            stash_y: if r.stash_y > 0 { r.stash_y.to_u64() } else { 0u64 }
+        })
+    }
+    out
+}
+
+/// Loads cached listings for `league` from `~/.local/state/vein/stash.sqlite` without creating it.
+/// Returns an empty map if the database file or table does not exist yet.
+pub fn stash_db_load_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let .Ok(path) = stash_db_default_path() else {
+        return Map.new<str, AccountListingSyncItem>()
+    }
+    let exists = match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => st.kind is .File
+        .Err(_) => false
+    }
+    if !exists {
+        return Map.new<str, AccountListingSyncItem>()
+    }
+    let res: Result<Map<str, AccountListingSyncItem>, sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            stash_db_query_listings_map(league)?
+        }
+    }
+    match res {
+        .Ok(m) => m
+        .Err(_) => Map.new<str, AccountListingSyncItem>()
+    }
+}
+
+/// Removes listings for `league` whose `updated_at` is older than `updated_at_unix` (after a full non-truncated sync).
+pub fn stash_db_prune_stale_listings(
+    league: str,
+    updated_at_unix: u64,
+) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "DELETE FROM listings WHERE league = ? AND updated_at < ?",
+        [.Text(league.clone()), .Int(updated_at_unix.to_i64())],
+    )?
+}
+
+/// Opens `~/.local/state/vein/stash.sqlite` via pure-Blood `sql.sqlite` and persists
+/// synced listings plus any newly detected sold/unlisted events.
+pub fn stash_db_persist_sync(
+    result: AccountListingSyncResult,
+    sold_events: [SoldListingEvent],
+    rates: ListingCurrencyRates,
+    updated_at_unix: u64,
+) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = prepare_stash_db_path()?
+    let res: Result<(), sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            stash_db_init()?
+            stash_db_upsert_listings(result.league, result.items.view_of(), rates, updated_at_unix)?
+            if !result.items.is_empty() && !result.truncated {
+                stash_db_prune_stale_listings(result.league, updated_at_unix)?
+            }
+            stash_db_record_sold_events(sold_events)?
+        }
+    }
+    match res {
+        .Ok(()) => .Ok(())
+        .Err(err) => .Err(.CacheIo("stash.sqlite error: ${std.text.show(err)}"))
+    }
+}

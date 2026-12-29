@@ -1,5 +1,22 @@
 Package {
     name: "vein_tool"
     entry: "vein_tool.main"
-    deps: [Dep { name: "regex", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d", path: "pkg/regex" } }]
+    deps: [
+        Dep {
+            name: "regex"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood.git"
+                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+                path: "pkg/regex"
+            }
+        }
+        Dep {
+            name: "vein_trade"
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+            allow_ffi: true
+        }
+    ]
+    ffi: Ffi {
+        symbols: ["vein_trade_fs_*"]
+    }
 }

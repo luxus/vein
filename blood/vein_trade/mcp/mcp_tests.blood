@@ -1,0 +1,87 @@
+namespace vein_trade
+
+test "dispatch_mcp_request_line handles initialize and tools/list" {
+    let empty_wf = McpWealthFile { league: "Standard", snapshots: [] }
+    let init_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", empty_wf)
+    assert init_reply is .Some(s) && s.contains("vein-mcp") && s.contains("2024-11-05")
+
+    let list_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", empty_wf)
+    assert list_reply is .Some(s)
+        && s.contains("list_stash_tabs")
+        && s.contains("query_stash_items")
+        && s.contains("get_sold_items")
+        && s.contains("sync_stash_listings")
+        && s.contains("list_characters")
+        && s.contains("get_character_items")
+        && s.contains("get_recent_checks")
+        && s.contains("list_build_guides")
+        && s.contains("get_build_guide")
+
+    let notif = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", empty_wf)
+    assert notif.is_none()
+}
+
+test "dispatch_mcp_request_line lists tabs, filters items, and diffs sold listings" {
+    let wf = McpWealthFile {
+        league: "Standard"
+        snapshots: [
+            McpSnapshotRecord {
+                league: "Standard"
+                captured_at_unix: 100
+                source: "Trade2Listings"
+                total_chaos_value: 200.0
+                total_exalted_value: 400.0
+                total_divine_value: 4.0
+                tabs: [
+                    McpTabRecord {
+                        tab_name: "1"
+                        item_count: 2
+                        total_chaos_value: 200.0
+                        items: [
+                            McpItemRecord { name: "Headhunter", quantity: 1, total_chaos_value: 150.0, total_divine_value: 3.0 },
+                            McpItemRecord { name: "Gold Ring", base_type: .Some("Solar Amulet"), quantity: 1, listed_amount: .Some(95.0), listed_currency: .Some("vaal"), total_chaos_value: 50.0, total_divine_value: 1.0 },
+                        ]
+                    },
+                ]
+            },
+            McpSnapshotRecord {
+                league: "Standard"
+                captured_at_unix: 200
+                source: "Trade2Listings"
+                total_chaos_value: 50.0
+                total_exalted_value: 100.0
+                total_divine_value: 1.0
+                tabs: [
+                    McpTabRecord {
+                        tab_name: "1"
+                        item_count: 1
+                        total_chaos_value: 50.0
+                        items: [
+                            McpItemRecord { name: "Gold Ring", base_type: .Some("Solar Amulet"), quantity: 1, listed_amount: .Some(95.0), listed_currency: .Some("vaal"), total_chaos_value: 50.0, total_divine_value: 1.0 },
+                        ]
+                    },
+                ]
+            },
+        ]
+    }
+    let tabs_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_stash_tabs\",\"arguments\":{}}}", wf.clone())
+    assert tabs_reply is .Some(s) && s.contains("total_chaos") && s.contains("50")
+
+    let query_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"query_stash_items\",\"arguments\":{\"search\":\"solar\",\"min_chaos\":10}}}", wf.clone())
+    assert query_reply is .Some(s)
+        && s.contains("Gold Ring")
+        && s.contains("Solar Amulet")
+        && s.contains("95")
+        && s.contains("vaal")
+
+    let sync_err = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"sync_stash_listings\",\"arguments\":{}}}", wf.clone())
+    assert sync_err is .Some(s) && s.contains("\"isError\":true")
+
+    let sold_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_sold_items\",\"arguments\":{}}}", wf.clone())
+    assert sold_reply is .Some(s) && s.contains("Headhunter")
+
+    let trunc_wf = wf.clone()
+    trunc_wf.snapshots[0].truncated = true
+    let trunc_sold = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_sold_items\",\"arguments\":{}}}", trunc_wf)
+    assert trunc_sold is .Some(s) && s.contains("\"text\":\"[]\"")
+}

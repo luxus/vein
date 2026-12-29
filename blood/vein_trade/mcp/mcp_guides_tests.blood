@@ -1,0 +1,86 @@
+namespace vein_trade
+
+priv fn sample_local_guide_json() -> str {
+    "{\"author\":\"GuideMaker\",\"link\":\"https://example.invalid/guide\",\"name\":\"Endgame Spark Guide\",\"ascendancy\":\"Sorceress1\",\"inventory_slots\":[{\"additional_text\":\"Chiming Staff\\n1. 90% increased Mana Regeneration Rate\\n2. +4 to Level of all Spell Skills\",\"inventory_id\":\"Weapon1\",\"level_interval\":[25,100],\"slot_x\":0,\"slot_y\":0},{\"additional_text\":\"Starter Wand\\n1. +1 to Level of all Spell Skills\",\"inventory_id\":\"Weapon2\",\"level_interval\":[1,30],\"slot_x\":0,\"slot_y\":0},{\"inventory_id\":\"Ring1\",\"unique_name\":\"Gold Ring Unique\",\"level_interval\":[40,100],\"slot_x\":0,\"slot_y\":0}],\"skills\":[{\"id\":\"Metadata/Items/Gems/SkillGemSpark\",\"level_interval\":[1,100],\"support_skills\":[{\"id\":\"Metadata/Items/Gems/SupportGemConcentratedEffect\"},{\"id\":\"Metadata/Items/Gems/SupportGemMagnifiedEffectTwo\"}]},{\"id\":\"Metadata/Items/Gems/SkillGemHighLevel\",\"level_interval\":[85,100],\"support_skills\":[]}],\"passives\":[{\"id\":\"node_a\"},{\"id\":\"node_b\"}]}"
+}
+
+priv fn sample_online_guide_json() -> str {
+    """
+    {"build":{"id":"ABC123","name":"Act 2 - Spark","lastUpdate":"2026-12-20T10:00:00Z","content":{"author":"OnlineAuthor","ascendancy":"Witch1","name":"Act 2 - Spark","inventory_slots":[{"inventory_id":"Helm1","unique_name":"Thrillsteel"}],"skills":[{"id":"Metadata/Items/Gems/SkillGemFrostBomb","support_skills":[]}],"passives":[{"id":"node_x"}]}}}
+    """
+}
+
+test "format_guide_gem_name turns metadata paths into readable names" {
+    assert format_guide_gem_name("Metadata/Items/Gems/SkillGemSpark") == "Spark"
+    assert format_guide_gem_name("Metadata/Items/Gems/SupportGemConcentratedEffect") == "Concentrated Effect"
+    assert format_guide_gem_name("Metadata/Items/Gems/SkillGemFrostBomb") == "Frost Bomb"
+}
+
+test "parse_build_guide_json parses local .build and OnlineBuildPlans formats" {
+    let .Ok(local_g) = parse_build_guide_json(sample_local_guide_json(), "Endgame.build", "local_build") else {
+        assert false
+        return
+    }
+    assert local_g.name == "Endgame Spark Guide"
+    assert local_g.author == "GuideMaker"
+    assert local_g.ascendancy == "Sorceress1"
+    assert local_g.inventory_slots.len() == 3
+    assert local_g.inventory_slots[0].recommended_base is .Some("Chiming Staff")
+    assert local_g.inventory_slots[0].affixes.len() == 2
+    assert local_g.inventory_slots[2].unique_name is .Some("Gold Ring Unique")
+    assert local_g.skills.len() == 2
+    assert local_g.skills[0].name == "Spark"
+    assert local_g.skills[0].supports.len() == 2
+    assert local_g.skills[0].supports[0] == "Concentrated Effect"
+    assert local_g.passive_count == 2
+
+    let .Ok(online_g) = parse_build_guide_json(sample_online_guide_json(), "abc.json", "online_cache") else {
+        assert false
+        return
+    }
+    assert online_g.guide_id is .Some("ABC123")
+    assert online_g.last_updated is .Some("2026-12-20T10:00:00Z")
+    assert online_g.inventory_slots[0].unique_name is .Some("Thrillsteel")
+    assert online_g.skills[0].name == "Frost Bomb"
+}
+
+test "handle_mcp_request_line discovers local and cached PoE 2 build guides and handles lossy UTF-8" {
+    provide { std.sys.Host } {
+        match (try std.r#test.TempDir.with_prefix("vein-mcp-guides-")) {
+            .Ok(dir) => {
+                let local_dir = std.path.join(dir.path(), "BuildPlanner")
+                let online_dir = std.path.join(dir.path(), "OnlineBuildPlans")
+                assert (try std.sys.Fs.make_dir_all(local_dir)).is_ok()
+                assert (try std.sys.Fs.make_dir_all(online_dir)).is_ok()
+                assert (try std.sys.write_text(std.path.join(local_dir, "Endgame.build"), sample_local_guide_json())).is_ok()
+
+                // Write an OnlineBuildPlans JSON containing a truncated UTF-8 byte (0xe2) in its title.
+                let bad_bytes = std.bytes.Bytes.new()
+                bad_bytes.push_str("{\"build\":{\"id\":\"TRUNC1\",\"name\":\"Act 2 ")
+                bad_bytes.push_byte(0xe2u8)
+                bad_bytes.push_str("\",\"lastUpdate\":\"2026-12-20T10:00:00Z\",\"content\":{\"author\":\"CacheAuthor\",\"ascendancy\":\"Witch1\",\"inventory_slots\":[{\"inventory_id\":\"Helm1\",\"unique_name\":\"Thrillsteel\"}],\"skills\":[],\"passives\":[]}}}")
+                assert (try std.sys.Fs.write(std.path.join(online_dir, "cached.json"), std.bytes.Bytes.into_vec(move bad_bytes))).is_ok()
+
+                let list_req = "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"list_build_guides\",\"arguments\":{\"guides_dir\":${mcp_json_escape(dir.path())}}}}"
+                let list_reply = handle_mcp_request_line(list_req)
+                assert list_reply is .Some(s)
+                    && s.contains("Endgame Spark Guide")
+                    && s.contains("local_build")
+                    && s.contains("online_cache")
+                    && s.contains("TRUNC1")
+
+                let get_req = "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"get_build_guide\",\"arguments\":{\"guide\":\"Endgame Spark\",\"slot\":\"weapon\",\"level\":77,\"include_passives\":false,\"guides_dir\":${mcp_json_escape(dir.path())}}}}"
+                let get_reply = handle_mcp_request_line(get_req)
+                assert get_reply is .Some(s)
+                    && s.contains("Chiming Staff")
+                    && !s.contains("Starter Wand")
+                    && !s.contains("Gold Ring Unique")
+                    && !s.contains("High Level")
+                    && !s.contains("node_a")
+
+                let _ = try std.r#test.TempDir.close(move dir)
+            }
+            .Err(_) => assert false
+        }
+    }
+}

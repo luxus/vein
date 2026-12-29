@@ -1,0 +1,291 @@
+namespace vein_trade
+
+priv const MCP_ROUTE_HEALTH: u32 = 1u32
+priv const MCP_ROUTE_POST_MCP: u32 = 2u32
+priv const MCP_ROUTE_POST_ROOT: u32 = 3u32
+priv const MCP_ROUTE_GET_MCP: u32 = 4u32
+priv const MCP_ROUTE_DELETE_MCP: u32 = 5u32
+priv const MCP_ROUTE_OPTIONS_MCP: u32 = 6u32
+priv const MCP_ROUTE_OPTIONS_ROOT: u32 = 7u32
+
+priv const MCP_HEALTH_JSON: str = "{\"ok\":true,\"service\":\"vein-mcp\",\"protocol\":\"streamable-http\",\"tools\":9}"
+priv const MCP_ORIGIN_DENIED_JSON: str = "{\"error\":\"Origin header rejected\"}"
+priv const MCP_UNAUTH_JSON: str = "{\"error\":\"Unauthorized\"}"
+priv const MCP_TOO_LARGE_JSON: str = "{\"error\":\"Payload too large\"}"
+priv const MCP_BAD_UTF8_JSON: str = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"invalid UTF-8\"}}"
+priv const MCP_METHOD_NOT_ALLOWED_JSON: str = "{\"error\":\"Method not allowed\"}"
+priv const MCP_NOT_FOUND_JSON: str = "{\"error\":\"Not found\"}"
+
+/// Resolved bind target and human-readable endpoint URL for the HTTP MCP server.
+pub struct McpBindTarget {
+    pub addr: u32
+    pub bind_label: str
+    pub display_url: str
+}
+
+/// Returns `true` when `ip` falls inside Tailscale's private IPv4 address block.
+pub fn is_tailscale_ipv4(ip: std.sys.Ipv4Addr) -> bool {
+    let o = ip.octets()
+    o[0] == 100u8 && o[1] >= 64u8 && o[1] <= 127u8
+}
+
+/// Formats an IPv4 address in dotted-quad notation.
+pub fn format_ipv4(ip: std.sys.Ipv4Addr) -> str {
+    let o = ip.octets()
+    "${o[0]}.${o[1]}.${o[2]}.${o[3]}"
+}
+
+/// Returns the first local IPv4 address belonging to Tailscale, if present.
+pub fn detect_tailscale_ipv4() -> Option<std.sys.Ipv4Addr> needs { std.sys.Net } {
+    let addrs = match try std.sys.Net.local_addrs() {
+        .Ok(list) => list
+        .Err(_) => return .None
+    }
+    for i in 0..addrs.len() {
+        if is_tailscale_ipv4(addrs[i]) {
+            return .Some(addrs[i])
+        }
+    }
+    .None
+}
+
+/// Resolves `"loopback"`, `"tailscale"`, or `"all"` to a socket bind address and display URL.
+pub fn resolve_mcp_bind_target(bind_mode: str, port: u16) -> Result<McpBindTarget, str> needs { std.sys.Net } {
+    let mode = std.text.ascii_lower_str(bind_mode.trim())
+    if mode == "tailscale" {
+        let .Some(ts_ip) = detect_tailscale_ipv4() else {
+            return .Err("No Tailscale IPv4 interface found")
+        }
+        let ip_str = format_ipv4(ts_ip)
+        return .Ok(McpBindTarget {
+            addr: ts_ip.bits()
+            bind_label: "$ip_str:$port"
+            display_url: "http://$ip_str:$port/mcp"
+        })
+    }
+    if mode == "all" {
+        let host = match detect_tailscale_ipv4() {
+            .Some(ts_ip) => format_ipv4(ts_ip)
+            .None => "127.0.0.1"
+        }
+        return .Ok(McpBindTarget {
+            addr: http.ANY_ADDR
+            bind_label: "0.0.0.0:$port"
+            display_url: "http://$host:$port/mcp"
+        })
+    }
+    .Ok(McpBindTarget {
+        addr: http.LOOPBACK
+        bind_label: "127.0.0.1:$port"
+        display_url: "http://127.0.0.1:$port/mcp"
+    })
+}
+
+priv fn mcp_hex_nibble(n: u8) -> u8 {
+    if n < 10u8 {
+        '0' + n
+    } else {
+        'a' + (n - 10u8)
+    }
+}
+
+/// Generates a random Bearer token prefixed with `vein_mcp_` (24 bytes of entropy, 48 hex chars).
+pub fn generate_mcp_auth_token() -> Result<str, str> needs { std.sys.Random } {
+    let raw = match try std.sys.Random.bytes(24u64) {
+        .Ok(b) => b
+        .Err(_) => return .Err("failed to generate random bytes for MCP token")
+    }
+    let out = std.bytes.Bytes.with_capacity(57u64)
+    out.push_str("vein_mcp_")
+    for i in 0..raw.len() {
+        let byte = raw[i]
+        out.push_byte(mcp_hex_nibble(byte >> 4))
+        out.push_byte(mcp_hex_nibble(byte & 0x0fu8))
+    }
+    match try out.to_str() {
+        .Ok(s) => .Ok(s)
+        .Err(_) => .Err("failed to encode MCP token")
+    }
+}
+
+priv fn mcp_constant_time_eq(a: [u8], b: [u8]) -> bool {
+    let max_len = if a.len() > b.len() { a.len() } else { b.len() }
+    let diff: u8 = if a.len() == b.len() { 0u8 } else { 1u8 }
+    for i in 0..max_len {
+        let ba = if i < a.len() { a[i] } else { 0u8 }
+        let bb = if i < b.len() { b[i] } else { 0u8 }
+        diff = diff | (ba ^ bb)
+    }
+    diff == 0u8
+}
+
+priv fn mcp_check_bearer_auth(auth_header: Option<str>, expected_token: Option<str>) -> bool {
+    let .Some(exp_raw) = expected_token else {
+        return true
+    }
+    let exp = exp_raw.trim()
+    if exp.is_empty() {
+        return true
+    }
+    let .Some(hdr_raw) = auth_header else {
+        return false
+    }
+    let hdr = hdr_raw.trim()
+    if hdr.len() < 7u64 {
+        return false
+    }
+    let prefix = std.text.ascii_lower_str(hdr[0..7].clone())
+    if prefix != "bearer " {
+        return false
+    }
+    let provided = hdr[7..hdr.len()].trim()
+    mcp_constant_time_eq(provided, exp)
+}
+
+priv fn mcp_json_resp(status: u16, body: str, extra_headers: str) -> http.Response {
+    http.Response {
+        status
+        content_type: "application/json"
+        headers: extra_headers.clone()
+        body: .Text(body.clone())
+    }
+}
+
+priv fn mcp_empty_resp(status: u16, extra_headers: str) -> http.Response {
+    http.Response {
+        status
+        content_type: ""
+        headers: extra_headers.clone()
+        body: .Empty
+    }
+}
+
+priv fn mcp_has_origin(origin: Option<str>) -> bool {
+    match origin {
+        .Some(o) => !o.trim().is_empty()
+        .None => false
+    }
+}
+
+priv fn mcp_http_precheck(
+    route_id: u32,
+    match_status: u16,
+    allow: str,
+    origin: Option<str>,
+    auth_header: Option<str>,
+    body: [u8],
+    auth_token: Option<str>,
+) -> Result<str, http.Response> {
+    if route_id == MCP_ROUTE_HEALTH {
+        return .Err(mcp_json_resp(200u16, MCP_HEALTH_JSON, "Cache-Control: no-store\r\n"))
+    }
+    if route_id == MCP_ROUTE_OPTIONS_MCP || route_id == MCP_ROUTE_OPTIONS_ROOT {
+        return .Err(mcp_empty_resp(204u16, "Allow: POST, DELETE, OPTIONS\r\n"))
+    }
+    if match_status == 405u16 || route_id == MCP_ROUTE_GET_MCP {
+        let eff_allow = if route_id == MCP_ROUTE_GET_MCP || allow.is_empty() {
+            "POST, DELETE"
+        } else {
+            allow
+        }
+        return .Err(mcp_json_resp(405u16, MCP_METHOD_NOT_ALLOWED_JSON, "Allow: $eff_allow\r\nCache-Control: no-store\r\n"))
+    }
+    if match_status == 404u16 || route_id == http.NO_ROUTE {
+        return .Err(mcp_json_resp(404u16, MCP_NOT_FOUND_JSON, "Cache-Control: no-store\r\n"))
+    }
+    if mcp_has_origin(origin) {
+        return .Err(mcp_json_resp(403u16, MCP_ORIGIN_DENIED_JSON, "Cache-Control: no-store\r\n"))
+    }
+    if !mcp_check_bearer_auth(auth_header, auth_token) {
+        return .Err(mcp_json_resp(401u16, MCP_UNAUTH_JSON, "WWW-Authenticate: Bearer\r\nCache-Control: no-store\r\n"))
+    }
+    if route_id == MCP_ROUTE_DELETE_MCP {
+        return .Err(mcp_empty_resp(204u16, "Cache-Control: no-store\r\n"))
+    }
+    if route_id == MCP_ROUTE_POST_MCP || route_id == MCP_ROUTE_POST_ROOT {
+        if body.len() > MCP_MAX_LINE_BYTES {
+            return .Err(mcp_json_resp(413u16, MCP_TOO_LARGE_JSON, "Cache-Control: no-store\r\n"))
+        }
+        return match try std.text.from_utf8_slice(body) {
+            .Ok(s) => .Ok(s)
+            .Err(_) => .Err(mcp_json_resp(400u16, MCP_BAD_UTF8_JSON, "Cache-Control: no-store\r\n"))
+        }
+    }
+    .Err(mcp_json_resp(404u16, MCP_NOT_FOUND_JSON, "Cache-Control: no-store\r\n"))
+}
+
+priv fn mcp_http_dispatch_live(
+    route_id: u32,
+    match_status: u16,
+    allow: str,
+    origin: Option<str>,
+    auth_header: Option<str>,
+    body: [u8],
+    auth_token: Option<str>,
+) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token) {
+        .Ok(s) => s
+        .Err(resp) => return resp
+    }
+    match handle_mcp_request_line_live(line) {
+        .Some(reply) => mcp_json_resp(200u16, reply, "Cache-Control: no-store\r\n")
+        .None => mcp_empty_resp(202u16, "Cache-Control: no-store\r\n")
+    }
+}
+
+priv layer McpHttpApp(auth_token: Option<str>): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/health", MCP_ROUTE_HEALTH)?
+        b.add(.Post, "/mcp", MCP_ROUTE_POST_MCP)?
+        b.add(.Post, "/", MCP_ROUTE_POST_ROOT)?
+        b.add(.Get, "/mcp", MCP_ROUTE_GET_MCP)?
+        b.add(.Delete, "/mcp", MCP_ROUTE_DELETE_MCP)?
+        b.add(.Options, "/mcp", MCP_ROUTE_OPTIONS_MCP)?
+        b.add(.Options, "/", MCP_ROUTE_OPTIONS_ROOT)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let origin = req.header("Origin")
+        let auth_header = req.header("Authorization")
+        let body = req.body_bytes()
+        mcp_http_dispatch_live(req.route_id, req.match_status, req.allow, origin, auth_header, body, auth_token)
+    }
+}
+
+/// Serves the Streamable HTTP MCP endpoint on a caller-owned listening socket until `on_tick` returns `.Stop`.
+pub fn serve_mcp_http_on(
+    listener: std.os.Fd,
+    addr: u32,
+    auth_token: Option<str>,
+    tick_ms: u64,
+    on_tick: |u64| -> http.TickAction,
+) -> Result<(), str> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    let options = http.ServeOptions {
+        addr
+        tick_ms: .Some(tick_ms)
+        drain_ms: 400u64
+    }
+    provide { McpHttpApp(auth_token) } {
+        try {
+            http.serve_on(listener, options, on_tick)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { .. } => .Err("MCP HTTP server stopped with I/O error")
+            _ => .Err("MCP HTTP server route error")
+        }
+    }
+}
+
+/// Builds a copyable OpenCode `opencode.json` remote MCP snippet for the running HTTP endpoint.
+pub fn format_mcp_opencode_snippet(url: str, auth_token: Option<str>) -> str {
+    let url_json = std.json.encode(url)
+    let has_tok = match auth_token {
+        .Some(t) => !t.trim().is_empty()
+        .None => false
+    }
+    if has_tok {
+        "\"vein\": {\n  \"type\": \"remote\",\n  \"url\": $url_json,\n  \"oauth\": false,\n  \"headers\": {\n    \"Authorization\": \"Bearer <YOUR_MCP_TOKEN>\"\n  }\n}"
+    } else {
+        "\"vein\": {\n  \"type\": \"remote\",\n  \"url\": $url_json,\n  \"oauth\": false\n}"
+    }
+}

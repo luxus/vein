@@ -236,3 +236,140 @@ priv fn watch_wake_fd(sh: ui.Window, tok: u64) -> Option<ui.FdWake> needs { ui.W
     let fd = vein_platform.wake_fd(tok)
     if fd >= 0 { sh.watch_fd(fd, 0u32) } else { .None }
 }
+
+/// Maximum interval between clicks to count as a double- or triple-click (450 ms).
+priv const MULTICLICK_WINDOW_NS: u64 = 450_000_000u64
+/// Maximum pointer travel per axis between multi-clicks in 1/16 pt (4.0 pt).
+priv const MULTICLICK_SLOP_FP16: i32 = 64i32
+
+/// Tracks consecutive left-clicks inside a single-line editable field for word/line selection.
+@derive(Copy)
+pub struct FieldClickState {
+    pub field_bits: u64 = 0u64
+    pub last_ns: u64 = 0u64
+    pub last_x_fp16: i32 = 0
+    pub last_y_fp16: i32 = 0
+    pub clicks: u32 = 0u32
+}
+
+priv fn within_click_slop(a: i32, b: i32) -> bool {
+    let diff = a.to_i64() - b.to_i64()
+    if diff < 0 {
+        (-diff) <= MULTICLICK_SLOP_FP16.to_i64()
+    } else {
+        diff <= MULTICLICK_SLOP_FP16.to_i64()
+    }
+}
+
+priv fn find_editable_single_field(fields: [ui.engine.FieldBinding], id: ui.Id) -> Option<ui.engine.FieldBinding> {
+    for f in fields {
+        if f.id == id && f.kind is .SingleLine && !f.read_only {
+            return .Some(f)
+        }
+    }
+    .None
+}
+
+priv fn field_span_in_decl(decl: ui.engine.Decl, node: u32) -> Option<(u32, u32)> {
+    let span: Option<(u32, u32)> = .None
+    for i in 0..decl.marks.len() {
+        let mk = decl.marks[i]
+        if mk.node > node { break }
+        if mk.node == node && (mk.field_label is .Some(_) || (mk.extra == 0u8 && mk.value_len > 0u32)) {
+            span = .Some((mk.value_at, mk.value_len))
+        }
+    }
+    if span is .Some(_) {
+        return span
+    }
+    let idx = node.to_u64()
+    if idx < decl.text_at.len() && idx < decl.text_len.len() {
+        .Some((decl.text_at[idx], decl.text_len[idx]))
+    } else {
+        .None
+    }
+}
+
+/// Computes `(anchor, head)` selection offsets relative to `base` for a double- or triple-click.
+priv fn compute_multiclick_selection(bytes: [u8], base: u64, len: u64, caret_at: u64, clicks: u32) -> Option<(u32, u32)> {
+    if len == 0u64 || clicks < 2u32 || base > bytes.len || len > bytes.len - base {
+        return .None
+    }
+    if clicks >= 3u32 {
+        return .Some((0u32, len.to_u32()))
+    }
+    let (lo, hi) = ui.edit_run(bytes, base, len, caret_at)
+    if hi > lo {
+        .Some((lo.to_u32(), hi.to_u32()))
+    } else {
+        .None
+    }
+}
+
+priv fn reset_field_click_state(mut st: FieldClickState) {
+    st.field_bits = 0u64
+    st.clicks = 0u32
+}
+
+priv fn process_field_down_event<Msg>(
+    ev: ui.engine.HostEvent,
+    mut scene: ui.Scene<Msg>,
+    mut st: FieldClickState,
+    now_ns: u64,
+) -> bool {
+    if !(ui.engine.button_from_mods(ev.mods) is .Left) || (ev.mods & 2u32) != 0u32 {
+        reset_field_click_state(mut st)
+        return false
+    }
+    let .Some(caret) = scene.eph.caret else {
+        reset_field_click_state(mut st)
+        return false
+    }
+    let field_opt = if scene.staged {
+        find_editable_single_field(scene.draft.fields.view_of(), caret.field)
+    } else {
+        find_editable_single_field(scene.slab.v.fields.view_of(), caret.field)
+    }
+    let .Some(field) = field_opt else {
+        reset_field_click_state(mut st)
+        return false
+    }
+    let click_ns = if ev.t_ns != 0u64 { ev.t_ns } else { now_ns }
+    let same = st.field_bits == caret.field.bits
+        && st.clicks > 0u32
+        && click_ns >= st.last_ns
+        && (click_ns - st.last_ns) <= MULTICLICK_WINDOW_NS
+        && within_click_slop(ev.a, st.last_x_fp16)
+        && within_click_slop(ev.b, st.last_y_fp16)
+    let next_clicks: u32 = if !same || st.clicks >= 3u32 { 1u32 } else { st.clicks + 1u32 }
+    st.field_bits = caret.field.bits
+    st.last_ns = click_ns
+    st.last_x_fp16 = ev.a
+    st.last_y_fp16 = ev.b
+    st.clicks = next_clicks
+    if next_clicks < 2u32 { return false }
+    let decl = if scene.staged { scene.draft.decl } else { scene.slab.v.decl }
+    let .Some((at, len)) = field_span_in_decl(decl, field.node) else { return false }
+    let .Some((lo, hi)) = compute_multiclick_selection(decl.bytes.view_of(), at.to_u64(), len.to_u64(), caret.at.to_u64(), next_clicks) else { return false }
+    scene.eph.select(caret.field, lo, hi)
+}
+
+/// Applies double-click (word/token) and triple-click (full-line) selection to editable
+/// single-line `View.field` inputs from the freshly polled `ev_buf`.
+priv fn apply_field_multiclick_selection<Msg>(
+    mut scene: ui.Scene<Msg>,
+    ev_buf: buf<ui.engine.HostEvent>,
+    mut st: FieldClickState,
+    now_ns: u64,
+) -> bool {
+    let changed = false
+    let n = std.buf.len<ui.engine.HostEvent>(ev_buf)
+    for i in 0..n {
+        let ev = ev_buf[i]
+        if ev.kind == 0u32 { break }
+        if ev.kind == ui.engine.EV_DOWN && process_field_down_event(ev, mut scene, mut st, now_ns) {
+            changed = true
+        }
+    }
+    changed
+}

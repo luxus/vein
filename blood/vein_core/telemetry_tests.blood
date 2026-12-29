@@ -281,3 +281,15 @@ test "telemetry verify invariants: monotonic, AFK freeze, instance dedup, whispe
         tel.whispers.len() <= TELEMETRY_WHISPER_CAP
     }
 }
+
+test "telemetry tick anchors first Unix epoch timestamp instead of adding since 1970" {
+    let tel = SessionTelemetry.new()
+    tel.tick(1_798_489_975)
+    assert tel.now_secs == 1_798_489_975
+    assert tel.session_active_secs == 0
+    assert tel.active_zone_secs == 0
+    tel.tick(1_798_489_980)
+    assert tel.now_secs == 1_798_489_980
+    assert tel.session_active_secs == 5
+    assert tel.active_zone_secs == 5
+}

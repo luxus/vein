@@ -34,7 +34,11 @@ pub fn render_telemetry_strip(model: Model, p: Palette, mut v: ui.View<Msg>) {
         return
     }
     let t = model.telemetry
-    let has_data = t.session_active_secs > 0 || !t.current_area_name.is_empty() || model.current_zone.is_some()
+    let has_data = !t.current_area_name.is_empty()
+        || model.current_zone.is_some()
+        || t.maps_run > 0
+        || t.levels_gained > 0
+        || t.total_earnings_div() > 0.0
     if !has_data {
         return
     }

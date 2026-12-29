@@ -35,6 +35,7 @@ pub fn render_settings(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
                                 .Shortcuts => "Shortcuts"
                                 .ChatCommands => "Chat Commands"
                                 .RegexHotkeys => "Regex Hotkeys"
+                                .AiMcp => "AI & MCP"
                                 .Account => "PoE 2 Account"
                             }
                             v.row("tab_head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
@@ -53,6 +54,7 @@ pub fn render_settings(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
                                 .Shortcuts => render_shortcuts_tab(model, p, mut v)
                                 .ChatCommands => { hover_tip = render_chat_commands_tab(model, p, mut v) }
                                 .RegexHotkeys => { hover_tip = render_regex_hotkeys_tab(model, p, mut v) }
+                                .AiMcp => render_ai_mcp_tab(model, p, mut v)
                                 .Account => render_account_tab(model, p, mut v)
                             }
                         }
@@ -114,6 +116,7 @@ priv fn render_sidebar(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 sidebar_nav_item(mut v, "nav_shortcuts", "Shortcuts", .Keyboard, model.settings_tab is .Shortcuts, p, .SetSettingsTab(.Shortcuts))
                 sidebar_nav_item(mut v, "nav_chat", "Chat Commands", .Message, model.settings_tab is .ChatCommands, p, .SetSettingsTab(.ChatCommands))
                 sidebar_nav_item(mut v, "nav_regex", "Regex Hotkeys", .Search, model.settings_tab is .RegexHotkeys, p, .SetSettingsTab(.RegexHotkeys))
+                sidebar_nav_item(mut v, "nav_ai_mcp", "AI & MCP", .Sparkle, model.settings_tab is .AiMcp, p, .SetSettingsTab(.AiMcp))
                 sidebar_nav_item(mut v, "nav_account", "PoE 2 Account", .UserShield, model.settings_tab is .Account, p, .SetSettingsTab(.Account))
             }
 
@@ -140,6 +143,7 @@ priv fn render_sidebar(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 rail_nav_item(mut v, "rnav_shortcuts", .Keyboard, model.settings_tab is .Shortcuts, p, .SetSettingsTab(.Shortcuts))
                 rail_nav_item(mut v, "rnav_chat", .Message, model.settings_tab is .ChatCommands, p, .SetSettingsTab(.ChatCommands))
                 rail_nav_item(mut v, "rnav_regex", .Search, model.settings_tab is .RegexHotkeys, p, .SetSettingsTab(.RegexHotkeys))
+                rail_nav_item(mut v, "rnav_ai_mcp", .Sparkle, model.settings_tab is .AiMcp, p, .SetSettingsTab(.AiMcp))
                 rail_nav_item(mut v, "rnav_account", .UserShield, model.settings_tab is .Account, p, .SetSettingsTab(.Account))
                 v.spacer("rail_grow", .Fixed { pt: 1.0 }, .Fill)
             }
@@ -245,28 +249,29 @@ priv fn render_appearance_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     v.col("tab_appearance", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
         render_signature_palette_card(model.icons, p, mut v)
 
+        settings_section_header(mut v, "ap_ov_hdr", .Palette, "Overlay & Display", "Layout, links & HUD", p)
         v.col("app_opts_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
-            v.row("r_reduced_motion", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                let rm_desc = if model.os_reduced_motion {
-                    "OS reduced-motion preference is active; vein animations stay paused."
-                } else {
-                    "Disable pulsing and spreading vein animations."
-                }
-                settings_row_copy(mut v, "rrm_c", "Reduce motion", rm_desc, p)
-                themed_switch(mut v, "sw_reduced_motion", s.reduced_motion, p, .ToggleReducedMotion(!s.reduced_motion))
-            }
-            divider_h(mut v, "d_ap_m0", p)
-            v.row("r_startup_splash", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rss_c", "Startup logo", "Show the brief Vein logo splash when launching in the system tray.", p)
-                themed_switch(mut v, "sw_startup_splash", s.show_startup_splash, p, .ToggleStartupSplash(!s.show_startup_splash))
-            }
-            divider_h(mut v, "d_ap_m1", p)
             v.row("r_curr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "rc_c", "Primary base currency", "Preferred currency for price summaries.", p)
                 v.row("seg_curr", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
                     segment_btn(mut v, "cur_ex", "Exalted", s.primary_currency != "chaos", p, .SetCurrency("exalted"))
                     segment_btn(mut v, "cur_ch", "Chaos", s.primary_currency == "chaos", p, .SetCurrency("chaos"))
                 }
+            }
+            divider_h(mut v, "d_ap_m0", p)
+            v.row("r_res_pos", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rrp_c", "Trade results position", "Where listings expand when you run a price check (collapsed before search).", p)
+                let cur_pos = vein_platform.normalize_results_position(s.results_position.clone())
+                v.row("seg_res_pos", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+                    segment_btn(mut v, "rp_l", "Left", cur_pos == "left", p, .SetResultsPosition("left"))
+                    segment_btn(mut v, "rp_r", "Right", cur_pos == "right", p, .SetResultsPosition("right"))
+                    segment_btn(mut v, "rp_b", "Bottom", cur_pos == "bottom", p, .SetResultsPosition("bottom"))
+                }
+            }
+            divider_h(mut v, "d_ap_m1", p)
+            v.row("r_compact", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "cmp_c", "Compact listings", "Denser listing rows so more trade results fit without scrolling.", p)
+                themed_switch(mut v, "sw_compact", s.compact_listings, p, .ToggleCompactListings(!s.compact_listings))
             }
             divider_h(mut v, "d_ap_m2", p)
             v.row("r_links", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
@@ -278,14 +283,28 @@ priv fn render_appearance_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 }
             }
             divider_h(mut v, "d_ap_m3", p)
-            v.row("r_res_pos", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rrp_c", "Trade results position", "Where listings expand when you run a price check (collapsed before search).", p)
-                let cur_pos = vein_platform.normalize_results_position(s.results_position.clone())
-                v.row("seg_res_pos", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
-                    segment_btn(mut v, "rp_l", "Left", cur_pos == "left", p, .SetResultsPosition("left"))
-                    segment_btn(mut v, "rp_r", "Right", cur_pos == "right", p, .SetResultsPosition("right"))
-                    segment_btn(mut v, "rp_b", "Bottom", cur_pos == "bottom", p, .SetResultsPosition("bottom"))
+            v.row("r_huds", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "hud_c", "Live HUD strips", "Toggle session telemetry, incoming whisper actions, and zone reminders.", p)
+                v.row("hud_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    filter_chip(mut v, "tg_tel", if s.telemetry_hud_enabled { "✓ Telemetry" } else { "Telemetry" }, if s.telemetry_hud_enabled { Tone.Accent } else { Tone.Neutral }, !s.telemetry_hud_enabled, p, .ToggleTelemetryHud(!s.telemetry_hud_enabled))
+                    filter_chip(mut v, "tg_wh", if s.whisper_hud_enabled { "✓ Whispers" } else { "Whispers" }, if s.whisper_hud_enabled { Tone.Accent } else { Tone.Neutral }, !s.whisper_hud_enabled, p, .ToggleWhisperHud(!s.whisper_hud_enabled))
+                    filter_chip(mut v, "tg_zr", if s.zone_reminder_enabled { "✓ Reminders" } else { "Reminders" }, if s.zone_reminder_enabled { Tone.Accent } else { Tone.Neutral }, !s.zone_reminder_enabled, p, .ToggleZoneReminder(!s.zone_reminder_enabled))
                 }
+            }
+            divider_h(mut v, "d_ap_m4", p)
+            v.row("r_reduced_motion", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                let rm_desc = if model.os_reduced_motion {
+                    "OS reduced-motion preference is active; vein animations stay paused."
+                } else {
+                    "Disable pulsing and spreading vein animations."
+                }
+                settings_row_copy(mut v, "rrm_c", "Reduce motion", rm_desc, p)
+                themed_switch(mut v, "sw_reduced_motion", s.reduced_motion, p, .ToggleReducedMotion(!s.reduced_motion))
+            }
+            divider_h(mut v, "d_ap_m5", p)
+            v.row("r_startup_splash", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rss_c", "Startup logo", "Show the brief Vein logo splash when launching in the system tray.", p)
+                themed_switch(mut v, "sw_startup_splash", s.show_startup_splash, p, .ToggleStartupSplash(!s.show_startup_splash))
             }
         }
     }
@@ -293,19 +312,16 @@ priv fn render_appearance_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
 
 priv fn render_general_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     render_league_section(model, p, mut v)
-    render_language_section(model, p, mut v)
-    render_integration_section(model, p, mut v)
+    render_price_check_section(model, p, mut v)
     render_updates_section(model, p, mut v)
     if model.current_zone.is_some() || !model.recent_whispers.is_empty() {
         render_activity_section(model, p, mut v)
     }
     render_diagnostics_section(model, p, mut v)
-    render_application_section(p, mut v)
+    render_application_section(model, p, mut v)
 }
 
-priv fn render_language_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
-    let cur = vein_platform.normalize_game_language(model.settings.game_language)
-    let cur_label = vein_core.lang_label(vein_core.lang_from_code(cur))
+priv fn render_language_rows(cur: str, p: Palette, mut v: ui.View<Msg>) {
     let langs: [(str, str); 11] = [
         ("auto", "Auto"),
         ("en", "EN"),
@@ -319,19 +335,16 @@ priv fn render_language_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
         ("th", "TH"),
         ("cmn-Hant", "ZH"),
     ]
-    v.col("sec_language", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        settings_section_header(mut v, "lngh", .Globe, "Game Language", cur_label, p)
-        v.col("lang_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 14.0, 11.0) }) { mut v =>
-            settings_row_copy(
-                mut v,
-                "lng_copy",
-                "PoE 2 client language",
-                "Auto-detects clipboard item language, or pin one explicitly. Trade queries always map to canonical English IDs.",
-                p,
-            )
-            render_lang_chip_row(mut v, "lng_r1", langs, 0u64, 6u64, cur, p)
-            render_lang_chip_row(mut v, "lng_r2", langs, 6u64, 11u64, cur, p)
-        }
+    v.col("row_language", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+        settings_row_copy(
+            mut v,
+            "lng_copy",
+            "Game language",
+            "Auto-detects clipboard language or pin one. Trade queries always map to English IDs.",
+            p,
+        )
+        render_lang_chip_row(mut v, "lng_r1", langs, 0u64, 6u64, cur, p)
+        render_lang_chip_row(mut v, "lng_r2", langs, 6u64, 11u64, cur, p)
     }
 }
 
@@ -362,8 +375,10 @@ priv fn render_lang_chip_row(
 }
 
 priv fn render_league_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let cur = vein_platform.normalize_game_language(model.settings.game_language)
+    let cur_label = vein_core.lang_label(vein_core.lang_from_code(cur))
     v.col("sec_league", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        settings_section_header(mut v, "lh", .Globe, "Trade League", "", p)
+        settings_section_header(mut v, "lh", .Globe, "League & Language", cur_label, p)
         v.col("league_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             // Active league row
             v.col("row_active_league", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
@@ -425,6 +440,10 @@ priv fn render_league_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 settings_row_copy(mut v, "ec_copy", "Economy cache", model.economy_status, p)
                 btn_neutral(mut v, "btn_force_econ", "Force Reload", p, .RefreshEconomyNow)
             }
+
+            divider_h(mut v, "div_l2", p)
+
+            render_language_rows(cur, p, mut v)
         }
     }
 }

@@ -1,0 +1,149 @@
+namespace vein_app
+
+priv const MAX_AI_CACHE_ENTRIES: u64 = 128
+
+/// Command sent to the dedicated non-blocking TypeSafe AI Jev worker lane.
+pub enum AiWorkerCmd {
+    TriageItem { input: vein_trade.JevTriageInput, url: str, model: str, cache_key: str, seq: u64 }
+    UpdateApiKey { api_key: Option<str> }
+    Shutdown
+}
+
+priv fn ai_resolve_key(stored: Option<str>, endpoint_url: str) -> Option<str> needs { std.sys.Env } {
+    if stored is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            return .Some(trimmed.clone())
+        }
+    }
+    if vein_trade.jev_url_uses_opencode_host(endpoint_url) {
+        if std.sys.Env.var("OPENCODE_API_KEY") is .Some(oc_raw) {
+            let trimmed = oc_raw.trim()
+            if !trimmed.is_empty() {
+                return .Some(trimmed.clone())
+            }
+        }
+    }
+    if std.sys.Env.var("TYPESAFE_API_KEY") is .Some(env_raw) {
+        let trimmed = env_raw.trim()
+        if !trimmed.is_empty() {
+            return .Some(trimmed.clone())
+        }
+    }
+    .None
+}
+
+priv fn ai_cache_store(
+    mut cache: Map<str, vein_trade.JevTriageResult>,
+    key: str,
+    res: vein_trade.JevTriageResult,
+) {
+    if key.is_empty() {
+        return
+    }
+    if cache.len() >= MAX_AI_CACHE_ENTRIES {
+        cache = Map.new()
+    }
+    cache.insert(key.clone(), res.clone())
+}
+
+priv fn ai_process_triage(
+    input: vein_trade.JevTriageInput,
+    url: str,
+    model_name: str,
+    cache_key: str,
+    seq: u64,
+    stored_key: Option<str>,
+    mut cooldown_until: u64,
+    mut cache: Map<str, vein_trade.JevTriageResult>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Env, std.sys.Clock, http.Client, vein_platform.LinuxNative } {
+    if !cache_key.is_empty() {
+        if cache.get_cloned(cache_key) is .Some(hit) {
+            let cached_res = hit
+            cached_res.cached = true
+            cached_res.latency_ms = 0u64
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .Ready { triage: cached_res } })
+            return
+        }
+    }
+    let .Some(api_key) = ai_resolve_key(stored_key, url) else {
+        let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .NeedsKey })
+        return
+    }
+    let now = vein_trade.now_unix_secs()
+    if now < cooldown_until {
+        let wait = cooldown_until - now
+        let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .RateLimited { retry_after_secs: wait } })
+        return
+    }
+    let client = vein_trade.JevClient {
+        base_url: url.clone()
+        model: model_name.clone()
+        api_key
+        allow_loopback_http: false
+    }
+    match client.triage(input) {
+        .Ok(res) => {
+            ai_cache_store(mut cache, cache_key, res)
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .Ready { triage: res } })
+        }
+        .Err(.RateLimited { retry_after_secs, .. }) => {
+            cooldown_until = now + retry_after_secs
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .RateLimited { retry_after_secs } })
+        }
+        .Err(.ApiError { status, .. }) if status == 401 || status == 403 => {
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .Failed { message: "Invalid TypeSafe/Jev API key (HTTP $status)" } })
+        }
+        .Err(.ApiError { status, message, .. }) => {
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Jev triage failed (HTTP $status): $message" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .Failed { message: "HTTP $status: $message" } })
+        }
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Jev triage failed: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AiTriageLoaded { seq, state: .Failed { message: msg } })
+        }
+    }
+}
+
+/// Dedicated worker loop for low-latency Jev triage, isolated from economy/icon I/O.
+/// Coalesces bursty `TriageItem` commands so only the newest hovered item is evaluated.
+pub fn run_ai_worker_loop(
+    ai_rx: std.sync.Channel<AiWorkerCmd>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+    initial_api_key: Option<str>,
+) needs { std.sys.Env, std.sys.Clock, http.Client, vein_platform.LinuxNative } {
+    let stored_key = initial_api_key.clone()
+    let cooldown_until: u64 = 0
+    let cache: Map<str, vein_trade.JevTriageResult> = Map.new()
+    loop {
+        let first = match (try ai_rx.recv()) {
+            .Ok(c) => move c
+            .Err(_) => break
+        }
+        let pending_triage: Option<(vein_trade.JevTriageInput, str, str, str, u64)> = .None
+        let shutdown = false
+        match move first {
+            .Shutdown => shutdown = true
+            .UpdateApiKey { api_key } => stored_key = api_key
+            .TriageItem { input, url, model, cache_key, seq } => pending_triage = .Some((input, url, model, cache_key, seq))
+        }
+        while !shutdown {
+            match ai_rx.try_recv() {
+                .Err(_) => break
+                .Ok(.Shutdown) => shutdown = true
+                .Ok(.UpdateApiKey { api_key }) => stored_key = api_key
+                .Ok(.TriageItem { input, url, model, cache_key, seq }) => pending_triage = .Some((input, url, model, cache_key, seq))
+            }
+        }
+        if shutdown {
+            break
+        }
+        if pending_triage is .Some((input, url, model, cache_key, seq)) {
+            ai_process_triage(input, url, model, cache_key, seq, stored_key, mut cooldown_until, mut cache, ev_tx, wake_tok)
+        }
+    }
+}

@@ -47,6 +47,56 @@ priv fn render_wealth_chars_card(model: Model, p: Palette, mut v: ui.View<Msg>) 
     }
 }
 
+priv fn render_wealth_tabs_card(model: Model, tabs: [vein_trade.WealthTabSummary], p: Palette, mut v: ui.View<Msg>) {
+    if tabs.is_empty() {
+        return
+    }
+    v.col("wealth_tabs_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
+        v.row("wt_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("wt_t", "Stash Tabs (${tabs.len()})", text_style(mut v, font_section(), p.text_base))
+            v.spacer("wt_sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("wt_h", "Grouped by listing.stash.name", text_style(mut v, font_meta(), p.text_faint))
+        }
+        let lim: u64 = if tabs.len() > 20 { 20 } else { tabs.len() }
+        for ti in 0..lim {
+            let tab = tabs[ti]
+            v.row("wtab_$ti", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.text("nm", vein_overlay.clip_line(tab.tab_name.clone(), 28), text_style(mut v, font_strong(), p.text_base))
+                status_pill(mut v, "cnt", "${tab.item_count} item(s)", .Neutral, p)
+                v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                currency_amount(mut v, "ch", model.icons, "chaos", vein_overlay.format_amount(tab.total_chaos_value), 14.0, font_tabular(11.5, .Right), p.text_base)
+                currency_amount(mut v, "dv", model.icons, "divine", vein_overlay.format_amount(tab.total_divine_value), 14.0, font_tabular(11.5, .Right), gold_ink(p))
+            }
+            if ti + 1 < lim { divider_h(mut v, "wtd_$ti", p) }
+        }
+    }
+}
+
+priv fn render_wealth_sold_card(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let sold = model.sold_events
+    if sold.is_empty() {
+        return
+    }
+    v.col("wealth_sold_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
+        v.row("wsold_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("wsold_t", "Recently Sold / Unlisted (${sold.len()})", text_style(mut v, font_section(), p.text_base))
+            v.spacer("wsold_sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("wsold_h", "Diff vs previous sync", text_style(mut v, font_meta(), p.text_faint))
+        }
+        let lim: u64 = if sold.len() > 15 { 15 } else { sold.len() }
+        for si in 0..lim {
+            let ev = sold[si]
+            v.row("wsold_$si", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                status_pill(mut v, "tb", ev.tab_name.clone(), .Muted, p)
+                v.text("nm", vein_overlay.clip_line(ev.item_name.clone(), 30), text_style(mut v, font_desc(), p.text_base))
+                v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                currency_amount(mut v, "ch", model.icons, "chaos", vein_overlay.format_amount(ev.chaos_value), 14.0, font_tabular(11.5, .Right), p.success)
+            }
+            if si + 1 < lim { divider_h(mut v, "wsold_d_$si", p) }
+        }
+    }
+}
+
 priv fn render_wealth_items_card(model: Model, top_items: [vein_trade.WealthItemEntry], p: Palette, mut v: ui.View<Msg>) {
     v.col("wealth_items_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
         v.row("wi_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -97,7 +147,7 @@ pub fn render_wealth(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
             render_widgets_button(model, p, mut v)
             nav_switcher(mut v, model.screen, p)
         }
-        callout_box(mut v, "wealth_api_banner", .Warning, .UserShield, "PoE 2 Stash API Pending", "${vein_trade.POE2_STASH_API_PENDING_REASON} Use manual snapshots and live character/filter sync today.", p)
+        callout_box(mut v, "wealth_api_banner", .Accent, .UserShield, "Public Listings Sync via Trade 2", "Private stash tabs still await GGG's account:stashes OAuth API, while public listed items sync today via Trade 2.", p)
         v.row("wealth_summary", ui.Box { w: .Fill, gap: 14.0, align: .Center, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
             v.col("ws_left", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
                 v.text("ws_lbl", "Tracked Net Worth", text_style(mut v, font_meta(), p.text_faint))
@@ -117,15 +167,48 @@ pub fn render_wealth(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
                 draw_sparkline(mut v, "wealth_spark", pts.view_of(), 132.0, 32.0, delta_div >= 0.0, p)
             }
             v.col("ws_acts", ui.Box { w: .Hug, gap: 6.0, align: .End }) { mut v =>
-                btn_primary(mut v, "ws_log_active", "Log Active Item", p, .LogActiveWealthItem)
-                v.row("ws_sub_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.row("ws_primary_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    btn_primary(mut v, "ws_log_active", "Log Active Item", p, .LogActiveWealthItem)
                     btn_neutral(mut v, "ws_save_snap", "Save Snapshot", p, .SaveWealthSnapshot)
-                    btn_neutral(mut v, "ws_sync_acc", if model.account_syncing { "Syncing…" } else { "Sync Account" }, p, .SyncAccountData)
                 }
+                v.row("ws_sub_acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    btn_neutral(mut v, "ws_sync_acc", if model.account_syncing { "Syncing…" } else { "Sync Account" }, p, .SyncAccountData)
+                    btn_neutral(mut v, "ws_sync_listings", if model.account_listings_syncing { "Syncing…" } else { "Sync Listings" }, p, .SyncAccountListings)
+                }
+            }
+        }
+        v.row("wealth_listings_sync", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: card_style(mut v, p, 10.0, 14.0) }) { mut v =>
+            v.text("wl_lbl", "PoE Account", text_style(mut v, font_meta(), p.text_faint))
+            let acc_field_st = v.style(ui.Style {
+                font: font_ui(12.0, ui.FACE_REGULAR, .Left)
+                bg: .Some(p.well_canvas)
+                border: .Some(p.well_edge)
+                hover_border: .Some(p.crimson_edge())
+                border_w: 1.0
+                radius: R_KEY
+                color: .Some(p.text_base)
+                caret_ink: .Some(p.text_accent)
+                pad: ui.Insets.xy(8.0, 4.0)
+            })
+            v.field(
+                "wealth_account_input",
+                "Auto-detect (or Name#1234)",
+                model.settings.trade_account_name,
+                ui.FieldSpec { w: .Fixed { pt: 205.0 }, h: .Fixed { pt: 28.0 }, style: acc_field_st },
+                |move text| .SetTradeAccountName(move text),
+            )
+            btn_primary(mut v, "wl_sync_btn", if model.account_listings_syncing { "Syncing…" } else { "Sync Public Listings" }, p, .SyncAccountListings)
+            v.spacer("wl_sp", .Fill, .Fixed { pt: 1.0 })
+            if !model.account_listings_status.is_empty() {
+                v.text("wl_st", vein_overlay.clip_line(model.account_listings_status.clone(), 44), text_style(mut v, font_meta(), p.text_faint))
             }
         }
         let scroll_metrics = model.scroll_metrics.clone()
         model.scroll_key_wealth = scroll_box(mut v, "wealth_scroll", scroll_metrics.view_of(), ui.Box { w: .Fill, h: .Fill, gap: 10.0 }, p) { mut v =>
+            if has_snap {
+                render_wealth_tabs_card(model, snaps[snaps.len() - 1].tabs.view_of(), p, mut v)
+            }
+            render_wealth_sold_card(model, p, mut v)
             render_wealth_chars_card(model, p, mut v)
             let top_items = collect_sorted_top_items(snaps.view_of())
             render_wealth_items_card(model, top_items.view_of(), p, mut v)

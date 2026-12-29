@@ -71,24 +71,26 @@ priv fn render_listing_status_row(model: Model, p: Palette, mut v: ui.View<Msg>)
 
 priv fn render_auto_search_row(s: vein_platform.AppSettings, p: Palette, mut v: ui.View<Msg>) {
     v.row("r_auto", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-        settings_row_copy(mut v, "ra_c", "Auto search", "Delay lets you adjust filters or cancel before querying trade2.", p)
+        settings_row_copy(mut v, "ra_c", "Auto search", "AI Triage skips trade2 requests and shows instant Jev sell/craft feedback.", p)
         let is_inst = s.auto_search_mode == "instant"
         let is_500 = s.auto_search_mode == "delay" && s.auto_search_delay_ms <= 750
         let is_1000 = s.auto_search_mode == "delay" && s.auto_search_delay_ms > 750
+        let is_triage = s.auto_search_mode == "triage"
         let is_manual = s.auto_search_mode == "manual"
         v.row("seg_auto", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
             segment_btn(mut v, "as_i", "Instant", is_inst, p, .SetAutoSearch("instant"))
             segment_btn(mut v, "as_5", "0.5s", is_500, p, .SetAutoSearch("delay_500"))
             segment_btn(mut v, "as_10", "1.0s", is_1000, p, .SetAutoSearch("delay_1000"))
+            segment_btn(mut v, "as_t", "AI Triage", is_triage, p, .SetAutoSearch("triage"))
             segment_btn(mut v, "as_m", "Manual", is_manual, p, .SetAutoSearch("manual"))
         }
     }
 }
 
-priv fn render_integration_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_price_check_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let s = model.settings
     v.col("sec_integration", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        settings_section_header(mut v, "ih", .Sliders, "Price Check Defaults", model.smart_rules_status, p)
+        settings_section_header(mut v, "ih", .Sliders, "Price Check", model.smart_rules_status, p)
         v.col("int_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             render_listing_status_row(model, p, mut v)
             divider_h(mut v, "d_i1", p)
@@ -206,28 +208,23 @@ priv fn render_integration_section(model: Model, p: Palette, mut v: ui.View<Msg>
             }
             divider_h(mut v, "d_i6", p)
 
-            // Restore clipboard
-            v.row("r_restore", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rr_c", "Restore clipboard", "Put your previous clipboard contents back after Ctrl+C.", p)
-                themed_switch(mut v, "sw_restore", s.restore_clipboard, p, .ToggleRestore(!s.restore_clipboard))
+            // Waystone regex check
+            v.row("r_ws_regex", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "wsr_c", "Waystone regex check", "Highlights offending mods and shows a Pass/Fail badge on Waystones.", p)
+                v.field(
+                    "fld_ws_regex",
+                    "e.g. !\"reflect|no regen\" rarity",
+                    s.waystone_regex.clone(),
+                    ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
+                    |move text| .SetWaystoneRegex(move text),
+                )
             }
-            divider_h(mut v, "d_i9", p)
+            divider_h(mut v, "d_i7", p)
 
-            // Client.txt path
-            v.row("r_client", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rcl_c", "Client.txt path", "Optional: only needed for zone/whisper log watcher (disabled when empty).", p)
-                v.row("client_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.field(
-                        "settings_client_txt",
-                        "Client.txt path",
-                        s.client_txt_path ?? "",
-                        ui.FieldSpec { w: .Fixed { pt: 196.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                        |move text| .SetClientPath(move text),
-                    )
-                    if model.detected_client_txt.is_some() {
-                        btn_neutral(mut v, "btn_detect_client", "Detect", p, .DetectClientPath)
-                    }
-                }
+            // Right-click excludes mod
+            v.row("r_rclick_excl", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rce_c", "Right-click excludes mod", "Opt-in: right-clicking a modifier row sets it to Exclude (NOT).", p)
+                themed_switch(mut v, "sw_rclick_excl", s.right_click_exclude_mod, p, .ToggleRightClickExcludeMod(!s.right_click_exclude_mod))
             }
         }
     }
@@ -375,10 +372,32 @@ priv fn render_diagnostics_section(model: Model, p: Palette, mut v: ui.View<Msg>
     }
 }
 
-priv fn render_application_section(p: Palette, mut v: ui.View<Msg>) {
+priv fn render_application_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let s = model.settings
     v.col("sec_app", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        settings_section_header(mut v, "aph", .Power, "Application", "All settings save automatically", p)
+        settings_section_header(mut v, "aph", .Power, "System & Application", "All settings save automatically", p)
         v.col("app_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            v.row("r_restore", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rr_c", "Restore clipboard", "Put your previous clipboard contents back after Ctrl+C.", p)
+                themed_switch(mut v, "sw_restore", s.restore_clipboard, p, .ToggleRestore(!s.restore_clipboard))
+            }
+            divider_h(mut v, "d_ap0", p)
+            v.row("r_client", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rcl_c", "Client.txt path", "Optional: only needed for zone/whisper log watcher (disabled when empty).", p)
+                v.row("client_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.field(
+                        "settings_client_txt",
+                        "Client.txt path",
+                        s.client_txt_path ?? "",
+                        ui.FieldSpec { w: .Fixed { pt: 196.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
+                        |move text| .SetClientPath(move text),
+                    )
+                    if model.detected_client_txt.is_some() {
+                        btn_neutral(mut v, "btn_detect_client", "Detect", p, .DetectClientPath)
+                    }
+                }
+            }
+            divider_h(mut v, "d_ap0b", p)
             v.row("r_guide", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 draw_icon(mut v, "ic_book", .Book, 14.0, p.text_muted)
                 settings_row_copy(mut v, "rg_c", "Setup Guide", "Re-open the quick setup for session, league, and shortcuts.", p)

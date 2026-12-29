@@ -1,0 +1,631 @@
+namespace vein_trade
+
+pub const DEFAULT_JEV_ENDPOINT_URL: str = "https://api.typesafe.ai/v1/systemone"
+pub const OPENCODE_CONSOLE_JEV_URL: str = "https://opencode.ai/inference/systemone/v1/systemone"
+pub const OPENCODE_GO_JEV_URL: str = "https://opencode.ai/inference/go/systemone/v1/systemone"
+pub const OPENCODE_ZEN_JEV_URL: str = "https://opencode.ai/zen/v1/systemone"
+pub const DEFAULT_JEV_MODEL: str = "jev-latest"
+pub const OPENCODE_DEFAULT_JEV_MODEL: str = "jev-1.16"
+priv const MAX_JEV_BYTES: u64 = 131_072
+priv const MAX_JEV_MODS: u64 = 8
+priv const DEFAULT_JEV_RETRY_AFTER_SECS: u64 = 15
+priv const MAX_JEV_RETRY_AFTER_SECS: u64 = 300
+
+priv fn is_opencode_console_jev_alias(lower: str) -> bool {
+    lower == "https://opencode.ai/inference"
+        || lower == "https://opencode.ai/inference/v1"
+        || lower == "https://opencode.ai/inference/openai"
+        || lower == "https://opencode.ai/inference/openai/v1"
+        || lower == "https://opencode.ai/inference/openai/v1/decisions"
+        || lower == "https://opencode.ai/inference/systemone"
+        || lower == "https://opencode.ai/inference/systemone/v1"
+        || lower == "https://opencode.ai/inference/systemone/v1/systemone"
+}
+
+priv fn is_opencode_go_jev_alias(lower: str) -> bool {
+    lower == "https://opencode.ai/inference/go"
+        || lower == "https://opencode.ai/inference/go/v1"
+        || lower == "https://opencode.ai/inference/go/openai"
+        || lower == "https://opencode.ai/inference/go/openai/v1"
+        || lower == "https://opencode.ai/inference/go/openai/v1/decisions"
+        || lower == "https://opencode.ai/inference/go/systemone"
+        || lower == "https://opencode.ai/inference/go/systemone/v1"
+        || lower == "https://opencode.ai/inference/go/systemone/v1/systemone"
+}
+
+/// Normalizes a user-supplied Jev base or endpoint URL to a `/v1/systemone` URL without doubling the suffix.
+pub fn resolve_jev_endpoint_url(raw: str) -> str {
+    let trimmed = trim_trailing_slash(raw.trim())
+    if trimmed.is_empty() {
+        return DEFAULT_JEV_ENDPOINT_URL
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if is_opencode_console_jev_alias(lower) {
+        return OPENCODE_CONSOLE_JEV_URL
+    }
+    if is_opencode_go_jev_alias(lower) {
+        return OPENCODE_GO_JEV_URL
+    }
+    if lower.ends_with("/v1/systemone") {
+        trimmed.clone()
+    } else if lower.ends_with("/v1") {
+        "$trimmed/systemone"
+    } else {
+        "$trimmed/v1/systemone"
+    }
+}
+
+/// Returns `true` when the configured endpoint host is `opencode.ai` or a subdomain of it.
+pub fn jev_url_uses_opencode_host(raw: str) -> bool {
+    let resolved = resolve_jev_endpoint_url(raw)
+    let .Ok(parsed) = (try http.parse_url(resolved)) else { return false }
+    let host_lower = std.text.ascii_lower_str(parsed.host)
+    host_lower == "opencode.ai" || host_lower.ends_with(".opencode.ai")
+}
+
+/// Validates a user-configured Jev endpoint URL (HTTPS required for remote hosts, no userinfo, host-pinned).
+pub fn validate_jev_endpoint_url(raw: str, allow_loopback_http: bool) -> Result<(str, Vec<str>), TradeError> {
+    let resolved = resolve_jev_endpoint_url(raw)
+    if has_forbidden_ctl(resolved) {
+        return .Err(.InvalidUrl("endpoint URL contains forbidden control characters"))
+    }
+    let parsed: http.Url = match (try http.parse_url(resolved)) {
+        .Ok(u) => u
+        .Err(bad) => return .Err(.InvalidUrl("bad Jev endpoint url: ${bad.url}"))
+    }
+    if parsed.host.trim().is_empty() {
+        return .Err(.InvalidUrl("Jev endpoint URL is missing a host"))
+    }
+    let hosts: Vec<str> = [parsed.host.clone()]
+    let valid_url = validate_url(resolved, hosts, allow_loopback_http)?
+    .Ok((valid_url, hosts))
+}
+
+/// Per-modifier importance classification returned by TypeSafe AI Jev.
+@derive(Copy, Eq)
+pub enum JevModVerdict {
+    Key
+    Useful
+    Dead
+}
+
+/// Compact modifier line sent to Jev for triage evaluation.
+pub struct JevModInput {
+    pub row_index: u64 = 0
+    pub slot_label: str = ""
+    pub text: str = ""
+    pub tier: Option<u32> = .None
+    pub roll_pct: Option<u32> = .None
+}
+
+/// Structured item summary sent as `state` to TypeSafe AI Jev `/v1/systemone`.
+pub struct JevTriageInput {
+    pub league: str = ""
+    pub item_class: str = ""
+    pub rarity: str = ""
+    pub base_type: str = ""
+    pub name: str = ""
+    pub item_level: Option<u32> = .None
+    pub quality: Option<u32> = .None
+    pub sockets: Option<u32> = .None
+    pub corrupted: bool = false
+    pub mirrored: bool = false
+    pub unmodifiable: bool = false
+    pub fractured: bool = false
+    pub desecrated: bool = false
+    pub stats_summary: str = ""
+    pub prefixes: u32 = 0
+    pub suffixes: u32 = 0
+    pub open_prefixes: u32 = 0
+    pub open_suffixes: u32 = 0
+    pub affix_slots_known: bool = false
+    pub mods: Vec<JevModInput> = []
+}
+
+/// Mapped Jev importance rating for one `ModFilterRow`.
+@derive(Copy)
+pub struct JevModRating {
+    pub row_index: u64 = 0
+    pub verdict: JevModVerdict = .Useful
+    pub confidence: f64 = 0.0
+}
+
+/// Normalized instant item triage and crafting assessment from Jev.
+pub struct JevTriageResult {
+    pub cached: bool = false
+    pub model: str = ""
+    pub latency_ms: u64 = 0
+    pub input_tokens: u64 = 0
+    pub sellable_prob: f64 = 0.0
+    pub value_score: f64 = 0.0
+    pub value_label: str = ""
+    pub synergy_score: f64 = 0.0
+    pub archetype: str = ""
+    pub archetype_confidence: f64 = 0.0
+    pub worth_crafting_prob: f64 = 0.0
+    pub craft_action: str = ""
+    pub craft_action_confidence: f64 = 0.0
+    pub craft_target: str = ""
+    pub craft_target_confidence: f64 = 0.0
+    pub open_prefixes: u32 = 0
+    pub open_suffixes: u32 = 0
+    pub affix_slots_known: bool = false
+    pub modifiable: bool = true
+    pub mod_ratings: Vec<JevModRating> = []
+}
+
+/// Direct BYOK client for TypeSafe AI Jev (`POST https://api.typesafe.ai/v1/systemone`).
+pub struct JevClient {
+    pub base_url: str
+    pub model: str
+    pub api_key: str
+    pub allow_loopback_http: bool = false
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, value: str) {
+    std.json.push_str_with(mut out, value, std.json.PutStrOptions {})
+}
+
+priv fn push_json_kv_str(mut out: std.bytes.Bytes, key: str, value: str) {
+    push_json_str(mut out, key)
+    out.push_byte(':')
+    push_json_str(mut out, value)
+}
+
+priv fn clamp_unit(value: f64) -> f64 {
+    if !std.f64.is_finite(value) { return 0.0 }
+    if value < 0.0 { 0.0 } else if value > 1.0 { 1.0 } else { value }
+}
+
+priv fn clamp_range(value: f64, lo: f64, hi: f64) -> f64 {
+    if !std.f64.is_finite(value) { return lo }
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+priv fn jev_mod_count(input: JevTriageInput) -> u64 {
+    if input.mods.len() > MAX_JEV_MODS { MAX_JEV_MODS } else { input.mods.len() }
+}
+
+priv fn push_jev_header_meta(mut out: std.bytes.Bytes, input: JevTriageInput) {
+    out.push_str("PoE 2 item (League: ")
+    out.push_str(if input.league.trim().is_empty() { "Standard" } else { input.league.trim() })
+    out.push_str(")\nClass: ")
+    out.push_str(input.item_class.trim())
+    out.push_str(" | Rarity: ")
+    out.push_str(input.rarity.trim())
+    if !input.name.trim().is_empty() {
+        out.push_str(" | Name: ")
+        out.push_str(input.name.trim())
+    }
+    if !input.base_type.trim().is_empty() {
+        out.push_str(" | Base: ")
+        out.push_str(input.base_type.trim())
+    }
+    if input.item_level is .Some(ilvl) { out.push_str(" | iLvl: $ilvl") }
+    if input.quality is .Some(q) && q > 0 { out.push_str(" | Q+$q%") }
+    if input.sockets is .Some(s) && s > 0 { out.push_str(" | Sockets: $s") }
+    if !input.stats_summary.trim().is_empty() {
+        out.push_str("\nStats: ")
+        out.push_str(input.stats_summary.trim())
+    }
+}
+
+priv fn push_jev_flags_and_mods(mut out: std.bytes.Bytes, input: JevTriageInput) {
+    let flags: Vec<str> = []
+    if input.corrupted { flags.push("Corrupted") }
+    if input.mirrored { flags.push("Mirrored") }
+    if input.unmodifiable { flags.push("Unmodifiable") }
+    if input.fractured { flags.push("Fractured") }
+    if input.desecrated { flags.push("Desecrated") }
+    if !flags.is_empty() {
+        out.push_str("\nFlags: ")
+        out.push_str(join_with(flags, ", "))
+    }
+    if input.affix_slots_known {
+        out.push_str("\nAffixes: ${input.prefixes}P/${input.suffixes}S (${input.open_prefixes} open prefix, ${input.open_suffixes} open suffix)")
+    } else {
+        out.push_str("\nAffixes: unknown (non-advanced copy)")
+    }
+    let count = jev_mod_count(input)
+    if count == 0 { return }
+    out.push_str("\nModifiers:")
+    for i in 0..count {
+        let m = input.mods[i]
+        out.push_str("\n[m$i] (")
+        out.push_str(if m.slot_label.trim().is_empty() { "Mod" } else { m.slot_label.trim() })
+        if m.tier is .Some(t) { out.push_str(", T$t") }
+        if m.roll_pct is .Some(pct) { out.push_str(", $pct% roll") }
+        out.push_str(") ")
+        out.push_str(m.text.trim())
+    }
+}
+
+/// Formats a compact human-readable PoE 2 item state string for Jev (~300-550 input tokens).
+pub fn format_jev_item_state(input: JevTriageInput) -> str {
+    let out = std.bytes.Bytes.with_capacity(512)
+    push_jev_header_meta(mut out, input)
+    push_jev_flags_and_mods(mut out, input)
+    (try out.to_str()).ok() ?? ""
+}
+
+priv fn push_sellable_and_scores_questions(mut out: std.bytes.Bytes) {
+    out.push_str("\"sellable\":{\"type\":\"noul\",\"instructions\":\"Is this Path of Exile 2 item worth selling on trade rather than vendoring/disenchanting?\",\"criteria\":{\"true\":\"Good modifiers, strong synergy, or valuable crafting base that players buy on trade\",\"false\":\"Low-value vendor or disenchant trash with weak, low-tier, or mismatched modifiers\"}},")
+    out.push_str("\"value_tier\":{\"type\":\"score\",\"instructions\":\"Rate this Path of Exile 2 item's trade desirability from vendor trash to jackpot.\",\"criteria\":[\"Vendor or disenchant trash\",\"Cheap quick-sale filler\",\"Solid sellable mid-tier upgrade\",\"High-value strong endgame roll\",\"Exceptional jackpot or mirror-tier crafting base\"]},")
+    out.push_str("\"mod_synergy\":{\"type\":\"score\",\"instructions\":\"How well do the modifiers synergize for a real Path of Exile 2 build?\",\"criteria\":[\"Dead or mismatched modifiers\",\"Weak partial synergy\",\"Coherent build synergy\",\"Strong endgame synergy\"]},")
+}
+
+priv fn push_archetype_and_craft_questions(mut out: std.bytes.Bytes) {
+    out.push_str("\"archetype\":{\"type\":\"choice\",\"instructions\":\"Which Path of Exile 2 build archetype or role fits this item best?\",\"criteria\":{\"es_caster\":\"Energy Shield, Spell, Cast Speed, Mana, or Intelligence caster\",\"attack_phys_crit\":\"Physical or Crit Attack weapon, Bow, Crossbow, Melee, or Attack gear\",\"attack_ele\":\"Elemental Attack damage or Bow/Quiver elemental scaling\",\"minion_spirit\":\"Spirit, Minion skills, Sceptre, or Aura build\",\"defense_res\":\"Life, Armour, Evasion, Movement Speed, or Resistance general gear\",\"craft_base\":\"High-ilvl, fractured, or open-slot base mainly valuable for crafting\",\"vendor\":\"No coherent build fit; vendor or disenchant\"}},")
+    out.push_str("\"worth_crafting\":{\"type\":\"noul\",\"instructions\":\"Does this modifiable item have an open affix slot or strong base that can be easily and profitably improved with simple PoE 2 crafting (Exalt slam, Omen-targeted slam, Desecrate, Fracture, or Quality/Sockets)? False if corrupted/unmodifiable or not worth currency.\",\"criteria\":{\"true\":\"Modifiable item with clear low-effort crafting upside\",\"false\":\"Corrupted, unmodifiable, full of weak mods, or crafting cost exceeds upside\"}},")
+    out.push_str("\"craft_action\":{\"type\":\"choice\",\"instructions\":\"What is the single best next action for this Path of Exile 2 item?\",\"criteria\":{\"sell_as_is\":\"Sell as-is without spending crafting currency\",\"exalt_slam\":\"Simple Exalt slam into an open affix slot\",\"omen_prefix\":\"Targeted Prefix slam (Omen) into an open prefix slot\",\"omen_suffix\":\"Targeted Suffix slam (Omen) into an open suffix slot\",\"fracture\":\"Fracture a standout high-tier modifier as a crafting base\",\"desecrate\":\"Add a Desecrated/Abyssal modifier into an open slot\",\"annul_risk\":\"Annul or Whittle a dead mod to open a slot\",\"quality_sockets\":\"Only add Quality, Artificer Sockets/Runes, or Vaal\",\"vendor\":\"Vendor or disenchant; not worth listing or crafting\"}},")
+    out.push_str("\"craft_target\":{\"type\":\"choice\",\"instructions\":\"If crafting into an open slot, which modifier family adds the most value?\",\"criteria\":{\"none\":\"No crafting recommended\",\"life_es_def\":\"Maximum Life, Energy Shield, Armour, or Evasion\",\"movement_speed\":\"Movement Speed\",\"resistances\":\"Elemental or Chaos Resistances\",\"damage_flat_pct\":\"Flat or % Physical, Elemental, or Spell Damage\",\"crit_speed\":\"Crit Chance/Bonus, Attack Speed, or Cast Speed\",\"gem_levels\":\"+Level to Skills\",\"spirit_mana\":\"Spirit or Maximum Mana\",\"attributes_rarity\":\"Attributes or Item Rarity\"}}")
+}
+
+/// Encodes a TypeSafe AI System One (`POST /v1/systemone`) request body matching OpenAPI 3.1.0.
+pub fn encode_jev_triage_request(model: str, input: JevTriageInput) -> str {
+    let eff_model = if model.trim().is_empty() { DEFAULT_JEV_MODEL } else { model.trim() }
+    let state = format_jev_item_state(input)
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_byte('{')
+    push_json_kv_str(mut out, "model", eff_model)
+    out.push_byte(',')
+    push_json_kv_str(mut out, "state", state)
+    out.push_str(",\"questions\":{")
+    push_sellable_and_scores_questions(mut out)
+    push_archetype_and_craft_questions(mut out)
+    let count = jev_mod_count(input)
+    for i in 0..count {
+        out.push_str(",\"m$i\":{\"type\":\"choice\",\"instructions\":\"Rate modifier [m$i] as a trade value driver on this item.\",\"criteria\":{\"key\":\"Core high-value modifier that makes this item sellable\",\"useful\":\"Helpful supporting modifier adding secondary value\",\"dead\":\"Low-impact, low-tier, or mismatched modifier\"}}")
+    }
+    out.push_str("}}")
+    (try out.to_str()).ok() ?? "{}"
+}
+
+priv fn parse_jev_verdict(raw: str) -> JevModVerdict {
+    if raw == "key" {
+        .Key
+    } else if raw == "dead" {
+        .Dead
+    } else {
+        .Useful
+    }
+}
+
+priv fn parse_noul_answer(cur: std.json.Cursor) -> Option<f64> {
+    if !((try cur.kind()) is .Ok(.Object)) { return .None }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("noul") {
+            if ml_read_opt_f64(f.value) is .Some(v) {
+                return .Some(clamp_unit(v))
+            }
+        }
+    }
+    .None
+}
+
+priv fn parse_score_answer(cur: std.json.Cursor, max_score: f64) -> Option<f64> {
+    if !((try cur.kind()) is .Ok(.Object)) { return .None }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("score") {
+            if ml_read_opt_f64(f.value) is .Some(v) {
+                return .Some(clamp_range(v, 0.0, max_score))
+            }
+        }
+    }
+    .None
+}
+
+priv fn parse_choice_answer(cur: std.json.Cursor) -> (str, f64) {
+    let choice: str = ""
+    let conf: f64 = 0.0
+    if !((try cur.kind()) is .Ok(.Object)) { return (choice, conf) }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("choice") { ml_read_str(f.value, mut choice) }
+        else if f.key_eq("confidence") {
+            if ml_read_opt_f64(f.value) is .Some(v) { conf = clamp_unit(v) }
+        }
+    }
+    (choice, conf)
+}
+
+priv fn parse_jev_mod_index(key: str, mod_count: u64) -> Option<u64> {
+    if key.len() < 2 || !key.starts_with("m") {
+        return .None
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(key[1..key.len()])
+    let .Some(idx) = parsed else { return .None }
+    if idx < mod_count { .Some(idx) } else { .None }
+}
+
+priv fn is_craft_mutation_action(action: str) -> bool {
+    action == "exalt_slam"
+        || action == "omen_prefix"
+        || action == "omen_suffix"
+        || action == "fracture"
+        || action == "desecrate"
+        || action == "annul_risk"
+        || action == "quality_sockets"
+}
+
+priv fn is_open_slot_action(action: str) -> bool {
+    action == "exalt_slam"
+        || action == "omen_prefix"
+        || action == "omen_suffix"
+        || action == "desecrate"
+}
+
+priv fn apply_slot_craft_guardrail(input: JevTriageInput, mut res: JevTriageResult) {
+    if input.open_prefixes == 0 && input.open_suffixes == 0 {
+        if is_open_slot_action(res.craft_action) {
+            res.craft_action = if res.sellable_prob >= 0.55 { "sell_as_is" } else { "annul_risk" }
+        }
+        if res.craft_action != "fracture" && res.craft_action != "quality_sockets" && res.worth_crafting_prob > 0.35 {
+            res.worth_crafting_prob = 0.35
+        }
+        return
+    }
+    if input.open_prefixes == 0 && res.craft_action == "omen_prefix" {
+        res.craft_action = if input.open_suffixes > 0 { "omen_suffix" } else { "sell_as_is" }
+    } else if input.open_suffixes == 0 && res.craft_action == "omen_suffix" {
+        res.craft_action = if input.open_prefixes > 0 { "omen_prefix" } else { "sell_as_is" }
+    }
+}
+
+/// Applies deterministic PoE 2 crafting legality guardrails over Jev's probabilistic verdict.
+priv fn apply_jev_guardrails(input: JevTriageInput, mut res: JevTriageResult) {
+    res.open_prefixes = input.open_prefixes
+    res.open_suffixes = input.open_suffixes
+    res.affix_slots_known = input.affix_slots_known
+    res.modifiable = !input.corrupted && !input.mirrored && !input.unmodifiable
+    res.value_label = jev_value_tier_label(res.value_score)
+
+    if !res.modifiable {
+        res.worth_crafting_prob = 0.0
+        res.craft_target = "none"
+        if is_craft_mutation_action(res.craft_action) {
+            res.craft_action = if res.sellable_prob >= 0.5 { "sell_as_is" } else { "vendor" }
+        }
+        return
+    }
+    if res.affix_slots_known {
+        apply_slot_craft_guardrail(input, mut res)
+    }
+}
+
+priv fn apply_jev_answer_field(
+    f: std.json.Field,
+    input: JevTriageInput,
+    mod_count: u64,
+    mut res: JevTriageResult,
+    mut has_any: bool,
+) {
+    if f.key_eq("sellable") {
+        if parse_noul_answer(f.value) is .Some(v) {
+            res.sellable_prob = v
+            has_any = true
+        }
+    } else if f.key_eq("value_tier") {
+        if parse_score_answer(f.value, 4.0) is .Some(v) {
+            res.value_score = v
+            has_any = true
+        }
+    } else if f.key_eq("mod_synergy") {
+        if parse_score_answer(f.value, 3.0) is .Some(v) { res.synergy_score = v }
+    } else if f.key_eq("archetype") {
+        let (ch, conf) = parse_choice_answer(f.value)
+        res.archetype = ch
+        res.archetype_confidence = conf
+    } else if f.key_eq("worth_crafting") {
+        if parse_noul_answer(f.value) is .Some(v) { res.worth_crafting_prob = v }
+    } else if f.key_eq("craft_action") {
+        let (ch, conf) = parse_choice_answer(f.value)
+        res.craft_action = ch
+        res.craft_action_confidence = conf
+    } else if f.key_eq("craft_target") {
+        let (ch, conf) = parse_choice_answer(f.value)
+        res.craft_target = ch
+        res.craft_target_confidence = conf
+    } else if parse_jev_mod_index((try f.key_str()).ok() ?? "", mod_count) is .Some(mi) {
+        let (ch, conf) = parse_choice_answer(f.value)
+        res.mod_ratings.push(JevModRating {
+            row_index: input.mods[mi].row_index
+            verdict: parse_jev_verdict(ch)
+            confidence: conf
+        })
+    }
+}
+
+priv fn parse_jev_usage(cur: std.json.Cursor, mut input_tokens: u64) {
+    if !((try cur.kind()) is .Ok(.Object)) { return }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("input_tokens") {
+            if (try f.value.as_u64()) is .Ok(tok) { input_tokens = tok }
+        }
+    }
+}
+
+/// Parses a TypeSafe AI System One JSON response and enforces deterministic crafting guardrails.
+pub fn parse_jev_triage_json(body: str, input: JevTriageInput, latency_ms: u64) -> Result<JevTriageResult, TradeError> {
+    let root = std.json.Cursor.new(body)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err(.ApiError { status: 200, code: .None, message: "invalid Jev JSON response" })
+    }
+    let res = JevTriageResult { latency_ms }
+    let has_any = false
+    let mod_count = jev_mod_count(input)
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("model") {
+            ml_read_str(f.value, mut res.model)
+        } else if f.key_eq("usage") {
+            parse_jev_usage(f.value, mut res.input_tokens)
+        } else if f.key_eq("answers") && (try f.value.kind()) is .Ok(.Object) {
+            let ait = f.value
+            while (try ait.next_field()) is .Ok(.Some(af)) {
+                apply_jev_answer_field(af, input, mod_count, mut res, mut has_any)
+            }
+        }
+    }
+    if !has_any {
+        return .Err(.ApiError { status: 200, code: .None, message: "Jev response missing answers" })
+    }
+    apply_jev_guardrails(input, mut res)
+    .Ok(res)
+}
+
+priv fn extract_jev_error_message(body: str) -> str {
+    let root = std.json.Cursor.new(body)
+    let detail = ""
+    let message = ""
+    if (try root.kind()) is .Ok(.Object) {
+        let it = root
+        while (try it.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("detail") { ml_read_str(f.value, mut detail) }
+            else if f.key_eq("message") { ml_read_str(f.value, mut message) }
+            else if f.key_eq("error") && (try f.value.kind()) is .Ok(.Object) {
+                let eit = f.value
+                while (try eit.next_field()) is .Ok(.Some(ef)) {
+                    if ef.key_eq("message") { ml_read_str(ef.value, mut message) }
+                    else if ef.key_eq("detail") { ml_read_str(ef.value, mut detail) }
+                }
+            }
+        }
+    }
+    if !detail.trim().is_empty() { return first_chars(detail.trim().clone(), 140) }
+    if !message.trim().is_empty() { return first_chars(message.trim().clone(), 140) }
+    first_chars(body.trim().clone(), 140)
+}
+
+priv fn parse_jev_retry_after(resp: Response) -> u64 {
+    if resp.header("Retry-After") is .Some(raw) {
+        let parsed: Option<u64> = try std.num.parse_u64(raw.trim())
+        if parsed is .Some(v) && v > 0 {
+            return if v > MAX_JEV_RETRY_AFTER_SECS { MAX_JEV_RETRY_AFTER_SECS } else { v }
+        }
+    }
+    DEFAULT_JEV_RETRY_AFTER_SECS
+}
+
+/// Evaluates sellability, synergy, open-slot crafting upside, and per-modifier value in one request.
+pub fn JevClient.triage(
+    client: JevClient,
+    input: JevTriageInput,
+) -> Result<JevTriageResult, TradeError> needs { http.Client, std.sys.Clock } {
+    let key = client.api_key.trim()
+    if key.is_empty() {
+        return .Err(.ApiError { status: 401, code: .None, message: "TypeSafe/Jev API key is not configured" })
+    }
+    validate_header_value("Authorization", key)?
+    let (url, hosts) = validate_jev_endpoint_url(client.base_url, client.allow_loopback_http)?
+    let req_body = encode_jev_triage_request(client.model, input)
+    let start_ns = std.sys.Clock.now()
+    let resp = send(Request {
+        method: "POST"
+        url: url
+        headers: [
+            ("Authorization", "Bearer $key"),
+            ("Accept", "application/json"),
+            ("User-Agent", DEFAULT_USER_AGENT),
+        ]
+        body: req_body
+        has_body: true
+        is_json_body: true
+        connect_ms: 2_000
+        total_ms: 5_000
+        max_bytes: MAX_JEV_BYTES
+        max_redirects: 0
+        allowed_hosts: hosts
+        allow_loopback_http: client.allow_loopback_http
+    })?
+    let elapsed_ns = std.sys.Clock.now()
+    let latency_ms = if elapsed_ns > start_ns { (elapsed_ns - start_ns) / 1_000_000 } else { 0u64 }
+    if resp.is_redirection() {
+        return .Err(.InvalidUrl("refused HTTP redirect (${resp.status}) from Jev API"))
+    }
+    let status = resp.status
+    let is_ok = resp.is_success()
+    if status == 401 || status == 403 {
+        return .Err(.ApiError { status, code: .None, message: "Invalid TypeSafe/Jev API key" })
+    }
+    if status == 429 {
+        return .Err(.RateLimited { retry_after_secs: parse_jev_retry_after(resp), rule: .Some("jev") })
+    }
+    let body = resp.text()?
+    if !is_ok {
+        let err_msg = extract_jev_error_message(body)
+        let final_msg = if !err_msg.is_empty() {
+            err_msg
+        } else if status == 404 {
+            "Endpoint not found (check System One URL)"
+        } else {
+            "HTTP $status"
+        }
+        return .Err(.ApiError { status, code: .None, message: final_msg })
+    }
+    parse_jev_triage_json(body, input, latency_ms)
+}
+
+/// Human-readable label for a `0..4` Jev value tier score.
+pub fn jev_value_tier_label(score: f64) -> str {
+    if score >= 3.4 { "Jackpot" }
+    else if score >= 2.5 { "High" }
+    else if score >= 1.5 { "Mid" }
+    else if score >= 0.7 { "Cheap" }
+    else { "Trash" }
+}
+
+/// Human-readable verdict label derived from `sellable_prob`.
+pub fn jev_verdict_label(sellable_prob: f64) -> str {
+    if sellable_prob >= 0.60 { "SELLABLE" }
+    else if sellable_prob >= 0.35 { "MAYBE" }
+    else { "VENDOR" }
+}
+
+/// Human-readable label for a Jev build archetype key.
+pub fn jev_archetype_label(code: str) -> str {
+    match code {
+        "es_caster" => "ES / Cast"
+        "attack_phys_crit" => "Phys Crit"
+        "attack_ele" => "Ele Atk"
+        "minion_spirit" => "Minion / Spirit"
+        "defense_res" => "Def / Res"
+        "craft_base" => "Craft Base"
+        "vendor" => "Vendor"
+        _ => ""
+    }
+}
+
+/// Human-readable label for a Jev recommended next crafting action.
+pub fn jev_craft_action_label(code: str) -> str {
+    match code {
+        "sell_as_is" => "Sell As-Is"
+        "exalt_slam" => "Exalt Slam"
+        "omen_prefix" => "Omen Prefix"
+        "omen_suffix" => "Omen Suffix"
+        "fracture" => "Fracture Mod"
+        "desecrate" => "Desecrate"
+        "annul_risk" => "Annul / Whittle"
+        "quality_sockets" => "Quality / Sockets"
+        "vendor" => "Vendor"
+        _ => ""
+    }
+}
+
+/// Human-readable label for a Jev recommended modifier family target.
+pub fn jev_craft_target_label(code: str) -> str {
+    match code {
+        "life_es_def" => "Life / ES / Def"
+        "movement_speed" => "Move Speed"
+        "resistances" => "Resistances"
+        "damage_flat_pct" => "Damage"
+        "crit_speed" => "Crit / Speed"
+        "gem_levels" => "+Gem Levels"
+        "spirit_mana" => "Spirit / Mana"
+        "attributes_rarity" => "Attrs / Rarity"
+        _ => ""
+    }
+}

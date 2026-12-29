@@ -37,7 +37,7 @@ pub fn default_preview_size(view: str) -> (f32, f32) {
     match view {
         "settings" | "settings-appearance" | "settings-appearance-open" | "settings-listing-open" | "settings-themes" | "themes"
         | "settings-collapsed" | "settings-onboarding" | "onboarding-awakening" | "onboarding-step1" | "onboarding-step2" | "onboarding-step3" | "onboarding-step4" | "guide"
-        | "settings-shortcuts" | "settings-chat" | "settings-regex"
+        | "settings-shortcuts" | "settings-chat" | "settings-regex" | "settings-ai"
         | "settings-account" | "settings-account-manual" => (880.0, 640.0)
         "popup-item-search" | "search" | "search-refresh" => (vein_overlay.ITEM_SEARCH_WIDTH, vein_overlay.ITEM_SEARCH_HEIGHT)
         "popup-currency" => (520.0, 275.0)
@@ -313,6 +313,14 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
                     paste: false
                 }
             ]
+        }
+        "settings-ai" => {
+            model.screen = .Settings
+            model.settings_tab = .AiMcp
+            model.settings.mcp_http_enabled = true
+            model.mcp_running = true
+            model.mcp_url = "http://127.0.0.1:47311/mcp"
+            model.mcp_status = "Listening on 127.0.0.1:47311"
         }
         "settings-account" => {
             model.screen = .Settings

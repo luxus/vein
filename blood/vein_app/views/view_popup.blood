@@ -159,7 +159,8 @@ priv fn render_active_popup(
     if pure_currency {
         v.col("popup_active", ui.Box { w: .Fill, h: .Fill, min_h: 0.0, gap: 10.0, style: root_st }) { mut v =>
             render_header_bar(model, check, p, mut v)
-            render_ml_estimate_strip(check.ml_estimate, p, mut v)
+            render_ai_triage_strip(check, p, mut v)
+            render_ml_estimate_strip(model.icons, check.ml_estimate, p, mut v)
             render_telemetry_strip(model, p, mut v)
             if check.economy is .Some(entry) {
                 render_currency_economy_card(model, entry, check.primary_currency, p, mut v)
@@ -186,7 +187,8 @@ priv fn render_active_popup(
     v.stack("popup_active_stack", ui.Box { w: .Fill, h: .Fill, min_h: 0.0 }) { mut v =>
         v.col("popup_active", ui.Box { w: .Fill, h: .Fill, min_h: 0.0, gap: 10.0, style: root_st }) { mut v =>
             render_header_bar(model, check, p, mut v)
-            render_ml_estimate_strip(check.ml_estimate, p, mut v)
+            render_ai_triage_strip(check, p, mut v)
+            render_ml_estimate_strip(model.icons, check.ml_estimate, p, mut v)
             render_telemetry_strip(model, p, mut v)
             if !expanded {
                 render_left_tray(mut model, check, p, mut v)
@@ -328,9 +330,13 @@ priv fn render_left_tray(
             }
             btn_with_kbd_shimmer(mut v, "mod_search", "Search", "S", .Primary, sh_ms, sh_reduced, p, .TriggerSearch)
             btn_with_kbd_shimmer(mut v, "mod_browser", "Open in Browser", "B", .Secondary, sh_ms, sh_reduced, p, .OpenBrowser)
+            if vein_overlay.is_item_triage_eligible(check) {
+                let ai_lbl = if check.ai_triage is .Loading { "AI…" } else { "Triage" }
+                btn_with_kbd(mut v, "mod_triage", ai_lbl, "T", false, p, .RequestAiTriage)
+            }
             if check.item.rarity is .Some(.Rare) && !check.raw_text.trim().is_empty() {
                 let ml_lbl = if check.ml_estimate is .Loading { "ML…" } else { "ML Est" }
-                btn_neutral(mut v, "mod_ml", ml_lbl, p, .RequestMlEstimate)
+                btn_with_kbd(mut v, "mod_ml", ml_lbl, "F", false, p, .RequestMlEstimate)
             }
             v.spacer("ma_sp", .Fill, .Fixed { pt: 1.0 })
             btn_neutral(mut v, "mod_status", status_lbl, p, .CycleListingStatus)

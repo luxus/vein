@@ -57,12 +57,7 @@ priv fn collect_fetched_mods(
     }
 }
 
-/// Converts a raw GGG `trade2/fetch` `item` JSON payload into a display-ready `ListingItemPreview`.
-pub fn preview_from_fetched_item(raw_opt: Option<std.json.Value>) -> Option<ListingItemPreview> {
-    let .Some(raw) = raw_opt else { return .None }
-    if !raw.is_object() {
-        return .None
-    }
+priv fn extract_item_name_and_base(raw: std.json.Value) -> (str, str) {
     let name = match json_opt_str(raw, "name") {
         .Some(s) => s.trim().clone()
         .None => ""
@@ -76,6 +71,16 @@ pub fn preview_from_fetched_item(raw_opt: Option<std.json.Value>) -> Option<List
         .None => ""
     }
     let base_type = if !base_raw.is_empty() { base_raw } else { type_line }
+    (name, base_type)
+}
+
+/// Converts a raw GGG `trade2/fetch` `item` JSON payload into a display-ready `ListingItemPreview`.
+pub fn preview_from_fetched_item(raw_opt: Option<std.json.Value>) -> Option<ListingItemPreview> {
+    let .Some(raw) = raw_opt else { return .None }
+    if !raw.is_object() {
+        return .None
+    }
+    let (name, base_type) = extract_item_name_and_base(raw)
     let buckets = FetchedModBuckets {}
     collect_fetched_mods(mut buckets, raw, "enchantMods", "enchant", false)
     collect_fetched_mods(mut buckets, raw, "runeMods", "rune", false)

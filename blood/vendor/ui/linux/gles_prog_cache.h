@@ -12,7 +12,7 @@
 
 #define SGPC_MAGIC      0x43504753u // "SGPC" LE
 #define SGPC_VERSION    1u
-#define SGPC_APP_VER    "0.9.5"
+#define SGPC_APP_VER    "0.9.6"
 #define SGPC_MAX_PROGS  8u
 #define SGPC_MAX_FILE   (4u * 1024u * 1024u)
 

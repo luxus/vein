@@ -522,3 +522,35 @@ test "show_startup_splash defaults to true and ToggleStartupSplash persists" {
     assert m_on.pending_effects.len() == 2
     assert m_on.pending_effects[1] is .SaveSettings
 }
+
+test "CopyMcpAuthToken emits trimmed CopyText effect with toast" {
+    let m = apply(Model { creds_mcp_token: "  vein_mcp_0123abcd  " }, .CopyMcpAuthToken)
+    assert m.pending_effects.len() == 1
+    match m.pending_effects[0] {
+        .CopyText { text, toast } => {
+            assert text == "vein_mcp_0123abcd"
+            assert toast == "Copied MCP token"
+        }
+        _ => assert false
+    }
+    let m_empty = apply(Model { creds_mcp_token: "   " }, .CopyMcpAuthToken)
+    assert m_empty.pending_effects.is_empty()
+}
+
+test "compute_multiclick_selection selects word tokens on double-click and full line on triple-click" {
+    let tok = "vein_mcp_0123abcd"
+    let tok_bytes: [u8] = tok
+    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 5u64, 1u32) is .None
+    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 5u64, 2u32) is .Some((0u32, 17u32))
+    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 17u64, 2u32) is .Some((0u32, 17u32))
+
+    let url = "https://opencode.ai/inference"
+    let url_bytes: [u8] = url
+    assert compute_multiclick_selection(url_bytes, 0u64, url_bytes.len, 11u64, 2u32) is .Some((8u32, 16u32))
+    assert compute_multiclick_selection(url_bytes, 0u64, url_bytes.len, 11u64, 3u32) is .Some((0u32, 29u32))
+
+    let empty = ""
+    let empty_bytes: [u8] = empty
+    assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 2u32) is .None
+    assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 3u32) is .None
+}

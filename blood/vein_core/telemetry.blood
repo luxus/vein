@@ -376,6 +376,10 @@ pub fn SessionTelemetry.tick(mut t: SessionTelemetry, now_secs: u64) {
     if now_secs <= t.now_secs {
         return
     }
+    if t.now_secs == 0 && now_secs >= 1_000_000_000u64 {
+        t.now_secs = now_secs
+        return
+    }
     let dt = now_secs - t.now_secs
     t.now_secs = now_secs
     if !t.is_active_ticking() {

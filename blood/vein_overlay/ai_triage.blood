@@ -1,0 +1,178 @@
+namespace vein_overlay
+
+/// Returns `true` when `check` is suitable for instant Jev sellability and crafting triage.
+pub fn is_item_triage_eligible(check: ActiveCheck) -> bool {
+    if check.raw_text.trim().is_empty() || check.is_pure_currency() {
+        return false
+    }
+    match check.item.rarity {
+        .Some(.Currency) | .Some(.DivinationCard) | .Some(.Quest) => false
+        .Some(.Rare) | .Some(.Magic) | .Some(.Normal) => true
+        .Some(.Unique) => !check.mods.is_empty()
+        _ => !check.mods.is_empty()
+    }
+}
+
+priv fn triage_rarity_label(rarity: Option<vein_core.Rarity>) -> str {
+    match rarity {
+        .Some(r) => vein_core.rarity_serde_name(r)
+        .None => "unknown"
+    }
+}
+
+priv fn format_triage_stats_summary(item: vein_core.ParsedItem) -> str {
+    let parts: Vec<str> = []
+    if item.weapon.total_dps() is .Some(dps) && dps > 0.0 {
+        parts.push("DPS ${format_amount(dps)}")
+    }
+    if item.weapon.physical_dps() is .Some(pdps) && pdps > 0.0 {
+        parts.push("pDPS ${format_amount(pdps)}")
+    }
+    if item.weapon.elemental_dps() is .Some(edps) && edps > 0.0 {
+        parts.push("eDPS ${format_amount(edps)}")
+    }
+    if item.weapon.attacks_per_second is .Some(aps) && aps > 0.0 {
+        parts.push("APS ${format_amount(aps)}")
+    }
+    if item.weapon.crit_chance is .Some(crit) && crit > 0.0 {
+        parts.push("Crit ${format_amount(crit)}%")
+    }
+    if item.armour.armour is .Some(ar) && ar > 0 {
+        parts.push("AR $ar")
+    }
+    if item.armour.evasion is .Some(ev) && ev > 0 {
+        parts.push("EV $ev")
+    }
+    if item.armour.energy_shield is .Some(es) && es > 0 {
+        parts.push("ES $es")
+    }
+    if item.armour.block_chance is .Some(blk) && blk > 0.0 {
+        parts.push("Block $blk%")
+    }
+    if item.armour.spirit is .Some(sp) && sp > 0 {
+        parts.push("Spirit $sp")
+    }
+    if item.waystone.tier is .Some(tier) {
+        parts.push("Waystone T$tier")
+    }
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(" · ") }
+        out.push(parts[i])
+    }
+    out
+}
+
+/// Builds a compact `JevTriageInput` from an `ActiveCheck`, including open prefix/suffix counts.
+pub fn build_jev_triage_input(check: ActiveCheck) -> vein_trade.JevTriageInput {
+    let item = check.item
+    let (prefixes, suffixes, open_prefixes, open_suffixes, affix_slots_known): (u32, u32, u32, u32, bool) =
+        match vein_core.item_affix_summary(item) {
+            .Some(aff) => (aff.prefixes, aff.suffixes, aff.empty_prefixes, aff.empty_suffixes, true)
+            .None => (0u32, 0u32, 0u32, 0u32, false)
+        }
+    let mods: Vec<vein_trade.JevModInput> = []
+    for i in 0..check.mods.len() {
+        if mods.len() >= 8 {
+            break
+        }
+        let m = check.mods[i]
+        if m.origin is .Pseudo {
+            continue
+        }
+        let (slot_lbl, _) = origin_badge_label(m.origin, m.affix_slot)
+        let roll_pct: Option<u32> = match m.roll_percentile {
+            .Some(pct) => .Some(std.f64.round(pct * 100.0).to_u32())
+            .None => .None
+        }
+        mods.push(vein_trade.JevModInput {
+            row_index: i
+            slot_label: slot_lbl
+            text: m.text.clone()
+            tier: m.tier
+            roll_pct
+        })
+    }
+    vein_trade.JevTriageInput {
+        league: check.league.clone()
+        item_class: item.item_class.clone()
+        rarity: triage_rarity_label(item.rarity)
+        base_type: item.base_type.clone() ?? ""
+        name: item.name.clone() ?? ""
+        item_level: item.item_level
+        quality: item.quality
+        sockets: item.augment_sockets
+        corrupted: item.flags.corrupted
+        mirrored: item.flags.mirrored
+        unmodifiable: item.flags.unmodifiable
+        fractured: item.flags.fractured
+        desecrated: item.flags.desecrated
+        stats_summary: format_triage_stats_summary(item)
+        prefixes
+        suffixes
+        open_prefixes
+        open_suffixes
+        affix_slots_known
+        mods
+    }
+}
+
+/// Stores `state` on `a` and applies any per-modifier Jev ratings onto `a.mods`.
+pub fn ActiveCheck.apply_ai_triage(mut a: ActiveCheck, state: AiTriageState) {
+    a.ai_triage = state.clone()
+    if a.ai_triage is .Ready { triage } {
+        for i in 0..triage.mod_ratings.len() {
+            let r = triage.mod_ratings[i]
+            if r.row_index < a.mods.len() {
+                a.mods[r.row_index].ai_rating = .Some(r.verdict)
+            }
+        }
+    }
+}
+
+/// Selects `.Key` modifiers and deselects `.Dead` modifiers without touching `.Exclude` or unmatched rows.
+pub fn ActiveCheck.apply_ai_mod_picks(mut a: ActiveCheck) -> u64 {
+    let changed: u64 = 0
+    for i in 0..a.mods.len() {
+        let m = a.mods[i]
+        if m.stat_id.is_none() || m.mode is .Exclude {
+            continue
+        }
+        match m.ai_rating {
+            .Some(.Key) => {
+                if !(m.mode is .Include) {
+                    a.mods[i].mode = .Include
+                    a.mods[i].hidden = false
+                    changed += 1
+                }
+            }
+            .Some(.Dead) => {
+                if !(m.mode is .Off) {
+                    a.mods[i].mode = .Off
+                    changed += 1
+                }
+            }
+            _ => {}
+        }
+    }
+    if changed > 0 {
+        a.min_match_count = a.effective_min_match_count()
+    }
+    changed
+}
+
+/// Returns `true` when applying Jev's modifier ratings would change at least one toggleable filter row.
+pub fn ActiveCheck.has_unapplied_ai_picks(a: ActiveCheck) -> bool {
+    for i in 0..a.mods.len() {
+        let m = a.mods[i]
+        if m.stat_id.is_none() || m.mode is .Exclude {
+            continue
+        }
+        match m.ai_rating {
+            .Some(.Key) => if !(m.mode is .Include) { return true }
+            .Some(.Dead) => if !(m.mode is .Off) { return true }
+            _ => {}
+        }
+    }
+    false
+}

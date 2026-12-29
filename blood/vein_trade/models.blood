@@ -75,6 +75,22 @@ pub struct TradeFilters {
 pub struct TradeQueryFilters {
     @std.Json(omit_empty: true) pub collapse: Option<FilterOption> = .None
     @std.Json(omit_empty: true) pub indexed: Option<FilterOption> = .None
+    @std.Json(omit_empty: true) pub account: Option<FilterInput> = .None
+    @std.Json(omit_empty: true) pub price: Option<PriceFilterRange> = .None
+}
+
+/// Free-text input filter used by GGG `trade2` (e.g. `account.input`).
+@derive(std.Json, Eq)
+pub struct FilterInput {
+    pub input: str
+}
+
+/// Listing price min/max filter with optional currency slug (e.g. `"divine"`, `"chaos"`).
+@derive(std.Json)
+pub struct PriceFilterRange {
+    @std.Json(omit_empty: true) pub min: Option<f64> = .None
+    @std.Json(omit_empty: true) pub max: Option<f64> = .None
+    @std.Json(omit_empty: true) pub option: Option<str> = .None
 }
 
 /// Wrapper for `{ "filters": T }`.
@@ -195,12 +211,21 @@ pub struct ListingItemPreview {
     pub crafted_mods: Vec<str> = []
 }
 
+/// Stash tab name and grid position returned inside a fetch listing.
+@derive(std.Json, Eq)
+pub struct ListingStash {
+    pub name: str = ""
+    pub x: u64 = 0
+    pub y: u64 = 0
+}
+
 /// Listing metadata returned inside a fetch entry.
 @derive(std.Json)
 pub struct TradeListingDetails {
     pub indexed: Option<str>
     pub account: ListingAccount
     pub price: Option<ListingPrice>
+    @std.Json(omit_empty: true) pub stash: Option<ListingStash> = .None
     @std.Json(omit_empty: true) pub hideout_token: Option<str> = .None
     @std.Json(omit_empty: true) pub fee: Option<u64> = .None
     @std.Json(omit_empty: true) pub method: Option<str> = .None

@@ -80,11 +80,74 @@ test "compositor classification from environment variables" {
     assert detect_compositor_from_vars(.Some(""), .Some("")) is .Unknown
 }
 
+priv fn clamp_f32(value: f32, lo: f32, hi: f32) -> f32 {
+    if value < lo {
+        lo
+    } else if value > hi {
+        hi
+    } else {
+        value
+    }
+}
+
+priv fn monitor_contains_logical(mon: MonitorInfo, cursor: CursorPos) -> bool {
+    let (logical_w, logical_h) = mon.logical_size()
+    if logical_w <= 0.0 || logical_h <= 0.0 {
+        return false
+    }
+    let x0 = mon.x.to_f32()
+    let y0 = mon.y.to_f32()
+    let x1 = x0 + logical_w
+    let y1 = y0 + logical_h
+    cursor.x >= x0 && cursor.x < x1 && cursor.y >= y0 && cursor.y < y1
+}
+
+priv fn select_logical(cursor: CursorPos, monitors: [MonitorInfo]) -> Option<MonitorInfo> {
+    for i in 0..monitors.len() {
+        if monitor_contains_logical(monitors[i], cursor) {
+            return .Some(monitors[i].clone())
+        }
+    }
+    for i in 0..monitors.len() {
+        let (lw, lh) = monitors[i].logical_size()
+        if monitors[i].focused && lw > 0.0 && lh > 0.0 {
+            return .Some(monitors[i].clone())
+        }
+    }
+    for i in 0..monitors.len() {
+        let (lw, lh) = monitors[i].logical_size()
+        if lw > 0.0 && lh > 0.0 {
+            return .Some(monitors[i].clone())
+        }
+    }
+    .None
+}
+
+priv fn test_placement_for_cursor(
+    cursor: CursorPos,
+    monitors: [MonitorInfo],
+    popup_width: f32,
+    popup_height: f32,
+) -> (Option<str>, OverlayRect) {
+    let .Some(mon) = select_logical(cursor, monitors) else {
+        return (.None, translate_to_output(cursor.x, cursor.y, 0.0, 0.0, popup_width, popup_height))
+    }
+    let rect = translate_to_output(cursor.x, cursor.y, mon.x.to_f32(), mon.y.to_f32(), popup_width, popup_height)
+    let (logical_w, logical_h) = mon.logical_size()
+    if logical_w > 0.0 && logical_h > 0.0 {
+        let max_x = if logical_w > popup_width { logical_w - popup_width } else { 0.0 }
+        let max_y = if logical_h > popup_height { logical_h - popup_height } else { 0.0 }
+        rect.x = clamp_f32(rect.x, 0.0, max_x)
+        rect.y = clamp_f32(rect.y, 0.0, max_y)
+    }
+    (.Some(mon.name.clone()), rect)
+}
+
 test "logical placement clamps to the monitor" {
     let monitors: Vec<MonitorInfo> = [
         MonitorInfo { id: 0, name: "eDP-1", x: 0, y: 0, width: 1920, height: 1080, scale: 1.0, focused: true },
     ]
-    let (name, rect) = placement_for_cursor(CursorPos { x: 1900.0, y: 1000.0 }, monitors.view_of(), 640.0, 500.0)
+    let (name, rect) = test_placement_for_cursor(CursorPos { x: 1900.0, y: 1000.0 }, monitors.view_of(), 640.0, 500.0)
     assert name is .Some("eDP-1")
     assert rect.x == 1280.0
     assert rect.y == 580.0
@@ -381,4 +444,34 @@ test "hyprland json parsers and window classifier" {
     ) else { assert false }
     assert monitors.len() == 2
     assert monitors[1].name == "DP-2" && monitors[1].focused
+}
+
+test "monitor logical_size handles rotation transforms and skips 0x0 outputs" {
+    let rotated = MonitorInfo { id: 0, name: "DP-1", x: 2048, y: -624, width: 3840, height: 2160, scale: 2.0, transform: 3, focused: false }
+    let (rw, rh) = rotated.logical_size()
+    assert rw == 1080.0 && rh == 1920.0
+
+    let modeless = MonitorInfo { id: 1, name: "HDMI-A-2", x: 3128, y: 0, width: 0, height: 0, scale: 1.0, transform: 0, focused: true }
+    let (mw, mh) = modeless.logical_size()
+    assert mw == 0.0 && mh == 0.0
+
+    let main_mon = MonitorInfo { id: 2, name: "DP-2", x: 0, y: 0, width: 2560, height: 1440, scale: 1.25, transform: 0, focused: false }
+    let (lw, lh) = main_mon.logical_size()
+    assert lw == 2048.0 && lh == 1152.0
+
+    let all: Vec<MonitorInfo> = [modeless.clone(), rotated.clone(), main_mon.clone()]
+    // Cursor inside rotated DP-1's lower vertical region (y = 1200 > 1080, < 1296).
+    let (name_rot, rect_rot) = test_placement_for_cursor(CursorPos { x: 2900.0, y: 1200.0 }, all.view_of(), 540.0, 330.0)
+    assert name_rot is .Some("DP-1")
+    assert rect_rot.x == 540.0
+    assert rect_rot.y == 1590.0
+
+    // Off-screen cursor falls back past focused 0x0 monitor to the first usable output.
+    let (name_fb, _) = test_placement_for_cursor(CursorPos { x: 9999.0, y: 9999.0 }, all.view_of(), 540.0, 330.0)
+    assert name_fb is .Some("DP-1")
+
+    // When only modeless 0x0 outputs exist, placement returns .None.
+    let only_zero: Vec<MonitorInfo> = [modeless]
+    let (name_none, _) = test_placement_for_cursor(CursorPos { x: 0.0, y: 0.0 }, only_zero.view_of(), 540.0, 330.0)
+    assert name_none is .None
 }

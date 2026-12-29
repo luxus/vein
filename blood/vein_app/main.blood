@@ -126,17 +126,19 @@ priv fn run_event_loop_iters(
                 break
             }
         }
-        let focus_redraw = observe_polled_focus(mut power, ev_buf, std.sys.Clock.now())
+        let poll_now_ns = std.sys.Clock.now()
+        let focus_redraw = observe_polled_focus(mut power, ev_buf, poll_now_ns)
+        let click_sel_redraw = apply_field_multiclick_selection(mut scene, ev_buf, mut ts.field_clicks, poll_now_ns)
         vein_platform.wake_drain(worker_wake_tok)
         if worker_wake is .Some(w) { let _ = w.rearm() }
-        if run_post_poll_tick(handle, mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, was_visible, focus_redraw) {
+        if run_post_poll_tick(handle, mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, was_visible, focus_redraw || click_sel_redraw) {
             break
         }
     }
 }
 
 priv fn run_app() -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, ui.WaylandHost, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks, ui.WindowHost, ui.WaylandHost, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs
 } {
     if forward_to_existing_instance(has_arg("--search")) { return 0u8 }
     let screen = initial_screen()
@@ -191,9 +193,15 @@ priv fn run_app() -> u8 needs {
     let cmd_tx = cmd_ch.sink()
     let bg_ch: std.sync.Channel<BgWorkerCmd> = std.sync.Channel.new(64)
     let bg_tx = bg_ch.sink()
+    let ai_ch: std.sync.Channel<AiWorkerCmd> = std.sync.Channel.new(32)
+    let ai_tx = ai_ch.sink()
+    let mcp_ch: std.sync.Channel<McpWorkerCmd> = std.sync.Channel.new(16)
+    let mcp_tx = mcp_ch.sink()
     let ev_ch: std.sync.Channel<WorkerEvent> = std.sync.Channel.new(256)
     let ev_tx = ev_ch.sink()
     let bg_ev_tx = ev_tx.share()
+    let ai_ev_tx = ev_tx.share()
+    let mcp_ev_tx = ev_tx.share()
     let watcher_ev_tx = ev_tx.share()
     let hotkey_ch: std.sync.Channel<vein_platform.AppSettings> = std.sync.Channel.new(16)
     let hotkey_tx = hotkey_ch.sink()
@@ -204,11 +212,23 @@ priv fn run_app() -> u8 needs {
     provide { std.sys.Env.Snapshot } {
         scope {
             let worker_task = fork { run_worker_loop(cmd_ch, ev_tx, worker_wake_tok, creds.clone(), cached_economy, startup_dbs) }
-            let bg_worker_task = fork { run_bg_worker_loop(bg_ch, bg_ev_tx, hotkey_tx, worker_wake_tok, watcher_wake_tok, creds, init_preset) }
+            let bg_worker_task = fork { run_bg_worker_loop(bg_ch, bg_ev_tx, hotkey_tx, worker_wake_tok, watcher_wake_tok, creds.clone(), init_preset) }
+            let ai_worker_task = fork { run_ai_worker_loop(ai_ch, ai_ev_tx, worker_wake_tok, creds.typesafe_api_key.clone()) }
+            let mcp_worker_task = fork {
+                run_mcp_worker_loop(
+                    mcp_ch,
+                    mcp_ev_tx,
+                    worker_wake_tok,
+                    settings.mcp_http_enabled,
+                    settings.mcp_http_bind.clone(),
+                    settings.mcp_http_port.to_u16(),
+                    creds.mcp_auth_token.clone(),
+                )
+            }
             let watcher_task = fork { run_watcher_loop(stop_ch, hotkey_ch, watcher_ev_tx, worker_wake_tok, watcher_wake_tok, settings.clone()) }
             let scene = ui.Scene.open<Msg>(1024u64, canvas_w, canvas_h)
             let rt = LoopRuntime { is_resident, is_visible: !start_hidden }
-            let ch = LoopChannels { ev_ch, cmd_tx, bg_tx }
+            let ch = LoopChannels { ev_ch, cmd_tx, bg_tx, ai_tx, mcp_tx }
             run_event_loop_iters(handle, mut sh, mut scene, settings, ch, mut handles, mut rt, mut ts, mut splash, worker_wake, worker_wake_tok, missing_startup_urls, init_update_mode)
             let _ = stop_tx.try_send(true)
             vein_platform.wake_signal(watcher_wake_tok)
@@ -216,6 +236,16 @@ priv fn run_app() -> u8 needs {
             let _ = watcher_task.join()
             std.sync.Sink.release(move watcher_ev_tx)
             std.sync.Channel.release(move stop_ch)
+            let _ = ch.mcp_tx.try_send(.Shutdown)
+            std.sync.Sink.release(move ch.mcp_tx)
+            let _ = mcp_worker_task.join()
+            std.sync.Sink.release(move mcp_ev_tx)
+            std.sync.Channel.release(move mcp_ch)
+            let _ = ch.ai_tx.try_send(.Shutdown)
+            std.sync.Sink.release(move ch.ai_tx)
+            let _ = ai_worker_task.join()
+            std.sync.Sink.release(move ai_ev_tx)
+            std.sync.Channel.release(move ai_ch)
             let _ = ch.bg_tx.try_send(.Shutdown)
             std.sync.Sink.release(move ch.bg_tx)
             let _ = bg_worker_task.join()

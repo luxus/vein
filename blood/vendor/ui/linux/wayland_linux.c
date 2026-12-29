@@ -1621,6 +1621,15 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
         ui_linux_wayland_gpu_dims(s, es2, &gw2, &gh2, &es2);
         if (gw2 != gw || gh2 != gh || es2 != es) ui_gpu_resize(s->gpu, gw2, gh2, es2);
     }
+    if (reg->manager && !ui_shell_core_is_visible(&s->core)) {
+        // Release the startup probe layer-surface so the first show maps onto the
+        // currently focused output rather than staying pinned to the launch output.
+        destroy_layer(reg);
+        wl_surface_attach(s->wl_surf, NULL, 0, 0);
+        wl_surface_commit(s->wl_surf);
+        (void)wl_display_flush(s->wl_dpy);
+        s->configured = false;
+    }
     return true;
 fail:
     teardown_wayland(s);

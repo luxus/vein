@@ -491,3 +491,27 @@ test "widget and stopwatch hotkeys round-trip via TriggerCommand and HotkeyMatch
     assert matcher.handle_input(.Key(.F9), false) is .None
     assert matcher.handle_input(.Modifier(.LeftAlt), false) is .None
 }
+
+test "hyprland lua apply and unbind scripts are owner-scoped, layer-aware, and include extras" {
+    let settings = AppSettings {
+        hotkey_find_item: "ctrl+alt+f"
+        hotkey_open_wiki: "alt+w"
+        hotkey_widgets: "shift+space"
+        hotkey_stopwatch_toggle: "f9"
+        ..AppSettings {}
+    }
+    let (script, count) = build_lua_apply_script("/opt/vein/vein", 424242u64, settings)
+    assert script.contains("_G.__vein_owner = 424242")
+    assert script.contains("hl.get_layers")
+    assert script.contains("namespace = \"vein\"")
+    assert script.contains("trigger find-item")
+    assert script.contains("trigger open-wiki")
+    assert script.contains("trigger widgets")
+    assert script.contains("trigger stopwatch-toggle")
+    assert count == 10
+
+    let unbind = build_lua_unbind_script(424242u64)
+    assert unbind.contains("_G.__vein_owner == 424242")
+    assert unbind.contains("_G.__vein_owner = nil")
+    assert unbind.contains("_G.__vein_binds = {}")
+}

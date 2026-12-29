@@ -66,30 +66,9 @@ pub fn render_shortcuts_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
             }
         }
 
-        // Gamepad, Overlay & HUD Options
-        settings_section_header(mut v, "ov_hdr", .Sliders, "Controller & Overlay Behavior", "Gamepad, Waystones, HUD", p)
-        v.col("ov_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
-            v.row("r_rclick_excl", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rce_c", "Right-click excludes mod", "Opt-in: right-clicking a modifier row sets it to Exclude (NOT).", p)
-                themed_switch(mut v, "sw_rclick_excl", s.right_click_exclude_mod, p, .ToggleRightClickExcludeMod(!s.right_click_exclude_mod))
-            }
-            divider_h(mut v, "d_ov1", p)
-            v.row("r_compact", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "cmp_c", "Compact listings", "Denser listing rows so more trade results fit without scrolling.", p)
-                themed_switch(mut v, "sw_compact", s.compact_listings, p, .ToggleCompactListings(!s.compact_listings))
-            }
-            divider_h(mut v, "d_ov2", p)
-            v.row("r_ws_regex", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "wsr_c", "Waystone regex check", "Highlights offending mods and shows a Pass/Fail badge on Waystones.", p)
-                v.field(
-                    "fld_ws_regex",
-                    "e.g. !\"reflect|no regen\" rarity",
-                    s.waystone_regex.clone(),
-                    ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
-                    |move text| .SetWaystoneRegex(move text),
-                )
-            }
-            divider_h(mut v, "d_ov3", p)
+        // Gamepad
+        settings_section_header(mut v, "gp_hdr", .Sliders, "Gamepad", if model.gamepad_connected { "Connected" } else { "Not detected" }, p)
+        v.col("gp_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             v.row("r_gp", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "gp_c", "Gamepad support", if model.gamepad_connected { "Controller detected — chord triggers price check." } else { "Auto-detects Linux evdev & Windows XInput controllers." }, p)
                 v.row("gp_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -107,27 +86,6 @@ pub fn render_shortcuts_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     }
                     themed_switch(mut v, "sw_gp", s.gamepad_enabled, p, .ToggleGamepad(!s.gamepad_enabled))
                 }
-            }
-            divider_h(mut v, "d_ov4", p)
-            v.row("r_huds", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "hud_c", "Live HUD strips", "Toggle session telemetry, incoming whisper actions, and zone reminders.", p)
-                v.row("hud_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    filter_chip(mut v, "tg_tel", if s.telemetry_hud_enabled { "✓ Telemetry" } else { "Telemetry" }, if s.telemetry_hud_enabled { Tone.Accent } else { Tone.Neutral }, !s.telemetry_hud_enabled, p, .ToggleTelemetryHud(!s.telemetry_hud_enabled))
-                    filter_chip(mut v, "tg_wh", if s.whisper_hud_enabled { "✓ Whispers" } else { "Whispers" }, if s.whisper_hud_enabled { Tone.Accent } else { Tone.Neutral }, !s.whisper_hud_enabled, p, .ToggleWhisperHud(!s.whisper_hud_enabled))
-                    filter_chip(mut v, "tg_zr", if s.zone_reminder_enabled { "✓ Reminders" } else { "Reminders" }, if s.zone_reminder_enabled { Tone.Accent } else { Tone.Neutral }, !s.zone_reminder_enabled, p, .ToggleZoneReminder(!s.zone_reminder_enabled))
-                }
-            }
-            divider_h(mut v, "d_ov5", p)
-            v.row("r_clvl", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "clvl_c", "Char level override (XP penalty)", "0 = auto from synced PoE 2 characters (1–100 overrides).", p)
-                let clvl_val = if s.char_level_override > 0u32 { "${s.char_level_override}" } else { "" }
-                v.field(
-                    "fld_clvl_ov",
-                    "0",
-                    clvl_val,
-                    ui.FieldSpec { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) },
-                    |move text| .Widget(.SetCharLevelOverride(move text)),
-                )
             }
         }
 
@@ -380,6 +338,18 @@ priv fn render_account_live_card(model: Model, p: Palette, mut v: ui.View<Msg>) 
             }
             render_account_live_meta(model, p, mut v)
             render_account_live_lists(model, p, mut v)
+            divider_h(mut v, "d_al_clvl", p)
+            v.row("r_clvl", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                settings_row_copy(mut v, "clvl_c", "Char level override (XP penalty)", "0 = auto from synced PoE 2 characters (1–100 overrides).", p)
+                let clvl_val = if model.settings.char_level_override > 0u32 { "${model.settings.char_level_override}" } else { "" }
+                v.field(
+                    "fld_clvl_ov",
+                    "0",
+                    clvl_val,
+                    ui.FieldSpec { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) },
+                    |move text| .Widget(.SetCharLevelOverride(move text)),
+                )
+            }
         }
     }
 }
@@ -482,7 +452,7 @@ priv fn render_chrome_sync_section(model: Model, p: Palette, mut v: ui.View<Msg>
     }
 }
 
-priv struct SecretFieldSpec {
+pub struct SecretFieldSpec {
     pub row_id: str
     pub title: str
     pub desc: str
@@ -493,10 +463,11 @@ priv struct SecretFieldSpec {
     pub show_btn_id: str
 }
 
-priv fn render_secret_input_row(
+/// Shared masked secret input row with click-to-reveal and optional right-side action button.
+pub fn render_secret_input_row(
     spec: SecretFieldSpec,
-    move toggle_msg: Msg,
-    move clear_btn: Option<(str, Msg)>,
+    toggle_msg: Msg,
+    move action_btn: Option<(str, str, bool, Msg)>,
     on_edit: (move str) -> Msg,
     p: Palette,
     mut v: ui.View<Msg>,
@@ -505,20 +476,25 @@ priv fn render_secret_input_row(
         settings_row_copy(mut v, "${spec.row_id}_c", spec.title, spec.desc, p)
         v.row("${spec.row_id}_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
             if !spec.revealed && !spec.value.is_empty() {
-                let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
+                let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), hover_bg: .Some(p.key_hover), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
                 v.row("${spec.row_id}_mask", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
+                    v.on_click(toggle_msg.clone())
                     v.text("${spec.row_id}_mt", mask_secret(spec.value), text_style(mut v, font_mono(), p.text_base))
                 }
             } else {
                 v.field(spec.fld_id, spec.aria, spec.value, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, on_edit)
             }
-            if clear_btn is .Some((cid, cmsg)) {
-                if !spec.value.is_empty() {
-                    btn_ghost(mut v, spec.show_btn_id, if spec.revealed { "Hide" } else { "Show" }, p, toggle_msg)
-                    btn_ghost(mut v, cid, "Clear", p, cmsg)
+            if !spec.value.is_empty() || action_btn is .None {
+                btn_ghost(mut v, spec.show_btn_id, if spec.revealed { "Hide" } else { "Show" }, p, toggle_msg.clone())
+            }
+            if action_btn is .Some((aid, label, only_non_empty, amsg)) {
+                if !only_non_empty || !spec.value.is_empty() {
+                    if only_non_empty {
+                        btn_ghost(mut v, aid, label, p, amsg)
+                    } else {
+                        btn_neutral(mut v, aid, label, p, amsg)
+                    }
                 }
-            } else {
-                btn_ghost(mut v, spec.show_btn_id, if spec.revealed { "Hide" } else { "Show" }, p, toggle_msg)
             }
         }
     }
@@ -548,10 +524,10 @@ priv fn render_manual_session_section(model: Model, p: Palette, mut v: ui.View<M
         if !manual_open { return }
         divider_h(mut v, "d_ac0", p)
         let ps_spec = SecretFieldSpec { row_id: "r_poesessid", title: "POESESSID", desc: "Signed-in session cookie (required for Hideout travel).", fld_id: "fld_poesessid", aria: "POESESSID cookie", value: model.creds_poesessid.clone(), revealed: model.show_poesessid, show_btn_id: "btn_show_ps" }
-        render_secret_input_row(ps_spec, move .ToggleShowPoesessid, move .None, |move text| .SetCredsPoesessid(move text), p, mut v)
+        render_secret_input_row(ps_spec, .ToggleShowPoesessid, move .None, |move text| .SetCredsPoesessid(move text), p, mut v)
         divider_h(mut v, "d_ac1", p)
         let cf_spec = SecretFieldSpec { row_id: "r_cf", title: "Clearance cookie (optional)", desc: "Only needed if pathofexile.com asks for a browser check.", fld_id: "fld_cf", aria: "cf_clearance cookie", value: model.creds_cf.clone(), revealed: model.show_cf, show_btn_id: "btn_show_cf" }
-        render_secret_input_row(cf_spec, move .ToggleShowCf, move .Some(("btn_clear_cf", .ClearCf)), |move text| .SetCredsCf(move text), p, mut v)
+        render_secret_input_row(cf_spec, .ToggleShowCf, move .Some(("btn_clear_cf", "Clear", true, .ClearCf)), |move text| .SetCredsCf(move text), p, mut v)
         divider_h(mut v, "d_ac2", p)
         v.row("r_ua", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
             settings_row_copy(mut v, "ua_c", "User-Agent", "HTTP User-Agent sent to pathofexile.com.", p)
@@ -563,14 +539,18 @@ priv fn render_manual_session_section(model: Model, p: Palette, mut v: ui.View<M
     }
 }
 
-/// Renders the `PoE 2 Account` settings tab: why connecting matters, a clear 3-step Chrome Sync
-/// setup flow (compact when connected), and collapsible `Manual Session` fallback below.
+/// Renders the `PoE 2 Account` settings tab: Chrome Sync & Manual Session connection options,
+/// synced characters/filters + char level override, and a subtle OAuth 2.1 note when applicable.
 pub fn render_account_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     v.col("tab_account", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-        callout_box(mut v, "acc_why", Tone.Neutral, .UserShield, "Why connect your PoE 2 account?", "Prevents trade search rate-limit timeouts (higher GGG API limits) and enables the one-click Teleport to Hideout button on listings. Credentials are stored locally only (mode 0600).", p)
-        render_account_live_card(model, p, mut v)
-        callout_box(mut v, "acc_oauth_status", Tone.Warning, .Key, "GGG OAuth 2.1 (Ready when PoE 2 Stash API opens)", "PKCE S256 OAuth flow is wired in vein_trade. ${vein_trade.POE2_STASH_API_PENDING_REASON}", p)
+        if !model.has_poesessid {
+            callout_box(mut v, "acc_why", Tone.Neutral, .UserShield, "Why connect your PoE 2 account?", "Prevents trade search rate-limit timeouts (higher GGG API limits) and enables the one-click Teleport to Hideout button on listings. Credentials are stored locally only (mode 0600).", p)
+        }
         render_chrome_sync_section(model, p, mut v)
         render_manual_session_section(model, p, mut v)
+        render_account_live_card(model, p, mut v)
+        if !model.account_meta.needs_oauth_for_poe2 && model.account_meta.excluded_non_poe2_chars == 0 {
+            callout_box(mut v, "acc_oauth_status", Tone.Neutral, .Key, "GGG OAuth 2.1 (Ready when PoE 2 Stash API opens)", "PKCE S256 OAuth flow is wired in vein_trade. ${vein_trade.POE2_STASH_API_PENDING_REASON}", p)
+        }
     }
 }

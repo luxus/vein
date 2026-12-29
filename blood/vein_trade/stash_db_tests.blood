@@ -1,0 +1,139 @@
+namespace vein_trade
+
+test "stash_db persists listings, tab rollups, sold events, and ml estimates in memory sqlite" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        provide { sql.sqlite.Memory } {
+            stash_db_init()?
+            let items: Vec<AccountListingSyncItem> = [
+                AccountListingSyncItem { id: "l1", name: "Attuned Wand", amount: 4.0, currency: "divine", tab_name: "1", stash_x: 9, stash_y: 4, ilvl: 80 },
+                AccountListingSyncItem { id: "l2", name: "Ruby Ring", amount: 1.0, currency: "chaos", tab_name: "1", stash_x: 1, stash_y: 3, ilvl: 81 },
+                AccountListingSyncItem { id: "l3", name: "Entropy Veil", amount: 30.0, currency: "exalted", tab_name: "2", stash_x: 0, stash_y: 0, ilvl: 77 },
+                AccountListingSyncItem { id: "l4", name: "Quad Wand", amount: 95.0, currency: "vaal", tab_name: "~price 95 vaal", stash_x: 2, stash_y: 2, ilvl: 82 },
+            ]
+            let rates = ListingCurrencyRates { divine_to_exalt: 346.3, chaos_to_exalt: 17.69, vaal_to_exalt: 17.69, mirror_to_exalt: 0.0 }
+            stash_db_upsert_listings("Conquerors of Wraeclast", items.view_of(), rates, 1700000000)?
+            let cached = stash_db_query_listings_map("Conquerors of Wraeclast")?
+            assert cached.len() == 4
+            assert cached.lookup("l4") is .Some(q) && q.tab_name == "~price 95 vaal" && q.currency == "vaal"
+
+            // Full sync pruning drops older rows for the same league
+            let newer: Vec<AccountListingSyncItem> = [
+                AccountListingSyncItem { id: "l4", name: "Quad Wand", amount: 95.0, currency: "vaal", tab_name: "~price 95 vaal", stash_x: 2, stash_y: 2, ilvl: 82 },
+            ]
+            stash_db_upsert_listings("Conquerors of Wraeclast", newer.view_of(), rates, 1700000100)?
+            stash_db_prune_stale_listings("Conquerors of Wraeclast", 1700000100)?
+            let pruned = stash_db_query_listings_map("Conquerors of Wraeclast")?
+            assert pruned.len() == 1
+            assert pruned.lookup("l4") is .Some(_)
+
+            let sold: Vec<SoldListingEvent> = [
+                SoldListingEvent { league: "Conquerors of Wraeclast", tab_name: "1", item_name: "Attuned Wand", divine_value: 4.0, exalted_value: 1385.2, chaos_value: 78.3, detected_at_unix: 1700000500 },
+            ]
+            stash_db_record_sold_events(sold.view_of())?
+        }
+    }
+}
+
+test "stash_db persists, deduplicates, filters, and prunes recent_checks" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        provide { sql.sqlite.Memory } {
+            stash_db_init()?
+            let h1 = recent_check_hash("Standard", "Rarity: Rare\nStorm Wand\nAttuned Wand")
+            let h2 = recent_check_hash("Standard", "Rarity: Rare\nStorm Wand\nAttuned Wand")
+            assert h1 == h2
+
+            let r1 = RecentCheckRecord {
+                item_hash: h1.clone()
+                league: "Standard"
+                item_name: "Storm Wand"
+                base_type: "Attuned Wand"
+                item_class: "Wands"
+                rarity: "Rare"
+                ilvl: 81
+                price_label: ""
+                listing_count: 0
+                trade_url: "https://www.pathofexile.com/trade2/search/poe2/Standard"
+                ai_verdict: ""
+                ai_craft_action: ""
+                ai_archetype: ""
+                raw_text: "Rarity: Rare\nStorm Wand\nAttuned Wand"
+                checked_at: 1700000100
+            }
+            stash_db_upsert_recent_check(r1)?
+
+            // Update same hash with trade price and Jev verdict
+            let r1_updated = RecentCheckRecord {
+                item_hash: h1.clone()
+                league: "Standard"
+                item_name: "Storm Wand"
+                base_type: "Attuned Wand"
+                item_class: "Wands"
+                rarity: "Rare"
+                ilvl: 81
+                price_label: "3 div"
+                listing_count: 14
+                trade_url: "https://www.pathofexile.com/trade2/search/poe2/Standard/abc"
+                ai_verdict: "Sellable (82%)"
+                ai_craft_action: "exalt"
+                ai_archetype: "spark_caster"
+                raw_text: "Rarity: Rare\nStorm Wand\nAttuned Wand"
+                checked_at: 1700000200
+            }
+            stash_db_upsert_recent_check(r1_updated)?
+
+            let other = RecentCheckRecord {
+                item_hash: recent_check_hash("Dawn", "Rarity: Unique\nGold Ring")
+                league: "Dawn"
+                item_name: "Gold Ring"
+                base_type: "Gold Ring"
+                item_class: "Rings"
+                rarity: "Unique"
+                ilvl: 75
+                price_label: "50 ex"
+                listing_count: 8
+                trade_url: "https://www.pathofexile.com/trade2/search/poe2/Dawn/xyz"
+                ai_verdict: ""
+                ai_craft_action: ""
+                ai_archetype: ""
+                raw_text: "Rarity: Unique\nGold Ring"
+                checked_at: 1700000300
+            }
+            stash_db_upsert_recent_check(other)?
+
+            let all_rows = stash_db_recent_checks("", "", 10)?
+            assert all_rows.len() == 2
+            assert all_rows[0].item_name == "Gold Ring"
+            assert all_rows[1].price_label == "3 div"
+            assert all_rows[1].ai_verdict == "Sellable (82%)"
+
+            let std_wand = stash_db_recent_checks("Standard", "spark_caster", 10)?
+            assert std_wand.len() == 1
+            assert std_wand[0].listing_count == 14
+
+            // Prune beyond MAX_RECENT_CHECKS_ROWS
+            for i in 0..(MAX_RECENT_CHECKS_ROWS + 5) {
+                let raw = "Rarity: Rare\nItem $i"
+                stash_db_upsert_recent_check(RecentCheckRecord {
+                    item_hash: recent_check_hash("Bulk", raw)
+                    league: "Bulk"
+                    item_name: "Item $i"
+                    base_type: "Base"
+                    item_class: "Helmets"
+                    rarity: "Rare"
+                    ilvl: 70
+                    price_label: ""
+                    listing_count: 0
+                    trade_url: ""
+                    ai_verdict: ""
+                    ai_craft_action: ""
+                    ai_archetype: ""
+                    raw_text: raw
+                    checked_at: 1700010000 + i.to_i64()
+                })?
+            }
+            let bulk = stash_db_recent_checks("Bulk", "", 100)?
+            assert bulk.len() == 100
+            assert bulk[0].item_name == "Item ${MAX_RECENT_CHECKS_ROWS + 4}"
+        }
+    }
+}

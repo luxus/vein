@@ -35,12 +35,15 @@ pub enum WorkerEvent {
     IconDecoded { url: str, rgba: Vec<u8>, w: u64, h: u64 }
     ItemHistoryLoaded { item_name: str, prices: Vec<f64>, volumes: Vec<f64> }
     MlEstimateLoaded { seq: u64, state: vein_overlay.MlEstimateState }
-    CredentialsUpdated { has_poesessid: bool, from_chrome_sync: bool, poesessid: str, cf: str, ua: str, status: str, toast: str }
+    AiTriageLoaded { seq: u64, state: vein_overlay.AiTriageState }
+    CredentialsUpdated { has_poesessid: bool, from_chrome_sync: bool, poesessid: str, cf: str, ua: str, vein_token: str, typesafe_key: str, mcp_token: str, status: str, toast: str }
+    McpStatusUpdated { running: bool, url: str, status: str, error: str }
     SettingsSaved { ok: bool, toast: str }
     UpdateChecked { status: vein_overlay.UpdateStatus }
     UpdateRestarting
     ChromeHostUpdated { registered: bool, status: str, toast: str }
     AccountSynced { state: vein_trade.AccountState, meta: AccountSyncMeta, status: str, toast: str }
+    AccountListingsSynced { status: str, toast: str, sold_events: Vec<vein_trade.SoldListingEvent> }
     WealthLoaded { history: vein_trade.WealthHistory, status: str }
     NotesLoaded { text: str, status: str }
     NotesSaved { ok: bool, status: str }

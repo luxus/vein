@@ -518,3 +518,81 @@ test "mock-http: account filters exclude pc and omitted realm and keep poe2" {
         assert reqs[1].headers.get("Authorization") is .Some("Bearer tok_filter")
     }
 }
+
+test "mock-http: sync_account_listings sweeps recency and native currencies without duplicate fetches" {
+    let search_body = "{\"id\":\"q_sync\",\"result\":[\"l_ex\",\"l_vaal\"],\"total\":4}"
+    let fetch_body = "{\"result\":[{\"id\":\"l_ex\",\"listing\":{\"indexed\":\"2026-12-29T09:00:00Z\",\"account\":{\"name\":\"Exile#1\"},\"price\":{\"type\":\"~price\",\"amount\":10,\"currency\":\"exalted\"},\"stash\":{\"name\":\"1\",\"x\":0,\"y\":0}},\"item\":{\"name\":\"Ring One\",\"baseType\":\"Gold Ring\",\"ilvl\":75}},{\"id\":\"l_vaal\",\"listing\":{\"indexed\":\"2026-12-29T09:05:00Z\",\"account\":{\"name\":\"Exile#1\"},\"price\":{\"type\":\"~price\",\"amount\":95,\"currency\":\"vaal\"},\"stash\":{\"name\":\"~price 95 vaal\",\"x\":1,\"y\":1}},\"item\":{\"name\":\"Wand Vaal\",\"baseType\":\"Attuned Wand\",\"ilvl\":81}}]}"
+    let cfg = make_stub_client([
+        http.StubRoute.text(.Post, .Exact { path: "/api/trade2/search/Standard" }, 200, search_body),
+        http.StubRoute.text(.Get, .Prefix { prefix: "/api/trade2/fetch/" }, 200, fetch_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
+        let empty_cache: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
+        let .Ok(res) = sync_account_listings(mut client, "Standard", "Exile#1", 100, empty_cache) else {
+            assert false
+            return
+        }
+        assert res.items.len() == 2
+        assert res.total_reported == 4
+        assert res.truncated
+        assert res.items[0].tab_name == "1"
+        assert res.items[1].tab_name == "~price 95 vaal"
+        let reqs = http.ClientStubCtrl.requests()
+        let fetch_count: u64 = 0
+        let saw_price_asc = false
+        let saw_price_desc = false
+        let saw_idx_desc = false
+        let saw_idx_asc = false
+        let saw_vaal = false
+        let saw_mirror = false
+        for i in 0..reqs.len() {
+            if reqs[i].url.contains("/api/trade2/fetch/") {
+                fetch_count += 1
+            } else if reqs[i].url.contains("/api/trade2/search/") {
+                let body_s = match reqs[i].body {
+                    .Json { data } => data
+                    .Text { data } => data
+                    .Bytes { data } => (try std.text.from_utf8_slice(data.view_of())).ok() ?? ""
+                    .Empty => ""
+                }
+                if body_s.contains("\"price\":\"asc\"") { saw_price_asc = true }
+                if body_s.contains("\"price\":\"desc\"") { saw_price_desc = true }
+                if body_s.contains("\"indexed\":\"desc\"") { saw_idx_desc = true }
+                if body_s.contains("\"indexed\":\"asc\"") { saw_idx_asc = true }
+                if body_s.contains("\"option\":\"vaal\"") { saw_vaal = true }
+                if body_s.contains("\"option\":\"mirror\"") { saw_mirror = true }
+            }
+        }
+        assert fetch_count == 1
+        assert saw_price_asc && saw_price_desc && saw_idx_desc && saw_idx_asc && saw_vaal && saw_mirror
+    }
+}
+
+test "mock-http: sync_account_listings reuses cached listing IDs with zero fetch calls" {
+    let search_body = "{\"id\":\"q_cached\",\"result\":[\"l_ex\",\"l_vaal\"],\"total\":2}"
+    let cfg = make_stub_client([
+        http.StubRoute.text(.Post, .Exact { path: "/api/trade2/search/Standard" }, 200, search_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
+        let cached: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
+        cached.insert("l_ex", AccountListingSyncItem { id: "l_ex", name: "Ring One", base_type: .Some("Gold Ring"), amount: 10.0, currency: "exalted", ilvl: 75, tab_name: "1" })
+        cached.insert("l_vaal", AccountListingSyncItem { id: "l_vaal", name: "Wand Vaal", base_type: .Some("Attuned Wand"), amount: 95.0, currency: "vaal", ilvl: 81, tab_name: "~price 95 vaal" })
+        let .Ok(res) = sync_account_listings(mut client, "Standard", "Exile#1", 100, cached) else {
+            assert false
+            return
+        }
+        assert res.items.len() == 2
+        assert !res.truncated
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert reqs[0].url.contains("/api/trade2/search/")
+    }
+}

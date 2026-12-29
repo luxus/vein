@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.6" date="2026-12-29">
+      <description>
+        <p>Added Instant AI Triage (Jev via TypeSafe, OpenCode Console, and OpenCode Go with editable endpoint URL and presets), Streamable HTTP MCP server with 9 tools (stash tabs, query, sold items, on-demand sync, PoB Redux characters, build guides, and SQLite recent price checks; Localhost/Tailscale/All binding, Bearer auth, and OpenCode JSON copy), reorganized Settings window with a dedicated AI &amp; MCP tab, double-/triple-click word/line selection in text inputs, direct MCP Bearer token Copy button and click-to-reveal secret fields, SQLite-backed stash listing cache and recent checks history, and mobile PWA relay/auth/push worker routes. Upgraded public Trade 2 stash sync with multi-currency rates (divine, exalted, chaos, vaal, mirror), multi-stage pagination with ilvl bands, cached listing-ID reuse, and disabled background auto-polling to prevent GGG rate limits. Fixed API/MCP key preservation on Chrome Sync updates, Wayland Settings focus (OnDemand), multi-monitor first-show monitor pinning, truncated-snapshot false sold-item alerts, and cleared all bandage warnings.</p>
+      </description>
+    </release>
     <release version="0.9.5" date="2026-12-29">
       <description>
         <p>Fixed Windows overlay positioning (cursor-anchored with per-monitor DPI scaling and work-area clamping, centered non-popup screens on pointer monitor, resize/move before show to prevent flashing) and fixed Windows Chrome Native Messaging daemon detection by targeting \\.\pipe\vein_ipc with bounded ERROR_PIPE_BUSY retries and seamless Named Pipe listener rearming.</p>

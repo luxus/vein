@@ -1,0 +1,719 @@
+namespace vein_trade
+
+priv const MCP_MAX_POB_XML_BYTES: u64 = 4 * 1024 * 1024
+
+priv const POB_KEY_STATS: [str; 15] = [
+    "Life",
+    "EnergyShield",
+    "Mana",
+    "Spirit",
+    "TotalEHP",
+    "FireResist",
+    "ColdResist",
+    "LightningResist",
+    "ChaosResist",
+    "Str",
+    "Dex",
+    "Int",
+    "TotalDPS",
+    "FullDPS",
+    "CombinedDPS",
+]
+
+@derive(std.Json)
+pub struct McpCharacterSummary {
+    pub name: str = ""
+    pub file_name: str = ""
+    pub file_path: str = ""
+    pub class_name: str = ""
+    pub ascendancy: str = ""
+    pub level: u64 = 0
+    pub item_count: u64 = 0
+    pub skill_group_count: u64 = 0
+    pub key_stats: Map<str, str>
+}
+
+@derive(std.Json)
+pub struct McpEquippedItem {
+    pub slot: str = ""
+    pub rarity: str = "Normal"
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    pub base_type: str = ""
+    pub item_level: u64 = 0
+    pub level_req: u64 = 0
+    pub quality: u64 = 0
+    pub armour: u64 = 0
+    pub evasion: u64 = 0
+    pub energy_shield: u64 = 0
+    @std.Json(omit_empty: true) pub sockets: Option<str> = .None
+    pub runes: Vec<str> = []
+    pub implicits: Vec<str> = []
+    pub explicits: Vec<str> = []
+    pub corrupted: bool = false
+}
+
+@derive(std.Json)
+pub struct McpSkillGem {
+    pub name: str = ""
+    pub level: u64 = 1
+    pub quality: u64 = 0
+    pub enabled: bool = true
+    pub is_support: bool = false
+}
+
+@derive(std.Json)
+pub struct McpSkillGroup {
+    @std.Json(omit_empty: true) pub slot: Option<str> = .None
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    pub enabled: bool = true
+    @std.Json(omit_empty: true) pub active_skill: Option<str> = .None
+    pub gems: Vec<McpSkillGem> = []
+}
+
+@derive(std.Json)
+pub struct McpCharacterBuild {
+    pub name: str = ""
+    pub source: str = "local_file"
+    @std.Json(omit_empty: true) pub file_path: Option<str> = .None
+    pub class_name: str = ""
+    pub ascendancy: str = ""
+    pub level: u64 = 0
+    pub main_socket_group: u64 = 0
+    pub tree_version: str = ""
+    pub allocated_node_count: u64 = 0
+    pub key_stats: Map<str, str>
+    pub items: Vec<McpEquippedItem> = []
+    pub skills: Vec<McpSkillGroup> = []
+}
+
+@derive(std.Json)
+pub struct McpCharacterListResponse {
+    pub builds_dirs: Vec<str> = []
+    pub count: u64 = 0
+    pub characters: Vec<McpCharacterSummary> = []
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+}
+
+priv fn is_xml_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+priv fn is_tag_delim(b: u8) -> bool {
+    is_xml_ws(b) || b == '>' || b == '/'
+}
+
+priv fn unescape_xml_entities(raw: str) -> str {
+    let s1 = raw.replace("&apos;", "'")
+    let s2 = s1.replace("&quot;", "\"")
+    let s3 = s2.replace("&lt;", "<")
+    let s4 = s3.replace("&gt;", ">")
+    s4.replace("&amp;", "&")
+}
+
+priv fn find_open_tag(xml: str, tag_name: str, start: u64) -> Option<(u64, u64, u64)> {
+    let needle = "<$tag_name"
+    let cursor = start
+    while cursor < xml.len() {
+        let pos = match (try xml.find_from(needle, cursor)) {
+            .Ok(p) => p
+            .Err(_) => return .None
+        }
+        let after_name = pos + needle.len()
+        if after_name < xml.len() && is_tag_delim(xml.byte(after_name)) {
+            let gt = match (try xml.find_from(">", after_name)) {
+                .Ok(g) => g
+                .Err(_) => return .None
+            }
+            return .Some((pos, after_name, gt))
+        }
+        cursor = pos + 1
+    }
+    .None
+}
+
+priv fn xml_tag_block(xml: str, tag_name: str, start: u64) -> Option<(str, str, u64)> {
+    let (_, attrs_start, gt) = find_open_tag(xml, tag_name, start) ?? return .None
+    let self_closing = gt > attrs_start && xml.byte(gt - 1) == '/'
+    let attrs_end = if self_closing { gt - 1 } else { gt }
+    let attrs: view str = xml[attrs_start..attrs_end]
+    if self_closing {
+        return .Some((attrs.to_owned(), "", gt + 1))
+    }
+    let close_needle = "</$tag_name>"
+    let close_pos = match (try xml.find_from(close_needle, gt + 1)) {
+        .Ok(c) => c
+        .Err(_) => return .None
+    }
+    let body: view str = xml[(gt + 1)..close_pos]
+    .Some((attrs.to_owned(), body.to_owned(), close_pos + close_needle.len()))
+}
+
+priv fn xml_tag_body(xml: str, tag_name: str) -> Option<(str, str)> {
+    let (attrs, body, _) = xml_tag_block(xml, tag_name, 0) ?? return .None
+    .Some((attrs, body))
+}
+
+priv fn xml_attr(tag_text: str, attr_name: str) -> Option<str> {
+    let needle = "$attr_name=\""
+    let cursor: u64 = 0
+    while cursor < tag_text.len() {
+        let pos = match (try tag_text.find_from(needle, cursor)) {
+            .Ok(p) => p
+            .Err(_) => return .None
+        }
+        let boundary_ok = pos == 0 || is_xml_ws(tag_text.byte(pos - 1))
+        if boundary_ok {
+            let val_start = pos + needle.len()
+            let val_end = match (try tag_text.find_from("\"", val_start)) {
+                .Ok(e) => e
+                .Err(_) => return .None
+            }
+            let raw_val: view str = tag_text[val_start..val_end]
+            return .Some(unescape_xml_entities(raw_val.to_owned()))
+        }
+        cursor = pos + 1
+    }
+    .None
+}
+
+priv fn strip_xml_tags(raw: str) -> str {
+    let cleaned = raw.replace("<![CDATA[", "").replace("]]>", "")
+    let out = std.bytes.Bytes.with_capacity(cleaned.len())
+    let raw_bytes: [u8] = cleaned
+    let in_tag = false
+    for i in 0..raw_bytes.len() {
+        let ch = raw_bytes[i]
+        if ch == '<' {
+            in_tag = true
+        } else if ch == '>' {
+            in_tag = false
+        } else if !in_tag {
+            out.push_byte(ch)
+        }
+    }
+    (try out.to_str()).ok() ?? ""
+}
+
+priv fn parse_leading_u64(raw: str) -> u64 {
+    let trimmed = raw.trim()
+    let bytes: [u8] = trimmed
+    let i: u64 = 0
+    if i < bytes.len() && bytes[i] == '+' {
+        i += 1
+    }
+    let val: u64 = 0
+    let saw_digit = false
+    while i < bytes.len() {
+        let ch = bytes[i]
+        if ch >= '0' && ch <= '9' {
+            saw_digit = true
+            let digit = (ch - '0').to_u64()
+            if val <= (std.u64.MAX - digit) / 10 {
+                val = val * 10 + digit
+            }
+            i += 1
+        } else {
+            break
+        }
+    }
+    if saw_digit { val } else { 0u64 }
+}
+
+priv fn parse_u64_attr(tag_text: str, attr_name: str) -> u64 {
+    match xml_attr(tag_text, attr_name) {
+        .Some(v) => parse_leading_u64(v)
+        .None => 0u64
+    }
+}
+
+priv fn normalize_pob_code(code: str) -> Vec<u8> {
+    let s = code
+        .replace("\u{2013}", "-")
+        .replace("\u{2014}", "-")
+        .replace("\u{2015}", "-")
+        .replace("\u{2212}", "-")
+        .replace("%2B", "+")
+        .replace("%2b", "+")
+        .replace("%2F", "/")
+        .replace("%2f", "/")
+        .replace("%3D", "=")
+        .replace("%3d", "=")
+    let out: Vec<u8> = []
+    let bytes: [u8] = s
+    for i in 0..bytes.len() {
+        let ch = bytes[i]
+        if is_xml_ws(ch) {
+            continue
+        }
+        if ch == '+' {
+            out.push('-')
+        } else if ch == '/' {
+            out.push('_')
+        } else {
+            out.push(ch)
+        }
+    }
+    out
+}
+
+/// Decodes a Path of Building 2 share code (sanitized URL-safe Base64 + zlib or raw deflate) to XML.
+pub fn decode_pob_share_code(code: str) -> Result<str, str> {
+    let normalized = normalize_pob_code(code)
+    if normalized.is_empty() {
+        return .Err("invalid PoB code: empty input")
+    }
+    let compressed = match (try std.enc.base64_decode_vec_with(normalized.view_of(), std.enc.Base64.Url, std.enc.Base64Mode.Lenient)) {
+        .Ok(b) => b
+        .Err(_) => return .Err("invalid PoB code: Base64 decode failed")
+    }
+    if compressed.is_empty() {
+        return .Err("invalid PoB code: empty payload after Base64 decode")
+    }
+    let deflate_options = std.compress.deflate.Options {
+        max_out: MCP_MAX_POB_XML_BYTES
+        max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS
+        size_hint: 0
+    }
+    let xml_bytes = match (try std.compress.deflate.inflate_zlib(compressed.view_of(), deflate_options)) {
+        .Ok(b) => b
+        .Err(_) => match (try std.compress.deflate.inflate(compressed.view_of(), deflate_options)) {
+            .Ok(b2) => b2
+            .Err(_) => return .Err("invalid PoB code: deflate decompression failed")
+        }
+    }
+    let xml = match (try std.text.from_utf8(xml_bytes)) {
+        .Ok(t) => t
+        .Err(_) => return .Err("invalid PoB code: decoded XML is not valid UTF-8")
+    }
+    if !xml.contains("<PathOfBuilding") && !xml.contains("<Build") {
+        return .Err("invalid PoB code: decoded payload does not look like PoB XML")
+    }
+    .Ok(xml)
+}
+
+/// Returns whether `name` matches any element of `items`.
+pub fn mcp_is_in_list(name: str, items: [str]) -> bool {
+    for i in 0..items.len() {
+        if name == items[i] {
+            return true
+        }
+    }
+    false
+}
+
+priv fn parse_pob_key_stats(build_body: str) -> Map<str, str> {
+    let stats: Map<str, str> = Map.new<str, str>()
+    let cursor: u64 = 0
+    while cursor < build_body.len() {
+        let .Some((attrs, _, next_pos)) = xml_tag_block(build_body, "PlayerStat", cursor) else {
+            break
+        }
+        if xml_attr(attrs, "stat") is .Some(stat_name) {
+            if mcp_is_in_list(stat_name, POB_KEY_STATS) {
+                if xml_attr(attrs, "value") is .Some(val) {
+                    stats.insert(stat_name, val)
+                }
+            }
+        }
+        cursor = next_pos
+    }
+    stats
+}
+
+priv fn count_csv_nodes(raw: str) -> u64 {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return 0u64
+    }
+    let count: u64 = 0
+    let parts = trimmed.split(",")
+    for i in 0..parts.len() {
+        if !parts[i].trim().is_empty() {
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn parse_pob_jewel_sockets(spec_body: str, mut jewel_slots: Map<u64, str>) {
+    let .Some((_, sockets_body)) = xml_tag_body(spec_body, "Sockets") else { return }
+    let cursor: u64 = 0
+    while cursor < sockets_body.len() {
+        let .Some((attrs, _, next_pos)) = xml_tag_block(sockets_body, "Socket", cursor) else {
+            break
+        }
+        let item_id = parse_u64_attr(attrs, "itemId")
+        if item_id > 0 {
+            let node_id = xml_attr(attrs, "nodeId") ?? ""
+            let label = if node_id.is_empty() { "Jewel" } else { "Jewel (Node $node_id)" }
+            jewel_slots.insert(item_id, label)
+        }
+        cursor = next_pos
+    }
+}
+
+priv fn parse_pob_tree_info(xml: str) -> (str, u64, Map<u64, str>) {
+    let jewel_slots: Map<u64, str> = Map.new<u64, str>()
+    let .Some((tree_attrs, tree_body)) = xml_tag_body(xml, "Tree") else {
+        return ("", 0u64, jewel_slots)
+    }
+    let active_spec = parse_u64_attr(tree_attrs, "activeSpec")
+    let target = if active_spec == 0 { 1u64 } else { active_spec }
+    let cursor: u64 = 0
+    let spec_idx: u64 = 0
+    let first_version = ""
+    let first_count: u64 = 0
+    let first_body = ""
+    while cursor < tree_body.len() {
+        let .Some((spec_attrs, spec_body, next_pos)) = xml_tag_block(tree_body, "Spec", cursor) else {
+            break
+        }
+        spec_idx += 1
+        let version = xml_attr(spec_attrs, "treeVersion") ?? ""
+        let node_count = match xml_attr(spec_attrs, "nodes") {
+            .Some(n) => count_csv_nodes(n)
+            .None => 0u64
+        }
+        if spec_idx == 1 {
+            first_version = version.clone()
+            first_count = node_count
+            first_body = spec_body.clone()
+        }
+        if spec_idx == target {
+            parse_pob_jewel_sockets(spec_body, mut jewel_slots)
+            return (version, node_count, jewel_slots)
+        }
+        cursor = next_pos
+    }
+    if !first_body.is_empty() {
+        parse_pob_jewel_sockets(first_body, mut jewel_slots)
+    }
+    (first_version, first_count, jewel_slots)
+}
+
+priv fn normalize_rarity(raw: str) -> str {
+    let upper = raw.trim().replace("\r", "")
+    let low = std.text.ascii_lower_str(upper)
+    match low {
+        "normal" => "Normal"
+        "magic" => "Magic"
+        "rare" => "Rare"
+        "unique" => "Unique"
+        "relic" => "Relic"
+        _ => "Normal"
+    }
+}
+
+priv fn is_item_header_skip(line: str) -> bool {
+    line.starts_with("Unique ID:")
+        || line.starts_with("Variant:")
+        || line.starts_with("Selected Variant:")
+        || line.starts_with("Has Alt Variant:")
+        || line.starts_with("Crafted:")
+        || line.starts_with("Prefix:")
+        || line.starts_with("Suffix:")
+        || line.starts_with("Radius:")
+        || line.starts_with("Limited to:")
+        || line.starts_with("League:")
+        || line.starts_with("Catalyst:")
+        || line.starts_with("CatalystQuality:")
+        || line.starts_with("Note:")
+        || line.starts_with("Item Class:")
+        || line.starts_with("Requires")
+        || line.starts_with("Mirrored")
+        || line.starts_with("Split")
+        || line.starts_with("Unidentified")
+}
+
+priv fn apply_item_header_line(line: str, mut item: McpEquippedItem) {
+    if line.starts_with("Item Level:") {
+        item.item_level = parse_leading_u64(line[11..line.len()])
+    } else if line.starts_with("LevelReq:") {
+        item.level_req = parse_leading_u64(line[9..line.len()])
+    } else if line.starts_with("Level:") {
+        item.level_req = parse_leading_u64(line[6..line.len()])
+    } else if line.starts_with("Quality:") {
+        item.quality = parse_leading_u64(line[8..line.len()])
+    } else if line.starts_with("Armour:") {
+        item.armour = parse_leading_u64(line[7..line.len()])
+    } else if line.starts_with("Evasion:") {
+        item.evasion = parse_leading_u64(line[8..line.len()])
+    } else if line.starts_with("Energy Shield:") {
+        item.energy_shield = parse_leading_u64(line[14..line.len()])
+    } else if line.starts_with("Sockets:") {
+        let val = line[8..line.len()].trim()
+        if !val.is_empty() {
+            item.sockets = .Some(val.clone())
+        }
+    } else if line.starts_with("Rune:") {
+        let val = line[5..line.len()].trim()
+        if !val.is_empty() && std.text.ascii_lower_str(val) != "none" {
+            item.runes.push(val.clone())
+        }
+    } else if std.text.ascii_lower_str(line) == "corrupted" {
+        item.corrupted = true
+    } else if !is_item_header_skip(line) {
+        ()
+    }
+}
+
+priv fn is_item_metadata_start(line: str) -> bool {
+    line.starts_with("Unique ID:")
+        || line.starts_with("Item Level:")
+        || line.starts_with("Implicits:")
+}
+
+priv fn parse_pob_item_header(lines: [str], slot: str) -> Option<(McpEquippedItem, u64)> {
+    if lines.len() < 2 || !lines[0].starts_with("Rarity:") {
+        return .None
+    }
+    let rarity = normalize_rarity(lines[0][7..lines[0].len()])
+    let named_tier = rarity == "Rare" || rarity == "Unique" || rarity == "Relic"
+    let name: Option<str> = .None
+    let base_type = lines[1].clone()
+    let start_idx: u64 = 2
+    if named_tier {
+        name = .Some(lines[1].clone())
+        if lines.len() >= 3 && !is_item_metadata_start(lines[2]) {
+            base_type = lines[2].clone()
+            start_idx = 3
+        }
+    }
+    .Some((McpEquippedItem { slot: slot.clone(), rarity, name, base_type }, start_idx))
+}
+
+priv fn parse_pob_item_text(item_text: str, slot: str) -> Option<McpEquippedItem> {
+    let raw_lines = item_text.lines()
+    let lines: Vec<str> = []
+    for i in 0..raw_lines.len() {
+        let t = raw_lines[i].trim()
+        if !t.is_empty() { lines.push(t) }
+    }
+    let .Some((item, start_idx)) = parse_pob_item_header(lines.view_of(), slot) else {
+        return .None
+    }
+    let in_mods = false
+    let implicits_remaining: u64 = 0
+    for i in start_idx..lines.len() {
+        let line = lines[i]
+        if line == "--------" { continue }
+        if !in_mods {
+            if line.starts_with("Implicits:") {
+                implicits_remaining = parse_leading_u64(line[10..line.len()])
+                in_mods = true
+            } else {
+                apply_item_header_line(line, mut item)
+            }
+            continue
+        }
+        let low = std.text.ascii_lower_str(line)
+        if low == "corrupted" {
+            item.corrupted = true
+        } else if line.starts_with("Note:") || low == "mirrored" || low == "split" {
+            continue
+        } else if implicits_remaining > 0 {
+            item.implicits.push(line.clone())
+            implicits_remaining -= 1
+        } else {
+            item.explicits.push(line.clone())
+        }
+    }
+    .Some(item)
+}
+
+priv fn select_active_set_body(parent_body: str, set_tag: str, active_id: str) -> str {
+    let cursor: u64 = 0
+    let first_body = ""
+    let saw_set = false
+    while cursor < parent_body.len() {
+        let .Some((attrs, body, next_pos)) = xml_tag_block(parent_body, set_tag, cursor) else {
+            break
+        }
+        if !saw_set {
+            first_body = body.clone()
+            saw_set = true
+        }
+        let set_id = xml_attr(attrs, "id") ?? ""
+        if set_id == active_id {
+            return body
+        }
+        cursor = next_pos
+    }
+    if saw_set { first_body } else { parent_body.clone() }
+}
+
+priv fn parse_pob_slot_assignments(set_body: str, jewel_slots: Map<u64, str>) -> Map<u64, str> {
+    let slot_map: Map<u64, str> = Map.new<u64, str>()
+    let jkeys = jewel_slots.keys_view()
+    for i in 0..jkeys.len() {
+        let k = jkeys[i]
+        if jewel_slots.lookup(k) is .Some(lbl) {
+            slot_map.insert(k, lbl)
+        }
+    }
+    let cursor: u64 = 0
+    while cursor < set_body.len() {
+        let .Some((attrs, _, next_pos)) = xml_tag_block(set_body, "Slot", cursor) else {
+            break
+        }
+        let item_id = parse_u64_attr(attrs, "itemId")
+        if item_id > 0 {
+            if xml_attr(attrs, "name") is .Some(slot_name) {
+                if !slot_name.trim().is_empty() {
+                    slot_map.insert(item_id, slot_name)
+                }
+            }
+        }
+        cursor = next_pos
+    }
+    slot_map
+}
+
+priv fn parse_pob_items(xml: str, jewel_slots: Map<u64, str>, include_unequipped: bool) -> Vec<McpEquippedItem> {
+    let items: Vec<McpEquippedItem> = []
+    let .Some((items_attrs, items_body)) = xml_tag_body(xml, "Items") else {
+        return items
+    }
+    let active_set_id = xml_attr(items_attrs, "activeItemSet") ?? "1"
+    let active_set_body = select_active_set_body(items_body, "ItemSet", active_set_id)
+    let slot_map = parse_pob_slot_assignments(active_set_body, jewel_slots)
+    let cursor: u64 = 0
+    while cursor < items_body.len() {
+        let .Some((item_attrs, item_body, next_pos)) = xml_tag_block(items_body, "Item", cursor) else {
+            break
+        }
+        let item_id = parse_u64_attr(item_attrs, "id")
+        if !include_unequipped && !slot_map.is_empty() && !slot_map.contains(item_id) {
+            cursor = next_pos
+            continue
+        }
+        let slot = slot_map.lookup(item_id) ?? "Item $item_id"
+        let cleaned = unescape_xml_entities(strip_xml_tags(item_body))
+        if parse_pob_item_text(cleaned, slot) is .Some(parsed) {
+            items.push(parsed)
+        }
+        cursor = next_pos
+    }
+    items
+}
+
+priv fn parse_pob_gems(skill_body: str) -> Vec<McpSkillGem> {
+    let gems: Vec<McpSkillGem> = []
+    let cursor: u64 = 0
+    while cursor < skill_body.len() {
+        let .Some((gem_attrs, _, next_pos)) = xml_tag_block(skill_body, "Gem", cursor) else {
+            break
+        }
+        let name_spec = xml_attr(gem_attrs, "nameSpec") ?? ""
+        let skill_id = xml_attr(gem_attrs, "skillId") ?? ""
+        let gem_id = xml_attr(gem_attrs, "gemId") ?? ""
+        let display_name = if !name_spec.is_empty() {
+            name_spec
+        } else if !skill_id.is_empty() {
+            skill_id.clone()
+        } else if !gem_id.is_empty() {
+            gem_id.clone()
+        } else {
+            "Unknown"
+        }
+        let is_support = std.text.ascii_lower_str(display_name).contains("support")
+            || std.text.ascii_lower_str(gem_id).contains("support")
+            || std.text.ascii_lower_str(skill_id).contains("support")
+        let level_val = parse_u64_attr(gem_attrs, "level")
+        let level = if level_val == 0 { 1u64 } else { level_val }
+        let quality = parse_u64_attr(gem_attrs, "quality")
+        let enabled = (xml_attr(gem_attrs, "enabled") ?? "true") != "false"
+        gems.push(McpSkillGem {
+            name: display_name
+            level: level
+            quality: quality
+            enabled: enabled
+            is_support: is_support
+        })
+        cursor = next_pos
+    }
+    gems
+}
+
+priv fn parse_pob_skills(xml: str) -> Vec<McpSkillGroup> {
+    let groups: Vec<McpSkillGroup> = []
+    let .Some((skills_attrs, skills_body)) = xml_tag_body(xml, "Skills") else {
+        return groups
+    }
+    let active_set_id = xml_attr(skills_attrs, "activeSkillSet") ?? "1"
+    let active_set_body = select_active_set_body(skills_body, "SkillSet", active_set_id)
+    let cursor: u64 = 0
+    while cursor < active_set_body.len() {
+        let .Some((skill_attrs, skill_body, next_pos)) = xml_tag_block(active_set_body, "Skill", cursor) else {
+            break
+        }
+        let gems = parse_pob_gems(skill_body)
+        if gems.is_empty() {
+            cursor = next_pos
+            continue
+        }
+        let slot_raw = xml_attr(skill_attrs, "slot") ?? ""
+        let label_raw = xml_attr(skill_attrs, "label") ?? ""
+        let slot_opt: Option<str> = if slot_raw.trim().is_empty() { .None } else { .Some(slot_raw) }
+        let label_opt: Option<str> = if label_raw.trim().is_empty() { .None } else { .Some(label_raw) }
+        let enabled = (xml_attr(skill_attrs, "enabled") ?? "true") != "false"
+        let active_skill: Option<str> = .None
+        for i in 0..gems.len() {
+            if !gems[i].is_support && gems[i].enabled {
+                active_skill = .Some(gems[i].name.clone())
+                break
+            }
+        }
+        groups.push(McpSkillGroup {
+            slot: slot_opt
+            label: label_opt
+            enabled: enabled
+            active_skill: active_skill
+            gems: gems
+        })
+        cursor = next_pos
+    }
+    groups
+}
+
+/// Parses a Path of Building 2 XML document into structured character, gear, skill, and stat data.
+pub fn parse_pob_xml(
+    xml: str,
+    build_name: str,
+    source: str,
+    file_path: Option<str>,
+    include_unequipped: bool,
+) -> Result<McpCharacterBuild, str> {
+    if !xml.contains("<PathOfBuilding") && !xml.contains("<Build") {
+        return .Err("not a valid Path of Building XML document")
+    }
+    let class_name = ""
+    let ascendancy = ""
+    let level: u64 = 0
+    let main_socket_group: u64 = 0
+    let key_stats: Map<str, str> = Map.new<str, str>()
+    if xml_tag_body(xml, "Build") is .Some((build_attrs, build_body)) {
+        class_name = xml_attr(build_attrs, "className") ?? ""
+        ascendancy = xml_attr(build_attrs, "ascendClassName") ?? ""
+        level = parse_u64_attr(build_attrs, "level")
+        main_socket_group = parse_u64_attr(build_attrs, "mainSocketGroup")
+        key_stats = parse_pob_key_stats(build_body)
+    }
+    let (tree_version, allocated_node_count, jewel_slots) = parse_pob_tree_info(xml)
+    let items = parse_pob_items(xml, jewel_slots, include_unequipped)
+    let skills = parse_pob_skills(xml)
+    .Ok(McpCharacterBuild {
+        name: build_name.clone()
+        source: source.clone()
+        file_path: file_path.clone()
+        class_name: class_name
+        ascendancy: ascendancy
+        level: level
+        main_socket_group: main_socket_group
+        tree_version: tree_version
+        allocated_node_count: allocated_node_count
+        key_stats: key_stats
+        items: items
+        skills: skills
+    })
+}

@@ -1,6 +1,6 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.5`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.6`** +
 Blood **`v0.0.26`** (`5e39bf1df33b6f948a10ad29dc8060682bf0233d`) +
 `grisetio/blood-nix` (`39f16cf1e8253857508411dc90cf9fdd732ca3b1`)
 (2026-12-29): signature Vein Bloody obsidian-crimson UI, transparent
@@ -87,6 +87,10 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline 5e39bf1df33b6f
   static fallback face (`DejaVu Sans` / `Noto Sans`) with a 16-slot dynamic
   Fontconfig fallback chain (`FC_CHARSET` + `FC_COLOR = FcFalse`) so CJK, Thai,
   and rare symbols render and measure accurately without `NOGLYPH` boxes.
+- **`blood/vendor/ui/linux/wayland_linux.c`**: releases the initial
+  `zwlr_layer_surface_v1` probe object in `open_wayland()` when `start_hidden`
+  is set so the first `set_visible(true)` creates a fresh layer surface on the
+  currently focused output instead of staying pinned to the launch output.
 - **`blood/vendor/ui/web/surface.blood`**: local `Surface.invalidate` helper
   marking `s.win.pending` for a full `draw` rebuild on the next `step` (called by
   `blood/vein_web_ui/web_ui.blood`).

@@ -10,10 +10,13 @@ extern service NativeFs {
 }
 
 pub struct Credentials {
+    pub source: Option<str> = .None
     pub poesessid: Option<str> = .None
     pub cf_clearance: Option<str> = .None
     pub user_agent: str = DEFAULT_USER_AGENT
-    pub source: Option<str> = .None
+    pub mcp_auth_token: Option<str> = .None
+    pub typesafe_api_key: Option<str> = .None
+    pub vein_api_token: Option<str> = .None
 }
 
 pub fn has_forbidden_ctl(s: str) -> bool {
@@ -40,6 +43,21 @@ pub fn validate_credentials(c: Credentials) -> Result<(), str> {
     }
     if has_forbidden_ctl(c.user_agent) {
         return .Err("User-Agent contains forbidden control characters")
+    }
+    if c.vein_api_token is .Some(tok) {
+        if has_forbidden_ctl(tok) {
+            return .Err("vein_api_token contains forbidden control characters")
+        }
+    }
+    if c.typesafe_api_key is .Some(key) {
+        if has_forbidden_ctl(key) {
+            return .Err("typesafe_api_key contains forbidden control characters")
+        }
+    }
+    if c.mcp_auth_token is .Some(mtok) {
+        if has_forbidden_ctl(mtok) {
+            return .Err("mcp_auth_token contains forbidden control characters")
+        }
     }
     .Ok(())
 }
@@ -75,6 +93,9 @@ pub fn merge_credentials(
         cf_clearance: merged_cf
         user_agent: merged_ua
         source: .Some("chrome_sync")
+        vein_api_token: existing.vein_api_token.clone()
+        typesafe_api_key: existing.typesafe_api_key.clone()
+        mcp_auth_token: existing.mcp_auth_token.clone()
     }
 }
 
@@ -94,6 +115,21 @@ pub fn encode_credentials_json(c: Credentials) -> str {
     std.json.push_str_with(mut b, c.user_agent, std.json.PutStrOptions {})
     b.push_str(",\n  \"source\": ")
     match c.source {
+        .Some(v) => std.json.push_str_with(mut b, v, std.json.PutStrOptions {})
+        .None => b.push_str("null")
+    }
+    b.push_str(",\n  \"vein_api_token\": ")
+    match c.vein_api_token {
+        .Some(v) => std.json.push_str_with(mut b, v, std.json.PutStrOptions {})
+        .None => b.push_str("null")
+    }
+    b.push_str(",\n  \"typesafe_api_key\": ")
+    match c.typesafe_api_key {
+        .Some(v) => std.json.push_str_with(mut b, v, std.json.PutStrOptions {})
+        .None => b.push_str("null")
+    }
+    b.push_str(",\n  \"mcp_auth_token\": ")
+    match c.mcp_auth_token {
         .Some(v) => std.json.push_str_with(mut b, v, std.json.PutStrOptions {})
         .None => b.push_str("null")
     }
@@ -119,6 +155,9 @@ pub fn parse_credentials_json(raw: str) -> Result<Credentials, str> {
         cf_clearance: non_empty_opt(json_str_field(doc, "cf_clearance")),
         user_agent: non_empty_opt(json_str_field(doc, "user_agent")) ?? DEFAULT_USER_AGENT,
         source: non_empty_opt(json_str_field(doc, "source")),
+        vein_api_token: non_empty_opt(json_str_field(doc, "vein_api_token")),
+        typesafe_api_key: non_empty_opt(json_str_field(doc, "typesafe_api_key")),
+        mcp_auth_token: non_empty_opt(json_str_field(doc, "mcp_auth_token")),
     }
     validate_credentials(creds)?
     .Ok(creds)

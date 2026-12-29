@@ -1,0 +1,15 @@
+namespace vein_trade
+
+test "PwaPinnedItemRequest encodes clean JSON fields" {
+    let req = PwaPinnedItemRequest {
+        item_name: "Headhunter"
+        base_type: "Heavy Belt"
+        price_label: "4.0 div"
+        trade_url: "https://www.pathofexile.com/trade2/search/poe2/Standard/abc"
+        note: ""
+    }
+    let encoded = std.json.encode(req)
+    assert encoded.contains("\"item_name\":\"Headhunter\"")
+    assert encoded.contains("\"base_type\":\"Heavy Belt\"")
+    assert encoded.contains("\"price_label\":\"4.0 div\"")
+}

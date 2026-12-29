@@ -97,16 +97,17 @@ priv fn run_sync_stats_cmd(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Proces
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 0 {
-        std.sys.Stdio.eprintln("usage: vein-tool <guards [ROOT] | dep-budget [--repo ROOT | --tree-file PATH] | sync-stats [--aliases-only] [--repo ROOT]>")
+        std.sys.Stdio.eprintln("usage: vein-tool <guards [ROOT] | dep-budget [--repo ROOT | --tree-file PATH] | sync-stats [--aliases-only] [--repo ROOT] | mcp>")
         return 2
     }
     match args[0] {
         "guards" => run_guards_cmd(args.view_of())
         "dep-budget" => run_dep_budget_cmd(args.view_of())
         "sync-stats" => run_sync_stats_cmd(args.view_of())
+        "mcp" => vein_trade.run_mcp_stdio()
         other => {
             std.sys.Stdio.eprintln("unknown subcommand: $other")
             2

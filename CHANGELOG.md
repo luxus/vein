@@ -4,6 +4,29 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-29
+
+### Added
+
+- **Instant AI Triage (Jev):** Evaluates item sellability, value tier, mod synergy, open affix slots, and optimal PoE 2 crafting paths without waiting for trade2 requests (`blood/vein_trade/jev.blood`, `blood/vein_overlay/ai_triage.blood`, `blood/vein_app/worker_ai.blood`, `blood/vein_app/views/view_popup_triage.blood`). Supports TypeSafe, OpenCode Go, and OpenCode Console with an editable endpoint URL, model field, and one-click presets.
+- **Streamable HTTP MCP Server (`9` Tools):** Moved MCP modules into `blood/vein_trade/mcp/` and added a toggleable Streamable HTTP JSON-RPC 2.0 server (`blood/vein_trade/mcp/mcp_http.blood`, `blood/vein_app/worker_mcp.blood`) with Localhost / Tailscale / All binding, optional Bearer token auth (`credentials.json`, mode `0600`), live URL & OpenCode JSON copy. Tools: `list_stash_tabs`, `query_stash_items`, `get_sold_items`, `sync_stash_listings`, `list_characters`, `get_character_items`, `get_recent_checks`, `list_build_guides`, and `get_build_guide`.
+- **SQLite Stash Listing Cache & Recent Price Checks (`stash.sqlite`):** Added pure-Blood `sql.sqlite` persistence (`blood/vein_trade/stash_db.blood`) storing synced listings and deduplicated recent price checks (with trade prices, listing counts, and Jev verdicts) queried by `get_recent_checks`.
+- **Reorganized Settings Window (`AI & MCP` Tab):** Split Settings into 7 clean tabs (`General`, `Appearance`, `Shortcuts`, `Chat Commands`, `Regex Hotkeys`, `AI & MCP`, `PoE 2 Account`) with a dedicated `blood/vein_app/views/view_settings_ai.blood`, merged `League & Language` into one card, moved `Compact listings` and `Live HUD strips` to `Appearance`, moved `Waystone regex check` and `Right-click excludes mod` to `General → Price Check`, moved `Char level override` next to synced characters in `PoE 2 Account`, and moved `Restore clipboard` / `Client.txt` into `System & Application`.
+- **Text Selection & Token UX:** Added double-click (word/token) and triple-click (full-line) selection for editable `View.field` inputs (`blood/vein_app/idle_lifecycle.blood`), replaced Show/Hide on the MCP Bearer token row with a direct `Copy` button, and made all masked secret boxes click-to-reveal.
+- **Mobile PWA Relay / Auth / Push Worker Routes:** Added `blood/vein_trade/pwa_relay.blood`, `site/src/auth.ts`, `site/src/push.ts`, and D1 migrations (`site/migrations/`).
+
+### Changed
+
+- **Multi-Currency Public Trade 2 Stash Sync:** Upgraded `blood/vein_trade/account_listings.blood` with `ListingCurrencyRates` (`divine`, `exalted`, `chaos`, `vaal`, `mirror`), multi-stage pagination (`price asc/desc`, `indexed desc/asc`, per-currency sweeps, and `ilvl` bands for large tabs), cached listing-ID reuse from `stash.sqlite` (zero extra fetch calls for unchanged IDs), and graceful mid-sync 429 handling (`truncated: true`).
+- **Disabled Automatic Background Stash Polling:** Removed startup and 15-minute background Trade 2 stash auto-sync so Vein never competes with interactive price checks for GGG rate limits.
+
+### Fixed
+
+- **Key Preservation Across Chrome Sync:** Preserved `vein_api_token`, `typesafe_api_key`, and `mcp_auth_token` in both `blood/vein_chrome_sync/creds.blood` and `blood/vein_app/worker_bg.blood` during Chrome Sync reloads and cURL imports.
+- **Wayland Focus & Multi-Monitor Placement:** Switched layer-shell keyboard interactivity to `.OnDemand` so switching away from Settings never blocks typing in other apps, and released the startup probe `zwlr_layer_surface_v1` in `blood/vendor/ui/linux/wayland_linux.c` so the first show opens on the currently focused monitor.
+- **False Sold-Item Alerts:** Guarded `diff_sold_listings` and `get_sold_items` to return `[]` whenever either snapshot is `truncated: true`, preventing bogus sold alerts after rate-limited or partial syncs.
+- **Bandage & Complexity Cleanups:** Resolved all `bandage` duplication, unused-export, test-only-definition, and cognitive-complexity warnings across the workspace.
+
 ## [0.9.5] - 2026-12-29
 
 ### Fixed

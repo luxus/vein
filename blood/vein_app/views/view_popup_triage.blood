@@ -1,0 +1,167 @@
+namespace vein_app
+
+priv fn triage_pct_u32(prob: f64) -> u32 {
+    if !std.f64.is_finite(prob) || prob <= 0.0 {
+        return 0u32
+    }
+    if prob >= 1.0 {
+        return 100u32
+    }
+    std.f64.round(prob * 100.0).to_u32()
+}
+
+priv fn triage_sell_tone(sellable_prob: f64) -> Tone {
+    if sellable_prob >= 0.60 {
+        .Success
+    } else if sellable_prob >= 0.35 {
+        .Warning
+    } else {
+        .Danger
+    }
+}
+
+priv fn triage_value_tone(score: f64) -> Tone {
+    if score >= 2.5 {
+        .Success
+    } else if score >= 1.5 {
+        .Accent
+    } else if score >= 0.7 {
+        .Warning
+    } else {
+        .Muted
+    }
+}
+
+priv fn render_triage_slot_pill(triage: vein_trade.JevTriageResult, p: Palette, mut v: ui.View<Msg>) {
+    if !triage.modifiable {
+        status_pill(mut v, "ai_slots", "Corrupted / Locked", .Danger, p)
+        return
+    }
+    if !triage.affix_slots_known {
+        return
+    }
+    let total_open = triage.open_prefixes + triage.open_suffixes
+    if total_open > 0 {
+        status_pill(mut v, "ai_slots", "${triage.open_prefixes}P/${triage.open_suffixes}S open", .Success, p)
+    } else {
+        status_pill(mut v, "ai_slots", "Full", .Muted, p)
+    }
+}
+
+priv fn render_triage_top_row(triage: vein_trade.JevTriageResult, p: Palette, mut v: ui.View<Msg>) {
+    let sell_pct = triage_pct_u32(triage.sellable_prob)
+    let verdict = vein_trade.jev_verdict_label(triage.sellable_prob)
+    let value_lbl = if triage.value_label.is_empty() { vein_trade.jev_value_tier_label(triage.value_score) } else { triage.value_label.clone() }
+    let arch_lbl = vein_trade.jev_archetype_label(triage.archetype)
+    let syn_txt = vein_trade.format_one_decimal(triage.synergy_score)
+    let speed_lbl = if triage.cached { "Cached" } else { "${triage.latency_ms}ms" }
+
+    v.row("ai_top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        draw_icon(mut v, "ai_ic", .Sparkle, 12.0, gold_ink(p))
+        status_pill(mut v, "ai_verdict", "$verdict ${sell_pct}%", triage_sell_tone(triage.sellable_prob), p)
+        status_pill(mut v, "ai_val", value_lbl, triage_value_tone(triage.value_score), p)
+        if !arch_lbl.is_empty() {
+            status_pill(mut v, "ai_arch", arch_lbl, .Neutral, p)
+        }
+        v.text("ai_syn", "Syn $syn_txt/3", text_style(mut v, font_meta(), p.text_muted))
+        v.spacer("ai_sp", .Fill, .Fixed { pt: 1.0 })
+        v.text("ai_spd", speed_lbl, text_style(mut v, font_meta(), p.text_faint))
+        status_pill(mut v, "ai_brand", "Jev", .Muted, p)
+    }
+}
+
+priv fn render_triage_craft_row(
+    check: vein_overlay.ActiveCheck,
+    triage: vein_trade.JevTriageResult,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let craft_pct = triage_pct_u32(triage.worth_crafting_prob)
+    let action_lbl = vein_trade.jev_craft_action_label(triage.craft_action)
+    let target_lbl = vein_trade.jev_craft_target_label(triage.craft_target)
+    let show_craft_pill = triage.modifiable && triage.worth_crafting_prob >= 0.55
+    let action_line = if !action_lbl.is_empty() && !target_lbl.is_empty() && triage.craft_action != "sell_as_is" && triage.craft_action != "vendor" {
+        "$action_lbl → $target_lbl"
+    } else if !action_lbl.is_empty() {
+        action_lbl
+    } else {
+        ""
+    }
+    v.row("ai_craft", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        render_triage_slot_pill(triage, p, mut v)
+        if show_craft_pill {
+            status_pill(mut v, "ai_cp", "Craft ${craft_pct}%", .Success, p)
+        } else if triage.craft_action == "sell_as_is" {
+            status_pill(mut v, "ai_cp", "Sell As-Is", .Accent, p)
+        } else {
+            status_pill(mut v, "ai_cp", "No Craft", .Muted, p)
+        }
+        if !action_line.is_empty() {
+            v.text_box("ai_act", action_line, .Fill, .Hug, text_style(mut v, font_ui(11.0, ui.FACE_MEDIUM, .Left), p.text_base))
+        } else {
+            v.spacer("ai_csp", .Fill, .Fixed { pt: 1.0 })
+        }
+        if check.has_unapplied_ai_picks() {
+            btn_small(mut v, "ai_apply_mods", "Apply AI Mods", p, .ApplyAiModPicks)
+        }
+    }
+}
+
+/// Renders the instant TypeSafe AI Jev sellability, mod synergy, and open-slot crafting strip.
+pub fn render_ai_triage_strip(check: vein_overlay.ActiveCheck, p: Palette, mut v: ui.View<Msg>) {
+    let state = check.ai_triage
+    if state is .Idle {
+        return
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(p.well_canvas)
+        gradient: .Some(ui.Gradient { from: ui.Color.over_srgb(p.well_canvas, p.bg_accent, 0.08), to: p.well_canvas, vertical: true })
+        border: .Some(ui.Color.over_srgb(p.tray_edge, p.bg_accent, 0.35))
+        border_w: 1.0
+        radius: R_WELL
+        corners: .Squircle
+        pad: ui.Insets.xy(11.0, 8.0)
+    })
+    match state {
+        .Idle => {}
+        .Loading => {
+            v.row("ai_strip", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center, style: st }) { mut v =>
+                draw_icon(mut v, "ai_ic", .Sparkle, 12.5, gold_ink(p))
+                status_pill(mut v, "ai_tag", "AI Triage", .Accent, p)
+                v.text_box("ai_msg", "Evaluating sellability & craft slots…", .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+                if vein_core.item_affix_summary(check.item) is .Some(aff) {
+                    let open = aff.empty_prefixes + aff.empty_suffixes
+                    let lbl = if open > 0 { "${aff.empty_prefixes}P/${aff.empty_suffixes}S open" } else { "Full" }
+                    status_pill(mut v, "ai_open_now", lbl, if open > 0 { .Success } else { .Muted }, p)
+                }
+            }
+        }
+        .Ready { triage } => {
+            v.col("ai_strip", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: st }) { mut v =>
+                render_triage_top_row(triage, p, mut v)
+                render_triage_craft_row(check, triage, p, mut v)
+            }
+        }
+        .NeedsKey => {
+            v.row("ai_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+                status_pill(mut v, "ai_tag", "AI Triage", .Warning, p)
+                v.text_box("ai_msg", "Add API key (AI & MCP settings or OPENCODE_API_KEY / TYPESAFE_API_KEY).", .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+                btn_small(mut v, "ai_open_cfg", "Settings", p, .OpenAiSettings)
+            }
+        }
+        .RateLimited { retry_after_secs } => {
+            v.row("ai_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+                status_pill(mut v, "ai_tag", "AI Triage", .Warning, p)
+                v.text_box("ai_msg", "Jev rate limited — retry in ${retry_after_secs}s", .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+            }
+        }
+        .Failed { message } => {
+            let note = if message.trim().is_empty() { "AI triage failed" } else { vein_overlay.clip_line(message.trim().clone(), 72) }
+            v.row("ai_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+                status_pill(mut v, "ai_tag", "AI Triage", .Danger, p)
+                v.text_box("ai_msg", note, .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+                btn_small(mut v, "ai_retry", "Retry", p, .RequestAiTriage)
+            }
+        }
+    }
+}

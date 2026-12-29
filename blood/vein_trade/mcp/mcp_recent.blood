@@ -1,0 +1,169 @@
+namespace vein_trade
+
+@derive(sql.Row)
+priv struct SqliteTableNameRow {
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct McpRecentCheckItemOut {
+    pub checked_at: i64
+    pub item_hash: str
+    pub league: str
+    pub item_name: str
+    pub base_type: str
+    @std.Json(omit_empty: true) pub raw_text: Option<str> = .None
+    pub item_class: str
+    pub rarity: str
+    pub ilvl: i64
+    pub price_label: str
+    pub listing_count: i64
+    pub trade_url: str
+    pub ai_verdict: str
+    pub ai_craft_action: str
+    pub ai_archetype: str
+}
+
+@derive(std.Json)
+pub struct McpRecentChecksResponse {
+    pub db_path: str
+    pub count: u64
+    pub items: Vec<McpRecentCheckItemOut> = []
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+}
+
+priv fn mcp_default_stash_db_path() -> Option<str> needs { std.sys.Env } {
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var("APPDATA") is .Some(appdata) {
+            let trimmed = appdata.trim()
+            if !trimmed.is_empty() {
+                return .Some(std.path.join(std.path.join(trimmed, "vein"), "stash.sqlite"))
+            }
+        }
+        return .None
+    }
+    let .Some(base) = mcp_state_dir() else { return .None }
+    .Some(std.path.join(base, "stash.sqlite"))
+}
+
+priv fn clamp_recent_limit(limit: u64) -> u64 {
+    if limit == 0 {
+        15u64
+    } else if limit > 100 {
+        100u64
+    } else {
+        limit
+    }
+}
+
+priv fn recent_row_matches_rarity(row: RecentCheckRecord, rarity_lc: str) -> bool {
+    rarity_lc.is_empty() || std.text.ascii_lower_str(row.rarity) == rarity_lc
+}
+
+priv fn empty_recent_response(db_path: str, note: str) -> str {
+    std.json.encode(McpRecentChecksResponse {
+        db_path: db_path.clone()
+        count: 0u64
+        items: []
+        note: .Some(note.clone())
+    })
+}
+
+/// Read-only query over `recent_checks` inside an already-open `sql.Db` connection.
+pub fn mcp_recent_checks_query_db(
+    league: str,
+    search: str,
+    rarity: str,
+    limit: u64,
+    include_raw_text: bool,
+    db_path: str,
+) -> Result<str, str> needs { sql.Db } {
+    let tables_res: Result<Vec<SqliteTableNameRow>, sql.Error> = try sql.query_as<SqliteTableNameRow>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'recent_checks'",
+        [],
+    )
+    let tables = match tables_res {
+        .Ok(t) => t
+        .Err(err) => return .Err("failed checking stash.sqlite tables: ${std.text.show(err)}")
+    }
+    if tables.is_empty() {
+        return .Ok(empty_recent_response(
+            db_path,
+            "recent_checks table not created yet; price-check an item in Vein to populate history.",
+        ))
+    }
+    let capped = clamp_recent_limit(limit)
+    let rarity_lc = std.text.ascii_lower_str(rarity.trim())
+    let fetch_limit = if rarity_lc.is_empty() { capped } else { MAX_RECENT_CHECKS_ROWS }
+    let rows_res: Result<Vec<RecentCheckRecord>, sql.Error> = try stash_db_recent_checks(league, search, fetch_limit)
+    let rows = match rows_res {
+        .Ok(r) => r
+        .Err(err) => return .Err("failed querying recent_checks: ${std.text.show(err)}")
+    }
+    let items: Vec<McpRecentCheckItemOut> = []
+    for i in 0..rows.len() {
+        if items.len() >= capped {
+            break
+        }
+        let r = rows[i]
+        if !recent_row_matches_rarity(r, rarity_lc) {
+            continue
+        }
+        let raw_opt: Option<str> = if include_raw_text { .Some(r.raw_text.clone()) } else { .None }
+        items.push(McpRecentCheckItemOut {
+            item_hash: r.item_hash.clone()
+            league: r.league.clone()
+            item_name: r.item_name.clone()
+            base_type: r.base_type.clone()
+            item_class: r.item_class.clone()
+            rarity: r.rarity.clone()
+            ilvl: r.ilvl
+            price_label: r.price_label.clone()
+            listing_count: r.listing_count
+            trade_url: r.trade_url.clone()
+            ai_verdict: r.ai_verdict.clone()
+            ai_craft_action: r.ai_craft_action.clone()
+            ai_archetype: r.ai_archetype.clone()
+            raw_text: raw_opt
+            checked_at: r.checked_at
+        })
+    }
+    .Ok(std.json.encode(McpRecentChecksResponse {
+        db_path: db_path.clone()
+        count: items.len()
+        items: items
+        note: .None
+    }))
+}
+
+/// Reads persisted price-check history from `stash.sqlite` without creating or modifying the database.
+pub fn mcp_get_recent_checks_text(
+    league: str,
+    search: str,
+    rarity: str,
+    limit: u64,
+    include_raw_text: bool,
+    db_path_override: str,
+) -> Result<str, str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let trimmed_override = db_path_override.trim()
+    let path = if !trimmed_override.is_empty() {
+        trimmed_override.clone()
+    } else {
+        mcp_default_stash_db_path() ?? return .Err("could not resolve stash.sqlite path")
+    }
+    if !mcp_is_file(path) {
+        return .Ok(empty_recent_response(
+            path,
+            "No stash.sqlite database found yet; price-check an item in Vein first.",
+        ))
+    }
+    let query_res: Result<Result<str, str>, sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            mcp_recent_checks_query_db(league, search, rarity, limit, include_raw_text, path)
+        }
+    }
+    match query_res {
+        .Ok(inner) => inner
+        .Err(err) => .Err("failed opening stash.sqlite: ${std.text.show(err)}")
+    }
+}

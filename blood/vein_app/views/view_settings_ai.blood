@@ -1,0 +1,180 @@
+namespace vein_app
+
+priv fn render_ai_triage_mode_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let mode = vein_platform.normalize_ai_triage_mode(model.settings.ai_triage_mode)
+    let has_key = !model.creds_typesafe_key.trim().is_empty() || model.has_typesafe_env_key
+    let desc = if has_key {
+        "Scores sellability, synergy, open affix slots & craft path."
+    } else {
+        "Add an OpenCode or TypeSafe API key below, or set OPENCODE_API_KEY / TYPESAFE_API_KEY."
+    }
+    v.row("r_ai_triage", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        settings_row_copy(mut v, "rat_c", "Triage mode", desc, p)
+        v.row("seg_ai_triage", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+            segment_btn(mut v, "at_off", "Off", mode == "off", p, .SetAiTriageMode("off"))
+            segment_btn(mut v, "at_man", "Manual (T)", mode == "manual", p, .SetAiTriageMode("manual"))
+            segment_btn(mut v, "at_auto", "Auto", mode == "auto", p, .SetAiTriageMode("auto"))
+        }
+    }
+}
+
+priv fn render_ai_endpoint_presets(cur_url: str, p: Palette, mut v: ui.View<Msg>) {
+    let cur_norm = vein_trade.resolve_jev_endpoint_url(cur_url)
+    let is_ts = cur_norm == vein_trade.DEFAULT_JEV_ENDPOINT_URL
+    let is_oc_go = cur_norm == vein_trade.OPENCODE_GO_JEV_URL
+    let is_oc_console = cur_norm == vein_trade.OPENCODE_CONSOLE_JEV_URL || cur_norm == vein_trade.OPENCODE_ZEN_JEV_URL
+    v.row("r_ai_presets", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 10.0 } }) { mut v =>
+        v.text("aip_lbl", "Presets:", text_style(mut v, font_meta(), p.text_faint))
+        filter_chip(mut v, "aip_ts", "TypeSafe", if is_ts { Tone.Accent } else { Tone.Neutral }, !is_ts, p, .PickAiTriagePreset(vein_trade.DEFAULT_JEV_ENDPOINT_URL, vein_trade.DEFAULT_JEV_MODEL))
+        filter_chip(mut v, "aip_oc_go", "OpenCode Go", if is_oc_go { Tone.Accent } else { Tone.Neutral }, !is_oc_go, p, .PickAiTriagePreset(vein_trade.OPENCODE_GO_JEV_URL, vein_trade.OPENCODE_DEFAULT_JEV_MODEL))
+        filter_chip(mut v, "aip_oc_console", "OpenCode Console", if is_oc_console { Tone.Accent } else { Tone.Neutral }, !is_oc_console, p, .PickAiTriagePreset(vein_trade.OPENCODE_CONSOLE_JEV_URL, vein_trade.OPENCODE_DEFAULT_JEV_MODEL))
+    }
+}
+
+priv fn render_ai_triage_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let has_key = !model.creds_typesafe_key.trim().is_empty() || model.has_typesafe_env_key
+    let uses_oc = vein_trade.jev_url_uses_opencode_host(model.settings.ai_triage_url)
+    let key_desc = if model.creds_typesafe_key.trim().is_empty() && model.has_typesafe_env_key {
+        if uses_oc { "Using OPENCODE_API_KEY / TYPESAFE_API_KEY from environment." } else { "Using TYPESAFE_API_KEY from environment." }
+    } else if uses_oc {
+        "OpenCode Console / Go API key for instant Jev triage (stored mode 0600)."
+    } else {
+        "BYOK key for instant Jev sellability & craft triage (stored mode 0600)."
+    }
+    let cap = if has_key { "Key active" } else { "No key" }
+    v.col("sec_ai_triage", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "ai_hdr", .Sparkle, "Instant AI Triage (Jev)", cap, p)
+        v.col("ai_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            render_ai_triage_mode_row(model, p, mut v)
+            divider_h(mut v, "d_ai_key", p)
+            let spec = SecretFieldSpec {
+                row_id: "r_ts_key"
+                title: "API Key"
+                desc: key_desc
+                fld_id: "fld_ts_key"
+                aria: "TypeSafe or OpenCode API key"
+                value: model.creds_typesafe_key.clone()
+                revealed: model.show_typesafe_key
+                show_btn_id: "btn_show_ts"
+            }
+            render_secret_input_row(spec, .ToggleShowTypesafeKey, move .Some(("btn_save_ts", "Save", false, .SaveCredentials)), |move text| .SetCredsTypesafeKey(move text), p, mut v)
+            divider_h(mut v, "d_ai_url", p)
+            v.row("r_ai_url", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "aiu_c", "Endpoint URL", "System One URL (OpenCode Console/Go or TypeSafe; /inference/openai/v1 auto-maps).", p)
+                v.row("aiu_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.field("fld_ai_url", "Jev endpoint URL", model.settings.ai_triage_url, ui.FieldSpec { w: .Fixed { pt: 280.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetAiTriageUrl(move text))
+                    btn_neutral(mut v, "btn_save_ai_url", "Save", p, .SaveAiTriageEndpoint)
+                }
+            }
+            render_ai_endpoint_presets(model.settings.ai_triage_url, p, mut v)
+            divider_h(mut v, "d_ai_model", p)
+            v.row("r_ai_model", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "aim_c", "Model", "Model ID sent in the request body (e.g. jev-1.16, jev-1.14, jev-latest).", p)
+                v.row("aim_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.field("fld_ai_model", "Jev model name", model.settings.ai_triage_model, ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetAiTriageModel(move text))
+                    btn_neutral(mut v, "btn_save_ai_model", "Save", p, .SaveAiTriageEndpoint)
+                }
+            }
+        }
+    }
+}
+
+priv fn render_mcp_token_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.row("r_mcp_tok", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        settings_row_copy(mut v, "rmt_c", "Bearer token (optional)", "Stored in credentials.json (mode 0600). Recommended for Tailscale/LAN.", p)
+        v.row("rmt_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if !model.show_mcp_token && !model.creds_mcp_token.is_empty() {
+                let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), hover_bg: .Some(p.key_hover), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
+                v.row("rmt_mask", ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
+                    v.on_click(.ToggleShowMcpToken)
+                    v.text("rmt_mt", mask_secret(model.creds_mcp_token), text_style(mut v, font_mono(), p.text_base))
+                }
+            } else {
+                v.field("fld_mcp_tok", "Optional MCP Bearer token", model.creds_mcp_token, ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetCredsMcpToken(move text))
+            }
+            if !model.creds_mcp_token.is_empty() {
+                btn_neutral(mut v, "btn_copy_mcp_tok", "Copy", p, .CopyMcpAuthToken)
+            }
+            btn_ghost(mut v, "btn_gen_mcp_tok", "Generate", p, .GenerateMcpAuthToken)
+            btn_neutral(mut v, "btn_save_mcp_tok", "Save", p, .SaveCredentials)
+        }
+    }
+}
+
+priv fn render_mcp_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let s = model.settings
+    let bind = vein_platform.normalize_mcp_http_bind(s.mcp_http_bind)
+    v.col("sec_mcp", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "mcph", .Terminal, "MCP Server (HTTP)", model.mcp_status, p)
+        v.col("mcp_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            v.row("r_mcp_en", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rme_c", "Enable HTTP MCP server", "Exposes Vein's 9 tools (stash, characters, builds, recent checks) over Streamable HTTP (JSON-RPC 2.0).", p)
+                themed_switch(mut v, "sw_mcp_http", s.mcp_http_enabled, p, .ToggleMcpHttp(!s.mcp_http_enabled))
+            }
+            divider_h(mut v, "d_mcp1", p)
+            v.row("r_mcp_bind", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rmb_c", "Network interface", "Tailscale binds only to your tailnet IPv4 address.", p)
+                v.row("seg_mcp_bind", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
+                    segment_btn(mut v, "mb_lo", "Localhost", bind == "loopback", p, .SetMcpHttpBind("loopback"))
+                    segment_btn(mut v, "mb_ts", "Tailscale", bind == "tailscale", p, .SetMcpHttpBind("tailscale"))
+                    segment_btn(mut v, "mb_all", "All", bind == "all", p, .SetMcpHttpBind("all"))
+                }
+            }
+            divider_h(mut v, "d_mcp2", p)
+            v.row("r_mcp_port", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "rmp_c", "HTTP port", "TCP port (1024–65535, default 47311).", p)
+                v.row("rmp_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.field("fld_mcp_port", "47311", model.mcp_port_draft, ui.FieldSpec { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetMcpPortDraft(move text))
+                    btn_neutral(mut v, "btn_save_mcp_port", "Apply", p, .SaveMcpHttpPort)
+                }
+            }
+            divider_h(mut v, "d_mcp3", p)
+            render_mcp_token_row(model, p, mut v)
+            if model.mcp_running && !model.mcp_url.is_empty() {
+                divider_h(mut v, "d_mcp4", p)
+                v.row("r_mcp_url", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                    let url_st = v.style(ui.Style { bg: .Some(p.well_sheet), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
+                    v.row("mcp_url_box", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, style: url_st }) { mut v =>
+                        v.text("mcp_url_txt", model.mcp_url, text_style(mut v, font_mono(), p.text_base))
+                    }
+                    btn_neutral(mut v, "btn_copy_mcp_url", "Copy URL", p, .CopyMcpUrl)
+                    btn_small(mut v, "btn_copy_mcp_oc", "Copy OpenCode JSON", p, .CopyMcpOpenCodeJson)
+                }
+            } else if !model.mcp_error.is_empty() {
+                divider_h(mut v, "d_mcp_err", p)
+                v.row("r_mcp_err", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                    draw_icon(mut v, "ic_mcp_err", .Warning, 14.0, p.danger)
+                    v.text_box("mcp_err_txt", model.mcp_error, .Fill, .Hug, text_style(mut v, font_desc(), p.danger))
+                }
+            }
+        }
+    }
+}
+
+priv fn render_vein_ml_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.col("sec_vein_token", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        settings_section_header(mut v, "ml_hdr", .Key, "StashSage ML Estimates", "Optional · mode 0600", p)
+        v.col("ml_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
+            let tok_spec = SecretFieldSpec {
+                row_id: "r_vein_tok"
+                title: "Vein API Token"
+                desc: "Personal vein_... token from vein.luxus.ai/api/admin/ for ML estimates (mode 0600)."
+                fld_id: "fld_vein_tok"
+                aria: "Vein API token"
+                value: model.creds_vein_token.clone()
+                revealed: model.show_vein_token
+                show_btn_id: "btn_show_vt"
+            }
+            render_secret_input_row(tok_spec, .ToggleShowVeinToken, move .Some(("btn_save_vt", "Save", false, .SaveCredentials)), |move text| .SetCredsVeinToken(move text), p, mut v)
+        }
+    }
+}
+
+/// Renders the `AI & MCP` settings tab grouping Jev AI Triage, Streamable HTTP MCP, and Vein ML token.
+pub fn render_ai_mcp_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    v.col("tab_ai_mcp", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        render_ai_triage_section(model, p, mut v)
+        render_mcp_section(model, p, mut v)
+        render_vein_ml_section(model, p, mut v)
+    }
+}

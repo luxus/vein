@@ -25,6 +25,10 @@ pub fn maybe_run_cli() -> Option<u8> needs {
             vein_platform.win_attach_parent_console()
             .Some(cli_search(args))
         }
+        "triage" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_triage(args))
+        }
         "trigger" => {
             vein_platform.win_attach_parent_console()
             .Some(cli_trigger(args))
@@ -62,6 +66,7 @@ priv fn cli_help() -> u8 needs { std.sys.Stdio } {
     write_line("  vein parse [--file PATH]")
     write_line("  vein eval [--rules smart|ee2|both] [--league <NAME>] [--tolerance <PCT>] [--listing-status <STATUS>] [--market-replay]")
     write_line("  vein search --league <NAME> [--file PATH]")
+    write_line("  vein triage [--demo | --file PATH] [--url URL] [--model MODEL] [--json]")
     write_line("  vein import-curl [--file PATH]")
     write_line("  vein install-chrome-host [--extension-id ID] [--binary PATH]")
     write_line("  vein probe")
@@ -225,6 +230,104 @@ priv fn cli_search(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.s
     }
 }
 
+priv fn write_triage_json(res: vein_trade.JevTriageResult, input: vein_trade.JevTriageInput) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("{\"ok\":true,\"model\":")
+    std.json.push_str_with(mut out, res.model, std.json.PutStrOptions {})
+    out.push_str(",\"latency_ms\":${res.latency_ms},\"input_tokens\":${res.input_tokens}")
+    out.push_str(",\"verdict\":")
+    std.json.push_str_with(mut out, vein_trade.jev_verdict_label(res.sellable_prob), std.json.PutStrOptions {})
+    out.push_str(",\"sellable_prob\":${res.sellable_prob},\"value_score\":${res.value_score},\"value_label\":")
+    std.json.push_str_with(mut out, res.value_label, std.json.PutStrOptions {})
+    out.push_str(",\"synergy_score\":${res.synergy_score},\"archetype\":")
+    std.json.push_str_with(mut out, res.archetype, std.json.PutStrOptions {})
+    out.push_str(",\"worth_crafting_prob\":${res.worth_crafting_prob},\"craft_action\":")
+    std.json.push_str_with(mut out, res.craft_action, std.json.PutStrOptions {})
+    out.push_str(",\"craft_target\":")
+    std.json.push_str_with(mut out, res.craft_target, std.json.PutStrOptions {})
+    out.push_str(",\"modifiable\":${res.modifiable},\"open_prefixes\":${res.open_prefixes},\"open_suffixes\":${res.open_suffixes},\"mods\":[")
+    for i in 0..res.mod_ratings.len() {
+        if i > 0 { out.push_byte(',') }
+        let r = res.mod_ratings[i]
+        let v_str = match r.verdict { .Key => "key", .Useful => "useful", .Dead => "dead" }
+        let text = if i < input.mods.len() { input.mods[i].text.clone() } else { "" }
+        out.push_str("{\"row_index\":${r.row_index},\"verdict\":")
+        std.json.push_str_with(mut out, v_str, std.json.PutStrOptions {})
+        out.push_str(",\"confidence\":${r.confidence},\"text\":")
+        std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+    write_line((try out.to_str()).ok() ?? "{}")
+}
+
+priv fn write_triage_text(res: vein_trade.JevTriageResult, input: vein_trade.JevTriageInput) needs { std.sys.Stdio } {
+    let sell_pct = std.f64.round(res.sellable_prob * 100.0).to_u32()
+    let craft_pct = std.f64.round(res.worth_crafting_prob * 100.0).to_u32()
+    write_line("verdict: ${vein_trade.jev_verdict_label(res.sellable_prob)} ($sell_pct%) | tier: ${res.value_label} | archetype: ${vein_trade.jev_archetype_label(res.archetype)} | ${res.latency_ms}ms (${res.model})")
+    let slots = if !res.modifiable { "corrupted/locked" } else if res.affix_slots_known { "${res.open_prefixes}P/${res.open_suffixes}S open" } else { "slots unknown" }
+    write_line("craft: $craft_pct% | $slots | action: ${vein_trade.jev_craft_action_label(res.craft_action)} | target: ${vein_trade.jev_craft_target_label(res.craft_target)}")
+    for i in 0..res.mod_ratings.len() {
+        let r = res.mod_ratings[i]
+        let tag = match r.verdict { .Key => "KEY   ", .Useful => "USEFUL", .Dead => "DEAD  " }
+        let mtext = if i < input.mods.len() { input.mods[i].text.clone() } else { "" }
+        write_line("  [$tag] $mtext")
+    }
+}
+
+priv fn cli_triage(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.sys.Stdio, http.Client, vein_trade.NativeFs } {
+    let json = false
+    let use_demo = false
+    let url_override: Option<str> = .None
+    let model_override: Option<str> = .None
+    for i in 0..args.len() {
+        if args[i] == "--json" { json = true }
+        else if args[i] == "--demo" { use_demo = true }
+        else if args[i] == "--url" && i + 1 < args.len() { url_override = .Some(args[i + 1].clone()) }
+        else if args[i] == "--model" && i + 1 < args.len() { model_override = .Some(args[i + 1].clone()) }
+    }
+    let raw = if use_demo { vein_overlay.DEMO_RARE_TEXT.clone() } else { read_item_arg(args) }
+    let settings = load_settings_or_default()
+    let endpoint_url = match url_override {
+        .Some(u) => vein_platform.sanitize_ai_triage_url(u)
+        .None => match std.sys.Env.var("JEV_URL") {
+            .Some(u) if !u.trim().is_empty() => vein_platform.sanitize_ai_triage_url(u)
+            _ => match std.sys.Env.var("TYPESAFE_BASE_URL") {
+                .Some(u) if !u.trim().is_empty() => vein_platform.sanitize_ai_triage_url(u)
+                _ => vein_platform.sanitize_ai_triage_url(settings.ai_triage_url)
+            }
+        }
+    }
+    let model_name = match model_override {
+        .Some(m) => vein_platform.sanitize_ai_triage_model(m)
+        .None => vein_platform.sanitize_ai_triage_model(settings.ai_triage_model)
+    }
+    let .Some(check) = cli_parse_active_check(raw, settings) else { return 1u8 }
+    let creds = load_credentials_or_default()
+    let .Some(api_key) = vein_trade.resolve_typesafe_api_key_for_url(creds, endpoint_url) else {
+        let hint = if vein_trade.jev_url_uses_opencode_host(endpoint_url) { "OPENCODE_API_KEY / TYPESAFE_API_KEY" } else { "TYPESAFE_API_KEY" }
+        write_line("error: Jev API key missing — set $hint or save in Account settings")
+        return 1u8
+    }
+    let input = vein_overlay.build_jev_triage_input(check)
+    let client = vein_trade.JevClient {
+        base_url: endpoint_url
+        model: model_name
+        api_key
+        allow_loopback_http: false
+    }
+    match client.triage(input) {
+        .Ok(res) => {
+            if json { write_triage_json(res, input) } else { write_triage_text(res, input) }
+            0u8
+        }
+        .Err(err) => {
+            write_line("triage failed: ${std.text.show(err)}")
+            1u8
+        }
+    }
+}
+
 priv fn cli_trigger(args: [str]) -> u8 needs { std.sys.Env, std.sys.Stdio, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     if args.len() < 2 {
         write_line("usage: vein trigger <price-check|item-search|toggle|settings|ping|quit>")
@@ -255,6 +358,10 @@ priv fn cli_import_curl(args: [str]) -> u8 needs { std.sys.Host, std.sys.Stdio, 
     let raw = read_item_arg(args)
     match vein_trade.parse_curl_credentials(raw) {
         .Ok(creds) => {
+            let prev = load_credentials_or_default()
+            creds.vein_api_token = prev.vein_api_token.clone()
+            creds.typesafe_api_key = prev.typesafe_api_key.clone()
+            creds.mcp_auth_token = prev.mcp_auth_token.clone()
             match vein_trade.save_default(creds) {
                 .Ok(_) => {
                     write_line("imported credentials to private store (mode 0600)")

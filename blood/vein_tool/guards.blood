@@ -61,24 +61,15 @@ priv fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
-    match (try std.sys.Fs.stat(path)) {
-        .Ok(st) => st.kind is .Dir
-        .Err(_) => false
-    }
+    vein_trade.mcp_is_dir(path)
 }
 
 priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
-    match (try std.sys.Fs.stat(path)) {
-        .Ok(st) => st.kind is .File
-        .Err(_) => false
-    }
+    vein_trade.mcp_is_file(path)
 }
 
 priv fn is_in_list(name: str, items: [str]) -> bool {
-    for i in 0..items.len() {
-        if name == items[i] { return true }
-    }
-    false
+    vein_trade.mcp_is_in_list(name, items)
 }
 
 priv fn has_any_ext(name: str, exts: [str]) -> bool {
@@ -122,15 +113,7 @@ priv fn collect_dirs_rec(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
 }
 
 priv fn basename_view(rel: str) -> view str {
-    let b: [u8] = rel
-    let i = b.len()
-    while i > 0 {
-        i -= 1
-        if b[i] == '/' {
-            return rel[(i + 1)..rel.len()]
-        }
-    }
-    rel[0..rel.len()]
+    vein_trade.mcp_basename_view(rel)
 }
 
 priv fn count_lines(text: str) -> u64 {

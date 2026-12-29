@@ -1,0 +1,65 @@
+namespace vein_overlay
+
+priv fn make_test_triage_check() -> ActiveCheck {
+    let item = vein_core.ParsedItem {
+        item_class: "Boots"
+        category: .Some(.Boots)
+        rarity: .Some(.Rare)
+        name: .Some("Doom Stride")
+        base_type: .Some("Sleek Boots")
+        item_level: .Some(82u32)
+        prefix_count: .Some(2u32)
+        suffix_count: .Some(2u32)
+        has_advanced_mods: true
+        armour: vein_core.ArmourStats { energy_shield: .Some(180u32) }
+    }
+    ActiveCheck {
+        item
+        raw_text: "Item Class: Boots\nRarity: Rare\nDoom Stride\nSleek Boots"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [
+            ModFilterRow { stat_id: .Some("explicit.stat_ms"), text: "35% increased Movement Speed", mode: .Off, tier: .Some(1u32), roll_percentile: .Some(0.95) },
+            ModFilterRow { stat_id: .Some("explicit.stat_dex"), text: "+12 to Dexterity", mode: .Include, tier: .Some(6u32), roll_percentile: .Some(0.25) },
+            ModFilterRow { stat_id: .Some("explicit.stat_res"), text: "+38% to Fire Resistance", mode: .Exclude },
+            ModFilterRow { stat_id: .None, text: "Unmatched mod", mode: .Off },
+        ]
+        outcome: .ManualReady { browser_url: "" }
+    }
+}
+
+test "build_jev_triage_input populates open affix slots and non-pseudo mods" {
+    let check = make_test_triage_check()
+    assert is_item_triage_eligible(check)
+    let input = build_jev_triage_input(check)
+    assert input.affix_slots_known
+    assert input.prefixes == 2u32 && input.suffixes == 2u32
+    assert input.open_prefixes == 1u32 && input.open_suffixes == 1u32
+    assert input.mods.len() == 4
+    assert input.mods[0].roll_pct == .Some(95u32)
+    assert input.stats_summary.contains("ES 180")
+}
+
+test "apply_ai_triage and apply_ai_mod_picks preserve excludes and unmatched rows" {
+    let check = make_test_triage_check()
+    let triage = vein_trade.JevTriageResult {
+        sellable_prob: 0.85
+        worth_crafting_prob: 0.78
+        mod_ratings: [
+            vein_trade.JevModRating { row_index: 0, verdict: .Key, confidence: 0.9 },
+            vein_trade.JevModRating { row_index: 1, verdict: .Dead, confidence: 0.85 },
+            vein_trade.JevModRating { row_index: 2, verdict: .Key, confidence: 0.9 },
+            vein_trade.JevModRating { row_index: 3, verdict: .Key, confidence: 0.9 },
+        ]
+    }
+    check.apply_ai_triage(.Ready { triage })
+    assert check.has_unapplied_ai_picks()
+    let changed = check.apply_ai_mod_picks()
+    assert changed == 2
+    assert check.mods[0].mode is .Include
+    assert check.mods[1].mode is .Off
+    assert check.mods[2].mode is .Exclude
+    assert check.mods[3].mode is .Off
+    assert !check.has_unapplied_ai_picks()
+}

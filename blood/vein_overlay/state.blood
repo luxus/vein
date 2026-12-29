@@ -37,6 +37,16 @@ pub enum MlEstimateState {
     Failed { message: str }
 }
 
+/// Status of an instant TypeSafe AI Jev sellability and crafting triage call.
+pub enum AiTriageState {
+    Idle
+    Loading
+    Ready { triage: vein_trade.JevTriageResult }
+    NeedsKey
+    RateLimited { retry_after_secs: u64 }
+    Failed { message: str }
+}
+
 /// Active price-check session holding parsed item, interactive filter state, and search outcome.
 pub struct ActiveCheck {
     pub item: vein_core.ParsedItem
@@ -55,6 +65,7 @@ pub struct ActiveCheck {
     pub min_match_count: Option<u64> = .None
     pub outcome: SearchOutcome
     pub ml_estimate: MlEstimateState = .Idle
+    pub ai_triage: AiTriageState = .Idle
     pub travel_status: TravelStatus = .Idle
 }
 
@@ -430,6 +441,7 @@ pub enum SettingsTab {
     Shortcuts
     ChatCommands
     RegexHotkeys
+    AiMcp
     Account
 }
 

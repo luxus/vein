@@ -1,0 +1,134 @@
+namespace vein_trade
+
+@derive(std.Json)
+priv struct McpSyncStashResponse {
+    pub league: str
+    pub account_name: str
+    pub item_count: u64
+    pub total_reported: u64
+    pub truncated: bool
+    pub pages_fetched: u64
+    pub sold_count: u64
+    pub total_chaos: f64
+    pub total_exalted: f64
+    pub total_divine: f64
+    pub tabs: Vec<McpTabSummaryOut> = []
+}
+
+priv fn mcp_load_rates_for_league(league: str) -> ListingCurrencyRates needs { std.sys.Env, std.sys.Fs } {
+    match economy_cache_load_for_league(league) {
+        .Ok(.Some(snap)) => snap.listing_currency_rates()
+        _ => ListingCurrencyRates {}
+    }
+}
+
+/// Triggers a live public Trade 2 stash listing sync, persists SQLite + wealth snapshot,
+/// and returns a compact JSON summary for MCP clients.
+pub fn mcp_sync_stash_listings_text(
+    league: str,
+    account_name: str,
+    max_items: u64,
+) -> Result<str, str> needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    let creds = match load_default() {
+        .Ok(.Some(c)) => c
+        .Ok(.None) => TradeCredentials {}
+        .Err(err) => return .Err("failed loading credentials: ${std.text.show(err)}")
+    }
+    let eff_league = if !league.trim().is_empty() {
+        league.trim().clone()
+    } else {
+        mcp_default_league()
+    }
+    let client = match TradeClient.new(creds.clone()) {
+        .Ok(c) => c
+        .Err(err) => return .Err("failed creating trade client: ${std.text.show(err)}")
+    }
+    let clean_account = sanitize_trade_account_name(account_name)
+    if clean_account.is_empty() {
+        clean_account = sanitize_trade_account_name(mcp_settings_account_name())
+    }
+    if clean_account.is_empty() {
+        clean_account = match fetch_account_profile_name(mut client, creds) {
+            .Ok(name) => name
+            .Err(err) => return .Err("could not determine account name (pass account_name or connect POESESSID): ${std.text.show(err)}")
+        }
+    }
+    let rates = mcp_load_rates_for_league(eff_league)
+    let cached_by_id = stash_db_load_listings_map(eff_league)
+    let res = match sync_account_listings(mut client, eff_league, clean_account, max_items, cached_by_id) {
+        .Ok(r) => r
+        .Err(err) => return .Err("sync failed: ${std.text.show(err)}")
+    }
+    let now_unix = now_unix_secs()
+    let snap = wealth_snapshot_from_account_listings(eff_league, now_unix, res, rates)
+    let sold_events: Vec<SoldListingEvent> = []
+    if !res.truncated {
+        if wealth_store_load_league(eff_league) is .Ok(prev_hist) {
+            let pn = prev_hist.snapshots.len()
+            if pn > 0 {
+                sold_events = diff_sold_listings(prev_hist.snapshots[pn - 1], snap, now_unix)
+            }
+        }
+    }
+    if stash_db_persist_sync(res, sold_events.view_of(), rates, now_unix) is .Err(db_err) {
+        return .Err("failed persisting stash.sqlite: ${std.text.show(db_err)}")
+    }
+    let saved = match wealth_store_append_league_private(eff_league, move snap) {
+        .Ok(h) => h
+        .Err(save_err) => return .Err("failed saving wealth snapshot: ${std.text.show(save_err)}")
+    }
+    let tabs_out: Vec<McpTabSummaryOut> = []
+    let grand_chaos = 0.0
+    let grand_ex = 0.0
+    let grand_div = 0.0
+    if !saved.snapshots.is_empty() {
+        let latest = saved.snapshots[saved.snapshots.len() - 1]
+        grand_chaos = latest.total_chaos_value
+        grand_ex = latest.total_exalted_value
+        grand_div = latest.total_divine_value
+        for i in 0..latest.tabs.len() {
+            let t = latest.tabs[i]
+            tabs_out.push(McpTabSummaryOut {
+                tab_name: t.tab_name.clone()
+                item_count: t.item_count
+                chaos: t.total_chaos_value
+                exalted: t.total_exalted_value
+                divine: t.total_divine_value
+            })
+        }
+    }
+    .Ok(std.json.encode(McpSyncStashResponse {
+        league: eff_league
+        account_name: res.account_name.clone()
+        item_count: res.items.len()
+        total_reported: res.total_reported
+        truncated: res.truncated
+        pages_fetched: res.pages_fetched
+        sold_count: sold_events.len()
+        total_chaos: grand_chaos
+        total_exalted: grand_ex
+        total_divine: grand_div
+        tabs: tabs_out
+    }))
+}
+
+/// Live HTTP MCP dispatcher adding `sync_stash_listings` on top of `handle_mcp_request_line`.
+pub fn handle_mcp_request_line_live(line: str) -> Option<str> needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    if (try std.json.decode<std.json.Value>(trimmed)) is .Ok(root) {
+        let method = mcp_root_method(root)
+        let params_opt = root.get_view("params")
+        let args_opt = mcp_params_args(params_opt)
+        if method == "tools/call" && mcp_opt_str_arg(params_opt, "name", "") == "sync_stash_listings" {
+            let .Some(id_json) = mcp_extract_id(root) else { return .None }
+            let league = mcp_opt_str_arg(args_opt, "league", "")
+            let account_name = mcp_opt_str_arg(args_opt, "account_name", "")
+            let max_items = mcp_opt_u64_arg(args_opt, "max_items", DEFAULT_ACCOUNT_SYNC_MAX_ITEMS)
+            return mcp_result_reply(id_json, mcp_sync_stash_listings_text(league, account_name, max_items))
+        }
+    }
+    handle_mcp_request_line(line)
+}

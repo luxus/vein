@@ -7,7 +7,8 @@ priv fn mod_row_max_chars(m: vein_overlay.ModFilterRow) -> u64 {
         else { 54 }
     let pseudo_trim: u64 = if m.has_pseudo_group() && base > 8 { 8 } else { 0 }
     let roll_trim: u64 = if m.roll_percentile.is_some() && base > pseudo_trim + 6 { 6 } else { 0 }
-    base - pseudo_trim - roll_trim
+    let ai_trim: u64 = if m.ai_rating.is_some() && base > pseudo_trim + roll_trim + 5 { 5 } else { 0 }
+    base - pseudo_trim - roll_trim - ai_trim
 }
 
 priv fn mod_row_style(mut v: ui.View<Msg>, m: vein_overlay.ModFilterRow, can_toggle: bool, focused: bool, regex_offend: bool, p: Palette) -> ui.StyleId {
@@ -94,6 +95,11 @@ priv fn render_mod_row(
             origin_tag(mut v, "badge", badge_label, m.origin, p)
         }
         if m.tier is .Some(t) { tier_badge(mut v, "tier", t.to_u8(), p) }
+        match m.ai_rating {
+            .Some(.Key) => status_pill(mut v, "ai_key", "Key", .Success, p)
+            .Some(.Dead) => status_pill(mut v, "ai_dead", "Dead", .Muted, p)
+            _ => {}
+        }
         if m.filter_chase { status_pill(mut v, "chase", "Chase", .Warning, p) }
         if m.danger_tag is .Some((d_label, d_sev)) {
             status_pill(mut v, "danger", d_label, if d_sev is .High { .Danger } else { .Warning }, p)

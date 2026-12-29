@@ -1,4 +1,9 @@
 import {
+  constantTimeEqual,
+  consumeUserQuota,
+  verifyApiToken,
+} from "./auth.ts";
+import {
   getWorkerCache,
   isAllowedReportOrigin,
   jsonResponse,
@@ -8,6 +13,9 @@ import {
 
 export interface MlEnv {
   STASHSAGE_API_KEY?: string;
+  VEIN_API_TOKEN?: string;
+  DB?: D1Database;
+  ADMIN_TOKEN?: string;
 }
 
 const STASHSAGE_BASE_URL = "https://stashsage-serve.fly.dev";
@@ -20,7 +28,7 @@ const PER_IP_RATE_MAX = 6;
 const GLOBAL_RATE_MAX = 26;
 const DEFAULT_RETRY_AFTER_SEC = 15;
 const MAX_RETRY_AFTER_SEC = 300;
-const USER_AGENT = "vein-site/0.9.5";
+const USER_AGENT = "vein-site/0.9.6";
 
 const LEAGUES_CACHE_KEY = "https://vein-ml-cache.internal/leagues/v1";
 const COOLDOWN_CACHE_KEY = "https://vein-ml-cache.internal/cooldown/v1";
@@ -50,6 +58,23 @@ interface NormalizedNeighbor {
   item_name: string;
   price_exalts: number | null;
   price_simple: string;
+}
+
+function isAuthorizedLegacyCaller(request: Request, env: MlEnv, url: URL): boolean {
+  const configuredToken = env.VEIN_API_TOKEN?.trim() ?? "";
+  const origin = request.headers.get("Origin")?.trim() ?? "";
+  if (origin) {
+    return isAllowedReportOrigin(request, url);
+  }
+  if (!configuredToken) {
+    return true;
+  }
+  const auth = request.headers.get("Authorization")?.trim() ?? "";
+  const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+  const headerToken = request.headers.get("X-Vein-Token")?.trim() ?? "";
+  const candidate = bearer || headerToken;
+  if (!candidate) return false;
+  return constantTimeEqual(candidate, configuredToken);
 }
 
 function isAllowedMlOrigin(request: Request, url: URL): boolean {
@@ -230,6 +255,22 @@ export async function handleMlLeagues(
   if (!isAllowedMlOrigin(request, url)) {
     return jsonResponse({ ok: false, error: "invalid_origin" }, "no-store", 403);
   }
+  const originHeader = request.headers.get("Origin")?.trim() ?? "";
+  if (env.DB && !originHeader) {
+    const caller = await verifyApiToken(request, env, ctx);
+    if (!caller) {
+      return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
+    }
+    const quota = await consumeUserQuota(env.DB, caller);
+    if (!quota.allowed) {
+      return jsonWithRetryAfter(
+        { ok: false, error: "rate_limited", retry_after_secs: quota.retryAfterSec },
+        quota.retryAfterSec,
+      );
+    }
+  } else if (!isAuthorizedLegacyCaller(request, env, url)) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
+  }
   const apiKey = env.STASHSAGE_API_KEY?.trim();
   if (!apiKey) {
     return jsonResponse({ ok: false, error: "not_configured" }, "no-store", 503);
@@ -313,6 +354,22 @@ export async function handleMlPredict(
   }
   if (!isAllowedMlOrigin(request, url)) {
     return jsonResponse({ ok: false, error: "invalid_origin" }, "no-store", 403);
+  }
+  const originHeader = request.headers.get("Origin")?.trim() ?? "";
+  if (env.DB && !originHeader) {
+    const caller = await verifyApiToken(request, env, ctx);
+    if (!caller) {
+      return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
+    }
+    const quota = await consumeUserQuota(env.DB, caller);
+    if (!quota.allowed) {
+      return jsonWithRetryAfter(
+        { ok: false, error: "rate_limited", retry_after_secs: quota.retryAfterSec },
+        quota.retryAfterSec,
+      );
+    }
+  } else if (!isAuthorizedLegacyCaller(request, env, url)) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
   }
   const contentType = request.headers.get("Content-Type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) {

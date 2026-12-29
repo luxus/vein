@@ -294,7 +294,7 @@ priv fn apply_chat_regex_settings_msg(mut model: Model, move msg: Msg) -> bool {
         .ConfirmPendingDelete => apply_confirm_pending_delete(mut model)
         .RegexLabel(index, text) => { if index < model.settings.regex_hotkeys.len() { model.settings.regex_hotkeys[index].label = text } }
         .RegexPattern(index, text) => { if index < model.settings.regex_hotkeys.len() { model.settings.regex_hotkeys[index].pattern = text } }
-        .RegexHotkey(index, text) => { if index < model.settings.regex_hotkeys.len() { model.settings.regex_hotkeys[index].hotkey = opt_text(text) } }
+        .RegexHotkey(index, text) => { if index < model.settings.regex_hotkeys.len() { model.settings.regex_hotkeys[index].hotkey = vein_platform.opt_non_empty(text) } }
         .RegexPaste(index, on) => { if index < model.settings.regex_hotkeys.len() { model.settings.regex_hotkeys[index].paste = on } }
         .CopyRegex(index) => {
             if index < model.settings.regex_hotkeys.len() {
@@ -312,15 +312,38 @@ priv fn apply_chat_regex_settings_msg(mut model: Model, move msg: Msg) -> bool {
 
 priv fn apply_account_and_wave2_msg(mut model: Model, move msg: Msg) {
     match move msg {
-        .SetCredsPoesessid(text) => model.creds_poesessid = text
-        .SetCredsCf(text) => model.creds_cf = text
+        .SetCredsPoesessid(text) => {
+            model.creds_poesessid = text
+            model.show_poesessid = true
+        }
+        .SetCredsCf(text) => {
+            model.creds_cf = text
+            model.show_cf = true
+        }
+        .SetCredsVeinToken(text) => {
+            model.creds_vein_token = text
+            model.show_vein_token = true
+        }
+        .SetCredsTypesafeKey(text) => {
+            model.creds_typesafe_key = text
+            model.show_typesafe_key = true
+        }
         .SetCredsUa(text) => model.creds_ua = text
         .ToggleShowPoesessid => model.show_poesessid = !model.show_poesessid
         .ToggleShowCf => model.show_cf = !model.show_cf
-        .SaveCredentials => model.pending_effects.push(.SaveCredentials { poesessid: model.creds_poesessid.clone(), cf_clearance: model.creds_cf.clone(), user_agent: model.creds_ua.clone() })
+        .ToggleShowVeinToken => model.show_vein_token = !model.show_vein_token
+        .ToggleShowTypesafeKey => model.show_typesafe_key = !model.show_typesafe_key
+        .SaveCredentials => {
+            model.show_poesessid = false
+            model.show_cf = false
+            model.show_vein_token = false
+            model.show_typesafe_key = false
+            model.show_mcp_token = false
+            model.pending_effects.push(.SaveCredentials { poesessid: model.creds_poesessid.clone(), cf_clearance: model.creds_cf.clone(), user_agent: model.creds_ua.clone(), vein_api_token: model.creds_vein_token.clone(), typesafe_api_key: model.creds_typesafe_key.clone(), mcp_auth_token: model.creds_mcp_token.clone() })
+        }
         .ClearCf => {
             model.creds_cf = ""
-            model.pending_effects.push(.SaveCredentials { poesessid: model.creds_poesessid.clone(), cf_clearance: "", user_agent: model.creds_ua.clone() })
+            model.pending_effects.push(.SaveCredentials { poesessid: model.creds_poesessid.clone(), cf_clearance: "", user_agent: model.creds_ua.clone(), vein_api_token: model.creds_vein_token.clone(), typesafe_api_key: model.creds_typesafe_key.clone(), mcp_auth_token: model.creds_mcp_token.clone() })
         }
         .PasteCurl => model.pending_effects.push(.PasteCurl)
         .RegisterChromeHost => model.pending_effects.push(.RegisterChromeHost)
@@ -396,7 +419,7 @@ pub fn apply_settings_msg(mut model: Model, move msg: Msg) {
         .CancelRecordHotkey => model.recording_hotkey = .None
         .CommitRecordedHotkey(spec) => {
             if model.recording_hotkey is .Some(target) {
-                apply_hotkey_target(mut model, target, opt_text(spec))
+                apply_hotkey_target(mut model, target, vein_platform.opt_non_empty(spec))
                 model.recording_hotkey = .None
                 model.toast = "Saved"
                 model.pending_effects.push(.SaveSettings)
@@ -429,6 +452,27 @@ pub fn apply_settings_msg(mut model: Model, move msg: Msg) {
             model.account_syncing = true
             model.account_status = "Syncing PoE 2 characters & filters…"
             model.pending_effects.push(.SyncAccount { league: model.settings.league.clone() })
+        }
+        .SetTradeAccountName(raw) => {
+            model.settings.trade_account_name = vein_trade.sanitize_trade_account_name(raw)
+        }
+        .SyncAccountListings => {
+            let account = vein_trade.sanitize_trade_account_name(model.settings.trade_account_name.clone())
+            let rates = match model.economy_snapshot {
+                .Some(snap) => snap.listing_currency_rates()
+                .None => vein_trade.ListingCurrencyRates {}
+            }
+            model.account_listings_syncing = true
+            model.account_listings_status = if account.is_empty() {
+                "Auto-detecting account & syncing public listings…"
+            } else {
+                "Syncing public Trade 2 listings for $account…"
+            }
+            model.pending_effects.push(.SyncAccountListings {
+                league: model.settings.league.clone()
+                account_name: account
+                rates: rates
+            })
         }
         .LogActiveWealthItem => apply_log_active_wealth_item(mut model)
         .SaveWealthSnapshot => apply_save_wealth_snapshot(mut model)
@@ -501,7 +545,8 @@ priv fn prev_settings_tab(tab: vein_overlay.SettingsTab) -> vein_overlay.Setting
         .Shortcuts => .Appearance
         .ChatCommands => .Shortcuts
         .RegexHotkeys => .ChatCommands
-        .Account => .RegexHotkeys
+        .AiMcp => .RegexHotkeys
+        .Account => .AiMcp
     }
 }
 
@@ -511,7 +556,8 @@ priv fn next_settings_tab(tab: vein_overlay.SettingsTab) -> vein_overlay.Setting
         .Appearance => .Shortcuts
         .Shortcuts => .ChatCommands
         .ChatCommands => .RegexHotkeys
-        .RegexHotkeys => .Account
+        .RegexHotkeys => .AiMcp
+        .AiMcp => .Account
         .Account => .General
     }
 }
@@ -567,11 +613,6 @@ priv fn after_nav_screen_change(mut model: Model) {
         model.pending_effects.push(.LoadWealth { league: model.settings.league.clone() })
     }
     model.toast = ""
-}
-
-priv fn opt_text(text: str) -> Option<str> {
-    let trimmed = text.trim()
-    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
 }
 
 /// Masks a secret token for UI display while keeping its last 4 chars recognizable.

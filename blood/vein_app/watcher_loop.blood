@@ -13,7 +13,11 @@ priv fn resolve_client_txt_path(settings: vein_platform.AppSettings) -> Option<s
     }
 }
 
-priv fn init_hypr_hotkey_mgr(settings: vein_platform.AppSettings) -> Option<vein_platform.HyprlandHotkeyManager> needs { std.sys.Fs, std.sys.Env, vein_platform.LinuxNative } {
+priv fn init_hypr_hotkey_mgr(
+    settings: vein_platform.AppSettings,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    worker_wake_tok: u64,
+) -> Option<vein_platform.HyprlandHotkeyManager> needs { std.sys.Clock, std.sys.Fs, std.sys.Env, vein_platform.LinuxNative } {
     if std.os.target() is .Windows || settings.hotkey_backend == "manual" {
         return .None
     }
@@ -22,25 +26,41 @@ priv fn init_hypr_hotkey_mgr(settings: vein_platform.AppSettings) -> Option<vein
     }
     let .Ok(client) = vein_platform.HyprlandClient.from_env() else { return .None }
     let exe = (try std.sys.Fs.read_link("/proc/self/exe")).ok() ?? "vein"
-    let .Ok(mgr) = vein_platform.HyprlandHotkeyManager.new(client, exe) else { return .None }
-    let _ = mgr.apply_settings(settings)
+    let owner_token = std.sys.Clock.now()
+    let .Ok(mgr) = vein_platform.HyprlandHotkeyManager.new(client, exe, owner_token) else {
+        let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkey manager rejected executable path: $exe" })
+        return .None
+    }
+    match mgr.apply_settings(settings) {
+        .Ok(count) => { let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkeys bound: $count" }) }
+        .Err(err) => { let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkey bind failed: ${std.text.show(err)}" }) }
+    }
     .Some(mgr)
 }
 
 priv fn apply_watcher_settings_update(
     next_settings: vein_platform.AppSettings,
+    mut active_settings: vein_platform.AppSettings,
     mut hypr_mgr: Option<vein_platform.HyprlandHotkeyManager>,
     mut active_override: Option<str>,
     mut active_log_path: Option<str>,
     mut tailer: Option<vein_platform.ClientLogTailer>,
-) needs { std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    worker_wake_tok: u64,
+) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    active_settings = next_settings.clone()
     if std.mem.replace(mut hypr_mgr, .None) is .Some(mgr) {
         if next_settings.hotkey_backend != "manual" {
-            let _ = mgr.apply_settings(next_settings)
+            match mgr.apply_settings(next_settings) {
+                .Ok(count) => { let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkeys updated: $count" }) }
+                .Err(err) => { let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkey update failed: ${std.text.show(err)}" }) }
+            }
         } else {
             mgr.unbind_all()
         }
         hypr_mgr = .Some(mgr)
+    } else if next_settings.hotkey_backend != "manual" {
+        hypr_mgr = init_hypr_hotkey_mgr(next_settings, ev_tx, worker_wake_tok)
     }
     if next_settings.client_txt_path != active_override {
         active_override = next_settings.client_txt_path.clone()
@@ -50,6 +70,26 @@ priv fn apply_watcher_settings_update(
             .None => .None
         }
     }
+}
+
+priv fn poll_hypr_hotkey_health(
+    mut hypr_mgr: Option<vein_platform.HyprlandHotkeyManager>,
+    active_settings: vein_platform.AppSettings,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    worker_wake_tok: u64,
+) needs { vein_platform.LinuxNative } {
+    if active_settings.hotkey_backend == "manual" {
+        return
+    }
+    let .Some(mgr) = std.mem.replace(mut hypr_mgr, .None) else { return }
+    match mgr.ensure_bound(active_settings) {
+        .Ok(true) => {
+            let _ = emit_worker_event(ev_tx, worker_wake_tok, .DiagLog { line: "Hyprland hotkeys restored after compositor reload" })
+        }
+        .Ok(false) => {}
+        .Err(_) => {}
+    }
+    hypr_mgr = .Some(mgr)
 }
 
 priv fn poll_tailer_or_attach(
@@ -120,13 +160,14 @@ pub fn run_watcher_loop(
     defer {
         if std.mem.replace(mut win_server, .None) is .Some(srv) { srv.close() }
     }
+    let active_settings = settings.clone()
     let active_override: Option<str> = settings.client_txt_path.clone()
     let active_log_path: Option<str> = resolve_client_txt_path(settings)
     let tailer: Option<vein_platform.ClientLogTailer> = match active_log_path {
         .Some(lp) => vein_platform.ClientLogTailer.open_at_end(lp.clone()).ok()
         .None => .None
     }
-    let hypr_mgr = init_hypr_hotkey_mgr(settings)
+    let hypr_mgr = init_hypr_hotkey_mgr(settings, ev_tx, worker_wake_tok)
     defer {
         if std.mem.replace(mut hypr_mgr, .None) is .Some(mgr) { mgr.unbind_all() }
     }
@@ -140,13 +181,14 @@ pub fn run_watcher_loop(
             .Err(.Empty) => {}
         }
         if hotkey_rx.try_recv() is .Ok(next_settings) {
-            apply_watcher_settings_update(next_settings, mut hypr_mgr, mut active_override, mut active_log_path, mut tailer)
+            apply_watcher_settings_update(next_settings, mut active_settings, mut hypr_mgr, mut active_override, mut active_log_path, mut tailer, ev_tx, worker_wake_tok)
         }
         poll_win_trigger_server(mut win_server, ev_tx, worker_wake_tok)
         if is_linux_wake || ticks % 10 == 0 {
+            poll_hypr_hotkey_health(mut hypr_mgr, active_settings, ev_tx, worker_wake_tok)
             poll_tailer_or_attach(mut tailer, active_override, mut active_log_path, ev_tx, worker_wake_tok)
         }
         ticks += 1
-        watcher_wait_step(is_linux_wake, watcher_wake_tok, tailer.is_some())
+        watcher_wait_step(is_linux_wake, watcher_wake_tok, tailer.is_some() || hypr_mgr.is_some())
     }
 }

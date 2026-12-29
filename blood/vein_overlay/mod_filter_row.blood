@@ -31,6 +31,7 @@ pub struct ModFilterRow {
     pub pseudo_group_active_chip: str = "Any×3"
     pub pseudo_group_ids: Vec<str> = []
     pub use_pseudo_group: bool = false
+    pub ai_rating: Option<vein_trade.JevModVerdict> = .None
 }
 
 /// Computes normalized `[0.0, 1.0]` roll percentile within `[roll_min, roll_max]`.

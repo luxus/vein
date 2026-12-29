@@ -31,6 +31,8 @@ priv struct LoopTickState {
     pub win_y: f32
     pub last_search_key: str
     pub last_screen: Screen
+    pub shown_monitor: Option<str> = .None
+    pub field_clicks: FieldClickState = FieldClickState {}
     pub requested_icon_urls: Map<str, bool> = Map.new()
 }
 
@@ -52,28 +54,11 @@ priv fn compute_initial_window_geom(
     let canvas_h: f32 = if std.os.target() is .Linux { 982.0 } else { init_card_h }
     let win_x: f32 = 120.0
     let win_y: f32 = 80.0
-    let .Some(client) = hypr_client else { return (canvas_w, canvas_h, win_x, win_y) }
-    let .Ok(mons) = client.monitors() else { return (canvas_w, canvas_h, win_x, win_y) }
-    if select_monitor_for_pos(mons.view_of(), .None, 0.0, 0.0) is .Some(mon) {
-        let sc = if mon.scale > 0.0 { mon.scale } else { 1.0 }
-        let mw = mon.width.to_f32() / sc
-        let mh = mon.height.to_f32() / sc
-        if mw > 100.0 && mh > 100.0 {
-            canvas_w = mw
-            canvas_h = mh
-        }
-    }
-    if client.cursor_pos() is .Ok(pos) {
-        if screen is .Popup {
-            let (_, rect) = vein_platform.placement_for_cursor(pos, mons.view_of(), init_card_w, init_card_h)
-            let (cx, cy) = clamp_card_origin(rect.x, rect.y, init_card_w, init_card_h, canvas_w, canvas_h)
-            win_x = cx
-            win_y = cy
-        } else {
-            let (cx, cy) = centered_card_origin(init_card_w, init_card_h, canvas_w, canvas_h)
-            win_x = cx
-            win_y = cy
-        }
+    if resolve_hypr_target_monitor(hypr_client, screen, init_card_w, init_card_h) is .Some((_, mw, mh, cx, cy)) {
+        canvas_w = mw
+        canvas_h = mh
+        win_x = cx
+        win_y = cy
     }
     (canvas_w, canvas_h, win_x, win_y)
 }
@@ -192,6 +177,8 @@ priv fn build_initial_app_model(
     let discovered_filters = vein_platform.discover_poe2_loot_filters()
     let first_filter: Option<str> = if discovered_filters.is_empty() { .None } else { .Some(discovered_filters[0].clone()) }
     let client_paths = vein_platform.discover_poe2_client_txt_live()
+    let init_tel = vein_core.SessionTelemetry.new()
+    init_tel.now_secs = now
     Model {
         screen
         settings: settings.clone()
@@ -203,6 +190,12 @@ priv fn build_initial_app_model(
         manual_session_expanded: !has_poesessid
         creds_poesessid: creds.poesessid.clone() ?? ""
         creds_cf: creds.cf_clearance.clone() ?? ""
+        creds_vein_token: creds.vein_api_token.clone() ?? ""
+        creds_typesafe_key: creds.typesafe_api_key.clone() ?? ""
+        has_typesafe_env_key: vein_trade.resolve_typesafe_api_key_for_url(creds, settings.ai_triage_url).is_some()
+        creds_mcp_token: creds.mcp_auth_token.clone() ?? ""
+        mcp_port_draft: "${settings.mcp_http_port}"
+        mcp_status: if settings.mcp_http_enabled { "Starting…" } else { "Stopped" }
         creds_ua: creds.user_agent.clone()
         creds_status: if has_poesessid { "Session loaded (mode 0600)" } else { "Not connected — paste cURL or enter POESESSID" }
         hotkey_backend_label: resolve_compositor_label(has_win_hook)
@@ -216,6 +209,7 @@ priv fn build_initial_app_model(
         os_reduced_motion: os_reduced
         anim_now_ms: init_now_ms
         now_unix: now
+        telemetry: init_tel
         gamepad_connected: init_gp_connected
         wealth_history: vein_trade.WealthHistory { league: settings.league.clone() }
         focus_search_field: screen is .Search
@@ -428,6 +422,8 @@ priv struct LoopChannels {
     pub ev_ch: std.sync.Channel<WorkerEvent>
     pub cmd_tx: std.sync.Sink<WorkerCmd>
     pub bg_tx: std.sync.Sink<BgWorkerCmd>
+    pub ai_tx: std.sync.Sink<AiWorkerCmd>
+    pub mcp_tx: std.sync.Sink<McpWorkerCmd>
 }
 
 @derive(Copy)
@@ -520,24 +516,26 @@ priv fn intercept_escape_blur_field(mut cur: Model, mut scene: ui.Scene<Msg>) ->
 
 priv fn position_canvas_card_on_show(
     mut cur: Model,
+    mut sh: ui.Window,
+    mut ts: LoopTickState,
     hypr_client: Option<vein_platform.HyprlandClient>,
     want_w: f32,
     want_h: f32,
-) needs { vein_platform.LinuxNative } {
+    remap_if_moved: bool,
+) needs { ui.WindowHost, vein_platform.LinuxNative } {
     cur.card_w = want_w
     cur.card_h = want_h
-    if cur.screen is .Popup {
-        if hypr_client is .Some(client) {
-            if client.cursor_pos() is .Ok(pos) {
-                if client.monitors() is .Ok(mons) {
-                    let (_, rect) = vein_platform.placement_for_cursor(pos, mons.view_of(), want_w, want_h)
-                    let (cx, cy) = clamp_card_origin(rect.x, rect.y, want_w, want_h, cur.canvas_w, cur.canvas_h)
-                    cur.card_x = cx
-                    cur.card_y = cy
-                    return
-                }
-            }
+    if resolve_hypr_target_monitor(hypr_client, cur.screen, want_w, want_h) is .Some((mon_name, mw, mh, cx, cy)) {
+        if remap_if_moved && ts.shown_monitor is .Some(prev_mon) && prev_mon != mon_name {
+            sh.set_visible(false)
+            sh.set_visible(true)
         }
+        cur.canvas_w = mw
+        cur.canvas_h = mh
+        cur.card_x = cx
+        cur.card_y = cy
+        ts.shown_monitor = .Some(mon_name)
+        return
     }
     let (cx, cy) = centered_card_origin(want_w, want_h, cur.canvas_w, cur.canvas_h)
     cur.card_x = cx
@@ -591,7 +589,7 @@ priv fn handle_window_become_visible(
     if cur.screen is .Search { cur.focus_search_field = true }
     if splash_is_active(splash) { splash_close_and_reset(mut splash) }
     if ts.use_canvas {
-        position_canvas_card_on_show(mut cur, hypr_client, want_w, want_h)
+        position_canvas_card_on_show(mut cur, mut sh, mut ts, hypr_client, want_w, want_h, false)
         ts.last_w = want_w
         ts.last_h = want_h
     } else {
@@ -645,8 +643,17 @@ priv fn finalize_post_poll_view(
     sync_canvas_viewport_clamp(mut cur, scene, ts.use_canvas)
     let focus_needed = rt.is_visible && !(cur.phase is .NoItem { .. }) && (!was_visible || cur.screen != ts.last_screen)
     let (want_w, want_h) = desired_window_size(cur)
+    let want_remap = rt.remap_monitor_requested
+    rt.remap_monitor_requested = false
+    if !rt.is_visible {
+        ts.shown_monitor = .None
+    }
     if !was_visible && rt.is_visible {
         handle_window_become_visible(mut cur, mut sh, mut scene, mut ts, mut splash, hypr_client, want_w, want_h)
+    } else if ts.use_canvas && rt.is_visible && want_remap {
+        position_canvas_card_on_show(mut cur, mut sh, mut ts, hypr_client, want_w, want_h, true)
+        ts.last_w = want_w
+        ts.last_h = want_h
     }
     let search_key = "${cur.item_search.category_index}:${cur.item_search.query}"
     if worker_changed || cur.screen != ts.last_screen || search_key != ts.last_search_key {
@@ -691,7 +698,7 @@ priv fn run_post_poll_tick(
     cur.typing_field = typing_now
     cur.has_focus = has_focus_now
     let settings_reloaded = false
-    let (worker_changed, worker_quit) = apply_worker_events(mut cur, ch.ev_ch, mut sh, ch.cmd_tx, ch.bg_tx, mut rt, mut settings_reloaded)
+    let (worker_changed, worker_quit) = apply_worker_events(mut cur, ch, mut sh, mut rt, mut settings_reloaded)
     let (wc, wq) = poll_win_hotkeys(mut handles, mut cur, ch.cmd_tx, ch.bg_tx, mut sh, mut rt, mut ts.win_hk_paused, settings_reloaded)
     let (sc, sq) = poll_linux_server_and_tray(mut handles, mut cur, ch.cmd_tx, ch.bg_tx, mut sh, mut rt)
     let (ec, eq) = poll_linux_evdev_and_wheel(mut handles, mut cur, ch.cmd_tx, ch.bg_tx, mut sh, mut rt)
@@ -699,7 +706,7 @@ priv fn run_post_poll_tick(
     let pf = GamepadPollFlags { window_focused: power.window_focused, settings_reloaded, now_ms_tick }
     let gc = poll_gamepad_sources(mut handles, mut cur, ch.cmd_tx, mut sh, mut rt, pf, mut ts)
     let fd_changed = wc || sc || ec || gc || intercept_escape_blur_field(mut cur, mut scene)
-    let (quit_req, scroll_dragged) = drain_effects(mut cur, ch.cmd_tx, ch.bg_tx, mut sh, mut scene, mut rt, handles.hypr_client, .None, mut ts.win_x, mut ts.win_y)
+    let (quit_req, scroll_dragged) = drain_effects(mut cur, ch, mut sh, mut scene, mut rt, handles.hypr_client, .None, mut ts.win_x, mut ts.win_y)
     let tw_changed = tick_telemetry_and_widgets(mut cur, mut sh, mut rt, mut ts, vein_trade.now_unix_secs(), now_ms_tick)
     let view_dirty = finalize_post_poll_view(mut cur, mut sh, mut scene, ch.bg_tx, handles.hypr_client, mut rt, mut ts, mut splash, mut power, was_visible, scroll_dragged, worker_changed, now_ms_tick)
     if focus_redraw || worker_changed || fd_changed || focus_changed || tw_changed || view_dirty {

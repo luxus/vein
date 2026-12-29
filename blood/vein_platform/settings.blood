@@ -61,6 +61,12 @@ pub struct AppSettings {
     pub listing_status: str = "securable"
     pub auto_search_mode: str = "delay"
     pub auto_search_delay_ms: u64 = 500
+    pub ai_triage_mode: str = "auto"
+    pub ai_triage_url: str = "https://api.typesafe.ai/v1/systemone"
+    pub ai_triage_model: str = "jev-latest"
+    pub mcp_http_enabled: bool = false
+    pub mcp_http_bind: str = "loopback"
+    pub mcp_http_port: u32 = 47311
     pub stat_fill_mode: str = "percent"
     pub stat_fill_percent: u32 = 10
     pub primary_currency: str = "exalted"
@@ -102,6 +108,7 @@ pub struct AppSettings {
     pub telemetry_hud_enabled: bool = true
     pub whisper_hud_enabled: bool = true
     pub zone_reminder_enabled: bool = true
+    pub trade_account_name: str = ""
     pub chat_commands: Vec<ChatCommand> = default_chat_commands()
     pub regex_hotkeys: Vec<RegexHotkey> = []
 }
@@ -138,6 +145,11 @@ pub fn AppSettings.sanitized(move settings: AppSettings) -> AppSettings {
     settings.listing_status = normalize_listing_status(settings.listing_status.clone()).clone()
     settings.auto_search_mode = normalize_auto_search_mode(settings.auto_search_mode.clone()).clone()
     settings.auto_search_delay_ms = clamp_u64(settings.auto_search_delay_ms, 100, 3000)
+    settings.ai_triage_mode = normalize_ai_triage_mode(settings.ai_triage_mode.clone()).clone()
+    settings.ai_triage_url = sanitize_ai_triage_url(settings.ai_triage_url.clone())
+    settings.ai_triage_model = sanitize_ai_triage_model(settings.ai_triage_model.clone())
+    settings.mcp_http_bind = normalize_mcp_http_bind(settings.mcp_http_bind.clone())
+    settings.mcp_http_port = normalize_mcp_http_port(settings.mcp_http_port)
     settings.stat_fill_mode = normalize_stat_fill_mode(settings.stat_fill_mode.clone()).clone()
     settings.stat_fill_percent = clamp_u64(settings.stat_fill_percent.to_u64(), 0, 50).to_u32()
     settings.primary_currency = normalize_primary_currency(settings.primary_currency.clone()).clone()
@@ -168,6 +180,7 @@ pub fn AppSettings.sanitized(move settings: AppSettings) -> AppSettings {
     settings.waystone_regex = sanitize_waystone_regex(settings.waystone_regex.clone())
     settings.gamepad_deadzone = normalize_gamepad_deadzone(settings.gamepad_deadzone)
     settings.gamepad_chord = normalize_gamepad_chord(settings.gamepad_chord.clone())
+    settings.trade_account_name = settings.trade_account_name.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
     settings.chat_commands = sanitize_chat_commands(settings.chat_commands.clone())
     settings.regex_hotkeys = sanitize_regex_hotkeys(settings.regex_hotkeys.clone())
     settings
@@ -237,8 +250,44 @@ pub fn normalize_auto_search_mode(raw: str) -> str {
     match std.text.ascii_lower_str(raw.trim()) {
         "instant" => "instant"
         "manual" => "manual"
+        "triage" => "triage"
         _ => "delay"
     }
+}
+
+/// Validates the instant AI triage mode (`"off"`, `"manual"`, or `"auto"`).
+pub fn normalize_ai_triage_mode(raw: str) -> str {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "off" => "off"
+        "manual" => "manual"
+        _ => "auto"
+    }
+}
+
+/// Cleans an editable Jev endpoint URL without rewriting valid paths.
+pub fn sanitize_ai_triage_url(raw: str) -> str {
+    let cleaned = raw.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
+    if cleaned.is_empty() {
+        return "https://api.typesafe.ai/v1/systemone"
+    }
+    if cleaned.len() > 256 {
+        let end = cleaned.floor_char_boundary(256)
+        return cleaned[0..end].clone()
+    }
+    cleaned
+}
+
+/// Cleans an editable Jev model name, falling back to `"jev-latest"`.
+pub fn sanitize_ai_triage_model(raw: str) -> str {
+    let cleaned = raw.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
+    if cleaned.is_empty() {
+        return "jev-latest"
+    }
+    if cleaned.len() > 96 {
+        let end = cleaned.floor_char_boundary(96)
+        return cleaned[0..end].clone()
+    }
+    cleaned
 }
 
 /// Validates a stat value pre-fill mode, falling back to `"percent"`.
@@ -246,6 +295,24 @@ pub fn normalize_stat_fill_mode(raw: str) -> str {
     match std.text.ascii_lower_str(raw.trim()) {
         "exact" => "exact"
         _ => "percent"
+    }
+}
+
+/// Validates the HTTP MCP bind interface (`"loopback"`, `"tailscale"`, or `"all"`).
+pub fn normalize_mcp_http_bind(raw: str) -> str {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "tailscale" => "tailscale"
+        "all" => "all"
+        _ => "loopback"
+    }
+}
+
+/// Validates the HTTP MCP TCP port (`1024..=65535`), defaulting to `47311`.
+pub fn normalize_mcp_http_port(raw: u32) -> u32 {
+    if raw < 1024u32 || raw > 65535u32 {
+        47311u32
+    } else {
+        raw
     }
 }
 

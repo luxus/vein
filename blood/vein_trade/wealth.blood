@@ -10,12 +10,14 @@ pub const POE2_STASH_API_PENDING_REASON: str =
 pub enum StashSource {
     ManualSnapshot
     OAuthStashApi
+    Trade2Listings
 }
 
 pub fn StashSource.label(source: StashSource) -> str {
     match source {
         .ManualSnapshot => "Manual Snapshot"
         .OAuthStashApi => "OAuth Stash API"
+        .Trade2Listings => "Trade 2 Listings"
     }
 }
 
@@ -25,6 +27,8 @@ pub struct WealthItemEntry {
     pub name: str
     @std.Json(omit_empty: true) pub base_type: Option<str> = .None
     pub quantity: u64 = 1
+    @std.Json(omit_empty: true) pub listed_amount: Option<f64> = .None
+    @std.Json(omit_empty: true) pub listed_currency: Option<str> = .None
     pub unit_divine_value: f64 = 0.0
     pub unit_exalted_value: f64 = 0.0
     pub unit_chaos_value: f64 = 0.0
@@ -55,6 +59,7 @@ pub struct WealthSnapshot {
     pub total_exalted_value: f64 = 0.0
     pub total_chaos_value: f64 = 0.0
     pub unvalued_item_count: u64 = 0
+    pub truncated: bool = false
     pub tabs: Vec<WealthTabSummary> = []
 }
 
@@ -247,7 +252,17 @@ pub fn wealth_store_save_to_path_private(
     .Ok(())
 }
 
-/// Loads, appends (bounded to `MAX_WEALTH_SNAPSHOTS`), and saves atomically via `NativeFs`.
+priv fn trim_wealth_history_to_bytes(mut history: WealthHistory, max_bytes: u64) {
+    while history.snapshots.len() > 1 && std.json.encode(history).len() > max_bytes {
+        let next_snaps: Vec<WealthSnapshot> = Vec.with_capacity(history.snapshots.len() - 1)
+        for i in 1..history.snapshots.len() {
+            next_snaps.push(history.snapshots[i].clone())
+        }
+        history.snapshots = next_snaps
+    }
+}
+
+/// Loads, appends (bounded to `MAX_WEALTH_SNAPSHOTS` and `MAX_WEALTH_FILE_BYTES`), and saves atomically via `NativeFs`.
 pub fn wealth_store_append_league_private(
     league: str,
     move snapshot: WealthSnapshot,
@@ -259,6 +274,7 @@ pub fn wealth_store_append_league_private(
         league: league.clone()
         snapshots: bounded
     }
+    trim_wealth_history_to_bytes(mut updated, MAX_WEALTH_FILE_BYTES)
     wealth_store_save_to_path_private(path, updated)?
     .Ok(updated)
 }

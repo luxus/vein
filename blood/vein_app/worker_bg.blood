@@ -18,11 +18,15 @@ pub enum BgWorkerCmd {
     AutoRegisterChromeHost
     OpenUrl { url: str }
     SyncAccount { league: str }
+    SyncAccountListings { league: str, account_name: str, rates: vein_trade.ListingCurrencyRates }
+    SendToPwa { req: vein_trade.PwaPinnedItemRequest }
     LoadWealth { league: str }
     SaveWealthSnapshot { league: str, snapshot: vein_trade.WealthSnapshot }
     LoadNotes
     SaveNotes { text: str }
     LoadCheatSheetImage { path: str }
+    PersistRecentCheck { record: vein_trade.RecentCheckRecord }
+    GenerateMcpAuthToken
     Shutdown
 }
 
@@ -159,6 +163,7 @@ priv fn bg_request_ml_estimate(
     raw_text: str,
     league: str,
     seq: u64,
+    api_token: Option<str>,
     mut ml_cooldown_until: u64,
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
@@ -170,6 +175,7 @@ priv fn bg_request_ml_estimate(
         return
     }
     let client = vein_trade.StashSageClient.new()
+    client.api_token = api_token.clone()
     match client.predict(raw_text, league) {
         .Ok(estimate) => {
             let _ = emit_worker_event(ev_tx, wake_tok, .MlEstimateLoaded { seq, state: .Ready { estimate: estimate.clone() } })
@@ -265,6 +271,124 @@ priv fn bg_sync_account(creds: vein_trade.TradeCredentials, ev_tx: std.sync.Sink
     let _ = emit_worker_event(ev_tx, wake_tok, .AccountSynced { state, meta, status, toast })
 }
 
+priv fn bg_send_to_pwa(
+    creds: vein_trade.TradeCredentials,
+    req: vein_trade.PwaPinnedItemRequest,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { http.Client, vein_platform.LinuxNative } {
+    let client = vein_trade.StashSageClient.new()
+    client.api_token = creds.vein_api_token.clone()
+    match client.send_pinned_item(req) {
+        .Ok(()) => {
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Sent to Phone" })
+        }
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Send to Phone failed: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Send to Phone failed" })
+        }
+    }
+}
+
+priv fn bg_persist_and_upload_listings(
+    creds: vein_trade.TradeCredentials,
+    league: str,
+    res: vein_trade.AccountListingSyncResult,
+    eff_rates: vein_trade.ListingCurrencyRates,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+    let now_unix = vein_trade.now_unix_secs()
+    let snap = vein_trade.wealth_snapshot_from_account_listings(league, now_unix, res, eff_rates)
+    let count = res.items.len()
+    let tab_count = snap.tabs.len()
+    let trunc_note = if res.truncated { " of ${res.total_reported} (partial)" } else { "" }
+    let sold_events: Vec<vein_trade.SoldListingEvent> = []
+    if !res.truncated {
+        if vein_trade.wealth_store_load_league(league) is .Ok(prev_hist) {
+            let p_n = prev_hist.snapshots.len()
+            if p_n > 0 {
+                sold_events = vein_trade.diff_sold_listings(prev_hist.snapshots[p_n - 1], snap, now_unix)
+            }
+        }
+    }
+    if vein_trade.stash_db_persist_sync(res, sold_events.view_of(), eff_rates, now_unix) is .Err(db_err) {
+        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "stash.sqlite persist warning: ${std.text.show(db_err)}" })
+    }
+    if creds.vein_api_token is .Some(_) {
+        let pwa = vein_trade.StashSageClient.new()
+        pwa.api_token = creds.vein_api_token.clone()
+        if pwa.ping_presence("desktop") is .Err(err) {
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Presence ping warning: ${std.text.show(err)}" })
+        }
+        if !sold_events.is_empty() && (pwa.upload_sold_events(sold_events.view_of()) is .Err(err)) {
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Sold event upload warning: ${std.text.show(err)}" })
+        }
+    }
+    match vein_trade.wealth_store_append_league_private(league, move snap) {
+        .Ok(history) => {
+            let sold_note = if sold_events.is_empty() { "" } else { " · ${sold_events.len()} sold/unlisted" }
+            let status = "Synced ${count}${trunc_note} item(s) across ${tab_count} tab(s)${sold_note} for ${res.account_name}"
+            let toast = if res.truncated { "Synced ${count} item(s) (partial)" } else { "Synced ${count} listed item(s)${sold_note}" }
+            let _ = emit_worker_event(ev_tx, wake_tok, .WealthLoaded { history, status: status.clone() })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AccountListingsSynced { status, toast, sold_events })
+        }
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Listings wealth save failed: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AccountListingsSynced { status: "Save failed: $msg", toast: "Listings save failed", sold_events: [] })
+        }
+    }
+}
+
+priv fn bg_sync_account_listings(
+    creds: vein_trade.TradeCredentials,
+    league: str,
+    account_name: str,
+    rates: vein_trade.ListingCurrencyRates,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+    let client = match vein_trade.TradeClient.new(creds.clone()) {
+        .Ok(c) => c
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Listings sync client error: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AccountListingsSynced { status: msg, toast: "Listings sync failed", sold_events: [] })
+            return
+        }
+    }
+    let clean_account = vein_trade.sanitize_trade_account_name(account_name)
+    if clean_account.is_empty() {
+        match vein_trade.fetch_account_profile_name(mut client, creds) {
+            .Ok(detected) => clean_account = detected
+            .Err(err) => {
+                let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Account profile auto-detect failed: ${std.text.show(err)}" })
+                let _ = emit_worker_event(ev_tx, wake_tok, .AccountListingsSynced { status: "Enter account name or connect POESESSID", toast: "Account name required", sold_events: [] })
+                return
+            }
+        }
+    }
+    let eff_rates = if rates.divine_to_exalt <= 0.0 && rates.chaos_to_exalt <= 0.0 && rates.vaal_to_exalt <= 0.0 {
+        match vein_trade.economy_cache_load_for_league(league) {
+            .Ok(.Some(eco)) => eco.listing_currency_rates()
+            _ => rates
+        }
+    } else {
+        rates
+    }
+    let cached_by_id = vein_trade.stash_db_load_listings_map(league)
+    match vein_trade.sync_account_listings(mut client, league, clean_account, vein_trade.DEFAULT_ACCOUNT_SYNC_MAX_ITEMS, cached_by_id) {
+        .Ok(res) => bg_persist_and_upload_listings(creds, league, res, eff_rates, ev_tx, wake_tok)
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Listings sync failed: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .AccountListingsSynced { status: msg, toast: "Listings sync failed", sold_events: [] })
+        }
+    }
+}
+
 priv fn bg_load_cheat_sheet_image(path: str, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Fs, std.sys.Clock, vein_platform.LinuxNative } {
     let clean = path.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
     if clean.is_empty() || clean.len() > vein_platform.MAX_PINNED_IMAGE_PATH_BYTES {
@@ -295,6 +419,9 @@ priv fn bg_emit_creds_updated(next: vein_trade.TradeCredentials, status: str, to
         poesessid: (next.poesessid ?? "").clone()
         cf: (next.cf_clearance ?? "").clone()
         ua: next.user_agent.clone()
+        vein_token: (next.vein_api_token ?? "").clone()
+        typesafe_key: (next.typesafe_api_key ?? "").clone()
+        mcp_token: (next.mcp_auth_token ?? "").clone()
         status: status.clone()
         toast: toast.clone()
     })
@@ -334,12 +461,32 @@ priv fn bg_save_creds(mut creds: vein_trade.TradeCredentials, mut next: vein_tra
     }
 }
 
+priv fn merge_preserved_keys(mut next: vein_trade.TradeCredentials, prev: vein_trade.TradeCredentials) -> bool {
+    let restored = false
+    if next.vein_api_token is .None && prev.vein_api_token is .Some(_) {
+        next.vein_api_token = prev.vein_api_token.clone()
+        restored = true
+    }
+    if next.typesafe_api_key is .None && prev.typesafe_api_key is .Some(_) {
+        next.typesafe_api_key = prev.typesafe_api_key.clone()
+        restored = true
+    }
+    if next.mcp_auth_token is .None && prev.mcp_auth_token is .Some(_) {
+        next.mcp_auth_token = prev.mcp_auth_token.clone()
+        restored = true
+    }
+    restored
+}
+
 priv fn bg_handle_creds_cmd(move cmd: BgWorkerCmd, mut creds: vein_trade.TradeCredentials, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Env, vein_platform.LinuxNative, vein_trade.NativeFs } {
     match move cmd {
         .SaveCredentials { creds: next } => bg_save_creds(mut creds, mut next, ev_tx, wake_tok)
         .PasteCurl { raw } => match vein_trade.parse_curl_credentials(raw) {
             .Ok(parsed) => {
                 parsed.source = .Some("manual")
+                parsed.vein_api_token = creds.vein_api_token.clone()
+                parsed.typesafe_api_key = creds.typesafe_api_key.clone()
+                parsed.mcp_auth_token = creds.mcp_auth_token.clone()
                 let _ = vein_trade.save_default(parsed)
                 creds = parsed.clone()
                 bg_emit_creds_updated(parsed, "Imported from cURL (mode 0600)", "Session imported from cURL", ev_tx, wake_tok)
@@ -348,6 +495,9 @@ priv fn bg_handle_creds_cmd(move cmd: BgWorkerCmd, mut creds: vein_trade.TradeCr
         }
         .ReloadCredentials => {
             let next = load_credentials_or_default()
+            if next.source is .Some("chrome_sync") && merge_preserved_keys(mut next, creds) {
+                let _ = vein_trade.save_default(next)
+            }
             creds = next.clone()
             let has = if next.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
             bg_emit_creds_updated(next, if has { "Session reloaded (mode 0600)" } else { "No POESESSID stored" }, if has { "Credentials reloaded" } else { "No credentials found" }, ev_tx, wake_tok)
@@ -429,6 +579,50 @@ priv fn bg_handle_updates_cmd(move cmd: BgWorkerCmd, ev_tx: std.sync.Sink<Worker
     }
 }
 
+priv fn bg_persist_recent_check(
+    mut record: vein_trade.RecentCheckRecord,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, vein_platform.LinuxNative } {
+    if record.raw_text.trim().is_empty() {
+        return
+    }
+    if record.checked_at <= 0 {
+        record.checked_at = vein_trade.now_unix_secs().to_i64()
+    }
+    if vein_trade.stash_db_persist_recent_check(record) is .Err(err) {
+        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Recent check db save failed: ${std.text.show(err)}" })
+    }
+}
+
+priv fn bg_generate_mcp_token(
+    mut creds: vein_trade.TradeCredentials,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Env, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
+    let tok = match vein_trade.generate_mcp_auth_token() {
+        .Ok(t) => t
+        .Err(err) => {
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP token generation failed: $err" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "MCP token generation failed" })
+            return
+        }
+    }
+    let next = creds.clone()
+    next.mcp_auth_token = .Some(tok)
+    match vein_trade.save_default(next) {
+        .Ok(_) => {
+            creds = next.clone()
+            bg_emit_creds_updated(next, "MCP token generated (mode 0600)", "MCP token generated", ev_tx, wake_tok)
+        }
+        .Err(err) => {
+            let msg = std.text.show(err)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Save MCP token failed: $msg" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Save MCP token failed: $msg" })
+        }
+    }
+}
+
 /// Background worker loop: handles icons, economy sync, item history, updater, Chrome host,
 /// credentials/settings persistence, account character/filter sync, and wealth snapshots off the interactive lane.
 pub fn run_bg_worker_loop(
@@ -439,7 +633,7 @@ pub fn run_bg_worker_loop(
     watcher_wake_tok: u64,
     initial_creds: vein_trade.TradeCredentials,
     initial_rules_preset: str,
-) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
+) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
     let creds = initial_creds.clone()
     let active_preset = vein_platform.normalize_rules_preset(initial_rules_preset)
     let icon_mem = vein_trade.IconMemoryCache.new()
@@ -455,7 +649,7 @@ pub fn run_bg_worker_loop(
             .RefreshEconomy { league, force } => bg_refresh_economy(creds, league, force, ev_tx, wake_tok)
             .FetchIcons { urls } => bg_fetch_icons(mut icon_mem, urls.view_of(), ev_tx, wake_tok)
             .FetchItemHistory { item_id, item_name, league, currency } => bg_fetch_item_history(item_id, item_name, league, currency, ev_tx, wake_tok)
-            .RequestMlEstimate { raw_text, league, seq } => bg_request_ml_estimate(raw_text, league, seq, mut ml_cooldown_until, ev_tx, wake_tok)
+            .RequestMlEstimate { raw_text, league, seq } => bg_request_ml_estimate(raw_text, league, seq, creds.vein_api_token, mut ml_cooldown_until, ev_tx, wake_tok)
             .SaveSettings { settings } => bg_save_settings(settings, mut active_preset, hotkey_tx, ev_tx, wake_tok, watcher_wake_tok)
             .SaveCredentials { creds: next } => bg_save_creds(mut creds, mut next, ev_tx, wake_tok)
             .PasteCurl { raw } => bg_handle_creds_cmd(.PasteCurl { raw }, mut creds, ev_tx, wake_tok)
@@ -464,11 +658,17 @@ pub fn run_bg_worker_loop(
                 let _ = league
                 bg_sync_account(creds, ev_tx, wake_tok)
             }
+            .SyncAccountListings { league, account_name, rates } => {
+                bg_sync_account_listings(creds, league, account_name, rates, ev_tx, wake_tok)
+            }
+            .SendToPwa { req } => bg_send_to_pwa(creds, req, ev_tx, wake_tok)
             .LoadNotes => bg_handle_notes_wealth_cmd(.LoadNotes, ev_tx, wake_tok)
             .SaveNotes { text } => bg_handle_notes_wealth_cmd(.SaveNotes { text }, ev_tx, wake_tok)
             .LoadCheatSheetImage { path } => bg_handle_notes_wealth_cmd(.LoadCheatSheetImage { path }, ev_tx, wake_tok)
             .LoadWealth { league } => bg_handle_notes_wealth_cmd(.LoadWealth { league }, ev_tx, wake_tok)
             .SaveWealthSnapshot { league, snapshot } => bg_handle_notes_wealth_cmd(.SaveWealthSnapshot { league, snapshot }, ev_tx, wake_tok)
+            .PersistRecentCheck { record } => bg_persist_recent_check(mut record, ev_tx, wake_tok)
+            .GenerateMcpAuthToken => bg_generate_mcp_token(mut creds, ev_tx, wake_tok)
             other => bg_handle_updates_cmd(move other, ev_tx, wake_tok)
         }
     }

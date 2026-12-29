@@ -45,28 +45,23 @@ pub struct MlEstimate {
 }
 
 /// HTTPS client calling Vein's server-side StashSage proxy on `vein.luxus.ai`.
-/// Holds zero API keys; secrets remain strictly inside the Cloudflare Worker.
+/// Holds zero upstream keys; only the user's optional revocable `vein_...` API token.
 pub struct StashSageClient {
     pub base_url: str
     pub allow_loopback_http: bool
+    pub api_token: Option<str> = .None
 }
 
 pub fn StashSageClient.new() -> StashSageClient {
     StashSageClient {
         base_url: DEFAULT_ML_BASE_URL
         allow_loopback_http: false
+        api_token: .None
     }
 }
 
-priv fn format_exalt_whole(value: f64) -> str {
-    if !std.f64.is_finite(value) || value < 0.0 {
-        return "0"
-    }
-    let rounded = std.f64.round(value).to_u64()
-    "$rounded"
-}
-
-priv fn format_one_decimal(value: f64) -> str {
+/// Formats a non-negative floating-point value rounded to one decimal place.
+pub fn format_one_decimal(value: f64) -> str {
     if !std.f64.is_finite(value) || value < 0.0 {
         return "0.0"
     }
@@ -74,17 +69,6 @@ priv fn format_one_decimal(value: f64) -> str {
     let whole = scaled / 10u64
     let frac = scaled % 10u64
     "$whole.$frac"
-}
-
-/// Formats the headline ML estimate using response-scoped conversion rates.
-pub fn MlEstimate.headline_price_label(est: MlEstimate) -> str {
-    let ex_s = format_exalt_whole(est.predicted_exalts)
-    if est.divine_to_exalt > 0.0 && est.predicted_exalts >= est.divine_to_exalt * 0.8 {
-        let div_val = est.predicted_exalts / est.divine_to_exalt
-        let div_s = format_one_decimal(div_val)
-        return "${div_s}d (${ex_s}e)"
-    }
-    "${ex_s}e"
 }
 
 priv fn ml_read_str(cur: std.json.Cursor, mut out: str) {
@@ -253,6 +237,13 @@ pub fn StashSageClient.predict(
         ("User-Agent", DEFAULT_USER_AGENT),
         ("Accept", "application/json"),
     ]
+    if client.api_token is .Some(raw_tok) {
+        let tok = raw_tok.trim()
+        if !tok.is_empty() {
+            validate_header_value("Authorization", tok)?
+            headers.push(("Authorization", "Bearer $tok"))
+        }
+    }
     let resp = send(Request {
         method: "POST"
         url: url

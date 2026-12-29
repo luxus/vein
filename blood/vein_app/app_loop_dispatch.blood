@@ -4,16 +4,35 @@ priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_positi
     if is_pure_currency(check) {
         return if is_results_expanded(check) { (560.0, 540.0) } else { (520.0, 275.0) }
     }
+    let ml_extra_h: f32 = match check.ml_estimate {
+        .Idle => 0.0
+        .Ready { estimate } => if !estimate.knn_note.trim().is_empty() { 132.0 } else { 78.0 }
+        _ => 48.0
+    }
+    let ai_extra_h: f32 = match check.ai_triage {
+        .Idle => 0.0
+        .Ready { .. } => 88.0
+        _ => 44.0
+    }
+    let extra_h = ml_extra_h + ai_extra_h
+    let ml_extra_w: f32 = match check.ml_estimate {
+        .Ready { .. } => 48.0
+        _ => 0.0
+    }
     if !is_results_expanded(check) {
-        return if check.economy is .Some(_) { (620.0, 580.0) } else { (560.0, 560.0) }
+        return if check.economy is .Some(_) {
+            (620.0 + ml_extra_w, 580.0 + extra_h)
+        } else {
+            (560.0 + ml_extra_w, 560.0 + extra_h)
+        }
     }
     let pos = vein_platform.normalize_results_position(results_position)
     if pos == "bottom" {
-        (620.0, 780.0)
+        (620.0 + ml_extra_w, 780.0 + extra_h)
     } else if check.economy is .Some(_) {
-        (940.0, 580.0)
+        (940.0, 580.0 + extra_h)
     } else {
-        (920.0, 560.0)
+        (920.0, 560.0 + extra_h)
     }
 }
 
@@ -55,16 +74,54 @@ priv fn collect_check_icon_urls(check: vein_overlay.ActiveCheck, icons: IconGpuS
     fetch_urls
 }
 
+priv fn maybe_dispatch_auto_triage(
+    mut model: Model,
+    mut check: vein_overlay.ActiveCheck,
+    ai_tx: std.sync.Sink<AiWorkerCmd>,
+) {
+    if !vein_overlay.is_item_triage_eligible(check) {
+        return
+    }
+    let is_triage_mode = model.settings.auto_search_mode == "triage"
+    let ai_mode = vein_platform.normalize_ai_triage_mode(model.settings.ai_triage_mode)
+    if ai_mode == "off" && !is_triage_mode {
+        return
+    }
+    if !is_triage_mode && ai_mode != "auto" {
+        return
+    }
+    let has_key = !model.creds_typesafe_key.trim().is_empty() || model.has_typesafe_env_key
+    if !has_key {
+        if is_triage_mode {
+            check.ai_triage = .NeedsKey
+        }
+        return
+    }
+    check.ai_triage = .Loading
+    model.ai_request_seq += 1
+    let endpoint_url = model.settings.ai_triage_url.clone()
+    let model_name = model.settings.ai_triage_model.clone()
+    let _ = ai_tx.try_send(.TriageItem {
+        input: vein_overlay.build_jev_triage_input(check)
+        url: endpoint_url.clone()
+        model: model_name.clone()
+        cache_key: "$endpoint_url\n$model_name\n${check.league}\n${check.raw_text}"
+        seq: model.ai_request_seq
+    })
+}
+
 priv fn apply_checked_item_event(
     mut model: Model,
     move check: vein_overlay.ActiveCheck,
     seq: u64,
     cmd_tx: std.sync.Sink<WorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
+    ai_tx: std.sync.Sink<AiWorkerCmd>,
     now_ms: u64,
     mut pending_deadline_ms: Option<u64>,
     mut mini_toast_deadline_ms: Option<u64>,
     mut is_visible: bool,
+    mut remap_monitor_requested: bool,
 ) {
     if seq < model.active_request_seq {
         return
@@ -84,7 +141,7 @@ priv fn apply_checked_item_event(
     let browser_url = check.browser_url()
     let next_seq = model.active_request_seq + 1
     model.active_request_seq = next_seq
-    if check.is_pure_currency() || model.settings.auto_search_mode == "manual" {
+    if check.is_pure_currency() || model.settings.auto_search_mode == "manual" || model.settings.auto_search_mode == "triage" {
         check.outcome = .ManualReady { browser_url }
         pending_deadline_ms = .None
     } else if model.settings.auto_search_mode == "instant" {
@@ -103,18 +160,86 @@ priv fn apply_checked_item_event(
         check.outcome = .Waiting { delay_ms: delay, browser_url }
         pending_deadline_ms = .Some(now_ms + delay)
     }
+    maybe_dispatch_auto_triage(mut model, mut check, ai_tx)
     model.screen = .Popup
     model.popup_hovered_listing = .None
     model.popup_listing_cursor = 0
     let hist_check = check.clone()
     model.phase = .Active { check }
     record_check_history(mut model, hist_check)
+    emit_persist_recent_check(hist_check, bg_tx)
     if !is_visible {
         is_visible = true
+    } else {
+        remap_monitor_requested = true
     }
 }
 
-priv fn apply_search_completed_event(mut model: Model, seq: u64, move outcome: vein_overlay.SearchOutcome, search_ms: u64) {
+priv fn rarity_label(rarity: Option<vein_core.Rarity>) -> str {
+    match rarity {
+        .Some(.Normal) => "Normal"
+        .Some(.Magic) => "Magic"
+        .Some(.Rare) => "Rare"
+        .Some(.Unique) => "Unique"
+        .Some(.Currency) => "Currency"
+        .Some(.Gem) => "Gem"
+        .Some(.DivinationCard) => "DivinationCard"
+        .Some(.Quest) => "Quest"
+        _ => ""
+    }
+}
+
+priv fn emit_persist_recent_check(check: vein_overlay.ActiveCheck, bg_tx: std.sync.Sink<BgWorkerCmd>) {
+    if check.raw_text.trim().is_empty() {
+        return
+    }
+    let listing_count: i64 = match check.outcome {
+        .Results { result } => result.total.to_i64()
+        _ => 0i64
+    }
+    let (ai_verdict, ai_craft_action, ai_archetype): (str, str, str) = match check.ai_triage {
+        .Ready { triage } => {
+            let pct = std.f64.round(triage.sellable_prob * 100.0).to_i64()
+            let verdict = if triage.value_label.trim().is_empty() {
+                "$pct%"
+            } else {
+                "${triage.value_label} ($pct%)"
+            }
+            (verdict, triage.craft_action.clone(), triage.archetype.clone())
+        }
+        _ => ("", "", "")
+    }
+    let ilvl = match check.item.item_level {
+        .Some(n) => n.to_i64()
+        .None => 0i64
+    }
+    let record = vein_trade.RecentCheckRecord {
+        item_hash: vein_trade.recent_check_hash(check.league, check.raw_text)
+        league: check.league.clone()
+        item_name: history_entry_title(check.item)
+        base_type: check.item.base_type.clone() ?? ""
+        item_class: check.item.item_class.clone()
+        rarity: rarity_label(check.item.rarity)
+        ilvl: ilvl
+        price_label: history_price_label(check)
+        listing_count: listing_count
+        trade_url: check.browser_url()
+        ai_verdict: ai_verdict
+        ai_craft_action: ai_craft_action
+        ai_archetype: ai_archetype
+        raw_text: check.raw_text.clone()
+        checked_at: 0i64
+    }
+    let _ = bg_tx.try_send(.PersistRecentCheck { record })
+}
+
+priv fn apply_search_completed_event(
+    mut model: Model,
+    seq: u64,
+    move outcome: vein_overlay.SearchOutcome,
+    search_ms: u64,
+    bg_tx: std.sync.Sink<BgWorkerCmd>,
+) {
     if seq != model.active_request_seq {
         return
     }
@@ -127,6 +252,7 @@ priv fn apply_search_completed_event(mut model: Model, seq: u64, move outcome: v
         _ => {}
     }
     let next = check.clone()
+    let has_results = outcome is .Results { .. }
     next.outcome = outcome
     next.search_ms = .Some(search_ms)
     model.popup_hovered_listing = .None
@@ -134,6 +260,9 @@ priv fn apply_search_completed_event(mut model: Model, seq: u64, move outcome: v
     let hist_next = next.clone()
     model.phase = .Active { check: next }
     update_active_history(mut model, hist_next)
+    if has_results {
+        emit_persist_recent_check(hist_next, bg_tx)
+    }
 }
 
 priv fn apply_economy_loaded_event(
@@ -199,6 +328,9 @@ priv struct CredsUpdatePayload {
     pub poesessid: str
     pub cf: str
     pub ua: str
+    pub vein_token: str
+    pub typesafe_key: str
+    pub mcp_token: str
     pub status: str
     pub toast: str
 }
@@ -207,20 +339,34 @@ priv fn apply_credentials_updated_event(
     mut model: Model,
     p: CredsUpdatePayload,
     cmd_tx: std.sync.Sink<WorkerCmd>,
+    ai_tx: std.sync.Sink<AiWorkerCmd>,
+    mcp_tx: std.sync.Sink<McpWorkerCmd>,
 ) {
     model.has_poesessid = p.has_poesessid
     model.creds_from_chrome_sync = p.from_chrome_sync
     model.creds_poesessid = p.poesessid.clone()
     model.creds_cf = p.cf.clone()
+    model.creds_vein_token = p.vein_token.clone()
+    model.creds_typesafe_key = p.typesafe_key.clone()
+    model.creds_mcp_token = p.mcp_token.clone()
+    if !p.typesafe_key.trim().is_empty() {
+        model.has_typesafe_env_key = true
+    }
     model.creds_ua = p.ua.clone()
     model.creds_status = p.status.clone()
     model.toast = p.toast.clone()
+    let ts_opt = vein_platform.opt_non_empty(p.typesafe_key)
+    let mcp_opt = vein_platform.opt_non_empty(p.mcp_token)
     let synced_creds = vein_trade.TradeCredentials {
-        poesessid: if p.poesessid.trim().is_empty() { .None } else { .Some(p.poesessid.trim().clone()) }
-        cf_clearance: if p.cf.trim().is_empty() { .None } else { .Some(p.cf.trim().clone()) }
+        poesessid: vein_platform.opt_non_empty(p.poesessid)
+        cf_clearance: vein_platform.opt_non_empty(p.cf)
         user_agent: p.ua.clone()
         source: .Some(if p.from_chrome_sync { "chrome_sync" } else { "manual" })
+        vein_api_token: vein_platform.opt_non_empty(p.vein_token)
+        typesafe_api_key: ts_opt.clone()
+        mcp_auth_token: mcp_opt.clone()
     }
+    send_creds_updates(ai_tx, mcp_tx, model.settings, ts_opt, mcp_opt)
     let _ = cmd_tx.try_send(.UpdateCreds { creds: synced_creds })
 }
 
@@ -252,6 +398,14 @@ priv fn apply_worker_event_misc(
             model.account_status = status
             if !toast.is_empty() { model.toast = toast }
         }
+        .AccountListingsSynced { status, toast, sold_events } => {
+            model.account_listings_syncing = false
+            model.account_listings_status = status
+            if !sold_events.is_empty() {
+                model.sold_events = sold_events
+            }
+            if !toast.is_empty() { model.toast = toast }
+        }
         .WealthLoaded { history, status } => {
             model.wealth_history = history
             if !status.is_empty() { model.diag_log.push(status) }
@@ -280,39 +434,72 @@ priv fn apply_worker_event_misc(
             if !toast.is_empty() { model.toast = toast }
         }
         .DiagLog { line } => model.diag_log.push(line)
+        .McpStatusUpdated { running, url, status, error } => {
+            model.mcp_running = running
+            model.mcp_url = url
+            model.mcp_status = status
+            model.mcp_error = error
+        }
         .Toast { text } => model.toast = text
         _ => {}
     }
     false
 }
 
+priv fn apply_copy_failed_event(
+    detail: str,
+    mut model: Model,
+    now_ms: u64,
+    mut rt: LoopRuntime,
+) {
+    rt.copy_in_flight = false
+    rt.pending_deadline_ms = .None
+    model.diag_log.push("CopyFailed: $detail")
+    model.screen = .Popup
+    model.phase = .NoItem { detail: detail.clone() }
+    rt.mini_toast_deadline_ms = .Some(now_ms + 1800)
+    if !rt.is_visible {
+        rt.is_visible = true
+    } else {
+        rt.remap_monitor_requested = true
+    }
+}
+
+priv fn apply_leagues_loaded_event(
+    leagues: Vec<str>,
+    error: str,
+    mut model: Model,
+) {
+    model.loading_leagues = false
+    if error.is_empty() {
+        model.leagues = leagues.clone()
+        model.toast = "Loaded ${model.leagues.len()} leagues"
+    } else {
+        model.diag_log.push("Leagues error: $error")
+        model.toast = "Failed to load leagues: $error"
+    }
+}
+
 priv fn apply_one_worker_event(
     move ev: WorkerEvent,
     mut model: Model,
     mut sh: ui.Window,
-    cmd_tx: std.sync.Sink<WorkerCmd>,
-    bg_tx: std.sync.Sink<BgWorkerCmd>,
+    ch: LoopChannels,
     now_ms: u64,
     mut rt: LoopRuntime,
     mut settings_reloaded: bool,
 ) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+    let cmd_tx = ch.cmd_tx
+    let bg_tx = ch.bg_tx
+    let ai_tx = ch.ai_tx
+    let mcp_tx = ch.mcp_tx
     match move ev {
         .ItemChecked { check, seq } | .CopiedItemReady { check, seq } => {
             rt.copy_in_flight = false
-            apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible)
+            apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, ai_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible, mut rt.remap_monitor_requested)
         }
-        .CopyFailed { detail } => {
-            rt.copy_in_flight = false
-            rt.pending_deadline_ms = .None
-            model.diag_log.push("CopyFailed: $detail")
-            model.screen = .Popup
-            model.phase = .NoItem { detail }
-            rt.mini_toast_deadline_ms = .Some(now_ms + 1800)
-            if !rt.is_visible {
-                rt.is_visible = true
-            }
-        }
-        .SearchCompleted { seq, outcome, search_ms } => apply_search_completed_event(mut model, seq, move outcome, search_ms)
+        .CopyFailed { detail } => apply_copy_failed_event(detail, mut model, now_ms, mut rt)
+        .SearchCompleted { seq, outcome, search_ms } => apply_search_completed_event(mut model, seq, move outcome, search_ms, bg_tx)
         .TravelUpdated { status, toast } => {
             if model.phase is .Active { check } {
                 let next = check.clone()
@@ -321,16 +508,7 @@ priv fn apply_one_worker_event(
             }
             model.toast = toast
         }
-        .LeaguesLoaded { leagues, error } => {
-            model.loading_leagues = false
-            if error.is_empty() {
-                model.leagues = leagues
-                model.toast = "Loaded ${model.leagues.len()} leagues"
-            } else {
-                model.diag_log.push("Leagues error: $error")
-                model.toast = "Failed to load leagues: $error"
-            }
-        }
+        .LeaguesLoaded { leagues, error } => apply_leagues_loaded_event(leagues, error, mut model)
         .EconomyLoaded { snapshot, status } => apply_economy_loaded_event(mut model, move snapshot, status, cmd_tx, bg_tx)
         .EconomyStatus { status } => model.economy_status = status
         .StatDbUpdated { db } => { let _ = cmd_tx.try_send(.UpdateStatDb { db }) }
@@ -356,8 +534,23 @@ priv fn apply_one_worker_event(
                 }
             }
         }
-        .CredentialsUpdated { has_poesessid, from_chrome_sync, poesessid, cf, ua, status, toast } => {
-            apply_credentials_updated_event(mut model, CredsUpdatePayload { has_poesessid, from_chrome_sync, poesessid, cf, ua, status, toast }, cmd_tx)
+        .AiTriageLoaded { seq, state } => {
+            if seq == model.ai_request_seq {
+                if model.phase is .Active { check } {
+                    let next = check.clone()
+                    let is_ready = state is .Ready { .. }
+                    next.apply_ai_triage(state)
+                    let hist_next = next.clone()
+                    model.phase = .Active { check: next }
+                    update_active_history(mut model, hist_next)
+                    if is_ready {
+                        emit_persist_recent_check(hist_next, bg_tx)
+                    }
+                }
+            }
+        }
+        .CredentialsUpdated { has_poesessid, from_chrome_sync, poesessid, cf, ua, vein_token, typesafe_key, mcp_token, status, toast } => {
+            apply_credentials_updated_event(mut model, CredsUpdatePayload { has_poesessid, from_chrome_sync, poesessid, cf, ua, vein_token, typesafe_key, mcp_token, status, toast }, cmd_tx, ai_tx, mcp_tx)
         }
         other => return apply_worker_event_misc(move other, mut model, mut sh, cmd_tx, bg_tx, mut rt, mut settings_reloaded)
     }
@@ -394,10 +587,8 @@ priv fn dispatch_due_pending_search(
 
 priv fn apply_worker_events(
     mut model: Model,
-    ev_rx: std.sync.Channel<WorkerEvent>,
+    ch: LoopChannels,
     mut sh: ui.Window,
-    cmd_tx: std.sync.Sink<WorkerCmd>,
-    bg_tx: std.sync.Sink<BgWorkerCmd>,
     mut rt: LoopRuntime,
     mut settings_reloaded: bool,
 ) -> (bool, bool) needs { ui.WindowHost, std.sys.Clock, vein_platform.WindowsNative } {
@@ -405,17 +596,17 @@ priv fn apply_worker_events(
     let should_quit = false
     let now_ms = std.sys.Clock.now() / 1_000_000
     loop {
-        match ev_rx.try_recv() {
+        match ch.ev_ch.try_recv() {
             .Err(_) => break
             .Ok(ev) => {
                 changed = true
-                if apply_one_worker_event(move ev, mut model, mut sh, cmd_tx, bg_tx, now_ms, mut rt, mut settings_reloaded) {
+                if apply_one_worker_event(move ev, mut model, mut sh, ch, now_ms, mut rt, mut settings_reloaded) {
                     should_quit = true
                 }
             }
         }
     }
-    if dispatch_due_pending_search(mut model, cmd_tx, now_ms, mut rt.pending_deadline_ms) {
+    if dispatch_due_pending_search(mut model, ch.cmd_tx, now_ms, mut rt.pending_deadline_ms) {
         changed = true
     }
     (changed, should_quit)

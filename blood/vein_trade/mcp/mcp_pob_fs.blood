@@ -1,0 +1,274 @@
+namespace vein_trade
+
+priv const MCP_MAX_POB_SCAN_DEPTH: u64 = 3
+priv const MCP_MAX_POB_FILES: u64 = 128
+
+priv fn push_unique_existing_dir(path: str, mut seen: Set<str>, mut out: Vec<str>) needs { std.sys.Fs } {
+    let trimmed = path.trim()
+    if trimmed.is_empty() || seen.contains(trimmed) {
+        return
+    }
+    if mcp_is_dir(trimmed) {
+        let _ = seen.insert(trimmed.clone())
+        out.push(trimmed.clone())
+    }
+}
+
+priv fn init_default_dirs(explicit_dir: str, env_var: str, mut seen: Set<str>, mut out: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let explicit = explicit_dir.trim()
+    if !explicit.is_empty() {
+        push_unique_existing_dir(explicit, mut seen, mut out)
+        return true
+    }
+    if std.sys.Env.var(env_var) is .Some(env_dir) {
+        push_unique_existing_dir(env_dir, mut seen, mut out)
+    }
+    false
+}
+
+priv fn pob_default_dirs(explicit_dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    if init_default_dirs(explicit_dir, "VEIN_POB_BUILDS_DIR", mut seen, mut out) {
+        return out
+    }
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var("USERPROFILE") is .Some(profile) {
+            push_unique_existing_dir(std.path.join(profile, "Documents/Path of Building (PoE2)/Builds"), mut seen, mut out)
+            push_unique_existing_dir(std.path.join(profile, "Documents/Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+        }
+        if std.sys.Env.var("APPDATA") is .Some(appdata) {
+            push_unique_existing_dir(std.path.join(appdata, "Path of Building (PoE2)/Builds"), mut seen, mut out)
+            push_unique_existing_dir(std.path.join(appdata, "Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+        }
+        return out
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        push_unique_existing_dir(std.path.join(home, "Documents/Path of Building (PoE2)/Builds"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, "Documents/Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, "Library/Application Support/Path of Building (PoE2)/Builds"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, "Library/Application Support/Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+    }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg_config) {
+        push_unique_existing_dir(std.path.join(xdg_config, "Path of Building (PoE2)/Builds"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(xdg_config, "Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+    } else if std.sys.Env.var("HOME") is .Some(home) {
+        push_unique_existing_dir(std.path.join(home, ".config/Path of Building (PoE2)/Builds"), mut seen, mut out)
+        push_unique_existing_dir(std.path.join(home, ".config/Path of Building Community (PoE2)/Builds"), mut seen, mut out)
+    }
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg_data) {
+        push_unique_existing_dir(std.path.join(xdg_data, "Path of Building (PoE2)/Builds"), mut seen, mut out)
+    } else if std.sys.Env.var("HOME") is .Some(home) {
+        push_unique_existing_dir(std.path.join(home, ".local/share/Path of Building (PoE2)/Builds"), mut seen, mut out)
+    }
+    out
+}
+
+priv fn pob_collect_xml_files(dir: str, rel_prefix: str, depth: u64, mut out: Vec<(str, str)>) needs { std.sys.Fs } {
+    if depth > MCP_MAX_POB_SCAN_DEPTH || out.len() >= MCP_MAX_POB_FILES {
+        return
+    }
+    let entries = (try std.sys.Fs.list(dir)).ok() ?? return
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for entry in entries {
+        if out.len() >= MCP_MAX_POB_FILES {
+            return
+        }
+        if entry.name.starts_with(".") {
+            continue
+        }
+        let full = std.path.join(dir, entry.name)
+        let rel = if rel_prefix.is_empty() { entry.name.clone() } else { "$rel_prefix/${entry.name}" }
+        match entry.kind {
+            .Dir => pob_collect_xml_files(full, rel, depth + 1, mut out)
+            .File => {
+                if std.text.ascii_lower_str(entry.name).ends_with(".xml") {
+                    out.push((rel, full))
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+priv fn stem_without_xml(file_name: str) -> str {
+    let base = mcp_basename_view(file_name).to_owned()
+    if std.text.ascii_lower_str(base).ends_with(".xml") && base.len() > 4 {
+        let s: view str = base[0..(base.len() - 4)]
+        return s.to_owned()
+    }
+    base
+}
+
+priv fn read_pob_xml_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = match (try std.sys.Fs.read_regular_bounded_nofollow(path, MCP_MAX_POB_XML_BYTES)) {
+        .Ok(b) => b
+        .Err(_) => return .Err("failed reading PoB2 build file: $path")
+    }
+    match (try std.text.from_utf8_slice(bytes.view_of())) {
+        .Ok(t) => .Ok(t)
+        .Err(_) => .Err("invalid UTF-8 in PoB2 build file: $path")
+    }
+}
+
+/// Lists local Path of Building 2 `.xml` character builds with class, ascendancy, level, and key stats.
+pub fn mcp_list_characters_text(builds_dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let dirs = pob_default_dirs(builds_dir)
+    let summaries: Vec<McpCharacterSummary> = []
+    for di in 0..dirs.len() {
+        let found: Vec<(str, str)> = []
+        pob_collect_xml_files(dirs[di], "", 0, mut found)
+        for fi in 0..found.len() {
+            let (rel_name, full_path) = found[fi]
+            if read_pob_xml_file(full_path) is .Ok(xml) {
+                let name = stem_without_xml(rel_name)
+                if parse_pob_xml(xml, name, "local_file", .Some(full_path.clone()), false) is .Ok(build) {
+                    summaries.push(McpCharacterSummary {
+                        name: build.name
+                        file_name: rel_name.clone()
+                        file_path: full_path.clone()
+                        class_name: build.class_name
+                        ascendancy: build.ascendancy
+                        level: build.level
+                        item_count: build.items.len()
+                        skill_group_count: build.skills.len()
+                        key_stats: build.key_stats
+                    })
+                }
+            }
+        }
+    }
+    let note: Option<str> = if summaries.is_empty() {
+        .Some("No local Path of Building 2 .xml builds found. Save a build in Path of Building (PoE2), pass builds_dir, or pass pob_code to get_character_items.")
+    } else {
+        .None
+    }
+    std.json.encode(McpCharacterListResponse {
+        builds_dirs: dirs
+        count: summaries.len()
+        characters: summaries
+        note: note
+    })
+}
+
+priv fn filter_and_encode_build(
+    mut build: McpCharacterBuild,
+    slot_filter: str,
+    include_skills: bool,
+) -> str {
+    let slot_lc = std.text.ascii_lower_str(slot_filter.trim())
+    if !slot_lc.is_empty() {
+        let kept: Vec<McpEquippedItem> = []
+        for i in 0..build.items.len() {
+            if std.text.ascii_lower_str(build.items[i].slot).contains(slot_lc) {
+                kept.push(build.items[i].clone())
+            }
+        }
+        build.items = kept
+    }
+    if !include_skills {
+        build.skills = []
+    }
+    std.json.encode(build)
+}
+
+/// Internal helper that decodes a raw PoB2 share code or XML string into character items JSON.
+priv fn mcp_character_items_from_code(
+    pob_code: str,
+    slot_filter: str,
+    include_unequipped: bool,
+    include_skills: bool,
+) -> Result<str, str> {
+    let trimmed = pob_code.trim()
+    let low = std.text.ascii_lower_str(trimmed)
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("pob2://") {
+        return .Err("vein-mcp is local/offline only; paste the raw PoB2 share code or save the .xml build in your local Path of Building (PoE2)/Builds folder")
+    }
+    let (xml, source) = if trimmed.starts_with("<") {
+        (trimmed.clone(), "xml")
+    } else {
+        (decode_pob_share_code(trimmed)?, "share_code")
+    }
+    let build = parse_pob_xml(xml, "Imported Build", source, .None, include_unequipped)?
+    .Ok(filter_and_encode_build(mut build, slot_filter, include_skills))
+}
+
+priv fn match_build_by_query(files: [(str, str)], q: str) -> Option<(str, str)> {
+    let q_lc = std.text.ascii_lower_str(q)
+    for i in 0..files.len() {
+        if stem_without_xml(files[i].0) == q {
+            return .Some(files[i].clone())
+        }
+    }
+    for i in 0..files.len() {
+        let stem_lc = std.text.ascii_lower_str(stem_without_xml(files[i].0))
+        let rel_lc = std.text.ascii_lower_str(files[i].0)
+        if stem_lc == q_lc || rel_lc == q_lc {
+            return .Some(files[i].clone())
+        }
+    }
+    for i in 0..files.len() {
+        let stem_lc = std.text.ascii_lower_str(stem_without_xml(files[i].0))
+        let rel_lc = std.text.ascii_lower_str(files[i].0)
+        if stem_lc.contains(q_lc) || rel_lc.contains(q_lc) {
+            return .Some(files[i].clone())
+        }
+    }
+    .None
+}
+
+priv fn list_build_stems(files: [(str, str)]) -> str {
+    let names: Vec<str> = []
+    for i in 0..files.len() {
+        names.push(stem_without_xml(files[i].0))
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn find_matching_build_file(files: [(str, str)], query: str) -> Result<(str, str), str> {
+    let q = query.trim()
+    if files.is_empty() {
+        return .Err("no local Path of Building 2 .xml builds found")
+    }
+    if q.is_empty() {
+        if files.len() == 1 {
+            return .Ok(files[0].clone())
+        }
+        return .Err("multiple builds found; pass character name or pob_code: ${list_build_stems(files)}")
+    }
+    if match_build_by_query(files, q) is .Some(found) {
+        return .Ok(found)
+    }
+    .Err("no build matched '$q'; available: ${list_build_stems(files)}")
+}
+
+/// Returns detailed character stats, equipped items, and skill gems from a local PoB2 build or share code.
+priv fn mcp_get_character_items_text(
+    character: str,
+    pob_code: str,
+    slot_filter: str,
+    include_unequipped: bool,
+    include_skills: bool,
+    builds_dir: str,
+) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    if !pob_code.trim().is_empty() {
+        return mcp_character_items_from_code(pob_code, slot_filter, include_unequipped, include_skills)
+    }
+    let char_trimmed = character.trim()
+    if !char_trimmed.is_empty() && mcp_is_file(char_trimmed) && std.text.ascii_lower_str(char_trimmed).ends_with(".xml") {
+        let xml = read_pob_xml_file(char_trimmed)?
+        let name = stem_without_xml(char_trimmed)
+        let build = parse_pob_xml(xml, name, "local_file", .Some(char_trimmed.clone()), include_unequipped)?
+        return .Ok(filter_and_encode_build(mut build, slot_filter, include_skills))
+    }
+    let dirs = pob_default_dirs(builds_dir)
+    let all_files: Vec<(str, str)> = []
+    for di in 0..dirs.len() {
+        pob_collect_xml_files(dirs[di], "", 0, mut all_files)
+    }
+    let (rel_name, full_path) = find_matching_build_file(all_files.view_of(), char_trimmed)?
+    let xml = read_pob_xml_file(full_path)?
+    let name = stem_without_xml(rel_name)
+    let build = parse_pob_xml(xml, name, "local_file", .Some(full_path), include_unequipped)?
+    .Ok(filter_and_encode_build(mut build, slot_filter, include_skills))
+}

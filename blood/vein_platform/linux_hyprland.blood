@@ -286,37 +286,46 @@ priv fn hyprland_key_name(name: str) -> Option<str> {
     }
 }
 
-priv const LUA_POE2_CHECK_FN: str = "local function __vein_is_poe2() local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end; local function __vein_is_poe2_or_self() local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"vein\", 1, true) ~= nil or c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end;"
-priv const LUA_UNBIND_SCRIPT: str = "if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end; _G.__vein_binds = {} end"
+priv const LUA_POE2_CHECK_FN: str = "local function __vein_is_poe2() local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end; local function __vein_is_poe2_or_self() if hl.get_layers then local ok, ls = pcall(hl.get_layers, { namespace = \"vein\" }); if ok and ls then for _, l in ipairs(ls) do if l.mapped then return true end end end end; local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"vein\", 1, true) ~= nil or c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end;"
+
+priv fn build_lua_unbind_script(owner_token: u64) -> str {
+    "if _G.__vein_owner == nil or _G.__vein_owner == $owner_token then if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end; _G.__vein_binds = {} end; _G.__vein_owner = nil end"
+}
 
 /// Manages dynamic global keybinds registered directly via Hyprland's IPC socket.
 pub struct HyprlandHotkeyManager {
     priv client: HyprlandClient
     priv exe_path: str
+    priv owner_token: u64 = 1
+    priv expected_count: u64 = 0
     priv use_lua: bool = true
     priv registered: Vec<(str, str)> = []
 }
 
-/// Creates a dynamic Hyprland bind manager invoking `exe_path trigger ...`.
-pub fn HyprlandHotkeyManager.new(client: HyprlandClient, exe_path: str) -> Result<HyprlandHotkeyManager, PlatformError> {
+/// Creates a dynamic Hyprland bind manager invoking `exe_path trigger ...` tagged with `owner_token`.
+pub fn HyprlandHotkeyManager.new(client: HyprlandClient, exe_path: str, owner_token: u64) -> Result<HyprlandHotkeyManager, PlatformError> {
     if exe_path.is_empty() || has_bad_bind_char(exe_path) {
         return .Err(.HyprlandProtocol("binary path contains characters unsupported in Hyprland binds: $exe_path"))
     }
+    let norm_owner = if owner_token == 0u64 { 1u64 } else { owner_token }
     .Ok(HyprlandHotkeyManager {
         client: client.clone()
         exe_path: exe_path.clone()
+        owner_token: norm_owner
     })
 }
 
 /// Replaces all dynamic binds owned by this manager using `settings`.
 pub fn HyprlandHotkeyManager.apply_settings(mut mgr: HyprlandHotkeyManager, settings: AppSettings) -> Result<u64, PlatformError> needs { LinuxNative } {
     if mgr.use_lua {
-        let (script, count) = build_lua_apply_script(mgr.exe_path, settings)
+        let (script, count) = build_lua_apply_script(mgr.exe_path, mgr.owner_token, settings)
+        mgr.expected_count = count
         match mgr.client.eval_lua(script) {
             .Ok(()) => return .Ok(count)
             .Err(.HyprlandProtocol(msg)) => {
                 if msg.contains("unknown request") {
                     mgr.use_lua = false
+                    mgr.expected_count = 0
                 } else {
                     return .Err(.HyprlandProtocol(msg.clone()))
                 }
@@ -327,10 +336,32 @@ pub fn HyprlandHotkeyManager.apply_settings(mut mgr: HyprlandHotkeyManager, sett
     apply_legacy_keyword(mut mgr, settings)
 }
 
-/// Unbinds every shortcut previously registered by this manager (best-effort).
+/// Verifies that this manager's dynamic Lua binds are still registered in Hyprland's Lua VM
+/// (e.g. after a config reload wiped `_G.__vein_binds`) and restores them if missing.
+pub fn HyprlandHotkeyManager.ensure_bound(mut mgr: HyprlandHotkeyManager, settings: AppSettings) -> Result<bool, PlatformError> needs { LinuxNative } {
+    if !mgr.use_lua || mgr.expected_count == 0 {
+        return .Ok(false)
+    }
+    let probe = "if _G.__vein_binds and _G.__vein_owner == ${mgr.owner_token} and #_G.__vein_binds == ${mgr.expected_count} then return end; error(\"__vein_rebind__\")"
+    match mgr.client.eval_lua(probe) {
+        .Ok(()) => .Ok(false)
+        .Err(.HyprlandProtocol(msg)) => {
+            if msg.contains("__vein_rebind__") {
+                let _ = mgr.apply_settings(settings)?
+                .Ok(true)
+            } else {
+                .Err(.HyprlandProtocol(msg.clone()))
+            }
+        }
+        .Err(err) => .Err(err)
+    }
+}
+
+/// Unbinds every shortcut previously registered by this manager (best-effort, owner-scoped in Lua mode).
 pub fn HyprlandHotkeyManager.unbind_all(mut mgr: HyprlandHotkeyManager) needs { LinuxNative } {
+    mgr.expected_count = 0
     if mgr.use_lua {
-        let _ = mgr.client.eval_lua(LUA_UNBIND_SCRIPT)
+        let _ = mgr.client.eval_lua(build_lua_unbind_script(mgr.owner_token))
     } else {
         for i in 0..mgr.registered.len() {
             let (mods, key) = mgr.registered[i]
@@ -376,7 +407,13 @@ priv fn push_lua_bind(mut entries: Vec<str>, spec: Option<str>, target: LuaBindS
     1
 }
 
-priv fn build_lua_apply_script(exe_path: str, settings: AppSettings) -> (str, u64) {
+/// Trims `s` and returns `None` when blank.
+pub fn opt_non_empty(s: str) -> Option<str> {
+    let trimmed = s.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+}
+
+priv fn build_lua_apply_script(exe_path: str, owner_token: u64, settings: AppSettings) -> (str, u64) {
     let exe = if contains_ws(exe_path) { "'$exe_path'" } else { exe_path.clone() }
     let entries: Vec<str> = []
     let count: u64 = 0
@@ -384,6 +421,12 @@ priv fn build_lua_apply_script(exe_path: str, settings: AppSettings) -> (str, u6
     count += push_lua_bind(mut entries, settings.hotkey_locked, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "price-check-locked", desc: "Vein: Price Check (Keep Open)" })
     count += push_lua_bind(mut entries, settings.hotkey_settings, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "settings", desc: "Vein: Open Settings" })
     count += push_lua_bind(mut entries, settings.hotkey_item_search, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "item-search", desc: "Vein: Item Search" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_find_item), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "find-item", desc: "Vein: Find Item" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_open_wiki), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "open-wiki", desc: "Vein: Open Wiki" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_open_coe), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "open-coe", desc: "Vein: Open Craft of Exile" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_widgets), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "widgets", desc: "Vein: Toggle Widgets" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_stopwatch_toggle), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "stopwatch-toggle", desc: "Vein: Stopwatch Toggle" })
+    count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_stopwatch_reset), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "stopwatch-reset", desc: "Vein: Stopwatch Reset" })
     for i in 0..settings.chat_commands.len() {
         let cmd = settings.chat_commands[i]
         if is_valid_macro_id(cmd.id) {
@@ -397,7 +440,7 @@ priv fn build_lua_apply_script(exe_path: str, settings: AppSettings) -> (str, u6
         }
     }
     let body = std.text.join(entries, ", ")
-    let script = "$LUA_POE2_CHECK_FN if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end end; _G.__vein_binds = { $body }"
+    let script = "$LUA_POE2_CHECK_FN if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end end; _G.__vein_owner = $owner_token; _G.__vein_binds = { $body }"
     (script, count)
 }
 
@@ -426,6 +469,12 @@ priv fn apply_legacy_keyword(mut mgr: HyprlandHotkeyManager, settings: AppSettin
     count += apply_legacy_bind(mut mgr, settings.hotkey_locked, exe, "bindn", "price-check-locked")?
     count += apply_legacy_bind(mut mgr, settings.hotkey_settings, exe, "bind", "settings")?
     count += apply_legacy_bind(mut mgr, settings.hotkey_item_search, exe, "bind", "item-search")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_find_item), exe, "bindn", "find-item")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_open_wiki), exe, "bindn", "open-wiki")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_open_coe), exe, "bindn", "open-coe")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_widgets), exe, "bind", "widgets")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_stopwatch_toggle), exe, "bind", "stopwatch-toggle")?
+    count += apply_legacy_bind(mut mgr, opt_non_empty(settings.hotkey_stopwatch_reset), exe, "bind", "stopwatch-reset")?
     for i in 0..settings.chat_commands.len() {
         let cmd = settings.chat_commands[i]
         if is_valid_macro_id(cmd.id) {

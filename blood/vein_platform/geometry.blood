@@ -26,7 +26,21 @@ pub struct MonitorInfo {
     pub width: u32
     pub height: u32
     pub scale: f32
+    pub transform: u32 = 0
     pub focused: bool = false
+}
+
+/// Returns the monitor's logical `(width, height)` accounting for rotation `transform` and `scale`.
+/// Returns `(0.0, 0.0)` for modeless (`0x0`) outputs.
+pub fn MonitorInfo.logical_size(mon: MonitorInfo) -> (f32, f32) {
+    if mon.width == 0 || mon.height == 0 {
+        return (0.0, 0.0)
+    }
+    let swap = mon.transform == 1 || mon.transform == 3 || mon.transform == 5 || mon.transform == 7
+    let raw_w = if swap { mon.height } else { mon.width }
+    let raw_h = if swap { mon.width } else { mon.height }
+    let scale = normalized_scale(mon.scale)
+    (raw_w.to_f32() / scale, raw_h.to_f32() / scale)
 }
 
 /// Converts a global cursor coordinate into monitor-local coordinates.
@@ -52,70 +66,4 @@ priv fn normalized_scale(scale: f32) -> f32 {
     } else {
         1.0
     }
-}
-
-priv fn clamp_f32(value: f32, lo: f32, hi: f32) -> f32 {
-    if value < lo {
-        lo
-    } else if value > hi {
-        hi
-    } else {
-        value
-    }
-}
-
-priv fn monitor_contains_logical(mon: MonitorInfo, cursor: CursorPos) -> bool {
-    if mon.width == 0 || mon.height == 0 {
-        return false
-    }
-    let x0 = mon.x.to_f32()
-    let y0 = mon.y.to_f32()
-    let width = mon.width.to_f32()
-    let height = mon.height.to_f32()
-    let scale = normalized_scale(mon.scale)
-    let x1 = x0 + (width / scale)
-    let y1 = y0 + (height / scale)
-    cursor.x >= x0 && cursor.x < x1 && cursor.y >= y0 && cursor.y < y1
-}
-
-priv fn select_logical(cursor: CursorPos, monitors: [MonitorInfo]) -> Option<MonitorInfo> {
-    for i in 0..monitors.len() {
-        if monitor_contains_logical(monitors[i], cursor) {
-            return .Some(monitors[i].clone())
-        }
-    }
-    for i in 0..monitors.len() {
-        if monitors[i].focused {
-            return .Some(monitors[i].clone())
-        }
-    }
-    if monitors.is_empty() {
-        return .None
-    }
-    .Some(monitors[0].clone())
-}
-
-/// Selects the monitor under `cursor` and returns its name plus a clamped monitor-local rectangle.
-pub fn placement_for_cursor(
-    cursor: CursorPos,
-    monitors: [MonitorInfo],
-    popup_width: f32,
-    popup_height: f32,
-) -> (Option<str>, OverlayRect) {
-    let .Some(mon) = select_logical(cursor, monitors) else {
-        return (.None, translate_to_output(cursor.x, cursor.y, 0.0, 0.0, popup_width, popup_height))
-    }
-    let origin_x = mon.x.to_f32()
-    let origin_y = mon.y.to_f32()
-    let rect = translate_to_output(cursor.x, cursor.y, origin_x, origin_y, popup_width, popup_height)
-    let scale = normalized_scale(mon.scale)
-    let logical_w = mon.width.to_f32() / scale
-    let logical_h = mon.height.to_f32() / scale
-    if logical_w > 0.0 && logical_h > 0.0 {
-        let max_x = if logical_w > popup_width { logical_w - popup_width } else { 0.0 }
-        let max_y = if logical_h > popup_height { logical_h - popup_height } else { 0.0 }
-        rect.x = clamp_f32(rect.x, 0.0, max_x)
-        rect.y = clamp_f32(rect.y, 0.0, max_y)
-    }
-    (.Some(mon.name.clone()), rect)
 }

@@ -1,0 +1,104 @@
+namespace vein_trade
+
+/// Payload sent from desktop Vein to `/api/pinned-items` for couch-gaming phone inspection.
+@derive(std.Json, Eq)
+pub struct PwaPinnedItemRequest {
+    pub item_name: str
+    pub base_type: str = ""
+    pub price_label: str = ""
+    pub trade_url: str = ""
+    pub note: str = ""
+}
+
+@derive(std.Json)
+priv struct PwaPresencePingRequest {
+    pub label: str = ""
+}
+
+@derive(std.Json)
+priv struct PwaSoldBatchRequest {
+    pub events: Vec<SoldListingEvent>
+}
+
+priv fn pwa_auth_headers(client: StashSageClient) -> Result<Vec<(str, str)>, TradeError> {
+    let .Some(raw_tok) = client.api_token else {
+        return .Err(.ApiError { status: 401, code: .None, message: "missing Vein API token" })
+    }
+    let tok = raw_tok.trim()
+    if tok.is_empty() {
+        return .Err(.ApiError { status: 401, code: .None, message: "missing Vein API token" })
+    }
+    validate_header_value("Authorization", tok)?
+    .Ok([
+        ("User-Agent", DEFAULT_USER_AGENT),
+        ("Accept", "application/json"),
+        ("Authorization", "Bearer $tok"),
+    ])
+}
+
+priv fn pwa_post_json(
+    client: StashSageClient,
+    path: str,
+    body_json: str,
+) -> Result<(), TradeError> needs { http.Client } {
+    let headers = pwa_auth_headers(client)?
+    let hosts = allowed_ml_hosts()
+    let url = validate_url("${client.base_url}$path", hosts, client.allow_loopback_http)?
+    let resp = send(Request {
+        method: "POST"
+        url: url
+        headers: headers
+        body: body_json.clone()
+        has_body: true
+        is_json_body: true
+        connect_ms: 5_000
+        total_ms: 10_000
+        max_bytes: MAX_ML_BYTES
+        max_redirects: 0
+        allowed_hosts: hosts
+        allow_loopback_http: client.allow_loopback_http
+    })?
+    if resp.is_redirection() {
+        return .Err(.InvalidUrl("refused HTTP redirect (${resp.status}) from PWA relay"))
+    }
+    if !resp.is_success() {
+        let status = resp.status
+        let body = resp.text()?
+        return .Err(.ApiError { status, code: .None, message: extract_ml_error_message(body) })
+    }
+    .Ok(())
+}
+
+/// Pushes the active overlay item to the user's paired `/mobile/` PWA and triggers Web Push.
+pub fn StashSageClient.send_pinned_item(
+    client: StashSageClient,
+    req: PwaPinnedItemRequest,
+) -> Result<(), TradeError> needs { http.Client } {
+    let body = std.json.encode(req)
+    pwa_post_json(client, "/api/pinned-items", body)
+}
+
+/// Sends a lightweight desktop presence heartbeat so `/mobile/` displays Online/Offline status.
+pub fn StashSageClient.ping_presence(
+    client: StashSageClient,
+    label: str,
+) -> Result<(), TradeError> needs { http.Client } {
+    let body = std.json.encode(PwaPresencePingRequest { label: label.trim().clone() })
+    pwa_post_json(client, "/api/presence/ping", body)
+}
+
+/// Uploads newly detected sold/unlisted events so the worker persists them and pushes to phones.
+pub fn StashSageClient.upload_sold_events(
+    client: StashSageClient,
+    events: [SoldListingEvent],
+) -> Result<(), TradeError> needs { http.Client } {
+    if events.is_empty() {
+        return .Ok(())
+    }
+    let vec_ev: Vec<SoldListingEvent> = Vec.with_capacity(events.len())
+    for i in 0..events.len() {
+        vec_ev.push(events[i].clone())
+    }
+    let body = std.json.encode(PwaSoldBatchRequest { events: vec_ev })
+    pwa_post_json(client, "/api/sold-events", body)
+}

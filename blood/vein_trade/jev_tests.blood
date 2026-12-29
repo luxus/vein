@@ -1,0 +1,263 @@
+namespace vein_trade
+
+priv fn sample_jev_input(corrupted: bool, open_p: u32, open_s: u32) -> JevTriageInput {
+    JevTriageInput {
+        league: "Conquerors of Wraeclast"
+        item_class: "Boots"
+        rarity: "Rare"
+        base_type: "Sleek Boots"
+        name: "Gale Tread"
+        item_level: .Some(82u32)
+        quality: .Some(20u32)
+        sockets: .Some(1u32)
+        corrupted
+        stats_summary: "ES 210"
+        prefixes: 3u32 - open_p
+        suffixes: 3u32 - open_s
+        open_prefixes: open_p
+        open_suffixes: open_s
+        affix_slots_known: true
+        mods: [
+            JevModInput { row_index: 0, slot_label: "P", text: "35% increased Movement Speed", tier: .Some(1u32), roll_pct: .Some(100u32) },
+            JevModInput { row_index: 2, slot_label: "S", text: "+41% to Fire Resistance", tier: .Some(2u32), roll_pct: .Some(85u32) },
+            JevModInput { row_index: 3, slot_label: "S", text: "+12 to Dexterity", tier: .Some(7u32), roll_pct: .Some(20u32) },
+        ]
+    }
+}
+
+priv fn make_jev_stub(status: u16, move headers: http.ClientHeaders, body: str) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_route(
+        http.StubRoute.ok(.Post, .Exact { path: "/v1/systemone" }, status, move headers, std.bytes.of_str(body)),
+    )
+}
+
+test "encode_jev_triage_request follows OpenAPI 3.1 criteria schema" {
+    let input = sample_jev_input(false, 1u32, 1u32)
+    let encoded = encode_jev_triage_request("jev-latest", input)
+    assert encoded.contains("\"model\":\"jev-latest\"")
+    assert encoded.contains("\"questions\":{")
+    assert encoded.contains("\"sellable\":{\"type\":\"noul\"")
+    assert encoded.contains("\"value_tier\":{\"type\":\"score\"")
+    assert encoded.contains("\"archetype\":{\"type\":\"choice\"")
+    assert encoded.contains("\"m0\":{\"type\":\"choice\"")
+    assert encoded.contains("\"m2\":{\"type\":\"choice\"")
+    assert encoded.contains("\"criteria\":[")
+    assert encoded.contains("\"criteria\":{")
+    assert !encoded.contains("\"options\"")
+    assert !encoded.contains("\"levels\"")
+    let parsed = try std.json.decode_value_bytes(encoded, 16)
+    assert parsed is .Ok(_)
+}
+
+test "parse_jev_triage_json parses full response and mod ratings" {
+    let body = """
+{
+  "model": "jev-1.13",
+  "usage": { "input_tokens": 412, "output_tokens": 20 },
+  "answers": {
+    "sellable": { "type": "noul", "noul": 0.89 },
+    "value_tier": { "type": "score", "score": 2.9, "confidence": 0.84, "legend": {}, "probabilities": {} },
+    "mod_synergy": { "type": "score", "score": 2.4, "confidence": 0.80, "legend": {}, "probabilities": {} },
+    "archetype": { "type": "choice", "choice": "defense_res", "confidence": 0.78, "probabilities": {} },
+    "worth_crafting": { "type": "noul", "noul": 0.82 },
+    "craft_action": { "type": "choice", "choice": "omen_prefix", "confidence": 0.71, "probabilities": {} },
+    "craft_target": { "type": "choice", "choice": "life_es_def", "confidence": 0.76, "probabilities": {} },
+    "m0": { "type": "choice", "choice": "key", "confidence": 0.96, "probabilities": {} },
+    "m1": { "type": "choice", "choice": "useful", "confidence": 0.81, "probabilities": {} },
+    "m2": { "type": "choice", "choice": "dead", "confidence": 0.88, "probabilities": {} }
+  }
+}
+"""
+    let input = sample_jev_input(false, 1u32, 1u32)
+    let .Ok(res) = parse_jev_triage_json(body, input, 142u64) else {
+        assert false
+        return
+    }
+    assert res.model == "jev-1.13"
+    assert res.input_tokens == 412u64
+    assert res.latency_ms == 142u64
+    assert res.value_label == "High"
+    assert res.craft_action == "omen_prefix"
+    assert res.craft_target == "life_es_def"
+    assert res.modifiable
+    assert res.mod_ratings.len() == 3
+    assert res.mod_ratings[0].row_index == 0 && res.mod_ratings[0].verdict == .Key
+    assert res.mod_ratings[1].row_index == 2 && res.mod_ratings[1].verdict == .Useful
+    assert res.mod_ratings[2].row_index == 3 && res.mod_ratings[2].verdict == .Dead
+}
+
+test "parse_jev_triage_json enforces corrupted and full-slot crafting guardrails" {
+    let body = """
+{
+  "model": "jev-latest",
+  "usage": { "input_tokens": 300, "output_tokens": 10 },
+  "answers": {
+    "sellable": { "type": "noul", "noul": 0.72 },
+    "value_tier": { "type": "score", "score": 2.2, "confidence": 0.7, "legend": {}, "probabilities": {} },
+    "mod_synergy": { "type": "score", "score": 2.0, "confidence": 0.7, "legend": {}, "probabilities": {} },
+    "archetype": { "type": "choice", "choice": "defense_res", "confidence": 0.7, "probabilities": {} },
+    "worth_crafting": { "type": "noul", "noul": 0.91 },
+    "craft_action": { "type": "choice", "choice": "omen_prefix", "confidence": 0.8, "probabilities": {} },
+    "craft_target": { "type": "choice", "choice": "life_es_def", "confidence": 0.8, "probabilities": {} }
+  }
+}
+"""
+    let .Ok(corrupted_res) = parse_jev_triage_json(body, sample_jev_input(true, 1u32, 1u32), 50u64) else {
+        assert false
+        return
+    }
+    assert !corrupted_res.modifiable
+    assert corrupted_res.worth_crafting_prob == 0.0
+    assert corrupted_res.craft_action == "sell_as_is"
+    assert corrupted_res.craft_target == "none"
+
+    let .Ok(full_res) = parse_jev_triage_json(body, sample_jev_input(false, 0u32, 0u32), 50u64) else {
+        assert false
+        return
+    }
+    assert full_res.craft_action == "sell_as_is"
+    assert full_res.worth_crafting_prob <= 0.35
+
+    let .Ok(suf_res) = parse_jev_triage_json(body, sample_jev_input(false, 0u32, 1u32), 50u64) else {
+        assert false
+        return
+    }
+    assert suf_res.craft_action == "omen_suffix"
+}
+
+test "JevClient.triage mock-http handles 200, 401, 429, and 422" {
+    let ok_body = """
+{"model":"jev-latest","usage":{"input_tokens":200,"output_tokens":8},"answers":{"sellable":{"type":"noul","noul":0.22},"value_tier":{"type":"score","score":0.4,"confidence":0.9,"legend":{},"probabilities":{}},"worth_crafting":{"type":"noul","noul":0.05},"craft_action":{"type":"choice","choice":"vendor","confidence":0.9,"probabilities":{}},"craft_target":{"type":"choice","choice":"none","confidence":0.95,"probabilities":{}}}}
+"""
+    let ok_stub = make_jev_stub(200, http.ClientHeaders.new(), ok_body)
+    provide { std.sys.Clock.Test, http.Client.Stub(move ok_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080", model: "jev-latest", api_key: "ts_test", allow_loopback_http: true }
+        let .Ok(res) = client.triage(sample_jev_input(false, 1u32, 0u32)) else {
+            assert false
+            return
+        }
+        assert res.value_label == "Trash"
+        assert res.craft_action == "vendor"
+    }
+
+    let auth_stub = make_jev_stub(401, http.ClientHeaders.new(), "{\"detail\":\"bad key\"}")
+    provide { std.sys.Clock.Test, http.Client.Stub(move auth_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080", model: "jev-latest", api_key: "ts_bad", allow_loopback_http: true }
+        assert client.triage(sample_jev_input(false, 1u32, 0u32)) is .Err(.ApiError { status: 401, .. })
+    }
+
+    let rl_hdr = make_headers([("Retry-After", "23")])
+    let rl_stub = make_jev_stub(429, move rl_hdr, "{}")
+    provide { std.sys.Clock.Test, http.Client.Stub(move rl_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080", model: "jev-latest", api_key: "ts_test", allow_loopback_http: true }
+        assert client.triage(sample_jev_input(false, 1u32, 0u32)) is .Err(.RateLimited { retry_after_secs: 23, .. })
+    }
+
+    let val_stub = make_jev_stub(422, http.ClientHeaders.new(), "{\"detail\":\"invalid criteria\"}")
+    provide { std.sys.Clock.Test, http.Client.Stub(move val_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080", model: "jev-latest", api_key: "ts_test", allow_loopback_http: true }
+        match client.triage(sample_jev_input(false, 1u32, 0u32)) {
+            .Err(.ApiError { status: 422, message, .. }) => assert message == "invalid criteria"
+            _ => assert false
+        }
+    }
+}
+
+test "TradeCredentials roundtrips and redacts typesafe_api_key" {
+    let creds = TradeCredentials {
+        poesessid: .Some("sess_1")
+        vein_api_token: .Some("vein_tok")
+        typesafe_api_key: .Some("ts_secret_1234")
+    }
+    let shown = std.text.show(creds)
+    assert !shown.contains("ts_secret_1234")
+    assert shown.contains("typesafe_api_key=<redacted>")
+    let encoded = encode_credentials_json(creds)
+    let .Ok(decoded) = parse_credentials_json(encoded) else {
+        assert false
+        return
+    }
+    assert decoded.typesafe_api_key == .Some("ts_secret_1234")
+    assert decoded.vein_api_token == .Some("vein_tok")
+}
+
+test "resolve_jev_endpoint_url normalizes base, /v1, and OpenCode Console/Go URLs" {
+    assert resolve_jev_endpoint_url("") == DEFAULT_JEV_ENDPOINT_URL
+    assert resolve_jev_endpoint_url("https://api.typesafe.ai") == "https://api.typesafe.ai/v1/systemone"
+    assert resolve_jev_endpoint_url("https://api.typesafe.ai/") == "https://api.typesafe.ai/v1/systemone"
+    assert resolve_jev_endpoint_url("https://api.typesafe.ai/v1/") == "https://api.typesafe.ai/v1/systemone"
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference") == OPENCODE_CONSOLE_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/openai") == OPENCODE_CONSOLE_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/openai/v1") == OPENCODE_CONSOLE_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/openai/v1/decisions") == OPENCODE_CONSOLE_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/systemone/v1") == OPENCODE_CONSOLE_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/go") == OPENCODE_GO_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/go/openai/v1") == OPENCODE_GO_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/go/systemone/v1") == OPENCODE_GO_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/go/systemone/v1/systemone") == OPENCODE_GO_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/inference/go/systemone/v1/systemone/") == OPENCODE_GO_JEV_URL
+    assert resolve_jev_endpoint_url("https://opencode.ai/zen/v1/systemone") == OPENCODE_ZEN_JEV_URL
+    assert jev_url_uses_opencode_host(OPENCODE_CONSOLE_JEV_URL)
+    assert jev_url_uses_opencode_host(OPENCODE_GO_JEV_URL)
+    assert jev_url_uses_opencode_host(OPENCODE_ZEN_JEV_URL)
+    assert !jev_url_uses_opencode_host(DEFAULT_JEV_ENDPOINT_URL)
+}
+
+test "validate_jev_endpoint_url enforces HTTPS, no userinfo, and no control chars" {
+    match validate_jev_endpoint_url(OPENCODE_GO_JEV_URL, false) {
+        .Ok((url, hosts)) => {
+            assert url == OPENCODE_GO_JEV_URL
+            assert hosts.len() == 1 && hosts[0] == "opencode.ai"
+        }
+        .Err(_) => assert false
+    }
+    assert validate_jev_endpoint_url("http://opencode.ai/inference/openai/v1", false) is .Err(.InvalidUrl(_))
+    assert validate_jev_endpoint_url("http://opencode.ai/inference/go/systemone/v1/systemone", false) is .Err(.InvalidUrl(_))
+    assert validate_jev_endpoint_url("https://user:pass@opencode.ai/zen/v1/systemone", false) is .Err(.InvalidUrl(_))
+    assert validate_jev_endpoint_url("https://opencode.ai/zen/v1/systemone\r\nX: y", false) is .Err(.InvalidUrl(_))
+    assert validate_jev_endpoint_url("http://127.0.0.1:18080/v1/systemone", true) is .Ok(_)
+}
+
+test "JevClient.triage parses nested OpenCode error JSON and empty-body 404" {
+    let nested_body = """
+{"error":{"type":"invalid_request_error","message":"bad model"}}
+"""
+    let nested_stub = make_jev_stub(400, http.ClientHeaders.new(), nested_body)
+    provide { std.sys.Clock.Test, http.Client.Stub(move nested_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080/v1/systemone", model: "bad-model", api_key: "oc_test", allow_loopback_http: true }
+        match client.triage(sample_jev_input(false, 1u32, 0u32)) {
+            .Err(.ApiError { status, message, .. }) => {
+                assert status == 400
+                assert message == "bad model"
+            }
+            _ => assert false
+        }
+    }
+    let nf_stub = make_jev_stub(404, http.ClientHeaders.new(), "")
+    provide { std.sys.Clock.Test, http.Client.Stub(move nf_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080/v1/systemone", model: "jev-1.16", api_key: "oc_test", allow_loopback_http: true }
+        match client.triage(sample_jev_input(false, 1u32, 0u32)) {
+            .Err(.ApiError { status, message, .. }) => {
+                assert status == 404
+                assert message == "Endpoint not found (check System One URL)"
+            }
+            _ => assert false
+        }
+    }
+}
+
+test "JevClient.triage accepts full /v1/systemone endpoint URL without doubling path" {
+    let ok_body = """
+{"model":"jev-1.14","usage":{"input_tokens":180,"output_tokens":6},"answers":{"sellable":{"type":"noul","noul":0.77},"value_tier":{"type":"score","score":2.6,"confidence":0.8,"legend":{},"probabilities":{}},"worth_crafting":{"type":"noul","noul":0.5},"craft_action":{"type":"choice","choice":"sell_as_is","confidence":0.8,"probabilities":{}},"craft_target":{"type":"choice","choice":"none","confidence":0.8,"probabilities":{}}}}
+"""
+    let ok_stub = make_jev_stub(200, http.ClientHeaders.new(), ok_body)
+    provide { std.sys.Clock.Test, http.Client.Stub(move ok_stub) } {
+        let client = JevClient { base_url: "http://127.0.0.1:18080/v1/systemone", model: "jev-1.14", api_key: "oc_test", allow_loopback_http: true }
+        let .Ok(res) = client.triage(sample_jev_input(false, 1u32, 0u32)) else {
+            assert false
+            return
+        }
+        assert res.model == "jev-1.14"
+        assert res.value_label == "High"
+    }
+}

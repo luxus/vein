@@ -1,0 +1,705 @@
+namespace vein_trade
+
+pub const DEFAULT_ACCOUNT_SYNC_MAX_ITEMS: u64 = 1000
+pub const MAX_ACCOUNT_SYNC_ITEMS: u64 = 2000
+pub const MAX_ACCOUNT_SYNC_PAGES: u64 = 24
+pub const MAX_ACCOUNT_NAME_LEN: u64 = 64
+
+/// Exalted-orb conversion rates used to value public Trade 2 listings across currencies.
+@derive(Copy)
+pub struct ListingCurrencyRates {
+    pub divine_to_exalt: f64 = 0.0
+    pub chaos_to_exalt: f64 = 0.0
+    pub vaal_to_exalt: f64 = 0.0
+    pub mirror_to_exalt: f64 = 0.0
+}
+
+priv fn triple_from_exalts(u_ex: f64, d_ex: f64, c_ex: f64) -> (f64, f64, f64, bool) {
+    let u_div = if d_ex > 0.0 { u_ex / d_ex } else { 0.0 }
+    let u_chaos = if c_ex > 0.0 { u_ex / c_ex } else { 0.0 }
+    (finite_pos_or_zero(u_div), finite_pos_or_zero(u_ex), finite_pos_or_zero(u_chaos), true)
+}
+
+/// Converts `(amount, currency)` into `(divine, exalted, chaos, valued)`.
+pub fn convert_listing_price_triple(
+    amount: f64,
+    currency: str,
+    rates: ListingCurrencyRates,
+) -> (f64, f64, f64, bool) {
+    if !std.f64.is_finite(amount) || amount <= 0.0 {
+        return (0.0, 0.0, 0.0, false)
+    }
+    let slug = std.text.ascii_lower_str(currency.trim())
+    let d_ex = finite_pos_or_zero(rates.divine_to_exalt)
+    let c_ex = finite_pos_or_zero(rates.chaos_to_exalt)
+    match slug {
+        "exalted" => triple_from_exalts(amount, d_ex, c_ex)
+        "divine" => {
+            let u_ex = if d_ex > 0.0 { amount * d_ex } else { 0.0 }
+            let u_chaos = if c_ex > 0.0 && u_ex > 0.0 { u_ex / c_ex } else { 0.0 }
+            (finite_pos_or_zero(amount), finite_pos_or_zero(u_ex), finite_pos_or_zero(u_chaos), true)
+        }
+        "chaos" => {
+            let u_ex = if c_ex > 0.0 { amount * c_ex } else { 0.0 }
+            let u_div = if d_ex > 0.0 && u_ex > 0.0 { u_ex / d_ex } else { 0.0 }
+            (finite_pos_or_zero(u_div), finite_pos_or_zero(u_ex), finite_pos_or_zero(amount), true)
+        }
+        "vaal" => {
+            let v_ex = finite_pos_or_zero(rates.vaal_to_exalt)
+            if v_ex > 0.0 { triple_from_exalts(amount * v_ex, d_ex, c_ex) } else { (0.0, 0.0, 0.0, false) }
+        }
+        "mirror" => {
+            let m_ex = finite_pos_or_zero(rates.mirror_to_exalt)
+            if m_ex > 0.0 { triple_from_exalts(amount * m_ex, d_ex, c_ex) } else { (0.0, 0.0, 0.0, false) }
+        }
+        _ => (0.0, 0.0, 0.0, false)
+    }
+}
+
+/// Single public listed item fetched for an account via GGG `trade2`.
+@derive(std.Json)
+pub struct AccountListingSyncItem {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub base_type: Option<str> = .None
+    pub amount: f64 = 0.0
+    pub currency: str = "exalted"
+    @std.Json(omit_empty: true) pub indexed: Option<str> = .None
+    pub ilvl: u64 = 0
+    pub tab_name: str = ""
+    pub stash_x: u64 = 0
+    pub stash_y: u64 = 0
+}
+
+@derive(std.Json)
+priv struct AccountProfileResponse {
+    pub name: str = ""
+}
+
+/// Fetches the signed-in PoE account name (e.g. `Name#1234`) from `GET /api/profile`.
+pub fn fetch_account_profile_name(
+    mut client: TradeClient,
+    creds: TradeCredentials,
+) -> Result<str, TradeError> needs { http.Client, std.sys.Clock } {
+    if !has_session_cookie(creds) {
+        return .Err(.SessionExpired)
+    }
+    let url = "${client.base_url}/api/profile"
+    let extra: Vec<(str, str)> = [("Accept", "application/json")]
+    let body = send_text_with_hosts(
+        mut client,
+        "GET",
+        url,
+        "account-profile",
+        .None,
+        ACCOUNT_MAX_BODY_BYTES,
+        .None,
+        extra.view_of(),
+        allowed_poe_account_hosts(),
+    )?
+    let profile = decode_text<AccountProfileResponse>(body, 200)?
+    let name = sanitize_trade_account_name(profile.name)
+    if name.is_empty() {
+        return .Err(.ApiError { status: 200, code: .None, message: "profile returned empty account name" })
+    }
+    .Ok(name)
+}
+
+/// Result of syncing an account's public Trade 2 listings.
+@derive(std.Json)
+pub struct AccountListingSyncResult {
+    pub account_name: str
+    pub league: str
+    pub total_reported: u64 = 0
+    pub items: Vec<AccountListingSyncItem> = []
+    pub pages_fetched: u64 = 0
+    pub truncated: bool = false
+}
+
+/// Cleans a user-supplied PoE account name (e.g. `Name#1234`).
+pub fn sanitize_trade_account_name(raw: str) -> str {
+    let cleaned = raw.replace("\r", "").replace("\n", "").replace("\0", "")
+    let trimmed = cleaned.trim()
+    if trimmed.len() <= MAX_ACCOUNT_NAME_LEN {
+        trimmed.clone()
+    } else {
+        first_chars(trimmed, MAX_ACCOUNT_NAME_LEN)
+    }
+}
+
+priv fn build_account_listings_request_opts(
+    account_name: str,
+    min_price: Option<f64>,
+    max_price: Option<f64>,
+    currency_option: Option<str>,
+    status_option: str,
+    ilvl_min: Option<u64>,
+    ilvl_max: Option<u64>,
+    sort_field: str,
+    sort_dir: str,
+) -> TradeSearchRequest {
+    let clean_status = if status_option.trim().is_empty() { "any" } else { status_option.trim() }
+    let has_price = min_price.is_some() || max_price.is_some() || currency_option.is_some()
+    let price_filter: Option<PriceFilterRange> = if has_price {
+        .Some(PriceFilterRange {
+            min: min_price
+            max: max_price
+            option: currency_option.clone()
+        })
+    } else {
+        .None
+    }
+    let type_filters: Option<FilterSection<TypeFilters>> = if ilvl_min.is_some() || ilvl_max.is_some() {
+        let min_f: Option<f64> = match ilvl_min { .Some(v) => .Some(v.to_f64()), .None => .None }
+        let max_f: Option<f64> = match ilvl_max { .Some(v) => .Some(v.to_f64()), .None => .None }
+        .Some(FilterSection {
+            filters: TypeFilters {
+                ilvl: .Some(FilterRange { min: min_f, max: max_f })
+            }
+        })
+    } else {
+        .None
+    }
+    let sort: Map<str, str> = Map.new<str, str>()
+    sort.insert(sort_field.clone(), sort_dir.clone())
+    TradeSearchRequest {
+        query: TradeQuery {
+            status: TradeStatusFilter { option: clean_status.clone() }
+            filters: TradeFilters {
+                type_filters: type_filters
+                trade_filters: .Some(FilterSection {
+                    filters: TradeQueryFilters {
+                        account: .Some(FilterInput { input: sanitize_trade_account_name(account_name) })
+                        price: price_filter
+                    }
+                })
+            }
+        }
+        sort: sort
+    }
+}
+
+priv fn listing_item_name_and_base(raw_opt: Option<std.json.Value>) -> (str, Option<str>, u64) {
+    let .Some(raw) = raw_opt else { return ("Unknown Item", .None, 0u64) }
+    if !raw.is_object() {
+        return ("Unknown Item", .None, 0u64)
+    }
+    let (name, base_type) = extract_item_name_and_base(raw)
+    let ilvl = opt_f64_to_u64(json_opt_f64(raw, "ilvl"))
+    let display = if !name.is_empty() {
+        name
+    } else if !base_type.is_empty() {
+        base_type.clone()
+    } else {
+        "Unknown Item"
+    }
+    let base_opt: Option<str> = if base_type.is_empty() { .None } else { .Some(base_type) }
+    (display, base_opt, ilvl)
+}
+
+/// Converts a fetched `TradeFetchEntry` into an `AccountListingSyncItem`.
+pub fn account_listing_from_entry(entry: TradeFetchEntry) -> AccountListingSyncItem {
+    let (name, base_opt, ilvl) = listing_item_name_and_base(entry.item)
+    let (amount, currency): (f64, str) = match entry.listing.price {
+        .Some(p) => (
+            if std.f64.is_finite(p.amount) && p.amount >= 0.0 { p.amount } else { 0.0 },
+            if p.currency.trim().is_empty() { "exalted" } else { p.currency.trim().clone() },
+        )
+        .None => (0.0, "exalted")
+    }
+    let (tab_name, stash_x, stash_y): (str, u64, u64) = match entry.listing.stash {
+        .Some(st) => (st.name.trim().clone(), st.x, st.y)
+        .None => ("", 0u64, 0u64)
+    }
+    AccountListingSyncItem {
+        id: entry.id.clone()
+        name: name
+        base_type: base_opt
+        amount: amount
+        currency: currency
+        indexed: entry.listing.indexed.clone()
+        ilvl: ilvl
+        tab_name: tab_name
+        stash_x: stash_x
+        stash_y: stash_y
+    }
+}
+
+priv struct AccountSyncCursor {
+    pub items: Vec<AccountListingSyncItem> = []
+    pub seen_ids: Set<str> = Set.new()
+    pub price_by_id: Map<str, f64> = Map.new<str, f64>()
+    pub seen_currencies: Vec<str> = []
+    pub pages: u64 = 0
+    pub cap: u64 = DEFAULT_ACCOUNT_SYNC_MAX_ITEMS
+    pub total_reported: u64 = 0
+}
+
+priv fn record_seen_currency(mut seen: Vec<str>, raw: str) {
+    let slug = std.text.ascii_lower_str(raw.trim())
+    if slug.is_empty() {
+        return
+    }
+    for i in 0..seen.len() {
+        if seen[i] == slug {
+            return
+        }
+    }
+    seen.push(slug)
+}
+
+priv fn sync_has_budget(cur: AccountSyncCursor) -> bool {
+    cur.pages < MAX_ACCOUNT_SYNC_PAGES && cur.items.len() < cur.cap
+}
+
+priv fn sync_needs_more(cur: AccountSyncCursor) -> bool {
+    sync_has_budget(cur) && cur.items.len() < cur.total_reported
+}
+
+priv fn record_sync_item(mut cur: AccountSyncCursor, move sync_item: AccountListingSyncItem) {
+    if !cur.seen_ids.contains(sync_item.id) {
+        let _ = cur.seen_ids.insert(sync_item.id.clone())
+        cur.price_by_id.insert(sync_item.id.clone(), sync_item.amount)
+        record_seen_currency(mut cur.seen_currencies, sync_item.currency)
+        cur.items.push(move sync_item)
+    }
+}
+
+priv fn count_exact_bucket_items(items: [AccountListingSyncItem], cur_slug: str, exact_amt: f64) -> u64 {
+    let n: u64 = 0
+    for i in 0..items.len() {
+        let it = items[i]
+        if std.text.ascii_lower_str(it.currency.trim()) == cur_slug && std.f64.abs(it.amount - exact_amt) < 0.0001 {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn fetch_account_search_page(
+    mut client: TradeClient,
+    league: str,
+    req: TradeSearchRequest,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<(u64, Vec<str>), TradeError> needs { http.Client, std.sys.Clock } {
+    let resp = client.search(league, req)?
+    cur.pages += 1
+    let unseen_ids: Vec<str> = []
+    for i in 0..resp.result.len() {
+        if cur.items.len() + unseen_ids.len() >= cur.cap {
+            break
+        }
+        let lid = resp.result[i]
+        if cur.seen_ids.contains(lid) {
+            continue
+        }
+        if cached_by_id.lookup(lid) is .Some(cached) {
+            record_sync_item(mut cur, cached.clone())
+        } else {
+            unseen_ids.push(lid.clone())
+        }
+    }
+    if !unseen_ids.is_empty() {
+        let fetched = client.fetch_listings(league, resp.id, unseen_ids.view_of())?
+        for i in 0..fetched.len() {
+            record_sync_item(mut cur, account_listing_from_entry(fetched[i]))
+        }
+    }
+    .Ok((resp.total, resp.result))
+}
+
+priv fn page_price_bounds(ids: [str], price_by_id: Map<str, f64>) -> (f64, f64) {
+    let has_any = false
+    let min_amt = 0.0
+    let max_amt = 0.0
+    for i in 0..ids.len() {
+        if price_by_id.lookup(ids[i]) is .Some(amt) && std.f64.is_finite(amt) && amt > 0.0 {
+            if !has_any {
+                min_amt = amt
+                max_amt = amt
+                has_any = true
+            } else {
+                if amt < min_amt { min_amt = amt }
+                if amt > max_amt { max_amt = amt }
+            }
+        }
+    }
+    (min_amt, max_amt)
+}
+
+priv fn price_step_above(cur_slug: str, amt: f64) -> f64 {
+    if cur_slug == "divine" || cur_slug == "mirror" || amt < 10.0 {
+        amt + 0.1
+    } else {
+        amt + 1.0
+    }
+}
+
+priv fn sweep_ilvl_bands(
+    mut client: TradeClient,
+    league: str,
+    account: str,
+    min_price: Option<f64>,
+    max_price: Option<f64>,
+    currency_opt: Option<str>,
+    bands: [(u64, u64)],
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<bool, TradeError> needs { http.Client, std.sys.Clock } {
+    for bi in 0..bands.len() {
+        if !sync_needs_more(cur) {
+            break
+        }
+        let (lo, hi) = bands[bi]
+        let req = build_account_listings_request_opts(
+            account, min_price, max_price, currency_opt, "any", .Some(lo), .Some(hi), "indexed", "desc",
+        )
+        match fetch_account_search_page(mut client, league, req, cached_by_id, mut cur) {
+            .Ok(_) => {}
+            .Err(.RateLimited { .. }) if !cur.items.is_empty() => return .Ok(true)
+            .Err(err) => return .Err(err)
+        }
+    }
+    .Ok(false)
+}
+
+priv fn fetch_page_allow_rl(
+    mut client: TradeClient,
+    league: str,
+    req: TradeSearchRequest,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<Option<(u64, Vec<str>)>, TradeError> needs { http.Client, std.sys.Clock } {
+    match fetch_account_search_page(mut client, league, req, cached_by_id, mut cur) {
+        .Ok((total, ids)) => .Ok(.Some((total, ids.clone())))
+        .Err(.RateLimited { .. }) if !cur.items.is_empty() => .Ok(.None)
+        .Err(err) => .Err(err)
+    }
+}
+
+priv fn sweep_exact_price_bucket(
+    mut client: TradeClient,
+    league: str,
+    account: str,
+    cur_slug: str,
+    max_amt: f64,
+    exact_bands: [(u64, u64)],
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<bool, TradeError> needs { http.Client, std.sys.Clock } {
+    let exact_desc = build_account_listings_request_opts(
+        account, .Some(max_amt), .Some(max_amt), .Some(cur_slug.clone()), "any", .None, .None, "indexed", "desc",
+    )
+    let .Some((bucket_total, _)) = fetch_page_allow_rl(mut client, league, exact_desc, cached_by_id, mut cur)? else {
+        return .Ok(true)
+    }
+    if bucket_total <= 100 || !sync_needs_more(cur) {
+        return .Ok(false)
+    }
+    let exact_asc = build_account_listings_request_opts(
+        account, .Some(max_amt), .Some(max_amt), .Some(cur_slug.clone()), "any", .None, .None, "indexed", "asc",
+    )
+    if fetch_page_allow_rl(mut client, league, exact_asc, cached_by_id, mut cur)?.is_none() {
+        return .Ok(true)
+    }
+    let bucket_seen = count_exact_bucket_items(cur.items.view_of(), cur_slug, max_amt)
+    if bucket_seen < bucket_total && sync_needs_more(cur) {
+        return sweep_ilvl_bands(mut client, league, account, .Some(max_amt), .Some(max_amt), .Some(cur_slug.clone()), exact_bands, cached_by_id, mut cur)
+    }
+    .Ok(false)
+}
+
+priv fn next_currency_cursor_min(cur_slug: str, cur_min: Option<f64>, min_amt: f64, max_amt: f64) -> Option<f64> {
+    if min_amt == max_amt {
+        return .Some(price_step_above(cur_slug, max_amt))
+    }
+    match cur_min {
+        .Some(prev) => if max_amt <= prev { .Some(price_step_above(cur_slug, max_amt)) } else { .Some(max_amt) }
+        .None => .Some(max_amt)
+    }
+}
+
+priv fn sweep_currency_buckets(
+    mut client: TradeClient,
+    league: str,
+    account: str,
+    cur_slug: str,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<bool, TradeError> needs { http.Client, std.sys.Clock } {
+    let cur_min: Option<f64> = .None
+    let stagnant_pages: u64 = 0
+    let exact_bands: Vec<(u64, u64)> = [(0, 69), (70, 77), (78, 80), (81, 82), (83, 100)]
+    while sync_needs_more(cur) {
+        let before_len = cur.items.len()
+        let req = build_account_listings_request_opts(
+            account, cur_min, .None, .Some(cur_slug.clone()), "any", .None, .None, "price", "asc",
+        )
+        let .Some((page_total, ids)) = fetch_page_allow_rl(mut client, league, req, cached_by_id, mut cur)? else {
+            return .Ok(true)
+        }
+        if page_total == 0 || ids.is_empty() || page_total <= ids.len() { break }
+        let (min_amt, max_amt) = page_price_bounds(ids.view_of(), cur.price_by_id)
+        if max_amt <= 0.0 || (cur_min is .Some(prev) && max_amt < prev) { break }
+        if min_amt == max_amt && sweep_exact_price_bucket(mut client, league, account, cur_slug, max_amt, exact_bands.view_of(), cached_by_id, mut cur)? {
+            return .Ok(true)
+        }
+        cur_min = next_currency_cursor_min(cur_slug, cur_min, min_amt, max_amt)
+        stagnant_pages = if cur.items.len() == before_len { stagnant_pages + 1 } else { 0 }
+        if stagnant_pages >= 2 { break }
+    }
+    .Ok(false)
+}
+
+priv fn sync_broad_sorts(
+    mut client: TradeClient,
+    league: str,
+    account: str,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<bool, TradeError> needs { http.Client, std.sys.Clock } {
+    let broad_sorts: [(str, str); 3] = [("price", "desc"), ("indexed", "desc"), ("indexed", "asc")]
+    for si in 0..broad_sorts.len() {
+        if !sync_needs_more(cur) { break }
+        let (sf, sd) = broad_sorts[si]
+        let req = build_account_listings_request_opts(account, .None, .None, .None, "any", .None, .None, sf, sd)
+        if fetch_page_allow_rl(mut client, league, req, cached_by_id, mut cur)?.is_none() {
+            return .Ok(true)
+        }
+    }
+    .Ok(false)
+}
+
+priv fn sync_all_currencies(
+    mut client: TradeClient,
+    league: str,
+    account: str,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+    mut cur: AccountSyncCursor,
+) -> Result<bool, TradeError> needs { http.Client, std.sys.Clock } {
+    let currencies: Vec<str> = ["exalted", "chaos", "divine", "vaal", "mirror"]
+    for i in 0..cur.seen_currencies.len() {
+        record_seen_currency(mut currencies, cur.seen_currencies[i])
+    }
+    for ci in 0..currencies.len() {
+        if !sync_needs_more(cur) { break }
+        if sweep_currency_buckets(mut client, league, account, currencies[ci], cached_by_id, mut cur)? {
+            return .Ok(true)
+        }
+    }
+    .Ok(false)
+}
+
+/// Syncs an account's public Trade 2 listings across price, recency, native-currency,
+/// and exact-price `ilvl` bands (bounded by `max_items` and `MAX_ACCOUNT_SYNC_PAGES`).
+/// Reuses unchanged listing IDs from `cached_by_id` with zero extra fetch calls and
+/// stops gracefully on mid-sync rate limits (marking the result `truncated: true`).
+pub fn sync_account_listings(
+    mut client: TradeClient,
+    league: str,
+    account_name: str,
+    max_items: u64,
+    cached_by_id: Map<str, AccountListingSyncItem>,
+) -> Result<AccountListingSyncResult, TradeError> needs { http.Client, std.sys.Clock } {
+    let clean_account = sanitize_trade_account_name(account_name)
+    if clean_account.is_empty() {
+        return .Err(.ApiError { status: 400, code: .None, message: "account name is empty" })
+    }
+    let cap = if max_items == 0 {
+        DEFAULT_ACCOUNT_SYNC_MAX_ITEMS
+    } else if max_items > MAX_ACCOUNT_SYNC_ITEMS {
+        MAX_ACCOUNT_SYNC_ITEMS
+    } else {
+        max_items
+    }
+    let cur = AccountSyncCursor { cap: cap }
+    let first_req = build_account_listings_request_opts(clean_account, .None, .None, .None, "any", .None, .None, "price", "asc")
+    let (first_total, first_ids) = fetch_account_search_page(mut client, league, first_req, cached_by_id, mut cur)?
+    cur.total_reported = first_total
+    let rate_limited = false
+    if sync_needs_more(cur) && first_total > first_ids.len() {
+        rate_limited = sync_broad_sorts(mut client, league, clean_account, cached_by_id, mut cur)?
+    }
+    if !rate_limited && sync_needs_more(cur) {
+        rate_limited = sync_all_currencies(mut client, league, clean_account, cached_by_id, mut cur)?
+    }
+    if !rate_limited && sync_needs_more(cur) {
+        let fallback_bands: Vec<(u64, u64)> = [(1, 69), (70, 76), (77, 79), (80, 81), (82, 100)]
+        rate_limited = sweep_ilvl_bands(mut client, league, clean_account, .None, .None, .None, fallback_bands.view_of(), cached_by_id, mut cur)?
+    }
+    .Ok(AccountListingSyncResult {
+        account_name: clean_account
+        league: league.clone()
+        total_reported: cur.total_reported
+        items: cur.items
+        pages_fetched: cur.pages
+        truncated: rate_limited || cur.total_reported > cur.items.len()
+    })
+}
+
+priv fn find_or_create_tab_index(mut tabs: Vec<WealthTabSummary>, tab_name: str) -> u64 {
+    for i in 0..tabs.len() {
+        if tabs[i].tab_name == tab_name {
+            return i
+        }
+    }
+    tabs.push(WealthTabSummary {
+        tab_name: tab_name.clone()
+        item_count: 0
+        total_divine_value: 0.0
+        total_exalted_value: 0.0
+        total_chaos_value: 0.0
+        items: []
+    })
+    tabs.len() - 1
+}
+
+priv fn compare_wealth_tabs(a: WealthTabSummary, b: WealthTabSummary) -> std.Ordering {
+    let af = std.f64.is_finite(a.total_chaos_value)
+    let bf = std.f64.is_finite(b.total_chaos_value)
+    if af && bf {
+        let cmp = b.total_chaos_value.cmp(a.total_chaos_value)
+        if !(cmp is .Equal) { return cmp }
+        let cnt_cmp = b.item_count.cmp(a.item_count)
+        return if cnt_cmp is .Equal { a.tab_name.cmp(b.tab_name) } else { cnt_cmp }
+    }
+    if af { .Less } else if bf { .Greater } else { a.tab_name.cmp(b.tab_name) }
+}
+
+priv fn build_wealth_item_entry(
+    it: AccountListingSyncItem,
+    entry_div: f64,
+    entry_ex: f64,
+    entry_chaos: f64,
+    valued: bool,
+) -> WealthItemEntry {
+    let listed_amt: Option<f64> = if std.f64.is_finite(it.amount) && it.amount > 0.0 { .Some(it.amount) } else { .None }
+    let listed_cur: Option<str> = if listed_amt.is_some() && !it.currency.trim().is_empty() { .Some(it.currency.trim().clone()) } else { .None }
+    WealthItemEntry {
+        name: it.name.clone()
+        base_type: it.base_type.clone()
+        quantity: 1
+        listed_amount: listed_amt
+        listed_currency: listed_cur
+        unit_divine_value: entry_div
+        unit_exalted_value: entry_ex
+        unit_chaos_value: entry_chaos
+        total_divine_value: entry_div
+        total_exalted_value: entry_ex
+        total_chaos_value: entry_chaos
+        valued: valued
+    }
+}
+
+/// Converts synced public listings into a `WealthSnapshot` (`source: .Trade2Listings`),
+/// grouped by real stash tab name and valued using league currency rates when available.
+pub fn wealth_snapshot_from_account_listings(
+    league: str,
+    captured_at_unix: u64,
+    result: AccountListingSyncResult,
+    rates: ListingCurrencyRates,
+) -> WealthSnapshot {
+    let tabs: Vec<WealthTabSummary> = []
+    let grand_div = 0.0
+    let grand_ex = 0.0
+    let grand_chaos = 0.0
+    let unvalued: u64 = 0
+    let fallback_tab = "Public Listings (${result.account_name})"
+
+    for i in 0..result.items.len() {
+        let it = result.items[i]
+        let (entry_div, entry_ex, entry_chaos, valued) = convert_listing_price_triple(it.amount, it.currency, rates)
+        let target_tab = if it.tab_name.trim().is_empty() { fallback_tab } else { it.tab_name.trim() }
+        let tidx = find_or_create_tab_index(mut tabs, target_tab)
+        tabs[tidx].item_count += 1
+        if valued {
+            tabs[tidx].total_divine_value = finite_pos_or_zero(tabs[tidx].total_divine_value + entry_div)
+            tabs[tidx].total_exalted_value = finite_pos_or_zero(tabs[tidx].total_exalted_value + entry_ex)
+            tabs[tidx].total_chaos_value = finite_pos_or_zero(tabs[tidx].total_chaos_value + entry_chaos)
+            grand_div += entry_div
+            grand_ex += entry_ex
+            grand_chaos += entry_chaos
+        } else {
+            unvalued += 1
+        }
+        tabs[tidx].items.push(build_wealth_item_entry(it, entry_div, entry_ex, entry_chaos, valued))
+    }
+
+    tabs.sort_by { a, b => compare_wealth_tabs(a, b) }
+
+    WealthSnapshot {
+        league: league.clone()
+        captured_at_unix: captured_at_unix
+        source: .Trade2Listings
+        total_divine_value: finite_pos_or_zero(grand_div)
+        total_exalted_value: finite_pos_or_zero(grand_ex)
+        total_chaos_value: finite_pos_or_zero(grand_chaos)
+        unvalued_item_count: unvalued
+        truncated: result.truncated
+        tabs: tabs
+    }
+}
+
+/// Event emitted when a previously listed item disappears between two `Trade2Listings` snapshots
+/// (either sold or manually unlisted). Ready for local display or future PWA push relay.
+@derive(std.Json, Eq)
+pub struct SoldListingEvent {
+    pub league: str
+    pub tab_name: str
+    pub item_name: str
+    pub divine_value: f64 = 0.0
+    pub exalted_value: f64 = 0.0
+    pub chaos_value: f64 = 0.0
+    pub detected_at_unix: u64 = 0
+}
+
+priv fn item_multiset_key(tab_name: str, item_name: str) -> str {
+    "${tab_name.trim()}\t${item_name.trim()}"
+}
+
+/// Diffs two `Trade2Listings` snapshots using a multiset over `(tab_name, item_name)`.
+/// Returns entries present in `prev` that are missing in `curr`.
+pub fn diff_sold_listings(
+    prev: WealthSnapshot,
+    curr: WealthSnapshot,
+    detected_at_unix: u64,
+) -> Vec<SoldListingEvent> {
+    let out: Vec<SoldListingEvent> = []
+    if prev.source != .Trade2Listings || curr.source != .Trade2Listings || prev.truncated || curr.truncated {
+        return out
+    }
+    let remaining: Map<str, u64> = Map.new<str, u64>()
+    for ti in 0..curr.tabs.len() {
+        let tab = curr.tabs[ti]
+        for ii in 0..tab.items.len() {
+            let it = tab.items[ii]
+            let key = item_multiset_key(tab.tab_name, it.name)
+            let cur_count = remaining.lookup(key) ?? 0u64
+            remaining.insert(key, cur_count + it.quantity)
+        }
+    }
+    for ti in 0..prev.tabs.len() {
+        let tab = prev.tabs[ti]
+        for ii in 0..tab.items.len() {
+            let it = tab.items[ii]
+            let key = item_multiset_key(tab.tab_name, it.name)
+            let avail = remaining.lookup(key) ?? 0u64
+            if avail >= it.quantity {
+                remaining.insert(key, avail - it.quantity)
+            } else {
+                remaining.insert(key, 0u64)
+                out.push(SoldListingEvent {
+                    league: curr.league.clone()
+                    tab_name: tab.tab_name.clone()
+                    item_name: it.name.clone()
+                    divine_value: finite_pos_or_zero(it.total_divine_value)
+                    exalted_value: finite_pos_or_zero(it.total_exalted_value)
+                    chaos_value: finite_pos_or_zero(it.total_chaos_value)
+                    detected_at_unix: detected_at_unix
+                })
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,235 @@
+namespace vein_trade
+
+priv fn sample_pob2_xml() -> str {
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <PathOfBuilding2>
+      <Build ascendClassName="Stormweaver" className="Sorceress" level="77" mainSocketGroup="2">
+        <PlayerStat stat="Life" value="1166"/>
+        <PlayerStat stat="EnergyShield" value="3922"/>
+        <PlayerStat stat="Mana" value="962"/>
+        <PlayerStat stat="Spirit" value="160"/>
+        <PlayerStat stat="FireResist" value="55"/>
+        <PlayerStat stat="IgnoredStat" value="999"/>
+      </Build>
+      <Items activeItemSet="1">
+        <Item id="1">
+          Rarity: RARE
+    Entropy Cut
+    Sapphire
+    Unique ID: deadbeef
+    Item Level: 79
+    LevelReq: 0
+    Implicits: 0
+    14% increased Critical Damage Bonus
+    {crafted}13% increased maximum Energy Shield
+    Corrupted
+          <ModRange id="1" range="0.5"/>
+        </Item>
+        <Item id="2">
+          Rarity: RARE
+    Beast Pile
+    Rending Staff
+    Unique ID: cafebabe
+    Item Level: 80
+    Quality: +20% (augmented)
+    Sockets: S S
+    Rune: Greater Desert Rune
+    Rune: Greater Desert Rune
+    LevelReq: 33
+    Implicits: 2
+    {enchant}{rune}Gain 32% of Damage as Extra Fire Damage
+    {enchant}{rune}Bonded: 60% increased Ignite Magnitude
+    117% more Spell Damage
+    +32 to Intelligence
+          <ModRange id="2" range="0.5"/>
+        </Item>
+        <Item id="3">
+          Rarity: UNIQUE
+    Ventor&apos;s Gamble
+    Gold Ring
+    Item Level: 77
+    LevelReq: 64
+    Implicits: 1
+    9% increased Rarity of Items found
+    +22 to maximum Life
+    +17 to Spirit
+        </Item>
+        <Item id="4">
+          Rarity: RARE
+    Spare Boots
+    Bound Sandals
+    Energy Shield: 140
+    Item Level: 80
+    Sockets: S
+    Rune: None
+    LevelReq: 65
+    Implicits: 0
+    30% increased Movement Speed
+        </Item>
+        <ItemSet id="1" title="Default">
+          <Slot itemId="2" name="Weapon 1"/>
+          <Slot itemId="3" name="Ring 1"/>
+        </ItemSet>
+        <ItemSet id="2" title="Backup">
+          <Slot itemId="4" name="Boots"/>
+        </ItemSet>
+      </Items>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1">
+          <Skill enabled="true" slot="Weapon 1">
+            <Gem enabled="true" gemId="Metadata/Items/Gems/SkillGemSoulrend" level="17" nameSpec="Soulrend" quality="0" skillId="SoulrendPlayer"/>
+          </Skill>
+          <Skill enabled="true" label="Main">
+            <Gem enabled="true" gemId="Metadata/Items/Gems/SkillGemArc" level="16" nameSpec="Arc" quality="20" skillId="ArcPlayer"/>
+            <Gem enabled="true" gemId="Metadata/Items/Gems/SupportGemDeliberation" level="1" nameSpec="Deliberation" quality="0" skillId="SupportDeliberationPlayer"/>
+          </Skill>
+        </SkillSet>
+        <SkillSet id="2">
+          <Skill enabled="true">
+            <Gem enabled="true" gemId="Metadata/Items/Gems/SkillGemSpark" level="20" nameSpec="Spark" quality="20" skillId="SparkPlayer"/>
+          </Skill>
+        </SkillSet>
+      </Skills>
+      <Tree activeSpec="1">
+        <Spec treeVersion="1_0" nodes="100,200,300,400">
+          <Sockets>
+            <Socket itemId="1" nodeId="32763"/>
+          </Sockets>
+        </Spec>
+      </Tree>
+    </PathOfBuilding2>
+    """
+}
+
+test "unescape_xml_entities handles standard PoB XML entities" {
+    assert unescape_xml_entities("Ventor&apos;s &quot;A&quot; &lt;B&gt; &amp; C") == "Ventor's \"A\" <B> & C"
+    assert unescape_xml_entities("&amp;apos;") == "&apos;"
+}
+
+test "parse_pob_xml parses build stats, active item set, runes, jewels, and skills" {
+    let xml = sample_pob2_xml()
+    let .Ok(build) = parse_pob_xml(xml, "Player - Storm", "local_file", .None, false) else {
+        assert false
+        return
+    }
+    assert build.class_name == "Sorceress"
+    assert build.ascendancy == "Stormweaver"
+    assert build.level == 77
+    assert build.main_socket_group == 2
+    assert build.tree_version == "1_0"
+    assert build.allocated_node_count == 4
+    assert build.key_stats.lookup("Life") is .Some("1166")
+    assert build.key_stats.lookup("EnergyShield") is .Some("3922")
+    assert build.key_stats.lookup("IgnoredStat").is_none()
+
+    // Only active ItemSet 1 (Weapon 1, Ring 1) + active Tree jewel socket (node 32763)
+    assert build.items.len() == 3
+
+    let jewel = build.items[0]
+    assert jewel.slot == "Jewel (Node 32763)"
+    assert jewel.rarity == "Rare"
+    assert jewel.name is .Some("Entropy Cut")
+    assert jewel.base_type == "Sapphire"
+    assert jewel.corrupted
+    assert jewel.explicits.len() == 2
+
+    let staff = build.items[1]
+    assert staff.slot == "Weapon 1"
+    assert staff.quality == 20
+    assert staff.sockets is .Some("S S")
+    assert staff.runes.len() == 2
+    assert staff.implicits.len() == 2
+    assert staff.explicits.len() == 2
+
+    let ring = build.items[2]
+    assert ring.slot == "Ring 1"
+    assert ring.rarity == "Unique"
+    assert ring.name is .Some("Ventor's Gamble")
+    assert ring.implicits.len() == 1
+    assert ring.explicits.len() == 2
+
+    assert build.skills.len() == 2
+    assert build.skills[1].active_skill is .Some("Arc")
+    assert build.skills[1].gems.len() == 2
+    assert !build.skills[1].gems[0].is_support
+    assert build.skills[1].gems[1].is_support
+
+    // include_unequipped includes ItemSet 2's Boots and ignores "Rune: None"
+    let .Ok(all_build) = parse_pob_xml(xml, "Player - Storm", "local_file", .None, true) else {
+        assert false
+        return
+    }
+    assert all_build.items.len() == 4
+    assert all_build.items[3].runes.is_empty()
+    assert all_build.items[3].energy_shield == 140
+}
+
+test "decode_pob_share_code round-trips zlib and raw deflate with sanitization" {
+    let xml = sample_pob2_xml()
+    let xml_bytes = std.bytes.of_str(xml)
+
+    let zlib_bytes = std.compress.deflate.deflate_zlib(xml_bytes.view_of())
+    let zlib_b64 = std.enc.base64_str(zlib_bytes.view_of(), std.enc.Base64.Standard)
+    let dirty_zlib = "  $zlib_b64\n  "
+        .replace("+", "%2B")
+        .replace("/", "%2F")
+        .replace("=", "%3D")
+        .replace("-", "\u{2013}")
+    let .Ok(decoded_zlib) = decode_pob_share_code(dirty_zlib) else {
+        assert false
+        return
+    }
+    assert decoded_zlib.contains("Ventor&apos;s Gamble")
+
+    let raw_bytes = std.compress.deflate.deflate(xml_bytes.view_of())
+    let raw_b64 = std.enc.base64_str(raw_bytes.view_of(), std.enc.Base64.Url)
+    let .Ok(decoded_raw) = decode_pob_share_code(raw_b64) else {
+        assert false
+        return
+    }
+    assert decoded_raw.contains("Beast Pile")
+
+    assert decode_pob_share_code("   ").is_err()
+    assert mcp_character_items_from_code("https://pobb.in/abc123", "", false, true).is_err()
+}
+
+test "handle_mcp_request_line scans TempDir PoB2 builds and filters slots" {
+    provide { std.sys.Host } {
+        match (try std.r#test.TempDir.with_prefix("vein-mcp-pob-")) {
+            .Ok(dir) => {
+                let build_path = std.path.join(dir.path(), "Player - StormWeaver.xml")
+                assert (try std.sys.write_text(build_path, sample_pob2_xml())).is_ok()
+
+                let list_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"list_characters\",\"arguments\":{\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
+                let list_reply = handle_mcp_request_line(list_req)
+                assert list_reply is .Some(s)
+                    && s.contains("Player - StormWeaver")
+                    && s.contains("Stormweaver")
+                    && s.contains("3922")
+
+                let items_req = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"character\":\"stormweaver\",\"slot\":\"weapon\",\"include_skills\":false,\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
+                let items_reply = handle_mcp_request_line(items_req)
+                assert items_reply is .Some(s)
+                    && s.contains("Beast Pile")
+                    && !s.contains("Ventor")
+                    && !s.contains("Deliberation")
+
+                let missing_req = "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"character\":\"does-not-exist\",\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
+                let missing_reply = handle_mcp_request_line(missing_req)
+                assert missing_reply is .Some(s) && s.contains("\"isError\":true")
+
+                let xml_bytes = std.bytes.of_str(sample_pob2_xml())
+                let raw_bytes = std.compress.deflate.deflate_zlib(xml_bytes.view_of())
+                let code = std.enc.base64_str(raw_bytes.view_of(), std.enc.Base64.Url)
+                let code_req = "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"pob_code\":${mcp_json_escape(code)}}}}"
+                let empty_wf = McpWealthFile { league: "Standard", snapshots: [] }
+                let code_reply = dispatch_mcp_request_line(code_req, empty_wf)
+                assert code_reply is .Some(s) && s.contains("Ventor's Gamble")
+
+                let _ = try std.r#test.TempDir.close(move dir)
+            }
+            .Err(_) => assert false
+        }
+    }
+}
