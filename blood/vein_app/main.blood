@@ -20,6 +20,7 @@ pub fn main() -> u8 {
         std.tasks.PoolTasks,
         ui.WindowHost,
         ui.WaylandHost,
+        tls.Unaudited,
         http.DnsLookup,
         http.ClientFetch(cfg),
         vein_platform.NativeFs,
@@ -74,6 +75,35 @@ priv fn finalize_startup_model(
     (init_w, init_h)
 }
 
+priv fn handle_overlay_poll_closed(
+    handle: u64,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+    mut handles: LoopHostHandles,
+    mut rt: LoopRuntime,
+    mut ts: LoopTickState,
+    mut worker_wake: Option<ui.FdWake>,
+    worker_wake_tok: u64,
+) -> bool needs { ui.WindowHost, ui.WaylandHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    if rt.is_resident && !scene.quit && !sh.is_open() && ts.active_gs_wayland.is_some() {
+        rt.pending_deadline_ms = .None
+        rt.mini_toast_deadline_ms = .None
+        rt.is_visible = false
+        let cur_rb = std.hot.try_box_take<Model>(handle) ?? Model {}
+        rebind_overlay_window(.None, mut cur_rb, mut sh, mut scene, mut handles, mut ts, mut worker_wake, worker_wake_tok)
+        let _ = std.hot.try_box_put<Model>(handle, cur_rb)
+        return false
+    }
+    if rt.is_resident && sh.is_open() && !scene.quit {
+        rt.pending_deadline_ms = .None
+        rt.mini_toast_deadline_ms = .None
+        sh.set_visible(false)
+        rt.is_visible = false
+        return false
+    }
+    true
+}
+
 priv fn run_event_loop_iters(
     handle: u64,
     mut sh: ui.Window,
@@ -84,11 +114,11 @@ priv fn run_event_loop_iters(
     mut rt: LoopRuntime,
     mut ts: LoopTickState,
     mut splash: StartupSplashHolder,
-    worker_wake: Option<ui.FdWake>,
+    mut worker_wake: Option<ui.FdWake>,
     worker_wake_tok: u64,
     pending_missing_urls: Vec<str>,
     init_update_mode: str,
-) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let bg_jobs_dispatched = false
     let pending_urls = pending_missing_urls.clone()
     let text_sys = ui.OutlineText {}
@@ -117,21 +147,17 @@ priv fn run_event_loop_iters(
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
         let eff_wait_ms = compute_tick_poll_wait_ms(handle, active, rt, worker_wake.is_some(), splash, ts.gamepad_held, power, now_ns)
         if !sh.poll_inputs_with(eff_wait_ms, mut into, mut scene, mut state, text_sys, draw_live, on_live) {
-            if rt.is_resident && sh.is_open() && !scene.quit {
-                rt.pending_deadline_ms = .None
-                rt.mini_toast_deadline_ms = .None
-                sh.set_visible(false)
-                rt.is_visible = false
-            } else {
+            if handle_overlay_poll_closed(handle, mut sh, mut scene, mut handles, mut rt, mut ts, mut worker_wake, worker_wake_tok) {
                 break
             }
+            continue
         }
         let poll_now_ns = std.sys.Clock.now()
         let focus_redraw = observe_polled_focus(mut power, ev_buf, poll_now_ns)
         let click_sel_redraw = apply_field_multiclick_selection(mut scene, ev_buf, mut ts.field_clicks, poll_now_ns)
         vein_platform.wake_drain(worker_wake_tok)
         if worker_wake is .Some(w) { let _ = w.rearm() }
-        if run_post_poll_tick(handle, mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, was_visible, focus_redraw || click_sel_redraw) {
+        if run_post_poll_tick(handle, mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, mut worker_wake, worker_wake_tok, was_visible, focus_redraw || click_sel_redraw) {
             break
         }
     }
@@ -148,7 +174,8 @@ priv fn run_app() -> u8 needs {
     let start_hidden = !is_explicit_show_launch() && is_resident
     let hypr_client: Option<vein_platform.HyprlandClient> = if std.os.target() is .Linux && vein_platform.detect_compositor() is .Hyprland { vein_platform.HyprlandClient.from_env().ok() } else { .None }
     let (canvas_w, canvas_h, win_x, win_y) = compute_initial_window_geom(screen, hypr_client)
-    let sh = open_overlay_window(canvas_w, canvas_h, start_hidden)
+    let init_gs_wl = detect_headless_gamescope_wayland()
+    let (sh, active_gs_wayland) = open_overlay_window_on_target(canvas_w, canvas_h, start_hidden, init_gs_wl)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
     let use_canvas = sh.uses_layer_shell()
@@ -185,7 +212,7 @@ priv fn run_app() -> u8 needs {
     if !use_canvas && std.os.target() is .Windows {
         position_windows_panel_for_screen(screen, mut sh, init_w, init_h, mut win_x, mut win_y)
     }
-    let ts = LoopTickState { use_canvas, ui_assets_loaded, last_w: init_w, last_h: init_h, win_x, win_y, last_search_key: "${model.item_search.category_index}:${model.item_search.query}", last_screen: model.screen }
+    let ts = LoopTickState { use_canvas, ui_assets_loaded, last_w: init_w, last_h: init_h, win_x, win_y, last_search_key: "${model.item_search.category_index}:${model.item_search.query}", last_screen: model.screen, active_gs_wayland }
     let missing_startup_urls = collect_missing_startup_icons(model.icons, startup_urls.view_of(), mut ts.requested_icon_urls)
     let init_update_mode = vein_platform.normalize_update_mode(settings.update_mode)
     let .Ok(handle) = std.hot.try_box_new<Model>(move model) else { return 1u8 }
@@ -229,7 +256,7 @@ priv fn run_app() -> u8 needs {
             let scene = ui.Scene.open<Msg>(1024u64, canvas_w, canvas_h)
             let rt = LoopRuntime { is_resident, is_visible: !start_hidden }
             let ch = LoopChannels { ev_ch, cmd_tx, bg_tx, ai_tx, mcp_tx }
-            run_event_loop_iters(handle, mut sh, mut scene, settings, ch, mut handles, mut rt, mut ts, mut splash, worker_wake, worker_wake_tok, missing_startup_urls, init_update_mode)
+            run_event_loop_iters(handle, mut sh, mut scene, settings, ch, mut handles, mut rt, mut ts, mut splash, mut worker_wake, worker_wake_tok, missing_startup_urls, init_update_mode)
             let _ = stop_tx.try_send(true)
             vein_platform.wake_signal(watcher_wake_tok)
             std.sync.Sink.release(move stop_tx)

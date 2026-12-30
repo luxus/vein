@@ -2,6 +2,7 @@
   "lexicon": true,
   "allow": [],
   "affine": [
+    "vein_platform.EiInjector",
     "vein_platform.SystemTray",
     "vein_platform.UinputInjector",
     "vein_platform.WindowsHotkeyListener",

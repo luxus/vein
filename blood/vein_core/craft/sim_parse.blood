@@ -1,0 +1,126 @@
+namespace vein_core
+
+// Resolves parsed PoE 2 clipboard modifiers into `SimMod` entries grounded in `ModPoolDb`.
+
+priv fn sim_tier_min_ilvl(g: ModGroupPool, tier_opt: Option<u32>) -> u32 {
+    if g.tiers.is_empty() { return 1u32 }
+    if tier_opt is .Some(want_t) {
+        for i in 0..g.tiers.len() {
+            if g.tiers[i].tier == want_t {
+                return g.tiers[i].min_ilvl
+            }
+        }
+    }
+    let lowest = g.tiers[0].min_ilvl
+    for i in 1..g.tiers.len() {
+        if g.tiers[i].min_ilvl < lowest {
+            lowest = g.tiers[i].min_ilvl
+        }
+    }
+    lowest
+}
+
+priv fn sim_lookup_stat_group_by_id(
+    groups: [ModGroupPool],
+    stat_id: str,
+) -> Option<ModGroupPool> {
+    if stat_id == "" { return .None }
+    for i in 0..groups.len() {
+        if groups[i].stat_ids.contains(stat_id) {
+            return .Some(groups[i].clone())
+        }
+    }
+    // Also match fractured/desecrated prefixes against explicit stat suffixes when same hash.
+    let sfx = stat_id_suffix_view(stat_id)
+    if sfx.len() == 0 { return .None }
+    for i in 0..groups.len() {
+        for j in 0..groups[i].stat_ids.len() {
+            if stat_id_suffix_view(groups[i].stat_ids[j]) == sfx {
+                return .Some(groups[i].clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn sim_lookup_mod_in_pool(
+    mp: ModPoolDb,
+    item_class: str,
+    stat_id: str,
+    prefer_side: str,
+    is_desecrated: bool,
+) -> Option<(ModGroupPool, str)> {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = mp.classes.get_view(key) else { return .None }
+    if is_desecrated {
+        if prefer_side != "suffix" {
+            if sim_lookup_stat_group_by_id(cp.desecrated_prefixes.view_of(), stat_id) is .Some(g) {
+                return .Some((move g, "prefix"))
+            }
+        }
+        if prefer_side != "prefix" {
+            if sim_lookup_stat_group_by_id(cp.desecrated_suffixes.view_of(), stat_id) is .Some(g) {
+                return .Some((move g, "suffix"))
+            }
+        }
+    }
+    if prefer_side != "suffix" {
+        if sim_lookup_stat_group_by_id(cp.prefixes.view_of(), stat_id) is .Some(g) {
+            return .Some((move g, "prefix"))
+        }
+    }
+    if prefer_side != "prefix" {
+        if sim_lookup_stat_group_by_id(cp.suffixes.view_of(), stat_id) is .Some(g) {
+            return .Some((move g, "suffix"))
+        }
+    }
+    .None
+}
+
+/// Converts parsed explicit/fractured/desecrated/crafted modifiers on `item` into `SimMod` rows.
+pub fn resolve_parsed_mods_for_sim(item: ParsedItem, mod_pools: Option<ModPoolDb>) -> Vec<SimMod> {
+    let out: Vec<SimMod> = []
+    let canon_class = match item.category {
+        .Some(c) => cat_serde_name(c)
+        .None => item.item_class.trim().clone()
+    }
+    for i in 0..item.modifiers.len() {
+        let m = item.modifiers[i]
+        let keep = match m.origin {
+            .Explicit | .Fractured | .Desecrated | .Crafted => true
+            _ => false
+        }
+        if !keep { continue }
+        let sid = match m.stat_id {
+            .Some(s) if s != "" => s.clone()
+            _ => if !m.alt_stat_ids.is_empty() { m.alt_stat_ids[0].clone() } else { "" }
+        }
+        let is_frac = m.origin is .Fractured
+        let is_des = m.origin is .Desecrated
+        let prefer_side = match m.affix_slot {
+            .Some(.Prefix) => "prefix"
+            .Some(.Suffix) => "suffix"
+            .None => ""
+        }
+        let grp = ""
+        let resolved_side = prefer_side.clone()
+        let min_lvl: u32 = 1u32
+        if mod_pools is .Some(mp) && sid != "" {
+            if sim_lookup_mod_in_pool(mp, canon_class, sid, prefer_side, is_des) is .Some((g, side_lbl)) {
+                grp = g.group.clone()
+                if resolved_side == "" { resolved_side = side_lbl }
+                min_lvl = sim_tier_min_ilvl(g, m.tier)
+            }
+        }
+        out.push(SimMod {
+            stat_id: sid
+            group: grp
+            side: resolved_side
+            tier: m.tier ?? 1u32
+            min_ilvl: min_lvl
+            fractured: is_frac
+            desecrated: is_des
+        })
+    }
+    out
+}

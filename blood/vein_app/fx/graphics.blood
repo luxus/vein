@@ -291,14 +291,15 @@ pub fn draw_sparkline<Msg>(
     }
 }
 
-/// GPU image registry mapping currency IDs and CDN icon URLs to uploaded `ui.ImageId`s.
+/// GPU image registry mapping currency IDs and CDN icon URLs to uploaded `ui.ImageId`s and natural sizes.
 pub struct IconGpuStore {
     pub ids: Map<str, ui.ImageId> = Map.new()
+    pub dims: Map<str, (u32, u32)> = Map.new()
     pub real_keys: Set<str> = Set.new()
 }
 
 pub fn IconGpuStore.new() -> IconGpuStore {
-    IconGpuStore { ids: Map.new(), real_keys: Set.new() }
+    IconGpuStore { ids: Map.new(), dims: Map.new(), real_keys: Set.new() }
 }
 
 pub fn IconGpuStore.get(store: IconGpuStore, key: str) -> Option<ui.ImageId> {
@@ -311,6 +312,35 @@ pub fn IconGpuStore.insert(mut store: IconGpuStore, key: str, id: ui.ImageId) {
     }
 }
 
+pub fn IconGpuStore.insert_sized(mut store: IconGpuStore, key: str, id: ui.ImageId, w: u64, h: u64) {
+    if id.is_none() { return }
+    store.ids.insert(key.clone(), id)
+    if w > 0 && h > 0 {
+        store.dims.insert(key.clone(), (w.to_u32(), h.to_u32()))
+    }
+}
+
+pub fn IconGpuStore.alias_key(mut store: IconGpuStore, dst_key: str, src_key: str, id: ui.ImageId) {
+    if id.is_none() { return }
+    store.ids.insert(dst_key.clone(), id)
+    if store.dims.get_cloned(src_key) is .Some(wh) {
+        store.dims.insert(dst_key.clone(), wh)
+    }
+}
+
+/// Computes a `contain`-fitted logical `ui.Size` preserving natural aspect ratio inside `(max_w, max_h)`.
+pub fn IconGpuStore.fit_size(store: IconGpuStore, key: str, max_w: f32, max_h: f32) -> ui.Size {
+    if store.dims.get_cloned(key) is .Some((w, h)) && w > 0 && h > 0 {
+        let wf = w.to_f32()
+        let hf = h.to_f32()
+        let sw = max_w / wf
+        let sh = max_h / hf
+        let scale = if sw < sh { sw } else { sh }
+        return ui.Size { w: wf * scale, h: hf * scale }
+    }
+    ui.Size { w: max_w, h: max_h }
+}
+
 pub fn IconGpuStore.mark_real(mut store: IconGpuStore, key: str) {
     let _ = store.real_keys.insert(key.clone())
 }
@@ -319,9 +349,8 @@ pub fn IconGpuStore.has_real(store: IconGpuStore, key: str) -> bool {
     store.real_keys.contains(key)
 }
 
-/// Resolves a currency ID (`"exalted"`, `"ex"`, `"chaos"`, `"divine"`, `"div"`, `"regal"`, etc.) to a cached `ImageId`.
-pub fn IconGpuStore.currency_image(store: IconGpuStore, currency: str) -> Option<ui.ImageId> {
-    let key = match std.text.ascii_lower_str(currency.trim()) {
+priv fn resolve_currency_store_key(currency: str) -> str {
+    match std.text.ascii_lower_str(currency.trim()) {
         "ex" | "exalted" | "exalted orb" => "currency:exalted"
         "div" | "divine" | "divine orb" => "currency:divine"
         "c" | "chaos" | "chaos orb" => "currency:chaos"
@@ -340,7 +369,20 @@ pub fn IconGpuStore.currency_image(store: IconGpuStore, currency: str) -> Option
         "scrap" | "armourer's scrap" => "currency:scrap"
         other => "currency:$other"
     }
-    store.ids.get_cloned(key)
+}
+
+/// Resolves a currency ID (`"exalted"`, `"ex"`, `"chaos"`, `"divine"`, `"div"`, `"regal"`, etc.) to a cached `ImageId` + store key.
+pub fn IconGpuStore.currency_image_with_key(store: IconGpuStore, currency: str) -> Option<(ui.ImageId, str)> {
+    let key = resolve_currency_store_key(currency)
+    match store.ids.get_cloned(key) {
+        .Some(id) => .Some((id, key))
+        .None => .None
+    }
+}
+
+/// Resolves a currency ID (`"exalted"`, `"ex"`, `"chaos"`, `"divine"`, `"div"`, `"regal"`, etc.) to a cached `ImageId`.
+pub fn IconGpuStore.currency_image(store: IconGpuStore, currency: str) -> Option<ui.ImageId> {
+    store.ids.get_cloned(resolve_currency_store_key(currency))
 }
 
 /// Generates a 32x32 radial-shaded RGBA orb matching `bargain_poe2/src/preview.rs::sample_orb_pixels`.
@@ -385,6 +427,8 @@ pub fn seed_orb_images(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
         ("currency:divine", 238u8, 202u8, 96u8)
         ("currency:regal", 112u8, 165u8, 224u8)
         ("currency:alchemy", 214u8, 152u8, 72u8)
+        ("currency:chance", 224u8, 138u8, 66u8)
+        ("currency:annul", 180u8, 195u8, 220u8)
         ("demo:byrnabas", 185u8, 110u8, 60u8)
         ("demo:astramentis", 140u8, 200u8, 240u8)
         ("demo:fracturing", 195u8, 155u8, 85u8)
@@ -400,7 +444,7 @@ pub fn seed_orb_images(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
         let (key, r, g, b) = presets[i]
         let rgba = generate_orb_rgba(r, g, b)
         let id = sh.upload_image(rgba.view_of(), 32u64, 32u64)
-        store.insert(key, id)
+        store.insert_sized(key, id, 32u64, 32u64)
     }
 }
 
@@ -430,6 +474,7 @@ pub fn seed_cached_icons(
 ) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
     seed_orb_images(mut sh, mut store)
     seed_brand_logo(mut sh, mut store)
+    seed_crimson_backdrop(mut sh, mut store)
     for ci in 0..CORE_ICON_URLS.len() {
         let (cur_key, url) = CORE_ICON_URLS[ci]
         if vein_trade.icon_cache_load_cached(url) is .Some(bytes) {
@@ -438,9 +483,9 @@ pub fn seed_cached_icons(
                     .Some(old_id) => sh.replace_image(old_id, rgba.view_of(), w, h)
                     .None => sh.upload_image(rgba.view_of(), w, h)
                 }
-                store.insert(cur_key, id)
+                store.insert_sized(cur_key, id, w, h)
                 store.mark_real(cur_key)
-                store.insert(url, id)
+                store.insert_sized(url, id, w, h)
             }
         }
     }
@@ -452,7 +497,7 @@ pub fn seed_cached_icons(
         if vein_trade.icon_cache_load_cached(url) is .Some(bytes) {
             if decode_icon_rgba(bytes.view_of()) is .Some((rgba, w, h)) {
                 let id = sh.upload_image(rgba.view_of(), w, h)
-                store.insert(url, id)
+                store.insert_sized(url, id, w, h)
             }
         }
     }
@@ -465,7 +510,7 @@ pub fn alias_economy_currency_icons(mut store: IconGpuStore, snap: vein_trade.Ec
             if currency_store_key_for_name(snap.entries[i].name) is .Some(cur_key) {
                 if !store.has_real(cur_key) {
                     if store.get(url) is .Some(id) {
-                        store.insert(cur_key, id)
+                        store.alias_key(cur_key, url, id)
                         store.mark_real(cur_key)
                     }
                 }

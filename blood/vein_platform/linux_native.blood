@@ -16,6 +16,10 @@ pub shareable extern service LinuxNative {
     fn uinput_open() -> i32 = "vein_platform_uinput_open"
     fn uinput_emit(fd: i32, keycode: i32, pressed: i32) -> i32 = "vein_platform_uinput_emit"
     fn uinput_close(fd: i32) = "vein_platform_uinput_close"
+    fn ei_open(socket_path: std.ffi.CStr) -> i64 = "vein_platform_ei_open"
+    fn ei_emit(handle: i64, keycode: i32, pressed: i32) -> i32 = "vein_platform_ei_emit"
+    fn ei_close(handle: i64) = "vein_platform_ei_close"
+    fn set_wayland_display_override(name: std.ffi.CStr) -> i32 = "vein_platform_set_wayland_display_override"
     fn evdev_count_keyboards() -> i32 = "vein_platform_evdev_count_keyboards"
     fn evdev_open_all(mut fds_out: [i32]) -> i32 = "vein_platform_evdev_open_all"
     fn evdev_poll(fds: [i32], mut out_code: NativeI32, mut out_value: NativeI32) -> i32 = "vein_platform_evdev_poll"
@@ -23,6 +27,7 @@ pub shareable extern service LinuxNative {
     fn evdev_open_mice(mut fds_out: [i32]) -> i32 = "vein_platform_evdev_open_mice"
     fn evdev_poll_wheel(fds: [i32], mut out_delta: NativeI32) -> i32 = "vein_platform_evdev_poll_wheel"
     fn evdev_open_gamepads(mut fds_out: [i32]) -> i32 = "vein_platform_evdev_open_gamepads"
+    fn evdev_gamepad_grab(fds: [i32], grab: i32) -> i32 = "vein_platform_evdev_gamepad_grab"
     fn evdev_gamepad_abs_info(fd: i32, axis_code: i32, mut out_min: NativeI32, mut out_max: NativeI32) -> i32 = "vein_platform_evdev_gamepad_abs_info"
     fn evdev_gamepad_poll(
         fds: [i32],

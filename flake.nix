@@ -20,7 +20,7 @@
   outputs =
     { self, blood-nix, nixpkgs }:
     let
-      version = "0.9.6";
+      version = "0.9.7";
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f:
         nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
@@ -62,6 +62,7 @@
         wayland
         dbus.lib
         libglvnd
+        libei
       ];
 
       mkVein =
@@ -69,7 +70,7 @@
         let
           bloodLib = blood-nix.lib.${system};
           binPath = pkgs.lib.makeBinPath [ pkgs.wl-clipboard pkgs.xclip pkgs.xdg-utils ];
-          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland ];
+          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland pkgs.libei ];
         in
         bloodLib.buildBloodPackage {
           pname = "vein";
@@ -153,7 +154,7 @@
 
       devShells = forAllSystems (system: pkgs:
         let
-          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland ];
+          dlopenPath = pkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland pkgs.libei ];
         in
         {
           default = blood-nix.lib.${system}.mkDevShell {

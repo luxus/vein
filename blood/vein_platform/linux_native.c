@@ -393,7 +393,10 @@ void vein_platform_uinput_close(int fd) {
     }
 }
 
-// --- Hidden-window Wayland / X11 clipboard helpers (wl-copy / wl-paste / xclip) ---
+// --- Hidden-window Wayland / X11 clipboard helpers (libxcb direct + wl-copy / wl-paste / xclip) ---
+
+extern int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, size_t len);
+extern int32_t vein_platform_x11_clip_read(const char *display, uint8_t *out_buf, size_t out_cap);
 
 static int write_all_clip(int fd, const uint8_t *buf, size_t len) {
     size_t off = 0;
@@ -411,6 +414,10 @@ static int write_all_clip(int fd, const uint8_t *buf, size_t len) {
 
 int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const char *x11_display) {
     if (!data && len > 0) return -1;
+    if (x11_display && x11_display[0] != '\0') {
+        int32_t xrc = vein_platform_x11_clip_write(x11_display, data, len);
+        if (xrc >= 0) return xrc;
+    }
     int in_pipe[2];
     if (pipe(in_pipe) != 0) return -1;
     set_fd_cloexec(in_pipe[0]);
@@ -459,6 +466,10 @@ int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const ch
 
 int32_t vein_platform_linux_clip_read(uint8_t *out_buf, size_t out_cap, const char *x11_display) {
     if (!out_buf || out_cap == 0 || out_cap > (size_t)INT_MAX) return -1;
+    if (x11_display && x11_display[0] != '\0') {
+        int32_t xrc = vein_platform_x11_clip_read(x11_display, out_buf, out_cap);
+        if (xrc >= 0) return xrc;
+    }
     int out_pipe[2];
     if (pipe(out_pipe) != 0) return -1;
     set_fd_cloexec(out_pipe[0]);

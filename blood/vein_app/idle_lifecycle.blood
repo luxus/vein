@@ -181,6 +181,7 @@ priv fn compute_next_poll_wait_ms(
     is_linux: bool,
     has_worker_wake: bool,
     hud_clock_ticking: bool,
+    gamepad_rescan_idle: bool,
     toast_until_ms: u64,
     pending_deadline_ms: Option<u64>,
     mini_toast_deadline_ms: Option<u64>,
@@ -213,6 +214,9 @@ priv fn compute_next_poll_wait_ms(
     }
     if is_visible && st.window_focused && hud_clock_ticking {
         wait = min_wait_ms(wait, 1000u64)
+    }
+    if gamepad_rescan_idle {
+        wait = min_wait_ms(wait, 2000u64)
     }
     wait
 }

@@ -17,6 +17,116 @@ pub struct UinputInjector {
     priv fd: i32
 }
 
+/// Persistent `libei` sender keyboard connected to a headless Gamescope `LIBEI_SOCKET`.
+pub struct EiInjector {
+    priv handle: i64
+}
+
+/// Connects a `libei` sender keyboard device to `socket_path`.
+pub fn EiInjector.open(socket_path: str) -> Result<EiInjector, PlatformError> needs { LinuxNative } {
+    if socket_path.trim().is_empty() {
+        return .Err(.GamescopeBridge("empty libei socket path"))
+    }
+    let handle: i64 = provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str(socket_path)).ok() {
+            .Some(cs) => LinuxNative.ei_open(cs)
+            .None => 0i64
+        }
+    }
+    if handle == 0i64 {
+        return .Err(.GamescopeBridge("libei connect failed: $socket_path"))
+    }
+    .Ok(EiInjector { handle: handle })
+}
+
+/// Emits a modifier-clean `Ctrl+Alt+C` into headless Gamescope via `libei`.
+pub fn EiInjector.send_advanced_copy(
+    injector: EiInjector,
+    held_modifiers: [ModifierKey],
+    timing: CopyTiming,
+    restore_modifiers: bool,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
+    let actions = build_advanced_copy_sequence(held_modifiers, restore_modifiers)
+    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+}
+
+/// Emits a modifier-clean `Ctrl+V` into headless Gamescope via `libei`.
+pub fn EiInjector.send_paste(
+    injector: EiInjector,
+    held_modifiers: [ModifierKey],
+    timing: CopyTiming,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
+    let actions = build_paste_sequence(held_modifiers, false)
+    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+}
+
+/// Emits `Enter`, `Ctrl+V`, and optionally `Enter` into headless Gamescope via `libei`.
+pub fn EiInjector.send_chat_command(
+    injector: EiInjector,
+    held_modifiers: [ModifierKey],
+    submit: bool,
+    timing: CopyTiming,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
+    let actions = build_chat_sequence(held_modifiers, submit)
+    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+}
+
+/// Emits a single `Left` or `Right` arrow key tap into headless Gamescope via `libei`.
+pub fn EiInjector.send_arrow(
+    injector: EiInjector,
+    go_left: bool,
+    timing: CopyTiming,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    let actions = build_stash_scroll_actions(go_left)
+    emit_ei_actions(injector.handle, actions.view_of(), 0, .RightCtrl, timing)
+}
+
+/// Emits a modifier-clean find-in-stash sequence (`Ctrl+F`, `Ctrl+A`, `Ctrl+V`) via `libei`.
+pub fn EiInjector.send_find_sequence(
+    injector: EiInjector,
+    held_modifiers: [ModifierKey],
+    timing: CopyTiming,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
+    let actions = build_find_sequence_with_ctrl(held_modifiers, ctrl_key)
+    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+}
+
+/// Stops emulating and closes the `libei` sender handle.
+pub fn EiInjector.close(mut injector: EiInjector) needs { LinuxNative } {
+    if injector.handle != 0i64 {
+        let handle = injector.handle
+        injector.handle = 0i64
+        LinuxNative.ei_close(handle)
+    }
+}
+
+priv fn emit_ei_actions(
+    handle: i64,
+    actions: [KeyAction],
+    release_count: u64,
+    ctrl_key: ModifierKey,
+    timing: CopyTiming,
+) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
+    if handle == 0i64 {
+        return .Err(.GamescopeBridge("libei injector is closed"))
+    }
+    for idx in 0..actions.len() {
+        let action = actions[idx]
+        sleep_before_action(action, timing)
+        let code = input_key_to_evdev(action.key)
+        let pressed: i32 = if action.pressed { 1 } else { 0 }
+        if LinuxNative.ei_emit(handle, code, pressed) != 0 {
+            return .Err(.GamescopeBridge("libei emit key event failed"))
+        }
+        sleep_after_action(action, idx, release_count, ctrl_key, timing)
+    }
+    .Ok(())
+}
+
 /// Creates a new virtual keyboard registered with the Linux input subsystem.
 pub fn UinputInjector.open() -> Result<UinputInjector, PlatformError> needs { LinuxNative } {
     let fd = LinuxNative.uinput_open()

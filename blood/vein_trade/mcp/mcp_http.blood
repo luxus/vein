@@ -81,42 +81,13 @@ pub fn resolve_mcp_bind_target(bind_mode: str, port: u16) -> Result<McpBindTarge
     })
 }
 
-priv fn mcp_hex_nibble(n: u8) -> u8 {
-    if n < 10u8 {
-        '0' + n
-    } else {
-        'a' + (n - 10u8)
-    }
-}
-
 /// Generates a random Bearer token prefixed with `vein_mcp_` (24 bytes of entropy, 48 hex chars).
 pub fn generate_mcp_auth_token() -> Result<str, str> needs { std.sys.Random } {
     let raw = match try std.sys.Random.bytes(24u64) {
         .Ok(b) => b
         .Err(_) => return .Err("failed to generate random bytes for MCP token")
     }
-    let out = std.bytes.Bytes.with_capacity(57u64)
-    out.push_str("vein_mcp_")
-    for i in 0..raw.len() {
-        let byte = raw[i]
-        out.push_byte(mcp_hex_nibble(byte >> 4))
-        out.push_byte(mcp_hex_nibble(byte & 0x0fu8))
-    }
-    match try out.to_str() {
-        .Ok(s) => .Ok(s)
-        .Err(_) => .Err("failed to encode MCP token")
-    }
-}
-
-priv fn mcp_constant_time_eq(a: [u8], b: [u8]) -> bool {
-    let max_len = if a.len() > b.len() { a.len() } else { b.len() }
-    let diff: u8 = if a.len() == b.len() { 0u8 } else { 1u8 }
-    for i in 0..max_len {
-        let ba = if i < a.len() { a[i] } else { 0u8 }
-        let bb = if i < b.len() { b[i] } else { 0u8 }
-        diff = diff | (ba ^ bb)
-    }
-    diff == 0u8
+    .Ok("vein_mcp_${std.enc.hex_str(raw.view_of())}")
 }
 
 priv fn mcp_check_bearer_auth(auth_header: Option<str>, expected_token: Option<str>) -> bool {
@@ -139,7 +110,7 @@ priv fn mcp_check_bearer_auth(auth_header: Option<str>, expected_token: Option<s
         return false
     }
     let provided = hdr[7..hdr.len()].trim()
-    mcp_constant_time_eq(provided, exp)
+    std.crypto.ct_eq(provided, exp)
 }
 
 priv fn mcp_json_resp(status: u16, body: str, extra_headers: str) -> http.Response {
@@ -222,7 +193,7 @@ priv fn mcp_http_dispatch_live(
     auth_header: Option<str>,
     body: [u8],
     auth_token: Option<str>,
-) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
     let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token) {
         .Ok(s) => s
         .Err(resp) => return resp
@@ -233,7 +204,7 @@ priv fn mcp_http_dispatch_live(
     }
 }
 
-priv layer McpHttpApp(auth_token: Option<str>): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+priv layer McpHttpApp(auth_token: Option<str>): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/health", MCP_ROUTE_HEALTH)?
         b.add(.Post, "/mcp", MCP_ROUTE_POST_MCP)?
@@ -258,8 +229,8 @@ pub fn serve_mcp_http_on(
     addr: u32,
     auth_token: Option<str>,
     tick_ms: u64,
-    on_tick: |u64| -> http.TickAction,
-) -> Result<(), str> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    on_tick: u64 -> http.TickAction,
+) -> Result<(), str> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
     let options = http.ServeOptions {
         addr
         tick_ms: .Some(tick_ms)

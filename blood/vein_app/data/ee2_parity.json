@@ -76,7 +76,7 @@
   },
   "market_analysis": {
     "fixer_price_ratio": 0.55,
-    "fixer_extreme_ratio": 0.40,
+    "fixer_extreme_ratio": 0.30,
     "fixer_stale_hours": 6,
     "fixer_min_cluster_listings": 4,
     "solid_min_listings": 10,

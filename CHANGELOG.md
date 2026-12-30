@@ -4,6 +4,30 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-30
+
+### Added
+
+- **Local PoE 2 Crafting Knowledge, RePoE Mod Pools & Craft Simulator:** Added `blood/vein_app/data/{crafting_knowledge,craft_tools,mod_pools,neversink_bases,weights_overrides}.json`, `scripts/sync_craft_data.py`, `blood/vein_core/craft/`, `blood/vein_overlay/craft_intel.blood`, `blood/vein_overlay/craft_prompt.blood`, `blood/vein_tool/{knowledge_validate,mod_pools_validate,sim_cmd}.blood`, and MCP crafting tools (`blood/vein_trade/mcp/mcp_craft.blood`). Covers 229 desecrated equip mods across 384 groups in `mod_pools.json`.
+- **Unified Advisor Card & `Copy Prompt`:** Merged local Craft Intel and Jev triage into one calm Advisor card with currency orb icons and added a header `Copy Prompt` action for pasting grounded crafting prompts into any LLM.
+- **Compact Modifier Toggle (`D`) & Dev Inspector:** Added `compact_popup_default` with instant `D` details expansion, plus a `dev_inspector` toggle surfacing data provenance tags, guardrail notes, copy/search timings, and Jev latency/cache status.
+- **Extra-Socket Detection & Highlight:** Detects sockets exceeding a slot's normal cap (e.g., corrupted 2-socket Gloves vs normal 1), highlights `2 Sock (+1)` next to `Corrupted`, adds a `+1 Socket` advisor signal, and reconciles Jev against base floor prices.
+- **Subtle Animated Obsidian-Crimson Mist Backdrop:** Added two low-resolution (`160×100` RGBA, `128 KiB` VRAM total) procedural Perlin-noise mist layers (`blood/vein_app/fx/graphics_backdrop.blood`) drifting via pure GPU transform (`~20 FPS` only while visible and focused, `0%` idle CPU, static under Reduced Motion) behind near-opaque (`0.95`–`0.97`) dark obsidian cards.
+- **Linux Input & Clipboard Backends:** Added `libei` synthetic input (`blood/vein_platform/linux_ei.c`), X11 clipboard fallback (`blood/vein_platform/linux_x11_clip.c`), and evdev gamepad grab support.
+
+### Changed
+
+- **Blood `v0.0.27` Toolchain Upgrade:** Updated workspace, lockfile, `flake.lock` (`grisetio/blood-nix` `v0.8.0`), CI/Release workflows, and `site/` scripts to Blood `v0.0.27`, migrated manifests to `source: .Blood`, synced `vendor/{ui,abi}` and `site/src/ui-web/`, and migrated `vein_trade` crypto/HTTP to Blood `v0.0.27` stdlib.
+- **Sharpened Price-Fixer Detection:** Instant Buyout listings are never flagged as price fixers; switched reference pricing to median (`p50`), tightened `fixer_extreme_ratio` to `0.30`, and added tight-cluster (`p75 <= p35 * 2.5`) and majority sanity guards.
+- **Calmer Layout & Dev-Only Timings:** Enlarged popup dimensions with wider text truncation bounds and moved all raw millisecond timings (`copy_ms`, `search_ms`, `Jev <ms>` / `cached`) out of the normal footer into the Dev Inspector.
+
+### Fixed
+
+- **Overlay `Esc` Dismissal & Focus Safety:** Switched Wayland overlay popup keyboard interactivity to `.Exclusive` so `Esc` reliably closes the overlay in PoE 2, and removed the focus-stealing `"No item under cursor"` popup.
+- **Normal-Only `Orb of Chance` Guardrail:** Prevented Magic/Rare Heavy Belt mix-ups from triggering `Orb of Chance` recommendations in both local intel and Jev reconciliation.
+- **Header Icon Aspect Ratio:** Preserved natural item icon aspect ratios inside header plaques instead of stretching non-square bases like belts.
+- **Fail-Closed Weight Overrides & Tooltip Drift Checks:** Kept `weights_overrides.json` fail-closed and added automatic tooltip-hash drift validation (`verified_tool_hashes`) in `vein-tool validate-knowledge`.
+
 ## [0.9.6] - 2026-12-29
 
 ### Added

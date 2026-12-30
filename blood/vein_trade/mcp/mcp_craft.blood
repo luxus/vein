@@ -1,0 +1,276 @@
+namespace vein_trade
+
+// Local read-only MCP crafting tools (`query_craft_pool` and `simulate_craft`).
+
+@derive(std.Json)
+priv struct McpCraftToolOut {
+    pub name: str
+    pub category: str
+    pub description: str
+    @std.Json(omit_empty: true) pub price_exalted: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct McpMechanicOut {
+    pub id: str
+    pub title: str
+    pub summary: str
+    pub currencies: Vec<str>
+}
+
+@derive(std.Json)
+priv struct McpCraftPoolOut {
+    pub item_class: str
+    pub ilvl: u32
+    pub mod_count: u64
+    pub mods: Vec<vein_core.PoolModSummary>
+    pub tools: Vec<McpCraftToolOut>
+    pub mechanics: Vec<McpMechanicOut>
+}
+
+@derive(std.Json)
+priv struct McpStepCostOut {
+    pub order: u32
+    pub action: str
+    pub legal: bool
+    pub deterministic: bool
+    pub reason: str
+    @std.Json(omit_empty: true) pub target_reachable: Option<bool> = .None
+    @std.Json(omit_empty: true) pub target_min_ilvl: Option<u32> = .None
+    @std.Json(omit_empty: true) pub hit_prob: Option<f64> = .None
+    pub weights_verified: bool
+    pub competing_groups: u64
+    @std.Json(omit_empty: true) pub whittle_target_stat: Option<str> = .None
+    pub warnings: Vec<str>
+    @std.Json(omit_empty: true) pub est_cost_exalted: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct McpSimResultOut {
+    pub overall_legal: bool
+    pub max_prefixes: u32
+    pub max_suffixes: u32
+    pub final_prefixes: u32
+    pub final_suffixes: u32
+    pub final_fractured: u32
+    pub final_desecrated: u32
+    pub total_est_cost_exalted: f64
+    pub steps: Vec<McpStepCostOut>
+}
+
+priv struct McpCraftDataBundle {
+    pub mod_pools: Option<vein_core.ModPoolDb> = .None
+    pub tools: Option<vein_core.CraftToolsDb> = .None
+    pub knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
+}
+
+priv fn mcp_craft_data_dir(override_dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if override_dir.trim() != "" { return override_dir.trim().clone() }
+    let candidates: [str; 3] = ["blood/vein_app/data", "vein_app/data", "data"]
+    for i in 0..candidates.len() {
+        if mcp_is_file(std.path.join(candidates[i], "mod_pools.json")) {
+            return candidates[i].clone()
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) && home.trim() != "" {
+        let xdg = std.path.join(home.trim(), ".local/share/vein/data")
+        if mcp_is_file(std.path.join(xdg, "mod_pools.json")) { return xdg }
+    }
+    "blood/vein_app/data"
+}
+
+priv fn mcp_load_craft_data(dir: str) -> McpCraftDataBundle needs { std.sys.Fs } {
+    let out = McpCraftDataBundle {}
+    if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "mod_pools.json"), 4 * 1024 * 1024)) is .Ok(mp_b) {
+        if vein_core.load_mod_pools_json(mp_b.view_of()) is .Ok(mp) {
+            if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "weights_overrides.json"), 512 * 1024)) is .Ok(ov_b) {
+                let _ = vein_core.apply_weight_overrides_json(mut mp, ov_b.view_of())
+            }
+            out.mod_pools = .Some(move mp)
+        }
+    }
+    if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "craft_tools.json"), 2 * 1024 * 1024)) is .Ok(ct_b) {
+        out.tools = vein_core.load_craft_tools_json(ct_b.view_of()).ok()
+    }
+    if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "crafting_knowledge.json"), 2 * 1024 * 1024)) is .Ok(ck_b) {
+        out.knowledge = vein_core.load_crafting_knowledge_json(ck_b.view_of()).ok()
+    }
+    out
+}
+
+priv fn mcp_lookup_econ_price(econ: Option<EconomySnapshot>, name: str) -> Option<f64> {
+    let .Some(snap) = econ else { return .None }
+    let .Some(entry) = snap.lookup(name, .None) else { return .None }
+    if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
+        .Some(entry.exalted_value)
+    } else {
+        .None
+    }
+}
+
+priv fn mcp_step_cost_exalted(step: vein_core.SimStep, econ: Option<EconomySnapshot>) -> Option<f64> {
+    if econ.is_none() { return .None }
+    let sum = 0.0
+    let found = false
+    if step.currency.trim() != "" {
+        if mcp_lookup_econ_price(econ, step.currency) is .Some(v) {
+            sum += v
+            found = true
+        }
+    }
+    for i in 0..step.omens.len() {
+        if mcp_lookup_econ_price(econ, step.omens[i]) is .Some(ov) {
+            sum += ov
+            found = true
+        }
+    }
+    if found { .Some(sum) } else { .None }
+}
+
+/// Executes the local `query_craft_pool` MCP tool.
+pub fn mcp_query_craft_pool_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let item_class = mcp_opt_str_arg(args_opt, "item_class", "")
+    if item_class.trim() == "" {
+        return .Err("missing required argument: item_class")
+    }
+    let ilvl = mcp_opt_u64_arg(args_opt, "ilvl", 82u64).to_u32()
+    let side = mcp_opt_str_arg(args_opt, "side", "")
+    let search = mcp_opt_str_arg(args_opt, "search", "")
+    let include_tools = mcp_opt_bool_arg(args_opt, "include_tools", true)
+    let league = mcp_opt_str_arg(args_opt, "league", mcp_default_league())
+    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))
+    let bundle = mcp_load_craft_data(dir)
+    let .Some(mp) = bundle.mod_pools else {
+        return .Err("mod_pools.json not found in $dir")
+    }
+    let econ: Option<EconomySnapshot> = economy_cache_load_for_league(league).ok() ?? .None
+    let mods = vein_core.query_craft_pool_summary(mp, item_class, ilvl, side, search, 40u64)
+    let tools_out: Vec<McpCraftToolOut> = []
+    if include_tools && bundle.tools is .Some(ct) {
+        let search_lc = std.text.ascii_lower_str(search.trim())
+        for i in 0..ct.tools.len() {
+            if tools_out.len() >= 25 { break }
+            let t = ct.tools[i]
+            if search_lc != ""
+                && !std.text.ascii_lower_str(t.name).contains(search_lc)
+                && !std.text.ascii_lower_str(t.description).contains(search_lc) {
+                continue
+            }
+            tools_out.push(McpCraftToolOut {
+                name: t.name.clone()
+                category: t.category.clone()
+                description: t.description.clone()
+                price_exalted: mcp_lookup_econ_price(econ, t.name)
+            })
+        }
+    }
+    let mechs_out: Vec<McpMechanicOut> = []
+    if bundle.knowledge is .Some(ck) {
+        for i in 0..ck.mechanics.len() {
+            let m = ck.mechanics[i]
+            mechs_out.push(McpMechanicOut {
+                id: m.id.clone()
+                title: m.title.clone()
+                summary: m.summary.clone()
+                currencies: m.currencies.clone()
+            })
+        }
+    }
+    .Ok(std.json.encode(McpCraftPoolOut {
+        item_class: item_class.trim().clone()
+        ilvl
+        mod_count: mods.len()
+        mods
+        tools: tools_out
+        mechanics: mechs_out
+    }))
+}
+
+priv fn mcp_load_stat_db(dir: str) -> Option<vein_core.StatDatabase> needs { std.sys.Fs } {
+    if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "trade2_stats.json"), 8 * 1024 * 1024)) is .Ok(sb) {
+        let ab = (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "stat_aliases.json"), 4 * 1024 * 1024)).ok() ?? std.bytes.Bytes.from_vec(std.bytes.of_str("[]"))
+        if vein_core.load_stat_database(sb.view_of(), ab.view_of()) is .Some(db) {
+            return .Some(db)
+        }
+    }
+    let empty_s = std.bytes.of_str("{\"result\":[]}")
+    let empty_a = std.bytes.of_str("{}")
+    vein_core.load_stat_database(empty_s.view_of(), empty_a.view_of())
+}
+
+priv fn mcp_parse_sim_item(
+    args_opt: Option<view std.json.Value>,
+    data_dir: str,
+    mod_pools: Option<vein_core.ModPoolDb>,
+) -> Result<vein_core.SimItemState, str> needs { std.sys.Fs } {
+    let item_text = mcp_opt_str_arg(args_opt, "item_text", "")
+    if item_text.trim() != "" {
+        let .Some(sdb) = mcp_load_stat_db(data_dir) else {
+            return .Err("failed to initialize stat database")
+        }
+        let .Ok(parsed) = vein_core.parse_item(item_text, sdb) else {
+            return .Err("failed to parse PoE 2 item_text")
+        }
+        let mods = vein_core.resolve_parsed_mods_for_sim(parsed, mod_pools)
+        return .Ok(vein_core.sim_item_from_parsed(parsed, mods.view_of()))
+    }
+    let .Some(args) = args_opt else { return .Err("missing required argument: item or item_text") }
+    let .Some(iv) = args.get_view("item") else { return .Err("missing required argument: item or item_text") }
+    match try std.json.decode<vein_core.SimItemState>(std.json.encode(iv)) {
+        .Ok(st) => .Ok(st)
+        .Err(_) => .Err("invalid item JSON object")
+    }
+}
+
+priv fn mcp_parse_sim_steps(args_opt: Option<view std.json.Value>) -> Result<Vec<vein_core.SimStep>, str> {
+    let .Some(args) = args_opt else { return .Err("missing required argument: steps") }
+    let .Some(sv) = args.get_view("steps") else { return .Err("missing required argument: steps") }
+    match try std.json.decode<Vec<vein_core.SimStep>>(std.json.encode(sv)) {
+        .Ok(st) => .Ok(st)
+        .Err(_) => .Err("invalid steps JSON array")
+    }
+}
+
+/// Executes the local `simulate_craft` MCP tool.
+pub fn mcp_simulate_craft_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))
+    let bundle = mcp_load_craft_data(dir)
+    let item = mcp_parse_sim_item(args_opt, dir, bundle.mod_pools)?
+    let steps = mcp_parse_sim_steps(args_opt)?
+    let league = mcp_opt_str_arg(args_opt, "league", mcp_default_league())
+    let econ: Option<EconomySnapshot> = economy_cache_load_for_league(league).ok() ?? .None
+    let rep = vein_core.simulate_craft_plan(item, steps.view_of(), bundle.mod_pools, bundle.tools)
+    let steps_out: Vec<McpStepCostOut> = []
+    let total_cost = 0.0
+    for i in 0..rep.steps.len() {
+        let sr = rep.steps[i]
+        let cost: Option<f64> = if i < steps.len() { mcp_step_cost_exalted(steps[i], econ) } else { .None }
+        if cost is .Some(c) { total_cost += c }
+        steps_out.push(McpStepCostOut {
+            order: sr.order
+            action: sr.action.clone()
+            legal: sr.legal
+            deterministic: sr.deterministic
+            reason: sr.reason.clone()
+            target_reachable: sr.target_reachable
+            target_min_ilvl: sr.target_min_ilvl
+            hit_prob: sr.hit_prob
+            weights_verified: sr.weights_verified
+            competing_groups: sr.competing_groups
+            whittle_target_stat: sr.whittle_target_stat.clone()
+            warnings: sr.warnings.clone()
+            est_cost_exalted: cost
+        })
+    }
+    .Ok(std.json.encode(McpSimResultOut {
+        overall_legal: rep.overall_legal
+        max_prefixes: rep.max_prefixes
+        max_suffixes: rep.max_suffixes
+        final_prefixes: rep.final_prefixes
+        final_suffixes: rep.final_suffixes
+        final_fractured: rep.final_fractured
+        final_desecrated: rep.final_desecrated
+        total_est_cost_exalted: total_cost
+        steps: steps_out
+    }))
+}

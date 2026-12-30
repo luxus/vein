@@ -1,0 +1,691 @@
+namespace vein_tool
+
+priv const VALID_SOURCE_KINDS: [str; 4] = [
+    "youtube_transcript",
+    "written_guide",
+    "reddit_rule10",
+    "curated_rule",
+]
+priv const VALID_CLAIM_STRENGTHS: [str; 3] = [
+    "demonstrated",
+    "stated_rule",
+    "opinion",
+]
+priv const VALID_MOD_PRIORITIES: [str; 3] = [
+    "mandatory",
+    "core",
+    "luxury",
+]
+priv const VALID_POPULAR_ROLES: [str; 4] = [
+    "mandatory",
+    "chase",
+    "core",
+    "synergy",
+]
+priv const VALID_SPECIAL_BASE_KINDS: [str; 4] = [
+    "chancing_target",
+    "craft_base",
+    "exceptional_base",
+    "avoid_base",
+]
+priv const VALID_ANTI_PATTERN_TYPES: [str; 4] = [
+    "cost_trap",
+    "do_not_roll_over",
+    "legality",
+    "threshold_tip",
+]
+
+priv struct KnowledgeCatalog {
+    pub items: Set<str>
+    pub stats: Set<str>
+    pub sources: Set<str>
+}
+
+priv fn cursor_read_str(cur: std.json.Cursor) -> Option<str> {
+    (try cur.as_str()).ok()
+}
+
+priv fn cursor_is_object(cur: std.json.Cursor) -> bool {
+    (try cur.kind()) is .Ok(.Object)
+}
+
+priv fn cursor_is_array(cur: std.json.Cursor) -> bool {
+    (try cur.kind()) is .Ok(.Array)
+}
+
+priv fn load_canonical_items(path: str) -> Result<Set<str>, str> needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? return .Err("$path: failed to read items catalog")
+    let out: Set<str> = Set.new()
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed == "" { continue }
+        let root = std.json.Cursor.new(trimmed)
+        if !cursor_is_object(root) { continue }
+        let it = root
+        while (try it.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("n") {
+                if cursor_read_str(f.value) is .Some(name) && name != "" {
+                    let _ = out.insert(name)
+                }
+            }
+        }
+    }
+    if out.len() == 0 {
+        return .Err("$path: items catalog contains zero entries")
+    }
+    .Ok(out)
+}
+
+priv fn load_stats_entries(entries_cur: std.json.Cursor, mut out: Set<str>) {
+    if !cursor_is_array(entries_cur) { return }
+    let eit = entries_cur
+    while (try eit.next_elem()) is .Ok(.Some(ent)) {
+        if !cursor_is_object(ent) { continue }
+        let fit = ent
+        while (try fit.next_field()) is .Ok(.Some(ef)) {
+            if ef.key_eq("id") {
+                if cursor_read_str(ef.value) is .Some(sid) && sid != "" {
+                    let _ = out.insert(sid)
+                }
+            }
+        }
+    }
+}
+
+priv fn load_stats_groups(result_cur: std.json.Cursor, mut out: Set<str>) {
+    if !cursor_is_array(result_cur) { return }
+    let git = result_cur
+    while (try git.next_elem()) is .Ok(.Some(grp)) {
+        if !cursor_is_object(grp) { continue }
+        let gfit = grp
+        while (try gfit.next_field()) is .Ok(.Some(gf)) {
+            if gf.key_eq("entries") {
+                load_stats_entries(gf.value, mut out)
+            }
+        }
+    }
+}
+
+priv fn load_canonical_stats(path: str) -> Result<Set<str>, str> needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? return .Err("$path: failed to read trade2 stats catalog")
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        return .Err("$path: invalid JSON object")
+    }
+    let out: Set<str> = Set.new()
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("result") {
+            load_stats_groups(f.value, mut out)
+        }
+    }
+    if out.len() == 0 {
+        return .Err("$path: trade2 stats catalog contains zero entries")
+    }
+    .Ok(out)
+}
+
+priv fn check_item_ref(items: Set<str>, name: str, ctx: str, mut errors: Vec<str>) {
+    if name.trim() == "" {
+        errors.push("$ctx: empty item name")
+        return
+    }
+    if !items.contains(name) {
+        errors.push("$ctx: unknown item `$name` (not in items.ndjson)")
+    }
+}
+
+priv fn check_stat_ref(stats: Set<str>, sid: str, ctx: str, mut errors: Vec<str>) {
+    if sid.trim() == "" {
+        errors.push("$ctx: empty stat_id")
+        return
+    }
+    if !stats.contains(sid) {
+        errors.push("$ctx: unknown stat_id `$sid` (not in trade2_stats.json)")
+    }
+}
+
+priv fn check_item_array(cur: std.json.Cursor, items: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        match cursor_read_str(el) {
+            .Some(name) => check_item_ref(items, name, "${ctx}[$idx]", mut errors)
+            .None => errors.push("${ctx}[$idx]: expected string item name")
+        }
+        idx += 1
+    }
+}
+
+priv fn check_stat_array(cur: std.json.Cursor, stats: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        match cursor_read_str(el) {
+            .Some(sid) => check_stat_ref(stats, sid, "${ctx}[$idx]", mut errors)
+            .None => errors.push("${ctx}[$idx]: expected string stat_id")
+        }
+        idx += 1
+    }
+}
+
+priv fn check_enum_value(val: str, allowed: [str], ctx: str, mut errors: Vec<str>) {
+    if !is_in_list(val, allowed) {
+        errors.push("$ctx: invalid value `$val`")
+    }
+}
+
+priv fn check_no_home_path(val: str, ctx: str, mut errors: Vec<str>) {
+    if val.contains("/home/") {
+        errors.push("$ctx: must not contain a local filesystem path")
+    }
+}
+
+priv fn check_single_source_entry(cur: std.json.Cursor, idx: u64, mut seen: Set<str>, mut errors: Vec<str>) {
+    let ctx = "sources[$idx]"
+    if !cursor_is_object(cur) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let id = ""
+    let kind = ""
+    let url = ""
+    let title = ""
+    let creator = ""
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("id") { id = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("kind") { kind = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("url") { url = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("title") { title = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("creator") { creator = cursor_read_str(f.value) ?? "" }
+    }
+    if id.trim() == "" {
+        errors.push("$ctx: missing non-empty `id`")
+    } else if seen.contains(id) {
+        errors.push("$ctx: duplicate source id `$id`")
+    } else {
+        let _ = seen.insert(id)
+    }
+    check_enum_value(kind, VALID_SOURCE_KINDS, "$ctx.kind", mut errors)
+    if kind == "curated_rule" {
+        if url != "" && !url.starts_with("https://") {
+            errors.push("$ctx.url: curated_rule url must be empty or start with `https://`")
+        }
+    } else if !url.starts_with("https://") {
+        errors.push("$ctx.url: must start with `https://`")
+    }
+    check_no_home_path(url, "$ctx.url", mut errors)
+    check_no_home_path(title, "$ctx.title", mut errors)
+    check_no_home_path(creator, "$ctx.creator", mut errors)
+}
+
+priv fn collect_and_validate_sources(root_text: str, mut seen: Set<str>, mut errors: Vec<str>) {
+    let root = std.json.Cursor.new(root_text)
+    if !cursor_is_object(root) { return }
+    let found = false
+    let count: u64 = 0
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if !f.key_eq("sources") { continue }
+        found = true
+        if !cursor_is_array(f.value) {
+            errors.push("sources: expected array")
+            return
+        }
+        let ait = f.value
+        while (try ait.next_elem()) is .Ok(.Some(el)) {
+            check_single_source_entry(el, count, mut seen, mut errors)
+            count += 1
+        }
+    }
+    if !found || count == 0 {
+        errors.push("sources: must contain at least one source entry")
+    }
+}
+
+priv fn check_citations(cur: std.json.Cursor, source_ids: Set<str>, ctx: str, mut errors: Vec<str>) -> u64 {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return 0
+    }
+    let distinct: Set<str> = Set.new()
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ectx = "${ctx}[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ectx: expected object")
+            idx += 1
+            continue
+        }
+        let sid = ""
+        let strength = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("source_id") { sid = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("strength") { strength = cursor_read_str(f.value) ?? "" }
+        }
+        if sid.trim() == "" || !source_ids.contains(sid) {
+            errors.push("$ectx.source_id: unknown source `$sid`")
+        } else {
+            let _ = distinct.insert(sid)
+        }
+        check_enum_value(strength, VALID_CLAIM_STRENGTHS, "$ectx.strength", mut errors)
+        idx += 1
+    }
+    if idx == 0 {
+        errors.push("$ctx: must contain at least one citation")
+    }
+    distinct.len()
+}
+
+priv fn check_alias_map(cur: std.json.Cursor, items: Set<str>, check_keys: bool, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_object(cur) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        let key = (try f.key_str()).ok() ?? ""
+        if check_keys {
+            check_item_ref(items, key, "$ctx.`$key`", mut errors)
+        }
+        if !cursor_is_array(f.value) {
+            errors.push("$ctx.`$key`: expected array of alias strings")
+            continue
+        }
+        let ait = f.value
+        let count: u64 = 0
+        while (try ait.next_elem()) is .Ok(.Some(el)) {
+            let alias = cursor_read_str(el) ?? ""
+            if alias.trim() == "" {
+                errors.push("$ctx.`$key`[$count]: empty alias string")
+            }
+            count += 1
+        }
+        if count == 0 {
+            errors.push("$ctx.`$key`: alias list must not be empty")
+        }
+    }
+}
+
+priv fn check_stt_glossary(cur: std.json.Cursor, items: Set<str>, mut errors: Vec<str>) {
+    if !cursor_is_object(cur) {
+        errors.push("stt_glossary: expected object")
+        return
+    }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("item_aliases") {
+            check_alias_map(f.value, items, true, "stt_glossary.item_aliases", mut errors)
+        } else if f.key_eq("term_aliases") {
+            check_alias_map(f.value, items, false, "stt_glossary.term_aliases", mut errors)
+        }
+    }
+}
+
+priv fn check_recipe_start_state(cur: std.json.Cursor, stats: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_object(cur) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("fractured_mod_ids") {
+            check_stat_array(f.value, stats, "$ctx.fractured_mod_ids", mut errors)
+        } else if f.key_eq("required_mod_ids") {
+            check_stat_array(f.value, stats, "$ctx.required_mod_ids", mut errors)
+        }
+    }
+}
+
+priv fn check_recipe_target_mods(cur: std.json.Cursor, stats: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ectx = "${ctx}[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ectx: expected object")
+            idx += 1
+            continue
+        }
+        let sid = ""
+        let prio = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("stat_id") { sid = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("priority") { prio = cursor_read_str(f.value) ?? "" }
+        }
+        check_stat_ref(stats, sid, "$ectx.stat_id", mut errors)
+        check_enum_value(prio, VALID_MOD_PRIORITIES, "$ectx.priority", mut errors)
+        idx += 1
+    }
+}
+
+priv fn check_recipe_steps(cur: std.json.Cursor, cat: KnowledgeCatalog, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ectx = "${ctx}[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ectx: expected object")
+            idx += 1
+            continue
+        }
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("currencies") { check_item_array(f.value, cat.items, "$ectx.currencies", mut errors) }
+            else if f.key_eq("omens") { check_item_array(f.value, cat.items, "$ectx.omens", mut errors) }
+            else if f.key_eq("catalysts") { check_item_array(f.value, cat.items, "$ectx.catalysts", mut errors) }
+            else if f.key_eq("target_mod_ids") { check_stat_array(f.value, cat.stats, "$ectx.target_mod_ids", mut errors) }
+        }
+        idx += 1
+    }
+}
+
+priv fn check_recipe_cost_and_pivots(f: std.json.Field, stats: Set<str>, items: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if f.key_eq("cost_profile") && cursor_is_object(f.value) {
+        let cit = f.value
+        while (try cit.next_field()) is .Ok(.Some(cf)) {
+            if cf.key_eq("key_cost_drivers") {
+                check_item_array(cf.value, items, "$ctx.cost_profile.key_cost_drivers", mut errors)
+            }
+        }
+    } else if f.key_eq("pivot_builds") && cursor_is_array(f.value) {
+        let pit = f.value
+        let idx: u64 = 0
+        while (try pit.next_elem()) is .Ok(.Some(pel)) {
+            if cursor_is_object(pel) {
+                let pfit = pel
+                while (try pfit.next_field()) is .Ok(.Some(pf)) {
+                    if pf.key_eq("mod_ids") {
+                        check_stat_array(pf.value, stats, "$ctx.pivot_builds[$idx].mod_ids", mut errors)
+                    }
+                }
+            }
+            idx += 1
+        }
+    }
+}
+
+priv fn check_single_recipe(cur: std.json.Cursor, idx: u64, cat: KnowledgeCatalog, mut seen: Set<str>, mut errors: Vec<str>) {
+    let ctx = "recipes[$idx]"
+    if !cursor_is_object(cur) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let id = ""
+    let title = ""
+    let patch = ""
+    let item_class = ""
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("id") { id = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("title") { title = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("patch") { patch = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("item_class") { item_class = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("base_types") { check_item_array(f.value, cat.items, "$ctx.base_types", mut errors) }
+        else if f.key_eq("excluded_base_types") { check_item_array(f.value, cat.items, "$ctx.excluded_base_types", mut errors) }
+        else if f.key_eq("required_socketables") { check_item_array(f.value, cat.items, "$ctx.required_socketables", mut errors) }
+        else if f.key_eq("start_state") { check_recipe_start_state(f.value, cat.stats, "$ctx.start_state", mut errors) }
+        else if f.key_eq("target_mods") { check_recipe_target_mods(f.value, cat.stats, "$ctx.target_mods", mut errors) }
+        else if f.key_eq("steps") { check_recipe_steps(f.value, cat, "$ctx.steps", mut errors) }
+        else if f.key_eq("sources") { let _ = check_citations(f.value, cat.sources, "$ctx.sources", mut errors) }
+        else { check_recipe_cost_and_pivots(f, cat.stats, cat.items, ctx, mut errors) }
+    }
+    if id.trim() == "" { errors.push("$ctx: missing non-empty `id`") }
+    else if seen.contains(id) { errors.push("$ctx: duplicate recipe id `$id`") }
+    else { let _ = seen.insert(id) }
+    if title.trim() == "" { errors.push("$ctx: missing non-empty `title`") }
+    if patch.trim() == "" { errors.push("$ctx: missing non-empty `patch`") }
+    if item_class.trim() == "" { errors.push("$ctx: missing non-empty `item_class`") }
+}
+
+priv fn check_popular_mods(cur: std.json.Cursor, cat: KnowledgeCatalog, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("popular_mods: expected array")
+        return
+    }
+    let seen: Set<str> = Set.new()
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ctx = "popular_mods[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ctx: expected object")
+            idx += 1
+            continue
+        }
+        let item_class = ""
+        let sid = ""
+        let role = ""
+        let confirmations: Option<u64> = .None
+        let distinct_sources: u64 = 0
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("item_class") { item_class = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("stat_id") { sid = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("role") { role = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("confirmations") { confirmations = (try f.value.as_u64()).ok() }
+            else if f.key_eq("sources") { distinct_sources = check_citations(f.value, cat.sources, "$ctx.sources", mut errors) }
+        }
+        check_stat_ref(cat.stats, sid, "$ctx.stat_id", mut errors)
+        check_enum_value(role, VALID_POPULAR_ROLES, "$ctx.role", mut errors)
+        let pair_key = "$item_class|$sid"
+        if !seen.insert(pair_key) {
+            errors.push("$ctx: duplicate popular_mod ($item_class, $sid)")
+        }
+        match confirmations {
+            .None => errors.push("$ctx.confirmations: expected integer")
+            .Some(c) if c < 1 || c != distinct_sources => {
+                errors.push("$ctx.confirmations: expected $distinct_sources matching distinct sources, got $c")
+            }
+            _ => ()
+        }
+        idx += 1
+    }
+}
+
+priv fn check_special_bases(cur: std.json.Cursor, cat: KnowledgeCatalog, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("special_bases: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ctx = "special_bases[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ctx: expected object")
+            idx += 1
+            continue
+        }
+        let base_type = ""
+        let kind = ""
+        let target_unique = ""
+        let currency = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("base_type") { base_type = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("kind") { kind = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("target_unique") { target_unique = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("currency") { currency = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("sources") { let _ = check_citations(f.value, cat.sources, "$ctx.sources", mut errors) }
+        }
+        check_item_ref(cat.items, base_type, "$ctx.base_type", mut errors)
+        check_enum_value(kind, VALID_SPECIAL_BASE_KINDS, "$ctx.kind", mut errors)
+        if target_unique.trim() != "" {
+            check_item_ref(cat.items, target_unique, "$ctx.target_unique", mut errors)
+        }
+        if currency.trim() != "" {
+            check_item_ref(cat.items, currency, "$ctx.currency", mut errors)
+        }
+        idx += 1
+    }
+}
+
+priv fn check_anti_patterns(cur: std.json.Cursor, cat: KnowledgeCatalog, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("anti_patterns: expected array")
+        return
+    }
+    let seen: Set<str> = Set.new()
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ctx = "anti_patterns[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ctx: expected object")
+            idx += 1
+            continue
+        }
+        let id = ""
+        let rule_type = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("id") { id = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("rule_type") { rule_type = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("currencies") { check_item_array(f.value, cat.items, "$ctx.currencies", mut errors) }
+            else if f.key_eq("base_types") { check_item_array(f.value, cat.items, "$ctx.base_types", mut errors) }
+            else if f.key_eq("sources") { let _ = check_citations(f.value, cat.sources, "$ctx.sources", mut errors) }
+        }
+        if id.trim() == "" { errors.push("$ctx: missing non-empty `id`") }
+        else if seen.contains(id) { errors.push("$ctx: duplicate anti_pattern id `$id`") }
+        else { let _ = seen.insert(id) }
+        check_enum_value(rule_type, VALID_ANTI_PATTERN_TYPES, "$ctx.rule_type", mut errors)
+        idx += 1
+    }
+}
+
+priv fn check_mechanics(cur: std.json.Cursor, cat: KnowledgeCatalog, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("mechanics: expected array")
+        return
+    }
+    let seen: Set<str> = Set.new()
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ctx = "mechanics[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ctx: expected object")
+            idx += 1
+            continue
+        }
+        let id = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("id") { id = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("currencies") { check_item_array(f.value, cat.items, "$ctx.currencies", mut errors) }
+            else if f.key_eq("sources") { let _ = check_citations(f.value, cat.sources, "$ctx.sources", mut errors) }
+        }
+        if id.trim() == "" { errors.push("$ctx: missing non-empty `id`") }
+        else if seen.contains(id) { errors.push("$ctx: duplicate mechanic id `$id`") }
+        else { let _ = seen.insert(id) }
+        idx += 1
+    }
+}
+
+priv fn check_unresolved(cur: std.json.Cursor, allow_unresolved: bool, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("unresolved: expected array")
+        return
+    }
+    if allow_unresolved { return }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let raw_term = ""
+        if cursor_is_object(el) {
+            let fit = el
+            while (try fit.next_field()) is .Ok(.Some(f)) {
+                if f.key_eq("raw_term") { raw_term = cursor_read_str(f.value) ?? "" }
+            }
+        }
+        errors.push("unresolved[$idx]: unresolved term `$raw_term`")
+        idx += 1
+    }
+}
+
+/// Validates a `crafting_knowledge.json` document against canonical `items.ndjson` and `trade2_stats.json`.
+pub fn validate_crafting_knowledge_at(
+    knowledge_path: str,
+    items_path: str,
+    stats_path: str,
+    allow_unresolved: bool,
+) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let items = match load_canonical_items(items_path) {
+        .Ok(s) => s
+        .Err(err) => return [err]
+    }
+    let stats = match load_canonical_stats(stats_path) {
+        .Ok(s) => s
+        .Err(err) => return [err]
+    }
+    let text = read_text_opt(knowledge_path) ?? return ["$knowledge_path: failed to read crafting knowledge JSON"]
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        return ["$knowledge_path: invalid top-level JSON object"]
+    }
+    let source_ids: Set<str> = Set.new()
+    collect_and_validate_sources(text, mut source_ids, mut errors)
+    let cat = KnowledgeCatalog { items, stats, sources: source_ids }
+    let schema_version: Option<u64> = .None
+    let patch = ""
+    let updated_at = ""
+    let seen_recipes: Set<str> = Set.new()
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("schema_version") { schema_version = (try f.value.as_u64()).ok() }
+        else if f.key_eq("patch") { patch = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("updated_at") { updated_at = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("stt_glossary") { check_stt_glossary(f.value, cat.items, mut errors) }
+        else if f.key_eq("recipes") && cursor_is_array(f.value) {
+            let rit = f.value
+            let ridx: u64 = 0
+            while (try rit.next_elem()) is .Ok(.Some(rel)) {
+                check_single_recipe(rel, ridx, cat, mut seen_recipes, mut errors)
+                ridx += 1
+            }
+        }
+        else if f.key_eq("popular_mods") { check_popular_mods(f.value, cat, mut errors) }
+        else if f.key_eq("special_bases") { check_special_bases(f.value, cat, mut errors) }
+        else if f.key_eq("anti_patterns") { check_anti_patterns(f.value, cat, mut errors) }
+        else if f.key_eq("mechanics") { check_mechanics(f.value, cat, mut errors) }
+        else if f.key_eq("unresolved") { check_unresolved(f.value, allow_unresolved, mut errors) }
+    }
+    if !(schema_version is .Some(1u64)) {
+        errors.push("schema_version: expected 1")
+    }
+    if patch.trim() == "" { errors.push("patch: missing non-empty string") }
+    if updated_at.trim() == "" { errors.push("updated_at: missing non-empty string") }
+    errors
+}
+
+/// Validates `blood/vein_app/data/crafting_knowledge.json` under `root`.
+pub fn check_crafting_knowledge(root: str, allow_unresolved: bool) -> Vec<str> needs { std.sys.Fs } {
+    validate_crafting_knowledge_at(
+        join_path(root, "blood/vein_app/data/crafting_knowledge.json"),
+        join_path(root, "blood/vein_app/data/items.ndjson"),
+        join_path(root, "blood/vein_app/data/trade2_stats.json"),
+        allow_unresolved,
+    )
+}

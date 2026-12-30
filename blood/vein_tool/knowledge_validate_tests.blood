@@ -1,0 +1,261 @@
+namespace vein_tool
+
+priv const SAMPLE_ITEMS_NDJSON: str = """
+{"n":"Gold Amulet","ns":"I","c":"Amulet"}
+{"n":"Lament Amulet","ns":"I","c":"Amulet"}
+{"n":"Heavy Belt","ns":"I","c":"Belt"}
+{"n":"Headhunter","ns":"U","u":"Heavy Belt"}
+{"n":"Orb of Chance","ns":"I","c":"Currency"}
+{"n":"Exalted Orb","ns":"I","c":"Currency"}
+{"n":"Omen of Dextral Crystallisation","ns":"I","c":"Omen"}
+{"n":"Essence of the Breach","ns":"I","c":"Currency"}
+{"n":"Reaver Catalyst","ns":"I","c":"Currency"}
+"""
+
+priv const SAMPLE_STATS_JSON: str = """
+{
+  "result": [
+    {
+      "label": "Explicit",
+      "entries": [
+        { "id": "explicit.stat_9187492", "text": "# to Level of all Melee Skills" },
+        { "id": "explicit.stat_3981240776", "text": "# to Spirit" },
+        { "id": "explicit.stat_2039822488", "text": "#% to Maximum Quality" }
+      ]
+    }
+  ]
+}
+"""
+
+priv const SAMPLE_VALID_KNOWLEDGE: str = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "updated_at": "2026-12-30",
+  "sources": [
+    {
+      "id": "yt_abc123",
+      "kind": "youtube_transcript",
+      "title": "Sample Crafting Guide",
+      "creator": "tester",
+      "url": "https://www.youtube.com/watch?v=abc123",
+      "published": "2026-12-28",
+      "patch": "1.0"
+    }
+  ],
+  "stt_glossary": {
+    "item_aliases": {
+      "Omen of Dextral Crystallisation": ["omen of dexter crystallization"]
+    },
+    "term_aliases": {
+      "Orb of Annulment": ["r&g a null"]
+    }
+  },
+  "recipes": [
+    {
+      "id": "amulet_sample",
+      "title": "Sample Amulet",
+      "patch": "1.0",
+      "item_class": "Amulet",
+      "base_types": ["Gold Amulet"],
+      "excluded_base_types": ["Lament Amulet"],
+      "required_socketables": [],
+      "start_state": {
+        "rarity": "Rare",
+        "min_ilvl": 76,
+        "recommended_ilvl": 82,
+        "fractured_mod_ids": ["explicit.stat_9187492"],
+        "required_mod_ids": []
+      },
+      "target_mods": [
+        { "stat_id": "explicit.stat_9187492", "priority": "mandatory" },
+        { "stat_id": "explicit.stat_3981240776", "priority": "core" }
+      ],
+      "steps": [
+        {
+          "order": 1,
+          "action": "Add max quality prefix",
+          "currencies": ["Essence of the Breach"],
+          "omens": ["Omen of Dextral Crystallisation"],
+          "catalysts": ["Reaver Catalyst"],
+          "target_mod_ids": ["explicit.stat_2039822488"]
+        }
+      ],
+      "cost_profile": { "key_cost_drivers": ["Exalted Orb"] },
+      "pivot_builds": [],
+      "sources": [
+        { "source_id": "yt_abc123", "timestamp": "04:15", "quote": "example", "strength": "demonstrated" }
+      ]
+    }
+  ],
+  "popular_mods": [
+    {
+      "item_class": "Amulet",
+      "stat_id": "explicit.stat_9187492",
+      "role": "mandatory",
+      "confirmations": 1,
+      "sources": [
+        { "source_id": "yt_abc123", "timestamp": "00:49", "quote": "plus three melee", "strength": "stated_rule" }
+      ]
+    }
+  ],
+  "special_bases": [
+    {
+      "base_type": "Heavy Belt",
+      "kind": "chancing_target",
+      "target_unique": "Headhunter",
+      "currency": "Orb of Chance",
+      "reason": "Chance target",
+      "sources": [
+        { "source_id": "yt_abc123", "timestamp": "00:00", "quote": "chance", "strength": "stated_rule" }
+      ]
+    }
+  ],
+  "anti_patterns": [
+    {
+      "id": "no_lament",
+      "rule_type": "legality",
+      "base_types": ["Lament Amulet"],
+      "currencies": [],
+      "summary": "Avoid Lament Amulet.",
+      "sources": [
+        { "source_id": "yt_abc123", "timestamp": "01:56", "quote": "minus one prefix", "strength": "stated_rule" }
+      ]
+    }
+  ],
+  "mechanics": [
+    {
+      "id": "breach_quality",
+      "title": "Breach max quality",
+      "currencies": ["Essence of the Breach", "Omen of Dextral Crystallisation"],
+      "summary": "Replaces suffix with max quality prefix.",
+      "sources": [
+        { "source_id": "yt_abc123", "timestamp": "04:15", "quote": "eat that suffix", "strength": "demonstrated" }
+      ]
+    }
+  ],
+  "conflicts": [],
+  "unresolved": []
+}
+"""
+
+priv fn has_err_containing(errs: Vec<str>, needle: str) -> bool {
+    for i in 0..errs.len() {
+        if errs[i].contains(needle) { return true }
+    }
+    false
+}
+
+priv fn write_knowledge_fixtures(knowledge_json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_mem("blood/vein_app/data/items.ndjson", SAMPLE_ITEMS_NDJSON)?
+    write_mem("blood/vein_app/data/trade2_stats.json", SAMPLE_STATS_JSON)?
+    write_mem("blood/vein_app/data/crafting_knowledge.json", knowledge_json)?
+}
+
+test "valid minimal crafting knowledge passes all grounding checks" {
+    provide { std.sys.MemFs } {
+        write_knowledge_fixtures(SAMPLE_VALID_KNOWLEDGE)?
+        let errs = check_crafting_knowledge(".", false)
+        assert errs.len() == 0
+    }
+}
+
+test "validator rejects unknown item names and unknown stat IDs" {
+    provide { std.sys.MemFs } {
+        let bad = SAMPLE_VALID_KNOWLEDGE
+            .replace("Essence of the Breach", "Essence of Fake News")
+            .replace("explicit.stat_9187492", "explicit.stat_999999999")
+        write_knowledge_fixtures(bad)?
+        let errs = check_crafting_knowledge(".", false)
+        assert has_err_containing(errs, "Essence of Fake News")
+        assert has_err_containing(errs, "explicit.stat_999999999")
+    }
+}
+
+test "validator rejects dangling source_id and mismatched confirmations" {
+    provide { std.sys.MemFs } {
+        let bad = SAMPLE_VALID_KNOWLEDGE
+            .replace("\"source_id\": \"yt_abc123\", \"timestamp\": \"04:15\"", "\"source_id\": \"yt_missing\", \"timestamp\": \"04:15\"")
+            .replace("\"confirmations\": 1", "\"confirmations\": 3")
+        write_knowledge_fixtures(bad)?
+        let errs = check_crafting_knowledge(".", false)
+        assert has_err_containing(errs, "yt_missing")
+        assert has_err_containing(errs, "confirmations")
+    }
+}
+
+test "validator rejects unresolved terms unless allow_unresolved is set" {
+    provide { std.sys.MemFs } {
+        let draft = SAMPLE_VALID_KNOWLEDGE.replace(
+            "\"unresolved\": []",
+            "\"unresolved\": [{\"raw_term\": \"Mystery Omen\"}]",
+        )
+        write_knowledge_fixtures(draft)?
+        let strict_errs = check_crafting_knowledge(".", false)
+        assert has_err_containing(strict_errs, "Mystery Omen")
+        let draft_errs = check_crafting_knowledge(".", true)
+        assert draft_errs.len() == 0
+    }
+}
+
+test "validator fails closed on invalid schema_version and missing patch" {
+    provide { std.sys.MemFs } {
+        let bad = SAMPLE_VALID_KNOWLEDGE
+            .replace("\"schema_version\": 1", "\"schema_version\": 99")
+            .replace("\"patch\": \"1.0\",\n  \"updated_at\"", "\"patch\": \"\",\n  \"updated_at\"")
+        write_knowledge_fixtures(bad)?
+        let errs = check_crafting_knowledge(".", false)
+        assert has_err_containing(errs, "schema_version")
+        assert has_err_containing(errs, "patch")
+    }
+}
+
+test "live crafting_knowledge.json passes grounding audit against game data" {
+    // Paths are relative to blood/ so this works in nix build path:.#default where src = ./blood.
+    provide { std.sys.SystemFs } {
+        let errs = validate_crafting_knowledge_at(
+            "vein_app/data/crafting_knowledge.json",
+            "vein_app/data/items.ndjson",
+            "vein_app/data/trade2_stats.json",
+            false,
+        )
+        assert errs.len() == 0
+
+        let l2_errs = check_layer2_craft_data_at(Layer2DataPaths {
+            mod_pools: "vein_app/data/mod_pools.json"
+            overrides: "vein_app/data/weights_overrides.json"
+            neversink: "vein_app/data/neversink_bases.json"
+            craft_tools: "vein_app/data/craft_tools.json"
+            stats: "vein_app/data/trade2_stats.json"
+            knowledge: "vein_app/data/crafting_knowledge.json"
+        })
+        assert l2_errs.len() == 0
+    }
+}
+
+test "validator catches tooltip desc_sha256 drift between craft_tools.json and crafting_knowledge.json" {
+    provide { std.sys.MemFs } {
+        let stats = "{\"result\":[{\"id\":\"explicit\",\"label\":\"Explicit\",\"entries\":[{\"id\":\"explicit.stat_1\",\"text\":\"+# life\"}]}]}"
+        let mp = "{\"schema_version\":1,\"patch\":\"1.0\",\"repoe_version\":\"1.0.1.2.2\",\"classes\":{\"Amulet\":{\"prefixes\":[{\"group\":\"G\",\"stat_ids\":[\"explicit.stat_1\"],\"tiers\":[{\"tier\":1,\"min_ilvl\":1,\"weight\":1000}]}]}}}"
+        let ov = "{\"schema_version\":1,\"patch\":\"1.0\",\"overrides\":[]}"
+        let ns = "{\"schema_version\":1,\"bases\":[{\"base_type\":\"Heavy Belt\",\"label\":\"Chancing Base\"}]}"
+        let ct = "{\"schema_version\":1,\"tools\":[{\"name\":\"Omen of Whittling\",\"category\":\"omen\",\"description\":\"Changed tooltip\",\"desc_sha256\":\"deadbeef00001111\"}],\"base_slot_overrides\":[]}"
+        let ck = "{\"schema_version\":1,\"patch\":\"1.0\",\"updated_at\":\"2026-12-30\",\"verified_tool_hashes\":{\"Omen of Whittling\":\"14f3d97e54279e3c\"},\"mechanics\":[{\"id\":\"m1\",\"currencies\":[\"Omen of Whittling\"]}],\"anti_patterns\":[]}"
+        let _ = try std.sys.Fs.write("stats.json", std.bytes.of_str(stats))
+        let _ = try std.sys.Fs.write("mp.json", std.bytes.of_str(mp))
+        let _ = try std.sys.Fs.write("ov.json", std.bytes.of_str(ov))
+        let _ = try std.sys.Fs.write("ns.json", std.bytes.of_str(ns))
+        let _ = try std.sys.Fs.write("ct.json", std.bytes.of_str(ct))
+        let _ = try std.sys.Fs.write("ck.json", std.bytes.of_str(ck))
+        let errs = check_layer2_craft_data_at(Layer2DataPaths {
+            mod_pools: "mp.json"
+            overrides: "ov.json"
+            neversink: "ns.json"
+            craft_tools: "ct.json"
+            stats: "stats.json"
+            knowledge: "ck.json"
+        })
+        assert has_err_containing(errs, "tooltip drift")
+        assert has_err_containing(errs, "Omen of Whittling")
+    }
+}

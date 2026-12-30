@@ -2,7 +2,7 @@
 
 This document maps standing `vein` engineering rules to their automated
 enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
-`nix develop path:.` (Blood `v0.0.26`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
+`nix develop path:.` (Blood `v0.0.27`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
 
 | Rule | Enforcer |
 |---|---|
@@ -84,16 +84,17 @@ Error types must name the real cause rather than collapsing distinct failures:
   `".."`.
 - **Web host/renderer parity:** Whenever `blood/vendor/ui/web/js/{host,render}.js`
   changes, keep `site/src/ui-web/{host,render}.js` byte-for-byte aligned (for
-  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.26`).
+  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.27`).
 - **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
   `text_linux.c` / GLES measurement fixes, preserve `int8_t fb_idx = -1`,
   `resolve_fallback_glyph`, `MEASURE_FALLBACK_CAP 16u`, and `ui_measure_resolve_fallback_adv_locked`.
-- **Blood `0.0.26` capability propagation & `priv` dot-methods:** `Dep` grants
+- **Blood `0.0.27` capability propagation & `priv` dot-methods:** `Dep` grants
   must propagate callee `caps` (`vein_core` is `[.Fs]`; `vein_platform` is
   `[.Clock, .Env, .Fs]`; `vein_app`/`vein_web_ui` keep `.Tty` via
-  `std.sys.Host`). Across split sibling files in the same namespace, `priv fn
-  Type.method` is not resolved by dot-call; use free `priv fn` helpers instead
-  of widening visibility to `pub`.
+  `std.sys.Host`; `sql.sqlite`/`bsqlite` require `.Random` and `tls.Tls` is
+  provided once at root via `tls.Unaudited`). Across split sibling files in
+  the same namespace, `priv fn Type.method` is not resolved by dot-call; use
+  free `priv fn` helpers instead of widening visibility to `pub`.
 
 ## Declarative Rules vs. Engine Boundary
 

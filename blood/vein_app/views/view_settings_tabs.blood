@@ -70,7 +70,7 @@ pub fn render_shortcuts_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
         settings_section_header(mut v, "gp_hdr", .Sliders, "Gamepad", if model.gamepad_connected { "Connected" } else { "Not detected" }, p)
         v.col("gp_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             v.row("r_gp", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "gp_c", "Gamepad support", if model.gamepad_connected { "Controller detected — chord triggers price check." } else { "Auto-detects Linux evdev & Windows XInput controllers." }, p)
+                settings_row_copy(mut v, "gp_c", "Gamepad support", if model.gamepad_connected { "Controller detected — chord triggers price check, LT+B opens search." } else { "Auto-detects Linux evdev & Windows XInput controllers." }, p)
                 v.row("gp_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.field(
                         "fld_gp_dz",
@@ -81,7 +81,8 @@ pub fn render_shortcuts_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     )
                     let chord = vein_platform.normalize_gamepad_chord(s.gamepad_chord.clone())
                     v.row("seg_gp_chord", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
-                        segment_btn(mut v, "gc_brb", "Back+RB", chord != "l3+r3", p, .SetGamepadChord("back+rb"))
+                        segment_btn(mut v, "gc_lta", "LT+A", chord == "lt+a", p, .SetGamepadChord("lt+a"))
+                        segment_btn(mut v, "gc_brb", "Back+RB", chord == "back+rb", p, .SetGamepadChord("back+rb"))
                         segment_btn(mut v, "gc_l3r3", "L3+R3", chord == "l3+r3", p, .SetGamepadChord("l3+r3"))
                     }
                     themed_switch(mut v, "sw_gp", s.gamepad_enabled, p, .ToggleGamepad(!s.gamepad_enabled))

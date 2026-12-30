@@ -8,7 +8,7 @@
 
 ## Verification
 
-Run inside `nix develop path:.` (Blood `v0.0.26` + direct-`dlopen` EGL 1.5 / GLES 3.0):
+Run inside `nix develop path:.` (Blood `v0.0.27` + direct-`dlopen` EGL 1.5 / GLES 3.0):
 
 - [ ] `just ci` / `just blood-check` passes (incl. `vein_web_ui` and empty `blood/blood-lint.json` `allow`)
 - [ ] `just blood-dead` passes (no newly introduced dead code)

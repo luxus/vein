@@ -104,40 +104,40 @@ interface EconomyResponse {
 }
 
 const FALLBACK_RELEASE: ReleaseResponse = {
-  tag: "v0.9.6",
-  name: "Vein v0.9.6",
+  tag: "v0.9.7",
+  name: "Vein v0.9.7",
   publishedAt: "2026-12-29T14:00:00Z",
   htmlUrl: "https://github.com/luxus/vein/releases",
   source: "fallback",
   assets: [
     {
-      name: "vein-0.9.6-x86_64.flatpak",
+      name: "vein-0.9.7-x86_64.flatpak",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
       platform: "linux-flatpak",
     },
     {
-      name: "vein-0.9.6-x86_64-unknown-linux-gnu.tar.gz",
+      name: "vein-0.9.7-x86_64-unknown-linux-gnu.tar.gz",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
       platform: "linux-tarball",
     },
     {
-      name: "vein-0.9.6-windows-x86_64-setup.exe",
+      name: "vein-0.9.7-windows-x86_64-setup.exe",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
       platform: "windows-installer",
     },
     {
-      name: "vein-0.9.6-windows-x86_64.zip",
+      name: "vein-0.9.7-windows-x86_64.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
       platform: "windows-zip",
     },
     {
       name: "vein-chrome-sync.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.6",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
       platform: "chrome-extension",
     },
   ],
@@ -354,7 +354,7 @@ async function handleLatestRelease(): Promise<Response> {
     const { status, bodyText } = await githubApiRequest("/repos/luxus/vein/releases/latest", {
       method: "GET",
       headers: {
-        "User-Agent": "vein-site/0.9.6",
+        "User-Agent": "vein-site/0.9.7",
         Accept: "application/vnd.github+json",
       },
       cacheTtl: 300,
@@ -392,7 +392,7 @@ async function handleEconomy(): Promise<Response> {
     const url = "https://api.poe2scout.com/poe2/Leagues";
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "vein-site/0.9.6 (+https://github.com/luxus/vein)",
+        "User-Agent": "vein-site/0.9.7 (+https://github.com/luxus/vein)",
         Accept: "application/json",
       },
       cf: {
@@ -638,7 +638,7 @@ async function handleReport(
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        "User-Agent": "vein-site/0.9.6",
+        "User-Agent": "vein-site/0.9.7",
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",

@@ -31,12 +31,22 @@ for dir in /nix/store/*-libxcb-1.*/lib; do
         break
     fi
 done
+for dir in /nix/store/*-libei-*/lib; do
+    if [ -f "$dir/libei.so.1" ] && file -L "$dir/libei.so.1" | grep -q "64-bit"; then
+        libs="$libs -Wl,-rpath,$dir"
+        break
+    fi
+done
 fi
 
 if command -v pkg-config >/dev/null 2>&1; then
     for pkg in wayland-client xkbcommon fontconfig freetype2 harfbuzz xcb xcb-randr; do
         add=$(pkg-config --cflags --libs "$pkg" 2>/dev/null) && flags="$flags $add"
     done
+    ei_dir=$(pkg-config --variable=libdir libei-1.0 2>/dev/null || true)
+    if [ -n "$ei_dir" ] && [ -d "$ei_dir" ]; then
+        libs="$libs -Wl,-rpath,$ei_dir"
+    fi
 fi
 
 # shellcheck disable=SC2046

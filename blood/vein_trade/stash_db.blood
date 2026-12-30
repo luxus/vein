@@ -208,14 +208,35 @@ priv fn prepare_stash_db_path() -> Result<str, TradeError> needs { std.sys.Env, 
     .Ok(path)
 }
 
+priv fn stash_db_apply_sync_in_tx(
+    result: AccountListingSyncResult,
+    sold_events: [SoldListingEvent],
+    rates: ListingCurrencyRates,
+    updated_at_unix: u64,
+) needs { sql.Db } fails { sql.Error } {
+    stash_db_upsert_listings(result.league, result.items.view_of(), rates, updated_at_unix)?
+    if !result.items.is_empty() && !result.truncated {
+        stash_db_prune_stale_listings(result.league, updated_at_unix)?
+    }
+    stash_db_record_sold_events(sold_events)?
+}
+
+priv fn stash_db_upsert_recent_check_in_tx(record: RecentCheckRecord) needs { sql.Db } fails { sql.Error } {
+    stash_db_upsert_recent_check(record)?
+}
+
 /// Opens `~/.local/state/vein/stash.sqlite` via pure-Blood `sql.sqlite` and persists
-/// one recent price-check record.
-pub fn stash_db_persist_recent_check(record: RecentCheckRecord) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+/// one recent price-check record atomically inside a write transaction.
+pub fn stash_db_persist_recent_check(record: RecentCheckRecord) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let path = prepare_stash_db_path()?
     let res: Result<(), sql.Error> = try {
         provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
             stash_db_init()?
-            stash_db_upsert_recent_check(record)?
+            sql.tx_write { mut tx =>
+                provide { sql.InTx(tx.id()) } {
+                    stash_db_upsert_recent_check_in_tx(record)?
+                }
+            }?
         }
     }
     match res {
@@ -280,7 +301,7 @@ pub fn stash_db_query_listings_map(league: str) -> Map<str, AccountListingSyncIt
 
 /// Loads cached listings for `league` from `~/.local/state/vein/stash.sqlite` without creating it.
 /// Returns an empty map if the database file or table does not exist yet.
-pub fn stash_db_load_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn stash_db_load_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let .Ok(path) = stash_db_default_path() else {
         return Map.new<str, AccountListingSyncItem>()
     }
@@ -314,22 +335,22 @@ pub fn stash_db_prune_stale_listings(
 }
 
 /// Opens `~/.local/state/vein/stash.sqlite` via pure-Blood `sql.sqlite` and persists
-/// synced listings plus any newly detected sold/unlisted events.
+/// synced listings plus any newly detected sold/unlisted events atomically in a write transaction.
 pub fn stash_db_persist_sync(
     result: AccountListingSyncResult,
     sold_events: [SoldListingEvent],
     rates: ListingCurrencyRates,
     updated_at_unix: u64,
-) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+) -> Result<(), TradeError> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let path = prepare_stash_db_path()?
     let res: Result<(), sql.Error> = try {
         provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
             stash_db_init()?
-            stash_db_upsert_listings(result.league, result.items.view_of(), rates, updated_at_unix)?
-            if !result.items.is_empty() && !result.truncated {
-                stash_db_prune_stale_listings(result.league, updated_at_unix)?
-            }
-            stash_db_record_sold_events(sold_events)?
+            sql.tx_write { mut tx =>
+                provide { sql.InTx(tx.id()) } {
+                    stash_db_apply_sync_in_tx(result, sold_events, rates, updated_at_unix)?
+                }
+            }?
         }
     }
     match res {

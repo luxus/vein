@@ -1549,10 +1549,29 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     s->rep_active = false;
 }
 
+static _Thread_local char g_wl_display_override[128];
+
+void blood_linux_set_wayland_display_override(const char *name) {
+    if (!name || name[0] == '\0') {
+        g_wl_display_override[0] = '\0';
+        return;
+    }
+    size_t n = strlen(name);
+    if (n >= sizeof(g_wl_display_override)) {
+        n = sizeof(g_wl_display_override) - 1u;
+    }
+    memcpy(g_wl_display_override, name, n);
+    g_wl_display_override[n] = '\0';
+}
+
+UI_LINUX_INTERNAL const char *ui_linux_wayland_display_override(void) {
+    return g_wl_display_override[0] != '\0' ? g_wl_display_override : NULL;
+}
+
 UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
     uint32_t init_w = s->w_pt, init_h = s->h_pt;
     int32_t init_rate = s->rep_rate, init_delay = s->rep_delay_ms;
-    s->wl_dpy = wl_display_connect(NULL);
+    s->wl_dpy = wl_display_connect(ui_linux_wayland_display_override());
     if (!s->wl_dpy) return false;
     (void)wl_clip_acquire(s);
     s->wl_reg = wl_display_get_registry(s->wl_dpy);

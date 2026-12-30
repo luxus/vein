@@ -14,6 +14,8 @@ pub const GAMEPAD_NAV_REPEAT_DELAY_MS: u64 = 320
 pub const GAMEPAD_NAV_REPEAT_INTERVAL_MS: u64 = 95
 /// Scroll cadence while the right stick is deflected (milliseconds).
 pub const GAMEPAD_SCROLL_INTERVAL_MS: u64 = 55
+/// Long-press threshold for hold actions such as `Y` hold -> travel to hideout (milliseconds).
+pub const GAMEPAD_HOLD_MS: u64 = 450
 
 /// Platform-neutral gamepad digital buttons.
 @derive(Copy, Eq, Hash)
@@ -60,10 +62,12 @@ pub enum GamepadRawEvent {
 pub enum GamepadAction {
     PriceCheckChord
     Confirm
+    Secondary
     Cancel
     PrevSection
     NextSection
     TogglePrimary
+    TravelHideout
     OpenSearch
     NavUp
     NavDown
@@ -77,12 +81,13 @@ pub enum GamepadAction {
     Back
 }
 
-/// Normalizes the configurable gamepad chord string (`"back+rb"` default or `"l3+r3"`).
+/// Normalizes the configurable gamepad chord string (`"lt+a"` default, `"back+rb"`, or `"l3+r3"`).
 pub fn normalize_gamepad_chord(raw: str) -> str {
     let trimmed = std.text.ascii_lower_str(raw.trim()).replace(" ", "")
     match trimmed {
+        "back+rb" | "select+rb" | "view+rb" => "back+rb"
         "l3+r3" | "ls+rs" | "leftstick+rightstick" => "l3+r3"
-        _ => "back+rb"
+        _ => "lt+a"
     }
 }
 
@@ -111,17 +116,25 @@ pub fn normalize_evdev_abs(raw: i32, abs_min: i32, abs_max: i32, is_trigger: boo
 }
 
 /// Pure, testable gamepad input FSM with radial deadzone hysteresis, trigger hysteresis,
-/// directional repeat (`320ms` -> `95ms`), right-stick scroll cadence (`55ms`), and
-/// configurable price-check chord detection (`back+rb` / `l3+r3`).
+/// directional repeat (`320ms` -> `95ms`), right-stick scroll cadence (`55ms`), `Y` long-press
+/// hideout travel (`450ms`), and configurable price-check chord detection (`lt+a` / `back+rb` / `l3+r3`)
+/// plus `lt+b` item search chord.
 pub struct GamepadRepeatState {
     priv deadzone: f32 = DEFAULT_GAMEPAD_DEADZONE
     priv release_zone: f32 = 0.20
-    priv chord: str = "back+rb"
+    priv chord: str = "lt+a"
+    priv south_held: bool = false
+    priv east_held: bool = false
+    priv north_held: bool = false
+    priv north_press_ms: u64 = 0
+    priv north_long_fired: bool = false
     priv back_held: bool = false
     priv rb_held: bool = false
     priv l3_held: bool = false
     priv r3_held: bool = false
     priv chord_fired: bool = false
+    priv search_chord_fired: bool = false
+    priv lt_used_for_chord: bool = false
     priv lx: f32 = 0.0
     priv ly: f32 = 0.0
     priv rx: f32 = 0.0
@@ -159,9 +172,34 @@ pub fn GamepadRepeatState.deadzone(state: GamepadRepeatState) -> f32 {
 pub fn GamepadRepeatState.is_chord_held(state: GamepadRepeatState) -> bool {
     if state.chord == "l3+r3" {
         state.l3_held && state.r3_held
-    } else {
+    } else if state.chord == "back+rb" {
         state.back_held && state.rb_held
+    } else {
+        state.lt_active && state.south_held
     }
+}
+
+/// Whether the `LT + B` item-search chord is currently held.
+pub fn GamepadRepeatState.is_search_chord_held(state: GamepadRepeatState) -> bool {
+    state.lt_active && state.east_held
+}
+
+/// Whether any chord-participating button or left trigger is currently held.
+pub fn GamepadRepeatState.has_chord_inputs_held(state: GamepadRepeatState) -> bool {
+    state.lt_active
+        || state.south_held
+        || state.east_held
+        || state.back_held
+        || state.rb_held
+        || state.l3_held
+        || state.r3_held
+}
+
+/// Whether a repeat or long-press timer is currently armed and needs polling ticks.
+pub fn GamepadRepeatState.has_active_timers(state: GamepadRepeatState) -> bool {
+    state.nav_dir.is_some()
+        || state.scroll_dir.is_some()
+        || (state.north_held && !state.north_long_fired)
 }
 
 /// Updates deadzone and chord configuration dynamically, clearing any latched chord state.
@@ -171,6 +209,7 @@ pub fn GamepadRepeatState.set_config(mut state: GamepadRepeatState, deadzone: f3
     state.release_zone = if dz - GAMEPAD_DEADZONE_HYSTERESIS < 0.05 { 0.05 } else { dz - GAMEPAD_DEADZONE_HYSTERESIS }
     state.chord = normalize_gamepad_chord(chord)
     state.chord_fired = state.is_chord_held()
+    state.search_chord_fired = state.is_search_chord_held()
 }
 
 /// Clears all held buttons, axes, and repeat timers (e.g., on disconnect).
@@ -187,6 +226,8 @@ pub fn GamepadRepeatState.reset(mut state: GamepadRepeatState) {
 
 priv fn set_button_held(mut state: GamepadRepeatState, button: GamepadButton, pressed: bool) {
     match button {
+        .South => state.south_held = pressed
+        .East => state.east_held = pressed
         .Back => state.back_held = pressed
         .Rb => state.rb_held = pressed
         .L3 => state.l3_held = pressed
@@ -202,20 +243,43 @@ priv fn set_button_held(mut state: GamepadRepeatState, button: GamepadButton, pr
 priv fn press_button_action(button: GamepadButton) -> Option<GamepadAction> {
     match button {
         .South => .Some(.Confirm)
-        .East => .Some(.Cancel)
+        .East => .Some(.Secondary)
+        .West => .Some(.Cancel)
         .Lb => .Some(.PrevSection)
         .Rb => .Some(.NextSection)
-        .West => .Some(.TogglePrimary)
-        .North => .Some(.OpenSearch)
         .Start => .Some(.Start)
         .Back => .Some(.Back)
         _ => .None
     }
 }
 
+priv fn handle_north_button(mut state: GamepadRepeatState, pressed: bool, now_ms: u64, mut out: Vec<GamepadAction>) {
+    if pressed {
+        if !state.north_held {
+            state.north_held = true
+            state.north_press_ms = now_ms
+            state.north_long_fired = false
+        }
+        return
+    }
+    if state.north_held && !state.north_long_fired {
+        out.push(.TogglePrimary)
+    }
+    state.north_held = false
+    state.north_long_fired = false
+}
+
 priv fn handle_gamepad_button(mut state: GamepadRepeatState, button: GamepadButton, pressed: bool, now_ms: u64, mut out: Vec<GamepadAction>) {
+    if button is .North {
+        handle_north_button(mut state, pressed, now_ms, mut out)
+        update_nav_direction(mut state, now_ms, mut out)
+        return
+    }
     set_button_held(mut state, button, pressed)
     if state.is_chord_held() {
+        if state.lt_active {
+            state.lt_used_for_chord = true
+        }
         if !state.chord_fired {
             state.chord_fired = true
             out.push(.PriceCheckChord)
@@ -224,12 +288,52 @@ priv fn handle_gamepad_button(mut state: GamepadRepeatState, button: GamepadButt
         return
     }
     state.chord_fired = false
+    if state.is_search_chord_held() {
+        state.lt_used_for_chord = true
+        if !state.search_chord_fired {
+            state.search_chord_fired = true
+            out.push(.OpenSearch)
+        }
+        update_nav_direction(mut state, now_ms, mut out)
+        return
+    }
+    state.search_chord_fired = false
     if pressed {
         if press_button_action(button) is .Some(act) {
             out.push(act)
         }
     }
     update_nav_direction(mut state, now_ms, mut out)
+}
+
+priv fn handle_left_trigger_axis(mut state: GamepadRepeatState, value: f32, mut out: Vec<GamepadAction>) {
+    if !state.lt_active && value >= GAMEPAD_TRIGGER_ENGAGE {
+        state.lt_active = true
+        state.lt_used_for_chord = false
+        if state.is_chord_held() && !state.chord_fired {
+            state.chord_fired = true
+            state.lt_used_for_chord = true
+            out.push(.PriceCheckChord)
+        } else if state.is_search_chord_held() && !state.search_chord_fired {
+            state.search_chord_fired = true
+            state.lt_used_for_chord = true
+            out.push(.OpenSearch)
+        }
+        return
+    }
+    if state.lt_active && value <= GAMEPAD_TRIGGER_RELEASE {
+        state.lt_active = false
+        if !state.is_chord_held() {
+            state.chord_fired = false
+        }
+        if !state.is_search_chord_held() {
+            state.search_chord_fired = false
+        }
+        if !state.lt_used_for_chord {
+            out.push(.TriggerLeft)
+        }
+        state.lt_used_for_chord = false
+    }
 }
 
 priv fn handle_trigger_axis(mut active: bool, value: f32) -> bool {
@@ -263,9 +367,7 @@ priv fn handle_gamepad_axis(mut state: GamepadRepeatState, axis: GamepadAxis, ra
             update_scroll_direction(mut state, now_ms, mut out)
         }
         .LeftTrigger => {
-            if handle_trigger_axis(mut state.lt_active, v) {
-                out.push(.TriggerLeft)
-            }
+            handle_left_trigger_axis(mut state, v, mut out)
         }
         .RightTrigger => {
             if handle_trigger_axis(mut state.rt_active, v) {
@@ -293,9 +395,13 @@ pub fn GamepadRepeatState.handle_event(mut state: GamepadRepeatState, ev: Gamepa
     out
 }
 
-/// Advances repeat timers to `now_ms`, emitting due navigation and right-stick scroll actions.
+/// Advances repeat and hold timers to `now_ms`, emitting due navigation, scroll, and hideout-travel actions.
 pub fn GamepadRepeatState.tick(mut state: GamepadRepeatState, now_ms: u64) -> Vec<GamepadAction> {
     let out: Vec<GamepadAction> = []
+    if state.north_held && !state.north_long_fired && now_ms >= state.north_press_ms + GAMEPAD_HOLD_MS {
+        state.north_long_fired = true
+        out.push(.TravelHideout)
+    }
     if state.nav_dir is .Some(dir) && now_ms >= state.nav_next_ms {
         out.push(dir)
         state.nav_next_ms = now_ms + GAMEPAD_NAV_REPEAT_INTERVAL_MS

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "updated_at": "2026-12-30",
+  "note": "Fail-closed: only add spawn-weight overrides verified against an authoritative PoE 2 Patch 1.0 dataset. Unverified mods omit exact hit probabilities rather than guessing.",
+  "overrides": []
+}

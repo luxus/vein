@@ -1,38 +1,40 @@
 namespace vein_app
 
-priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_position: str) -> (f32, f32) {
+priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_position: str, dev_inspector: bool) -> (f32, f32) {
     if is_pure_currency(check) {
-        return if is_results_expanded(check) { (560.0, 540.0) } else { (520.0, 275.0) }
+        return if is_results_expanded(check) { (580.0, 550.0) } else { (560.0, 285.0) }
     }
     let ml_extra_h: f32 = match check.ml_estimate {
         .Idle => 0.0
         .Ready { estimate } => if !estimate.knn_note.trim().is_empty() { 132.0 } else { 78.0 }
         _ => 48.0
     }
-    let ai_extra_h: f32 = match check.ai_triage {
-        .Idle => 0.0
-        .Ready { .. } => 88.0
-        _ => 44.0
+    let has_local = check.craft_intel.has_findings()
+    let advisor_extra_h: f32 = match check.ai_triage {
+        .Idle => if has_local { 48.0 } else { 0.0 }
+        .Ready { .. } => if has_local { 86.0 } else { 78.0 }
+        _ => if has_local { 82.0 } else { 46.0 }
     }
-    let extra_h = ml_extra_h + ai_extra_h
+    let dev_extra_h: f32 = if dev_inspector { 34.0 } else { 0.0 }
+    let extra_h = ml_extra_h + advisor_extra_h + dev_extra_h
     let ml_extra_w: f32 = match check.ml_estimate {
         .Ready { .. } => 48.0
         _ => 0.0
     }
     if !is_results_expanded(check) {
         return if check.economy is .Some(_) {
-            (620.0 + ml_extra_w, 580.0 + extra_h)
+            (660.0 + ml_extra_w, 600.0 + extra_h)
         } else {
-            (560.0 + ml_extra_w, 560.0 + extra_h)
+            (620.0 + ml_extra_w, 580.0 + extra_h)
         }
     }
     let pos = vein_platform.normalize_results_position(results_position)
     if pos == "bottom" {
-        (620.0 + ml_extra_w, 780.0 + extra_h)
+        (680.0 + ml_extra_w, 800.0 + extra_h)
     } else if check.economy is .Some(_) {
-        (940.0, 580.0 + extra_h)
+        (1020.0, 620.0 + extra_h)
     } else {
-        (920.0, 560.0 + extra_h)
+        (1000.0, 600.0 + extra_h)
     }
 }
 
@@ -44,7 +46,7 @@ pub fn desired_window_size(model: Model) -> (f32, f32) {
         .Popup => match model.phase {
             .Hidden => (540.0, 330.0)
             .NoItem { detail } => (if detail.len() > 24 { 336.0 } else { 260.0 }, 44.0)
-            .Active { check } => popup_active_window_size(check, model.settings.results_position)
+            .Active { check } => popup_active_window_size(check, model.settings.results_position, model.settings.dev_inspector)
             _ => (520.0, 240.0)
         }
     }
@@ -102,10 +104,10 @@ priv fn maybe_dispatch_auto_triage(
     let endpoint_url = model.settings.ai_triage_url.clone()
     let model_name = model.settings.ai_triage_model.clone()
     let _ = ai_tx.try_send(.TriageItem {
-        input: vein_overlay.build_jev_triage_input(check)
+        input: vein_overlay.build_jev_triage_input_with_context(check, model.crafting_knowledge, model.economy_snapshot)
         url: endpoint_url.clone()
         model: model_name.clone()
-        cache_key: "$endpoint_url\n$model_name\n${check.league}\n${check.raw_text}"
+        cache_key: "$endpoint_url\n$model_name\n${model.economy_rev}\n${check.league}\n${check.raw_text}"
         seq: model.ai_request_seq
     })
 }
@@ -164,6 +166,7 @@ priv fn apply_checked_item_event(
     model.screen = .Popup
     model.popup_hovered_listing = .None
     model.popup_listing_cursor = 0
+    model.popup_show_details = !model.settings.compact_popup_default
     let hist_check = check.clone()
     model.phase = .Active { check }
     record_check_history(mut model, hist_check)
@@ -282,7 +285,7 @@ priv fn apply_economy_loaded_event(
     if !missing.is_empty() {
         let _ = bg_tx.try_send(.FetchIcons { urls: missing })
     }
-    alias_economy_currency_icons(mut model.icons, snapshot.clone())
+    alias_economy_currency_icons(mut model.icons, snapshot)
     if snapshot.divine_to_exalted > 0.0 {
         model.telemetry.set_currency_rate("exalted", 1.0 / snapshot.divine_to_exalted)
     }
@@ -290,9 +293,14 @@ priv fn apply_economy_loaded_event(
         model.telemetry.set_currency_rate("chaos", 1.0 / snapshot.divine_to_chaos)
     }
     let _ = cmd_tx.try_send(.UpdateEconomy { snapshot: snapshot.clone() })
-    model.economy_snapshot = .Some(snapshot)
+    model.economy_snapshot = .Some(snapshot.clone())
     model.economy_rev += 1
     model.economy_status = status.clone()
+    if model.phase is .Active { check } {
+        let refreshed = check.clone()
+        refreshed.craft_intel = vein_overlay.evaluate_local_craft_intel(refreshed, model.crafting_knowledge, model.mod_pools, model.item_db, .Some(snapshot))
+        model.phase = .Active { check: refreshed }
+    }
 }
 
 priv fn apply_log_event(mut model: Model, move event: vein_core.ClientLogEvent) {
@@ -449,19 +457,19 @@ priv fn apply_worker_event_misc(
 priv fn apply_copy_failed_event(
     detail: str,
     mut model: Model,
-    now_ms: u64,
     mut rt: LoopRuntime,
 ) {
     rt.copy_in_flight = false
     rt.pending_deadline_ms = .None
+    rt.mini_toast_deadline_ms = .None
     model.diag_log.push("CopyFailed: $detail")
-    model.screen = .Popup
-    model.phase = .NoItem { detail: detail.clone() }
-    rt.mini_toast_deadline_ms = .Some(now_ms + 1800)
     if !rt.is_visible {
-        rt.is_visible = true
+        return
+    }
+    model.toast = if detail.trim().is_empty() {
+        "No item under cursor"
     } else {
-        rt.remap_monitor_requested = true
+        detail.clone()
     }
 }
 
@@ -498,7 +506,7 @@ priv fn apply_one_worker_event(
             rt.copy_in_flight = false
             apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, ai_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible, mut rt.remap_monitor_requested)
         }
-        .CopyFailed { detail } => apply_copy_failed_event(detail, mut model, now_ms, mut rt)
+        .CopyFailed { detail } => apply_copy_failed_event(detail, mut model, mut rt)
         .SearchCompleted { seq, outcome, search_ms } => apply_search_completed_event(mut model, seq, move outcome, search_ms, bg_tx)
         .TravelUpdated { status, toast } => {
             if model.phase is .Active { check } {
@@ -633,4 +641,29 @@ pub fn apply_pending_field_focus(mut m: Model, mut scene: ui.Scene<Msg>) -> bool
         return true
     }
     false
+}
+
+test "apply_copy_failed_event stays hidden when overlay is not visible and never clobbers active item" {
+    let m_hidden = Model { screen: .Popup, phase: .Hidden }
+    let rt_hidden = LoopRuntime { is_resident: true, is_visible: false, copy_in_flight: true }
+    apply_copy_failed_event("No item under cursor", mut m_hidden, mut rt_hidden)
+    assert !rt_hidden.is_visible
+    assert !rt_hidden.copy_in_flight
+    assert m_hidden.phase is .Hidden
+    assert m_hidden.toast.is_empty()
+
+    let chk = vein_overlay.ActiveCheck {
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0u64
+        item: vein_core.ParsedItem { item_class: "Belts", rarity: .Some(.Normal), base_type: .Some("Heavy Belt") }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let m_vis = Model { screen: .Popup, phase: .Active { check: chk } }
+    let rt_vis = LoopRuntime { is_resident: true, is_visible: true, copy_in_flight: true }
+    apply_copy_failed_event("No item under cursor", mut m_vis, mut rt_vis)
+    assert rt_vis.is_visible
+    assert m_vis.phase is .Active { .. }
+    assert m_vis.toast == "No item under cursor"
 }

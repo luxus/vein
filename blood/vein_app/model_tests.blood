@@ -181,7 +181,7 @@ test "results_position, collapsible sizing, and loot filter model updates" {
     )
     let collapsed = Model { screen: .Popup, phase: .Active { check: chk.clone() } }
     let (cw, ch) = desired_window_size(collapsed)
-    assert cw == 560.0 && ch == 560.0
+    assert cw == 620.0 && ch == 580.0
 
     // Left/right focus stays on mod pane when collapsed.
     let c_nav = apply(collapsed, .NavRight)
@@ -191,7 +191,7 @@ test "results_position, collapsible sizing, and loot filter model updates" {
     exp_check.outcome = .Searching { browser_url: "" }
     let exp_right = Model { screen: .Popup, phase: .Active { check: exp_check.clone() } }
     let (rw, rh) = desired_window_size(exp_right)
-    assert rw == 920.0 && rh == 560.0
+    assert rw == 1000.0 && rh == 600.0
     assert apply(exp_right, .NavRight).popup_focus_pane == 1u8
 
     let exp_left = Model {
@@ -208,7 +208,7 @@ test "results_position, collapsible sizing, and loot filter model updates" {
         phase: .Active { check: exp_check }
     }
     let (bw, bh) = desired_window_size(exp_bottom)
-    assert bw == 620.0 && bh == 780.0
+    assert bw == 680.0 && bh == 800.0
 }
 
 test "listing status dropdown supports onlineleague and scroll metrics diff detects changes" {
@@ -479,4 +479,69 @@ priv fn step_scene_host_event(mut w: ui.Scene<Msg>, move m: Model, ev: ui.engine
     let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw_live)
     let _ = ui.engine.dispatch_host_event_with(ev, mut w, mut state, draw_live, on_live)
     std.hot.try_box_take<Model>(handle) ?? Model {}
+}
+
+priv fn verify_mist_layer_stats(buf: [u8], min_low_alpha_pct: u64) {
+    let total = CRIMSON_MIST_W * CRIMSON_MIST_H
+    let low_count: u64 = 0
+    let peak_alpha: u8 = 0u8
+    let has_crimson = false
+    for i in 0..total {
+        let idx = i * 4
+        let r = buf[idx]
+        let g = buf[idx + 1]
+        let b = buf[idx + 2]
+        let a = buf[idx + 3]
+        if a < 25u8 { low_count += 1 }
+        if a > peak_alpha { peak_alpha = a }
+        if a >= 30u8 && r > g && r > b && r <= 165u8 { has_crimson = true }
+    }
+    assert low_count * 100 >= total * min_low_alpha_pct
+    assert peak_alpha <= 145u8
+    assert has_crimson
+}
+
+test "generate_crimson_mist_rgba and wisp layer are deterministic, dark-dominant, and subtle" {
+    let a = generate_crimson_mist_rgba()
+    let a2 = generate_crimson_mist_rgba()
+    let b = generate_crimson_wisp_rgba()
+    let expected_len = CRIMSON_MIST_W * CRIMSON_MIST_H * 4
+    assert a.len() == expected_len
+    assert b.len() == expected_len
+    assert a[0] == a2[0] && a[expected_len / 2] == a2[expected_len / 2]
+    assert a[expected_len / 3] != b[expected_len / 3] || a[expected_len / 2] != b[expected_len / 2]
+    verify_mist_layer_stats(a.view_of(), 50u64)
+    verify_mist_layer_stats(b.view_of(), 65u64)
+}
+
+test "crimson_mist_poses drifts smoothly and respects reduced motion and animation gating" {
+    let (ra0, rb0) = crimson_mist_poses(0u64, true)
+    let (ra1, rb1) = crimson_mist_poses(9500u64, true)
+    assert ra0.scale == ra1.scale && ra0.anchor_x == ra1.anchor_x && ra0.anchor_y == ra1.anchor_y && ra0.opacity == ra1.opacity
+    assert rb0.scale == rb1.scale && rb0.anchor_x == rb1.anchor_x && rb0.anchor_y == rb1.anchor_y && rb0.opacity == rb1.opacity
+
+    let times: [u64; 3] = [0u64, 5000u64, 12000u64]
+    for i in 0..times.len() {
+        let (pa, pb) = crimson_mist_poses(times[i], false)
+        assert pa.scale >= 1.20 && pa.anchor_x >= 0.10 && pa.anchor_x <= 0.90 && pa.anchor_y >= 0.10 && pa.anchor_y <= 0.90 && pa.opacity >= 0.30 && pa.opacity <= 0.90
+        assert pb.scale >= 1.20 && pb.anchor_x >= 0.10 && pb.anchor_x <= 0.90 && pb.anchor_y >= 0.10 && pb.anchor_y <= 0.90 && pb.opacity >= 0.30 && pb.opacity <= 0.90
+    }
+    let (pa0, _) = crimson_mist_poses(0u64, false)
+    let (pa5, _) = crimson_mist_poses(5000u64, false)
+    assert pa0.anchor_x != pa5.anchor_x || pa0.anchor_y != pa5.anchor_y
+
+    let m = Model { screen: .Popup, phase: .Hidden }
+    assert !has_crimson_mist_animation(m, true)
+    let .Some(slot) = ui.ExternalSlot.new(1u32) else {
+        assert false
+        return
+    }
+    m.icons.insert(CRIMSON_MIST_KEY, ui.ImageId.external(slot))
+    assert has_crimson_mist_animation(m, true)
+    assert !has_crimson_mist_animation(m, false)
+    m.settings.reduced_motion = true
+    assert !has_crimson_mist_animation(m, true)
+    m.settings.reduced_motion = false
+    m.phase = .NoItem { detail: "none" }
+    assert !has_crimson_mist_animation(m, true)
 }

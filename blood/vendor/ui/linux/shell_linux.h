@@ -331,6 +331,7 @@ UI_LINUX_INTERNAL void     ui_linux_ti_clear_pending_locked(LinuxShell *s);
 // Wayland backend (wayland_linux.c).
 UI_LINUX_INTERNAL void     sync_wayland_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_wayland(LinuxShell *s);
+UI_LINUX_INTERNAL const char *ui_linux_wayland_display_override(void);
 UI_LINUX_INTERNAL bool     open_wayland(LinuxShell *s);
 UI_LINUX_INTERNAL bool     wayland_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     wayland_dispatch_pending(LinuxShell *s);

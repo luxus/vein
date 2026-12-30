@@ -120,8 +120,8 @@ test "wealth store json round trip and path slugging" {
     provide { std.sys.MemFs } {
         let path = "/state/vein/wealth/dawn_of_the_hunt.json"
         assert wealth_store_load_from_path(path).is_ok()
-        let _ = try std.sys.Fs.make_dir_all("/state/vein/wealth")
-        let _ = try std.sys.Fs.write_atomic(path, encoded)
+        (try std.sys.Fs.make_dir_all("/state/vein/wealth")).ok() ?? ()
+        (try std.sys.Fs.write_atomic(path, encoded)).ok() ?? ()
         let .Ok(loaded) = wealth_store_load_from_path(path) else { assert false }
         assert loaded.league == "Dawn of the Hunt"
         assert loaded.snapshots.len() == 1

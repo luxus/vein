@@ -175,8 +175,10 @@ priv fn gamepad_action_to_msg(action: vein_platform.GamepadAction, screen: Scree
         .NavLeft => .Some(.NavLeft)
         .NavRight => .Some(.NavRight)
         .Confirm => .Some(.NavConfirm)
+        .Secondary => .Some(.NavSecondary)
         .Cancel => .Some(.DismissPopup)
         .TogglePrimary => .Some(if screen is .Popup { .TriggerSearch } else { .OpenBrowser })
+        .TravelHideout => .Some(.TravelSelectedListing)
         .PrevSection => .Some(.NavPrevScreen)
         .NextSection => .Some(.NavNextScreen)
         .ScrollUp => .Some(.ScrollActivePane(-72.0))
@@ -214,10 +216,8 @@ priv fn dispatch_gamepad_action(
             return true
         }
         .Start => {
+            if !is_visible { return false }
             model = apply(move model, .Go(.Settings))
-            if !is_visible {
-                is_visible = true
-            }
             return true
         }
         .Back => {
@@ -233,6 +233,115 @@ priv fn dispatch_gamepad_action(
         return true
     }
     false
+}
+
+priv fn sync_linux_gamepad_grab(
+    mut h: LoopHostHandles,
+    enabled: bool,
+    is_visible: bool,
+    now_ms: u64,
+    mut pending_since_ms: u64,
+    mut gamepad_held: bool,
+) needs { vein_platform.LinuxNative } {
+    if !(std.os.target() is .Linux) { return }
+    let .Some(gp) = std.mem.replace(mut h.linux_gamepad, .None) else {
+        pending_since_ms = 0
+        return
+    }
+    let want_grab = enabled && is_visible && gp.device_count() > 0
+    if !want_grab {
+        pending_since_ms = 0
+        if gp.is_grabbed() {
+            gp.set_grab(false)
+        }
+    } else if !gp.is_grabbed() {
+        if !gp.has_chord_inputs_held() {
+            gp.set_grab(true)
+            pending_since_ms = 0
+        } else {
+            if pending_since_ms == 0 {
+                pending_since_ms = now_ms
+            }
+            if now_ms >= pending_since_ms + 250 {
+                gp.set_grab(true)
+                pending_since_ms = 0
+            } else {
+                gamepad_held = true
+            }
+        }
+    }
+    h.linux_gamepad = .Some(gp)
+}
+
+priv fn detect_headless_gamescope_wayland() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return .None }
+    let .Some(gs) = vein_platform.find_running_gamescope_poe2() else { return .None }
+    if !gs.headless { return .None }
+    let .Some(wl) = gs.wayland_display else { return .None }
+    let .Some(sock_path) = vein_platform.resolve_runtime_socket_path(wl) else { return .None }
+    let exists = (try std.sys.Fs.exists(sock_path)).ok() ?? false
+    if exists { .Some(wl) } else { .None }
+}
+
+priv fn open_overlay_window_on_target(
+    canvas_w: f32,
+    canvas_h: f32,
+    start_hidden: bool,
+    gs_wl: Option<str>,
+) -> (ui.Window, Option<str>) needs { ui.WindowHost, ui.WaylandHost, vein_platform.LinuxNative } {
+    if gs_wl is .Some(wl) {
+        let _ = vein_platform.set_wayland_display_override(wl)
+        let sh = open_overlay_window(canvas_w, canvas_h, start_hidden)
+        let _ = vein_platform.set_wayland_display_override("")
+        if sh.is_open() {
+            return (move sh, .Some(wl.clone()))
+        }
+        sh.close()
+    }
+    let _ = vein_platform.set_wayland_display_override("")
+    (open_overlay_window(canvas_w, canvas_h, start_hidden), .None)
+}
+
+priv fn close_all_fd_wakes(mut handles: LoopHostHandles, mut worker_wake: Option<ui.FdWake>) needs { ui.WindowHost } {
+    if std.mem.replace(mut worker_wake, .None) is .Some(w) { w.close() }
+    if std.mem.replace(mut handles.server_wake, .None) is .Some(w) { w.close() }
+    if std.mem.replace(mut handles.tray_wake, .None) is .Some(w) { w.close() }
+    for w in move std.mem.replace(mut handles.evdev_wakes, []) { w.close() }
+    for w in move std.mem.replace(mut handles.wheel_wakes, []) { w.close() }
+    for w in move std.mem.replace(mut handles.gamepad_wakes, []) { w.close() }
+}
+
+priv fn rearm_all_fd_wakes(sh: ui.Window, mut handles: LoopHostHandles, mut worker_wake: Option<ui.FdWake>, worker_wake_tok: u64) needs { ui.WindowHost, vein_platform.LinuxNative } {
+    worker_wake = watch_wake_fd(sh, worker_wake_tok)
+    handles.server_wake = match handles.linux_server { .Some(srv) => watch_opt_fd(sh, srv.raw_fd()), .None => .None }
+    handles.tray_wake = match handles.system_tray { .Some(tr) => watch_opt_fd(sh, tr.raw_fd()), .None => .None }
+    handles.evdev_wakes = match handles.linux_evdev { .Some(ev) => watch_fd_list(sh, ev.raw_fds().view_of()), .None => [] }
+    handles.wheel_wakes = match handles.linux_wheel { .Some(wl) => watch_fd_list(sh, wl.raw_fds().view_of()), .None => [] }
+    handles.gamepad_wakes = match handles.linux_gamepad { .Some(gp) => watch_fd_list(sh, gp.raw_fds().view_of()), .None => [] }
+}
+
+priv fn rebind_overlay_window(
+    target_gs_wl: Option<str>,
+    mut cur: Model,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+    mut handles: LoopHostHandles,
+    mut ts: LoopTickState,
+    mut worker_wake: Option<ui.FdWake>,
+    worker_wake_tok: u64,
+) needs { ui.WindowHost, ui.WaylandHost, vein_platform.LinuxNative } {
+    close_all_fd_wakes(mut handles, mut worker_wake)
+    sh.close()
+    let (new_sh, actual_wl) = open_overlay_window_on_target(cur.canvas_w, cur.canvas_h, true, target_gs_wl)
+    sh = move new_sh
+    ts.active_gs_wayland = actual_wl
+    ts.use_canvas = sh.uses_layer_shell()
+    ts.shown_monitor = .None
+    rearm_all_fd_wakes(sh, mut handles, mut worker_wake, worker_wake_tok)
+    cur.icons = IconGpuStore.new()
+    ts.requested_icon_urls = Map.new()
+    ts.ui_assets_loaded = false
+    scene.invalidate()
 }
 
 priv fn check_clipboard_item_effect(

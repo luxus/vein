@@ -123,9 +123,9 @@ priv fn apply_nav_up_popup(mut model: Model) {
             let i = model.popup_mod_cursor
             while i > 0 {
                 i -= 1
-                if !check.mods[i].hidden || check.show_hidden_mods {
+                if popup_mod_row_is_visible(check, i, model.popup_show_details) {
                     model.popup_mod_cursor = i
-                    let vis = visible_mod_row_index(check, i)
+                    let vis = visible_mod_row_index(check, i, model.popup_show_details)
                     model.pending_scroll_follow = .Some(.PopupMod(vis))
                     break
                 }
@@ -142,9 +142,9 @@ priv fn apply_nav_down_popup(mut model: Model) {
     if model.popup_focus_pane == 0u8 {
         let i = model.popup_mod_cursor + 1
         while i < check.mods.len() {
-            if !check.mods[i].hidden || check.show_hidden_mods {
+            if popup_mod_row_is_visible(check, i, model.popup_show_details) {
                 model.popup_mod_cursor = i
-                let vis = visible_mod_row_index(check, i)
+                let vis = visible_mod_row_index(check, i, model.popup_show_details)
                 model.pending_scroll_follow = .Some(.PopupMod(vis))
                 break
             }
@@ -365,6 +365,15 @@ priv fn apply_account_and_wave2_msg(mut model: Model, move msg: Msg) {
         }
         .ToggleCompactListings(on) => {
             model.settings.compact_listings = on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleCompactPopupDefault(on) => {
+            model.settings.compact_popup_default = on
+            model.popup_show_details = !on
+            model.pending_effects.push(.SaveSettings)
+        }
+        .ToggleDevInspector(on) => {
+            model.settings.dev_inspector = on
             model.pending_effects.push(.SaveSettings)
         }
         .ToggleGamepad(on) => {

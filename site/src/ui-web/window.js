@@ -44,26 +44,29 @@ export async function openWindow(bytes, width, height, reduced) {
   let lastFocus = 0n
   let lastFocusRev = 0n
 
-  // Only a genuine Wasm trap (`WebAssembly.RuntimeError`) poisons the instance as dead;
-  // JS-side validation or allocation errors leave the surface usable.
-  function guard(fn) {
+  // Any exception escaping a Wasm export (including `RangeError` on call-stack exhaustion,
+  // not only `WebAssembly.RuntimeError`) retires the instance; JS-side validation and
+  // null-return allocation errors run outside `callExport` and keep the surface usable.
+  function callExport(fn) {
     if (dead) throw Error('Blood Wasm surface trapped and must be reopened')
     try {
       return fn()
     } catch (err) {
-      if (err instanceof WebAssembly.RuntimeError) {
-        dead = true
-        throw formatTrap(e, err)
-      }
-      throw err
+      dead = true
+      throw err instanceof WebAssembly.RuntimeError ? formatTrap(e, err) : err
     }
+  }
+
+  function guard(fn) {
+    if (dead) throw Error('Blood Wasm surface trapped and must be reopened')
+    return fn()
   }
 
   function alloc(bytesLen) {
     if (!Number.isSafeInteger(bytesLen) || bytesLen <= 0 || bytesLen > MAX_I32) {
       throw RangeError(`Wasm allocation size exceeds 32-bit limit (${bytesLen} bytes)`)
     }
-    const ptr = e.blood_alloc(bytesLen, 16) >>> 0
+    const ptr = callExport(() => e.blood_alloc(bytesLen, 16)) >>> 0
     if (!ptr) throw Error(`Wasm allocation failed (${bytesLen} bytes)`)
     if (ptr + bytesLen > e.memory.buffer.byteLength) {
       throw RangeError(`Wasm allocation out of bounds (${bytesLen} bytes at ${ptr})`)
@@ -92,7 +95,7 @@ export async function openWindow(bytes, width, height, reduced) {
       bytesLen = exact
     }
     if (plane.ptr) {
-      e.blood_free(plane.ptr, plane.cap * plane.stride)
+      callExport(() => e.blood_free(plane.ptr, plane.cap * plane.stride))
       plane.ptr = 0
       plane.cap = 0
     }
@@ -107,13 +110,13 @@ export async function openWindow(bytes, width, height, reduced) {
   function pull(plane, count) {
     if (count === 0) return 0
     ensurePlane(plane, count)
-    const got = plane.readFn(handle, plane.ptr, plane.cap) >>> 0
+    const got = callExport(() => plane.readFn(handle, plane.ptr, plane.cap)) >>> 0
     if (got > plane.cap) return 0
     return got < count ? got : count
   }
 
-  if (typeof e.__wasm_call_ctors === 'function') guard(() => e.__wasm_call_ctors())
-  const handle = guard(() => e.open_surface(width, height, reduced ? 1 : 0))
+  if (typeof e.__wasm_call_ctors === 'function') callExport(() => e.__wasm_call_ctors())
+  const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0))
   if (!handle) throw Error('Failed to open window')
 
   let headerPtr
@@ -121,7 +124,7 @@ export async function openWindow(bytes, width, height, reduced) {
     headerPtr = guard(() => alloc(HEADER_BYTES))
   } catch (err) {
     if (!dead && typeof e.close_surface === 'function') {
-      try { e.close_surface(handle) } catch {}
+      try { callExport(() => e.close_surface(handle)) } catch {}
     }
     throw err
   }
@@ -194,10 +197,10 @@ export async function openWindow(bytes, width, height, reduced) {
   return {
     get dead() { return dead },
     loadPreset(presetId) {
-      return guard(() => !!e.vein_ui_load_preset?.(handle, presetId >>> 0))
+      return callExport(() => !!e.vein_ui_load_preset?.(handle, presetId >>> 0))
     },
     setScreen(screenId) {
-      return guard(() => !!e.vein_ui_set_screen?.(handle, screenId >>> 0))
+      return callExport(() => !!e.vein_ui_set_screen?.(handle, screenId >>> 0))
     },
     parseText(text) {
       const payload = encoder.encode(text)
@@ -205,7 +208,7 @@ export async function openWindow(bytes, width, height, reduced) {
       return guard(() => {
         ensurePlane(planes.input, payload.length)
         new Uint8Array(e.memory.buffer, planes.input.ptr, payload.length).set(payload)
-        return !!e.vein_ui_parse_text?.(handle, planes.input.ptr, payload.length)
+        return !!callExport(() => e.vein_ui_parse_text?.(handle, planes.input.ptr, payload.length))
       })
     },
     loadStatsDb(statsText, aliasesText, lowerBetterText) {
@@ -224,16 +227,18 @@ export async function openWindow(bytes, width, height, reduced) {
           new Uint8Array(e.memory.buffer, pStats, bStats.length).set(bStats)
           if (bAliases.length > 0) new Uint8Array(e.memory.buffer, pAliases, bAliases.length).set(bAliases)
           if (bLb.length > 0) new Uint8Array(e.memory.buffer, pLb, bLb.length).set(bLb)
-          return !!e.vein_ui_load_stats_db?.(
+          return !!callExport(() => e.vein_ui_load_stats_db?.(
             handle,
             pStats, bStats.length,
             pAliases, bAliases.length,
             pLb, bLb.length,
-          )
+          ))
         } finally {
-          if (pLb) e.blood_free(pLb, Math.max(bLb.length, 1))
-          if (pAliases) e.blood_free(pAliases, Math.max(bAliases.length, 1))
-          e.blood_free(pStats, bStats.length)
+          if (!dead) {
+            if (pLb) callExport(() => e.blood_free(pLb, Math.max(bLb.length, 1)))
+            if (pAliases) callExport(() => e.blood_free(pAliases, Math.max(bAliases.length, 1)))
+            callExport(() => e.blood_free(pStats, bStats.length))
+          }
         }
       })
     },
@@ -241,7 +246,7 @@ export async function openWindow(bytes, width, height, reduced) {
       return guard(() => {
         const cap = 65536
         ensurePlane(planes.input, cap)
-        const n = (e.vein_ui_read_active_report?.(handle, planes.input.ptr, planes.input.cap) ?? 0) >>> 0
+        const n = (callExport(() => e.vein_ui_read_active_report?.(handle, planes.input.ptr, planes.input.cap)) ?? 0) >>> 0
         if (n === 0 || n > planes.input.cap) return null
         const raw = decoder.decode(new Uint8Array(e.memory.buffer, planes.input.ptr, n))
         try {
@@ -257,14 +262,14 @@ export async function openWindow(bytes, width, height, reduced) {
       return guard(() => {
         ensurePlane(planes.input, payload.length)
         new Uint8Array(e.memory.buffer, planes.input.ptr, payload.length).set(payload)
-        return !!e.vein_ui_load_economy_json?.(handle, planes.input.ptr, payload.length)
+        return !!callExport(() => e.vein_ui_load_economy_json?.(handle, planes.input.ptr, payload.length))
       })
     },
     readIconSlots() {
       return guard(() => {
         const cap = 32768
         ensurePlane(planes.input, cap)
-        const n = (e.vein_ui_read_icon_slots?.(handle, planes.input.ptr, planes.input.cap) ?? 0) >>> 0
+        const n = (callExport(() => e.vein_ui_read_icon_slots?.(handle, planes.input.ptr, planes.input.cap)) ?? 0) >>> 0
         if (n === 0 || n > planes.input.cap) return []
         const raw = decoder.decode(new Uint8Array(e.memory.buffer, planes.input.ptr, n))
         const out = []
@@ -284,7 +289,7 @@ export async function openWindow(bytes, width, height, reduced) {
     takeOpenUrl() {
       return guard(() => {
         ensurePlane(planes.input, 8192)
-        const n = (e.vein_ui_take_open_url?.(handle, planes.input.ptr, planes.input.cap) ?? 0) >>> 0
+        const n = (callExport(() => e.vein_ui_take_open_url?.(handle, planes.input.ptr, planes.input.cap)) ?? 0) >>> 0
         if (n === 0 || n > planes.input.cap) return null
         return decoder.decode(new Uint8Array(e.memory.buffer, planes.input.ptr, n))
       })
@@ -297,10 +302,10 @@ export async function openWindow(bytes, width, height, reduced) {
       return guard(() => {
         ensurePlane(planes.input, Math.max(payload.length, 1))
         if (payload.length > 0) new Uint8Array(e.memory.buffer, planes.input.ptr, payload.length).set(payload)
-        return !!e.edit_surface(
+        return !!callExport(() => e.edit_surface(
           handle, id, nowNs, basisRev, command, anchor, caret,
           planes.input.ptr, payload.length,
-        )
+        ))
       })
     },
     close() {
@@ -321,9 +326,9 @@ export async function openWindow(bytes, width, height, reduced) {
     step(now, kind = 0, mods = 0, a = 0, b = 0) {
       const nowNs = msToNs(now)
       return guard(() => {
-        const ok = e.step_surface(
+        const ok = callExport(() => e.step_surface(
           handle, nowNs, kind, mods, a, b, headerPtr, HEADER_WORDS,
-        )
+        ))
         if (!ok) throw Error('Surface rejected frame')
         const hv = new DataView(e.memory.buffer, headerPtr, HEADER_BYTES)
         const abi = hv.getUint32(HEADER.abi, true)

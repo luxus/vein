@@ -75,6 +75,11 @@ priv fn render_ai_triage_section(model: Model, p: Palette, mut v: ui.View<Msg>) 
                     btn_neutral(mut v, "btn_save_ai_model", "Save", p, .SaveAiTriageEndpoint)
                 }
             }
+            divider_h(mut v, "d_ai_dev", p)
+            v.row("r_ai_dev", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "aid_c", "Developer provenance inspector", "Show data sources (RePoE, NeverSink, rules), raw Jev scores, guardrail overrides & weight verification in the popup.", p)
+                themed_switch(mut v, "sw_dev_inspector", model.settings.dev_inspector, p, .ToggleDevInspector(!model.settings.dev_inspector))
+            }
         }
     }
 }
@@ -108,7 +113,7 @@ priv fn render_mcp_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
         settings_section_header(mut v, "mcph", .Terminal, "MCP Server (HTTP)", model.mcp_status, p)
         v.col("mcp_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             v.row("r_mcp_en", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rme_c", "Enable HTTP MCP server", "Exposes Vein's 9 tools (stash, characters, builds, recent checks) over Streamable HTTP (JSON-RPC 2.0).", p)
+                settings_row_copy(mut v, "rme_c", "Enable HTTP MCP server", "Exposes Vein's 11 tools (stash, characters, builds, recent checks, craft pool & simulator) over Streamable HTTP.", p)
                 themed_switch(mut v, "sw_mcp_http", s.mcp_http_enabled, p, .ToggleMcpHttp(!s.mcp_http_enabled))
             }
             divider_h(mut v, "d_mcp1", p)

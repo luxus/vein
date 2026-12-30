@@ -1069,7 +1069,8 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
         ok = s->gpu != NULL;
     } else {
         if (!s->no_key) compose_open(s);
-        const char *wl = getenv("WAYLAND_DISPLAY");
+        const char *wl = ui_linux_wayland_display_override();
+        if (!wl) wl = getenv("WAYLAND_DISPLAY");
         const char *x = getenv("DISPLAY");
         ok = (wl && wl[0] && open_wayland(s)) || (x && x[0] && open_x11(s));
         if (!ok) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");

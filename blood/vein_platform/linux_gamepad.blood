@@ -20,8 +20,8 @@ pub fn evdev_button_to_gamepad(code: u16) -> Option<GamepadButton> {
     match code {
         304 => .Some(.South)      // BTN_SOUTH / BTN_A
         305 => .Some(.East)       // BTN_EAST / BTN_B
-        307 => .Some(.North)      // BTN_NORTH / BTN_X (Xbox Y)
-        308 => .Some(.West)       // BTN_WEST / BTN_Y (Xbox X)
+        307 => .Some(.West)       // BTN_NORTH / BTN_X (Xbox X)
+        308 => .Some(.North)      // BTN_WEST / BTN_Y (Xbox Y)
         310 => .Some(.Lb)         // BTN_TL
         311 => .Some(.Rb)         // BTN_TR
         314 => .Some(.Back)       // BTN_SELECT
@@ -59,6 +59,7 @@ pub struct LinuxGamepadListener {
     priv fds: Vec<i32>
     priv ranges: Vec<GamepadAbsRanges>
     priv fsm: GamepadRepeatState
+    priv grabbed: bool = false
 }
 
 /// Opens all readable gamepad devices (`BTN_GAMEPAD`/`BTN_SOUTH`, excluding `vein`).
@@ -81,6 +82,34 @@ pub fn LinuxGamepadListener.open(deadzone: f32, chord: str) -> Result<LinuxGamep
 /// Number of currently monitored gamepad devices.
 pub fn LinuxGamepadListener.device_count(listener: LinuxGamepadListener) -> u64 {
     listener.fds.len()
+}
+
+/// Whether this listener currently holds an exclusive `EVIOCGRAB` lock on open gamepads.
+pub fn LinuxGamepadListener.is_grabbed(listener: LinuxGamepadListener) -> bool {
+    listener.grabbed
+}
+
+/// Acquires or releases an exclusive `EVIOCGRAB` lock on all open gamepad descriptors.
+pub fn LinuxGamepadListener.set_grab(mut listener: LinuxGamepadListener, grab: bool) needs { LinuxNative } {
+    if listener.fds.is_empty() {
+        listener.grabbed = false
+        return
+    }
+    if grab == listener.grabbed {
+        return
+    }
+    let ok = LinuxNative.evdev_gamepad_grab(listener.fds.view_of(), if grab { 1 } else { 0 })
+    listener.grabbed = if grab { ok > 0 } else { false }
+}
+
+/// Whether any chord-participating button or left trigger is currently held.
+pub fn LinuxGamepadListener.has_chord_inputs_held(listener: LinuxGamepadListener) -> bool {
+    listener.fsm.has_chord_inputs_held()
+}
+
+/// Whether a repeat or long-press timer is currently armed.
+pub fn LinuxGamepadListener.has_active_timers(listener: LinuxGamepadListener) -> bool {
+    listener.fsm.has_active_timers()
 }
 
 /// Returns a copy of open gamepad `/dev/input/event*` descriptors for `Window.watch_fd`.
@@ -134,6 +163,9 @@ pub fn LinuxGamepadListener.poll_actions(mut listener: LinuxGamepadListener, now
         }
     }
     compact_gamepad_fds(mut listener.fds, mut listener.ranges)
+    if listener.fds.is_empty() {
+        listener.grabbed = false
+    }
     let ticked = listener.fsm.tick(now_ms)
     for i in 0..ticked.len() {
         actions.push(ticked[i])
@@ -141,8 +173,12 @@ pub fn LinuxGamepadListener.poll_actions(mut listener: LinuxGamepadListener, now
     actions
 }
 
-/// Closes all open gamepad `/dev/input/event*` descriptors.
+/// Releases any exclusive grab and closes all open gamepad `/dev/input/event*` descriptors.
 pub fn LinuxGamepadListener.close(mut listener: LinuxGamepadListener) needs { LinuxNative } {
+    if listener.grabbed && !listener.fds.is_empty() {
+        let _ = LinuxNative.evdev_gamepad_grab(listener.fds.view_of(), 0)
+    }
+    listener.grabbed = false
     if !listener.fds.is_empty() {
         LinuxNative.evdev_close_all(listener.fds.view_of())
         listener.fds.clear()

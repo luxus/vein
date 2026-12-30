@@ -1,0 +1,45 @@
+namespace vein_overlay
+
+test "is_item_triage_eligible skips Normal chancing bases and keeps Rare items" {
+    let belt = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Belts", category: .Some(.Belt), rarity: .Some(.Normal), base_type: .Some("Heavy Belt"), item_level: .Some(54u32) }
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        craft_intel: LocalCraftIntel {
+            base_signal: .Some(BaseSignal { kind: .ChancingTarget, label: "Chancing", detail: "Chance → Headhunter (283.1d)", target_unique: "Headhunter", currency: "Orb of Chance", target_price_ex: .Some(56620.0), currency_price_ex: .Some(11.43) })
+        }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert !is_item_triage_eligible(belt)
+    let note = synthesize_advisor_note(belt, .None, .Some(sample_econ_snapshot()))
+    assert note.contains("Headhunter") && note.contains("Orb of Chance")
+}
+
+test "build_llm_craft_prompt embeds PoE 2 guardrails, live prices, tools, and MCP hint" {
+    let ct_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "tools": [
+    { "id": "Whittling", "name": "Omen of Whittling", "category": "omen", "drop_level": 75, "description": "Removes the lowest level modifier.", "desc_sha256": "0123456789abcdef" },
+    { "id": "Chance", "name": "Orb of Chance", "category": "orb", "drop_level": 12, "description": "Upgrades Normal to Unique or destroys it.", "desc_sha256": "0123456789abcdef" }
+  ],
+  "base_slot_overrides": [
+    { "base_type": "Lament Amulet", "max_prefixes": 2, "max_suffixes": 3, "note": "2P/3S" }
+  ]
+}
+"""
+    let .Ok(ct) = vein_core.load_craft_tools_json(std.bytes.of_str(ct_json)) else {
+        assert false
+        return
+    }
+    let check = make_test_triage_check()
+    let prompt = build_llm_craft_prompt(check, .None, .None, .Some(ct), .Some(sample_econ_snapshot()))
+    assert prompt.contains("Do NOT suggest PoE 1 mechanics")
+    assert prompt.contains("Omen of Whittling")
+    assert prompt.contains("1 Divine = 200ex")
+    assert prompt.contains("simulate_craft")
+    assert prompt.contains("query_craft_pool")
+}

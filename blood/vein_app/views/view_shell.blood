@@ -79,6 +79,9 @@ priv fn bind_shell_untyped_keys(screen: Screen, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, .RequestAiTriage)
         v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods {}, .RequestAiTriage)
         v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods { shift: true }, .RequestAiTriage)
+        v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods {}, .TogglePopupDetails)
+        v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods {}, .TogglePopupDetails)
+        v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods { shift: true }, .TogglePopupDetails)
         v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods {}, .NavSecondary)
         v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods {}, .NavSecondary)
     } else if screen is .Search {
@@ -143,7 +146,11 @@ priv fn shell_root_style(mut v: ui.View<Msg>, model: Model, p: Palette, is_setti
         return v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(p.text_base) })
     }
     if (is_settings || is_modal_screen) && !model.canvas_overlay {
-        return v.style(ui.Style { bg: .Some(p.bg_deep), color: .Some(p.text_base) })
+        return v.style(ui.Style {
+            bg: .Some(p.bg_deep)
+            clip_children: true
+            color: .Some(p.text_base)
+        })
     }
     let use_float_shadow = model.canvas_overlay
     v.style(ui.Style {
@@ -183,6 +190,38 @@ priv fn render_shell_screen(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn render_shell_crimson_backdrop(model: Model, p: Palette, is_mini_toast: bool, mut v: ui.View<Msg>) {
+    if !p.dark || is_mini_toast {
+        return
+    }
+    let bg_w = if model.canvas_overlay { model.card_w } else { v.width() }
+    let bg_h = if model.canvas_overlay { model.card_h } else { v.height() }
+    if bg_w <= 1.0 || bg_h <= 1.0 {
+        return
+    }
+    let (pose_a, pose_b) = crimson_mist_poses(model.anim_now_ms, effective_reduced_motion(model))
+    if model.icons.get(CRIMSON_MIST_KEY) is .Some(bg_a) {
+        let st_a = v.style(ui.Style {
+            blocks_input: false
+            scale: pose_a.scale
+            anchor_x: pose_a.anchor_x
+            anchor_y: pose_a.anchor_y
+            opacity: pose_a.opacity
+        })
+        v.image_styled("shell_crimson_bg_a", ui.Size { w: bg_w, h: bg_h }, bg_a, st_a)
+    }
+    if model.icons.get(CRIMSON_MIST_WISP_KEY) is .Some(bg_b) {
+        let st_b = v.style(ui.Style {
+            blocks_input: false
+            scale: pose_b.scale
+            anchor_x: pose_b.anchor_x
+            anchor_y: pose_b.anchor_y
+            opacity: pose_b.opacity
+        })
+        v.image_styled("shell_crimson_bg_b", ui.Size { w: bg_w, h: bg_h }, bg_b, st_b)
+    }
+}
+
 priv fn render_shell_card(
     mut model: Model,
     p: Palette,
@@ -202,7 +241,8 @@ priv fn render_shell_card(
     let pulse = search_pulse_intensity(search_elapsed)
 
     v.stack("root_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+        v.stack("shell", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+            render_shell_crimson_backdrop(model, p, is_mini_toast, mut v)
             v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                 render_shell_screen(mut model, p, mut v)
             }

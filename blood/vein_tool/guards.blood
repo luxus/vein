@@ -131,29 +131,8 @@ priv fn count_lines(text: str) -> u64 {
     lines
 }
 
-priv fn ascii_lower(s: str) -> str {
-    let b = std.bytes.Bytes.with_capacity(s.len())
-    let raw: [u8] = s
-    for i in 0..raw.len() {
-        let ch = raw[i]
-        if ch >= 'A' && ch <= 'Z' {
-            b.push_byte(ch + 32)
-        } else {
-            b.push_byte(ch)
-        }
-    }
-    (try b.to_str()).ok() ?? s.clone()
-}
-
 priv fn is_hex40(s: str) -> bool {
-    let raw: [u8] = s
-    if raw.len() != 40 { return false }
-    for i in 0..raw.len() {
-        let ch = raw[i]
-        let ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')
-        if !ok { return false }
-    }
-    true
+    s.len() == 40 && std.enc.is_lower_hex(s)
 }
 
 priv fn strip_line_comments(text: str) -> str {
@@ -361,6 +340,10 @@ pub fn check_blood_lock_rev_parity(root: str) -> Vec<str> needs { std.sys.Fs } {
             let _ = lock_commits.insert(commit)
         }
     }
+    if lock_commits.len() == 0 && errors.is_empty() {
+        errors.push("blood/package.lock: missing locked commit SHA")
+        return errors
+    }
     if lock_commits.len() > 1 {
         let sorted: Vec<str> = []
         let view_items = lock_commits.items_view()
@@ -479,7 +462,7 @@ priv fn compile_private_string_matchers() -> PrivateStringMatchers {
 }
 
 priv fn is_allowed_home_user(user: str) -> bool {
-    let low = ascii_lower(user)
+    let low = std.text.ascii_lower_str(user)
     for i in 0..ALLOWED_HOME_USERS.len() {
         if low == ALLOWED_HOME_USERS[i] { return true }
     }
@@ -487,7 +470,7 @@ priv fn is_allowed_home_user(user: str) -> bool {
 }
 
 priv fn check_tailnet_line(line: str, rel: str, lineno: u64, re: regex.Matcher, mut errors: Vec<str>) {
-    let low = ascii_lower(line)
+    let low = std.text.ascii_lower_str(line)
     let spans = regex.find_all(re, low)
     for i in 0..spans.len() {
         let sp = spans.get(i)
@@ -677,6 +660,19 @@ pub fn run_all_checks(root: str) -> Vec<str> needs { std.sys.Fs } {
     Vec.append_move(mut errors, move check_private_strings(root))
     Vec.append_move(mut errors, move check_blood_file_sizes(root))
     Vec.append_move(mut errors, move check_blood_folder_shapes(root))
+    if is_file(join_path(root, "blood/vein_app/data/crafting_knowledge.json"))
+        && is_file(join_path(root, "blood/vein_app/data/items.ndjson"))
+        && is_file(join_path(root, "blood/vein_app/data/trade2_stats.json"))
+    {
+        Vec.append_move(mut errors, move check_crafting_knowledge(root, false))
+    }
+    if is_file(join_path(root, "blood/vein_app/data/mod_pools.json"))
+        && is_file(join_path(root, "blood/vein_app/data/weights_overrides.json"))
+        && is_file(join_path(root, "blood/vein_app/data/neversink_bases.json"))
+        && is_file(join_path(root, "blood/vein_app/data/trade2_stats.json"))
+    {
+        Vec.append_move(mut errors, move check_layer2_craft_data(root))
+    }
     let lock_path = join_path(root, "blood/package.lock")
     if is_file(lock_path) {
         if read_text_opt(lock_path) is .Some(lock_text) {

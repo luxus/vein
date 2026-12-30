@@ -1,10 +1,10 @@
 namespace vein_app
 
 priv fn mod_row_max_chars(m: vein_overlay.ModFilterRow) -> u64 {
-    let base: u64 = if m.tier is .Some(_) && m.danger_tag is .Some(_) { 38 }
-        else if m.danger_tag is .Some(_) { 42 }
-        else if m.tier is .Some(_) { 48 }
-        else { 54 }
+    let base: u64 = if m.tier is .Some(_) && m.danger_tag is .Some(_) { 46 }
+        else if m.danger_tag is .Some(_) { 50 }
+        else if m.tier is .Some(_) { 58 }
+        else { 66 }
     let pseudo_trim: u64 = if m.has_pseudo_group() && base > 8 { 8 } else { 0 }
     let roll_trim: u64 = if m.roll_percentile.is_some() && base > pseudo_trim + 6 { 6 } else { 0 }
     let ai_trim: u64 = if m.ai_rating.is_some() && base > pseudo_trim + roll_trim + 5 { 5 } else { 0 }
@@ -480,10 +480,6 @@ priv fn render_footer_bar(
         .Some(entry) => "${entry.source.label()} · "
         .None => ""
     }
-    let ms_text = match check.search_ms {
-        .Some(ms) => "${check.copy_ms}ms+${ms}ms"
-        .None => "${check.copy_ms}ms"
-    }
     v.row("footer_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
         if pure_currency {
             btn_with_kbd_shimmer(mut v, "ftr_browser", "Open in Browser", "B", .Secondary, model.anim_now_ms, effective_reduced_motion(model), p, .OpenBrowser)
@@ -504,8 +500,6 @@ priv fn render_footer_bar(
             }
             v.spacer("ftr_sp", .Fill, .Fixed { pt: 1.0 })
         }
-        v.text("dot", "·", text_style(mut v, font_meta(), p.text_faint))
-        v.text("timing", ms_text, text_style(mut v, font_meta(), p.text_faint))
         render_gamepad_hints(model, p, mut v)
         kbd_btn(mut v, "esc_cap", "Esc", p, .DismissPopup)
     }

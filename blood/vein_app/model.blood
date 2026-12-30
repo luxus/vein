@@ -137,6 +137,10 @@ pub struct Model {
     pub loot_filter_status: str = "Not configured"
     pub smart_rules_status: str = "Built-in rules"
     pub market_rules: vein_core.MarketAnalysisRules = vein_core.MarketAnalysisRules {}
+    pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
+    pub mod_pools: Option<vein_core.ModPoolDb> = .None
+    pub craft_tools: Option<vein_core.CraftToolsDb> = .None
+    pub item_db: Option<vein_core.ItemDatabase> = .None
     pub check_history: Vec<CheckHistoryEntry> = []
     pub active_history_id: u64 = 0
     pub next_history_id: u64 = 1
@@ -151,6 +155,7 @@ pub struct Model {
     pub popup_mod_cursor: u64 = 0
     pub popup_listing_cursor: u64 = 0
     pub popup_hovered_listing: Option<u64> = .None
+    pub popup_show_details: bool = false
     pub search_row_cursor: u64 = 0
     pub typing_field: bool = false
     pub recording_hotkey: Option<HotkeyTarget> = .None
@@ -277,6 +282,7 @@ pub enum Msg {
     RequestMlEstimate
     RequestAiTriage
     ApplyAiModPicks
+    CopyCraftPrompt
     OpenAiSettings
     OpenBrowser
     OpenWiki
@@ -288,6 +294,7 @@ pub enum Msg {
     ToggleCollapseSellers
     CycleIndexedAge
     TravelHideout(u64)
+    TravelSelectedListing
     HoverPopupListing(Option<u64>)
     SelectPopupListing(u64)
     DismissWhisper
@@ -416,6 +423,9 @@ pub enum Msg {
     ToggleStashScrollReverse(bool)
     SetWaystoneRegex(str)
     ToggleCompactListings(bool)
+    ToggleCompactPopupDefault(bool)
+    ToggleDevInspector(bool)
+    TogglePopupDetails
     ToggleGamepad(bool)
     SetGamepadDeadzone(str)
     SetGamepadChord(str)

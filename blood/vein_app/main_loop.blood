@@ -206,7 +206,7 @@ priv fn open_overlay_window(
             bottom: .Some(0)
             left: .Some(0)
             exclusive_zone: -1
-            keyboard: .OnDemand
+            keyboard: .Exclusive
         }
         return ui.Window.open_layer(canvas_w, canvas_h, "vein", ui.tokens.Theme.Dark, mode, opts)
     }

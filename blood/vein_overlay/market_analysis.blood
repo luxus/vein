@@ -245,6 +245,12 @@ priv fn collect_cluster_values(
     cluster_vals
 }
 
+priv fn is_tight_market_cluster(sorted: [f64]) -> bool {
+    let core_lo = sorted_percentile(sorted, 0.35)
+    let core_hi = sorted_percentile(sorted, 0.75)
+    is_positive_finite(core_lo) && is_positive_finite(core_hi) && core_hi <= core_lo * 2.5
+}
+
 priv fn classify_listing_fixer(
     l: vein_trade.TradeListing,
     price_opt: Option<f64>,
@@ -252,6 +258,10 @@ priv fn classify_listing_fixer(
     now_unix: u64,
     rules: vein_core.MarketAnalysisRules,
 ) -> (bool, str) {
+    // Instant Buyout (merchant hideout) listings can be bought immediately — whisper-ignoring bait is impossible.
+    if l.has_buyout || l.hideout_token.is_some() {
+        return (false, "")
+    }
     let .Some(p_val) = price_opt else { return (false, "") }
     if !is_positive_finite(p_val) {
         return (false, "")
@@ -409,9 +419,10 @@ pub fn analyze_market(
     let use_normalized = normalized_all.len() == n
     let dom_cur = dominant_currency_tag(result.listings.view_of())
     let cluster_vals = collect_cluster_values(result.listings.view_of(), normalized_all.view_of(), dom_cur, use_normalized)
-    let pct = if cluster_vals.len() >= 4 { 0.60 } else { 0.50 }
-    let ref_price = sorted_percentile(cluster_vals.view_of(), pct)
-    let can_detect_fixers = cluster_vals.len() >= rules.fixer_min_cluster_listings && is_positive_finite(ref_price)
+    let ref_price = sorted_percentile(cluster_vals.view_of(), 0.50)
+    let can_detect_fixers = cluster_vals.len() >= rules.fixer_min_cluster_listings
+        && is_positive_finite(ref_price)
+        && is_tight_market_cluster(cluster_vals.view_of())
 
     let eval = evaluate_market_listings(
         result.listings.view_of(),
@@ -423,6 +434,19 @@ pub fn analyze_market(
         now_unix,
         rules,
     )
+    // Majority sanity guard: never flag more than 1/3 of listings or leave fewer than 3 valid.
+    if eval.fixer_count > 0 && (eval.fixer_count * 3 > n || eval.valid_count < 3) {
+        eval = evaluate_market_listings(
+            result.listings.view_of(),
+            ex_vals.view_of(),
+            dom_cur,
+            use_normalized,
+            false,
+            ref_price,
+            now_unix,
+            rules,
+        )
+    }
 
     let (confidence, confidence_label) = resolve_confidence(eval.valid_count, rules)
     sort_f64_asc(mut eval.clean_norm_prices)

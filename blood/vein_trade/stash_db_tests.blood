@@ -1,7 +1,7 @@
 namespace vein_trade
 
 test "stash_db persists listings, tab rollups, sold events, and ml estimates in memory sqlite" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Random.Fixed } {
         provide { sql.sqlite.Memory } {
             stash_db_init()?
             let items: Vec<AccountListingSyncItem> = [
@@ -35,7 +35,7 @@ test "stash_db persists listings, tab rollups, sold events, and ml estimates in 
 }
 
 test "stash_db persists, deduplicates, filters, and prunes recent_checks" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Random.Fixed } {
         provide { sql.sqlite.Memory } {
             stash_db_init()?
             let h1 = recent_check_hash("Standard", "Rarity: Rare\nStorm Wand\nAttuned Wand")
@@ -134,6 +134,37 @@ test "stash_db persists, deduplicates, filters, and prunes recent_checks" {
             let bulk = stash_db_recent_checks("Bulk", "", 100)?
             assert bulk.len() == 100
             assert bulk[0].item_name == "Item ${MAX_RECENT_CHECKS_ROWS + 4}"
+        }
+    }
+}
+
+priv fn stash_db_fail_in_tx(
+    league: str,
+    items: [AccountListingSyncItem],
+    rates: ListingCurrencyRates,
+) needs { sql.Db } fails { sql.Error } {
+    stash_db_upsert_listings(league, items, rates, 1700000200)?
+    let _ = sql.exec("INSERT INTO nonexistent_rollback_table (id) VALUES (1)", [])?
+}
+
+test "stash_db rolls back writes atomically when sql.tx_write fails" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Random.Fixed } {
+        provide { sql.sqlite.Memory } {
+            stash_db_init()?
+            let rates = ListingCurrencyRates { divine_to_exalt: 300.0, chaos_to_exalt: 15.0, vaal_to_exalt: 15.0, mirror_to_exalt: 0.0 }
+            let items: Vec<AccountListingSyncItem> = [
+                AccountListingSyncItem { id: "tx1", name: "Keep Me", amount: 1.0, currency: "divine", tab_name: "1", stash_x: 0, stash_y: 0, ilvl: 80 },
+            ]
+            let tx_res: Result<(), sql.Error> = try {
+                sql.tx_write { mut tx =>
+                    provide { sql.InTx(tx.id()) } {
+                        stash_db_fail_in_tx("Standard", items.view_of(), rates)?
+                    }
+                }?
+            }
+            assert tx_res.is_err()
+            let after = stash_db_query_listings_map("Standard")?
+            assert after.is_empty()
         }
     }
 }

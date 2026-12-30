@@ -1,0 +1,424 @@
+namespace vein_tool
+
+priv fn check_mod_tier_array(cur: std.json.Cursor, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ectx = "${ctx}[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ectx: expected object")
+            idx += 1
+            continue
+        }
+        let tier: Option<u64> = .None
+        let weight: Option<u64> = .None
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("tier") { tier = (try f.value.as_u64()).ok() }
+            else if f.key_eq("weight") { weight = (try f.value.as_u64()).ok() }
+        }
+        if !(tier is .Some(t) && t >= 1) {
+            errors.push("$ectx.tier: expected integer >= 1")
+        }
+        if !(weight is .Some(w) && w > 0) {
+            errors.push("$ectx.weight: expected integer > 0")
+        }
+        idx += 1
+    }
+    if idx == 0 {
+        errors.push("$ctx: must contain at least one tier")
+    }
+}
+
+priv fn check_mod_group_list(cur: std.json.Cursor, stats: Set<str>, ctx: str, mut errors: Vec<str>) {
+    if !cursor_is_array(cur) {
+        errors.push("$ctx: expected array")
+        return
+    }
+    let it = cur
+    let idx: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ectx = "${ctx}[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ectx: expected object")
+            idx += 1
+            continue
+        }
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("stat_ids") { check_stat_array(f.value, stats, "$ectx.stat_ids", mut errors) }
+            else if f.key_eq("tiers") { check_mod_tier_array(f.value, "$ectx.tiers", mut errors) }
+        }
+        idx += 1
+    }
+}
+
+priv fn check_mod_pools_classes(cur: std.json.Cursor, stats: Set<str>, mut errors: Vec<str>) -> u64 {
+    let class_count: u64 = 0
+    let cit = cur
+    while (try cit.next_field()) is .Ok(.Some(cf)) {
+        let cname = (try cf.key_str()).ok() ?? ""
+        if cursor_is_object(cf.value) {
+            let sfit = cf.value
+            while (try sfit.next_field()) is .Ok(.Some(sf)) {
+                if sf.key_eq("prefixes") { check_mod_group_list(sf.value, stats, "mod_pools.$cname.prefixes", mut errors) }
+                else if sf.key_eq("suffixes") { check_mod_group_list(sf.value, stats, "mod_pools.$cname.suffixes", mut errors) }
+                else if sf.key_eq("desecrated_prefixes") { check_mod_group_list(sf.value, stats, "mod_pools.$cname.desecrated_prefixes", mut errors) }
+                else if sf.key_eq("desecrated_suffixes") { check_mod_group_list(sf.value, stats, "mod_pools.$cname.desecrated_suffixes", mut errors) }
+            }
+        }
+        class_count += 1
+    }
+    class_count
+}
+
+priv fn check_mod_pools_file(path: str, stats: Set<str>, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? {
+        errors.push("$path: failed to read mod_pools.json")
+        return
+    }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        errors.push("$path: invalid JSON object")
+        return
+    }
+    let schema_version: Option<u64> = .None
+    let patch = ""
+    let repoe_ver = ""
+    let class_count: u64 = 0
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("schema_version") { schema_version = (try f.value.as_u64()).ok() }
+        else if f.key_eq("patch") { patch = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("repoe_version") { repoe_ver = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("classes") && cursor_is_object(f.value) {
+            class_count = check_mod_pools_classes(f.value, stats, mut errors)
+        }
+    }
+    if !(schema_version is .Some(1u64)) { errors.push("mod_pools.schema_version: expected 1") }
+    if patch.trim() == "" { errors.push("mod_pools.patch: missing non-empty string") }
+    if repoe_ver.trim() == "" { errors.push("mod_pools.repoe_version: missing non-empty string") }
+    if class_count == 0 { errors.push("mod_pools.classes: expected at least one class") }
+}
+
+priv fn check_single_weight_override(el: std.json.Cursor, idx: u64, stats: Set<str>, mut errors: Vec<str>) {
+    let ctx = "weights_overrides.overrides[$idx]"
+    if !cursor_is_object(el) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let sid = ""
+    let src = ""
+    let default_w: Option<u64> = .None
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("stat_id") { sid = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("source") { src = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("default_weight") { default_w = (try f.value.as_u64()).ok() }
+        else if f.key_eq("tier_weights") && cursor_is_object(f.value) {
+            let twit = f.value
+            while (try twit.next_field()) is .Ok(.Some(tf)) {
+                let tk = (try tf.key_str()).ok() ?? ""
+                if !((try tf.value.as_u64()) is .Ok(tw) && tw > 0) {
+                    errors.push("$ctx.tier_weights.`$tk`: expected integer > 0")
+                }
+            }
+        }
+    }
+    check_stat_ref(stats, sid, "$ctx.stat_id", mut errors)
+    if src.trim() == "" { errors.push("$ctx.source: missing non-empty source") }
+    if default_w is .Some(dw) && dw == 0 { errors.push("$ctx.default_weight: must be > 0") }
+}
+
+priv fn check_weights_overrides_file(path: str, stats: Set<str>, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? {
+        errors.push("$path: failed to read weights_overrides.json")
+        return
+    }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        errors.push("$path: invalid JSON object")
+        return
+    }
+    let schema_version: Option<u64> = .None
+    let patch = ""
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("schema_version") { schema_version = (try f.value.as_u64()).ok() }
+        else if f.key_eq("patch") { patch = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("overrides") && cursor_is_array(f.value) {
+            let oit = f.value
+            let idx: u64 = 0
+            while (try oit.next_elem()) is .Ok(.Some(el)) {
+                check_single_weight_override(el, idx, stats, mut errors)
+                idx += 1
+            }
+        }
+    }
+    if !(schema_version is .Some(1u64)) { errors.push("weights_overrides.schema_version: expected 1") }
+    if patch.trim() == "" { errors.push("weights_overrides.patch: missing non-empty string") }
+}
+
+priv fn check_neversink_base_array(cur: std.json.Cursor, mut errors: Vec<str>) -> u64 {
+    let base_count: u64 = 0
+    let bit = cur
+    while (try bit.next_elem()) is .Ok(.Some(el)) {
+        if !cursor_is_object(el) {
+            errors.push("neversink_bases.bases[$base_count]: expected object")
+            base_count += 1
+            continue
+        }
+        let bt = ""
+        let lbl = ""
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(bf)) {
+            if bf.key_eq("base_type") { bt = cursor_read_str(bf.value) ?? "" }
+            else if bf.key_eq("label") { lbl = cursor_read_str(bf.value) ?? "" }
+        }
+        if bt.trim() == "" { errors.push("neversink_bases.bases[$base_count].base_type: empty") }
+        if lbl.trim() == "" { errors.push("neversink_bases.bases[$base_count].label: empty") }
+        base_count += 1
+    }
+    base_count
+}
+
+priv fn check_neversink_bases_file(path: str, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? {
+        errors.push("$path: failed to read neversink_bases.json")
+        return
+    }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        errors.push("$path: invalid JSON object")
+        return
+    }
+    let schema_version: Option<u64> = .None
+    let base_count: u64 = 0
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("schema_version") { schema_version = (try f.value.as_u64()).ok() }
+        else if f.key_eq("bases") && cursor_is_array(f.value) {
+            base_count = check_neversink_base_array(f.value, mut errors)
+        }
+    }
+    if !(schema_version is .Some(1u64)) { errors.push("neversink_bases.schema_version: expected 1") }
+    if base_count == 0 { errors.push("neversink_bases.bases: must contain at least one base") }
+}
+
+priv fn check_single_craft_tool(el: std.json.Cursor, idx: u64, mut errors: Vec<str>) {
+    let ctx = "craft_tools.tools[$idx]"
+    if !cursor_is_object(el) {
+        errors.push("$ctx: expected object")
+        return
+    }
+    let name = ""
+    let cat = ""
+    let desc = ""
+    let sha = ""
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("name") { name = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("category") { cat = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("description") { desc = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("desc_sha256") { sha = cursor_read_str(f.value) ?? "" }
+    }
+    if name.trim() == "" { errors.push("$ctx.name: empty") }
+    if cat.trim() == "" { errors.push("$ctx.category: empty") }
+    if desc.trim() == "" { errors.push("$ctx.description: empty") }
+    if sha.len() != 16 { errors.push("$ctx.desc_sha256: expected 16-char hex hash") }
+}
+
+priv fn check_craft_tools_array(cur: std.json.Cursor, mut errors: Vec<str>) -> u64 {
+    let count: u64 = 0
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        check_single_craft_tool(el, count, mut errors)
+        count += 1
+    }
+    count
+}
+
+priv fn check_slot_overrides_array(cur: std.json.Cursor, mut errors: Vec<str>) {
+    let idx: u64 = 0
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        let ctx = "craft_tools.base_slot_overrides[$idx]"
+        if !cursor_is_object(el) {
+            errors.push("$ctx: expected object")
+            idx += 1
+            continue
+        }
+        let bt = ""
+        let mp: Option<u64> = .None
+        let ms: Option<u64> = .None
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("base_type") { bt = cursor_read_str(f.value) ?? "" }
+            else if f.key_eq("max_prefixes") { mp = (try f.value.as_u64()).ok() }
+            else if f.key_eq("max_suffixes") { ms = (try f.value.as_u64()).ok() }
+        }
+        if bt.trim() == "" { errors.push("$ctx.base_type: empty") }
+        if mp is .None || ms is .None { errors.push("$ctx: missing max_prefixes/max_suffixes") }
+        idx += 1
+    }
+}
+
+priv fn check_craft_tools_file(path: str, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let text = read_text_opt(path) ?? {
+        errors.push("$path: failed to read craft_tools.json")
+        return
+    }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) {
+        errors.push("$path: invalid JSON object")
+        return
+    }
+    let schema_version: Option<u64> = .None
+    let tool_count: u64 = 0
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("schema_version") { schema_version = (try f.value.as_u64()).ok() }
+        else if f.key_eq("tools") && cursor_is_array(f.value) {
+            tool_count = check_craft_tools_array(f.value, mut errors)
+        } else if f.key_eq("base_slot_overrides") && cursor_is_array(f.value) {
+            check_slot_overrides_array(f.value, mut errors)
+        }
+    }
+    if !(schema_version is .Some(1u64)) { errors.push("craft_tools.schema_version: expected 1") }
+    if tool_count == 0 { errors.push("craft_tools.tools: must contain at least one tool") }
+}
+
+priv fn collect_tool_hashes(path: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let .Some(text) = read_text_opt(path) else { return out }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) { return out }
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if !f.key_eq("tools") || !cursor_is_array(f.value) { continue }
+        let tit = f.value
+        while (try tit.next_elem()) is .Ok(.Some(el)) {
+            if !cursor_is_object(el) { continue }
+            let name = ""
+            let sha = ""
+            let fit = el
+            while (try fit.next_field()) is .Ok(.Some(tf)) {
+                if tf.key_eq("name") { name = cursor_read_str(tf.value) ?? "" }
+                else if tf.key_eq("desc_sha256") { sha = cursor_read_str(tf.value) ?? "" }
+            }
+            if name != "" && sha != "" { out.insert(name, sha) }
+        }
+    }
+    out
+}
+
+priv fn collect_entry_currencies(cur: std.json.Cursor, mut out: Vec<str>) {
+    if !cursor_is_array(cur) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !cursor_is_object(el) { continue }
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if !f.key_eq("currencies") || !cursor_is_array(f.value) { continue }
+            let cit = f.value
+            while (try cit.next_elem()) is .Ok(.Some(cel)) {
+                if cursor_read_str(cel) is .Some(name) && name.trim() != "" {
+                    if !out.contains(name) { out.push(name) }
+                }
+            }
+        }
+    }
+}
+
+priv fn compare_verified_tool_hashes(
+    verified: Map<str, str>,
+    referenced: [str],
+    tool_hashes: Map<str, str>,
+    mut errors: Vec<str>,
+) {
+    for (tname, expected_sha) in verified.entries() {
+        match tool_hashes.get_view(tname) {
+            .None => errors.push("tooltip drift: `$tname` in verified_tool_hashes is missing from craft_tools.json")
+            .Some(actual_sha) => {
+                if actual_sha != expected_sha {
+                    errors.push("tooltip drift: `$tname` desc_sha256 changed ($expected_sha -> $actual_sha) — re-verify crafting_knowledge.json")
+                }
+            }
+        }
+    }
+    for i in 0..referenced.len() {
+        let cur_name = referenced[i]
+        if tool_hashes.contains(cur_name) && !verified.contains(cur_name) {
+            errors.push("tooltip drift: `$cur_name` is referenced in crafting_knowledge.json but missing from verified_tool_hashes")
+        }
+    }
+}
+
+priv fn check_tooltip_hash_drift(knowledge_path: str, craft_tools_path: str, mut errors: Vec<str>) needs { std.sys.Fs } {
+    if knowledge_path.trim() == "" { return }
+    let .Some(text) = read_text_opt(knowledge_path) else {
+        errors.push("$knowledge_path: failed to read crafting_knowledge.json for tooltip drift check")
+        return
+    }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) { return }
+    let tool_hashes = collect_tool_hashes(craft_tools_path)
+    let verified: Map<str, str> = Map.new()
+    let referenced: Vec<str> = []
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("verified_tool_hashes") && cursor_is_object(f.value) {
+            let vit = f.value
+            while (try vit.next_field()) is .Ok(.Some(vf)) {
+                let tname = (try vf.key_str()).ok() ?? ""
+                let expected = cursor_read_str(vf.value) ?? ""
+                if tname != "" { verified.insert(tname, expected) }
+            }
+        } else if f.key_eq("mechanics") || f.key_eq("anti_patterns") {
+            collect_entry_currencies(f.value, mut referenced)
+        }
+    }
+    compare_verified_tool_hashes(verified, referenced.view_of(), tool_hashes, mut errors)
+}
+
+/// File paths for Layer 2 crafting asset validation.
+pub struct Layer2DataPaths {
+    pub mod_pools: str
+    pub overrides: str
+    pub neversink: str
+    pub craft_tools: str
+    pub stats: str
+    pub knowledge: str = ""
+}
+
+/// Validates Layer 2 crafting assets (`mod_pools.json`, `weights_overrides.json`, `neversink_bases.json`, `craft_tools.json`)
+/// and cross-checks `crafting_knowledge.json`'s `verified_tool_hashes` for tooltip drift.
+pub fn check_layer2_craft_data_at(paths: Layer2DataPaths) -> Vec<str> needs { std.sys.Fs } {
+    let stats = match load_canonical_stats(paths.stats) {
+        .Ok(s) => s
+        .Err(err) => return [err]
+    }
+    let errors: Vec<str> = []
+    check_mod_pools_file(paths.mod_pools, stats, mut errors)
+    check_weights_overrides_file(paths.overrides, stats, mut errors)
+    check_neversink_bases_file(paths.neversink, mut errors)
+    check_craft_tools_file(paths.craft_tools, mut errors)
+    check_tooltip_hash_drift(paths.knowledge, paths.craft_tools, mut errors)
+    errors
+}
+
+/// Validates Layer 2 crafting assets under `root/blood/vein_app/data/`.
+pub fn check_layer2_craft_data(root: str) -> Vec<str> needs { std.sys.Fs } {
+    check_layer2_craft_data_at(Layer2DataPaths {
+        mod_pools: join_path(root, "blood/vein_app/data/mod_pools.json")
+        overrides: join_path(root, "blood/vein_app/data/weights_overrides.json")
+        neversink: join_path(root, "blood/vein_app/data/neversink_bases.json")
+        craft_tools: join_path(root, "blood/vein_app/data/craft_tools.json")
+        stats: join_path(root, "blood/vein_app/data/trade2_stats.json")
+        knowledge: join_path(root, "blood/vein_app/data/crafting_knowledge.json")
+    })
+}

@@ -53,7 +53,7 @@ priv fn extract_quoted_after(line: str, key: str) -> Option<view str> {
 }
 
 priv fn is_forbidden_package(name: str) -> bool {
-    let low = ascii_lower(name)
+    let low = std.text.ascii_lower_str(name)
     for i in 0..FORBIDDEN_PACKAGES.len() {
         if low.contains(FORBIDDEN_PACKAGES[i]) {
             return true

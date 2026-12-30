@@ -239,7 +239,7 @@ pub fn queue_visible_search_icons(
         let idx = matched[i]
         if idx < snap.entries.len() {
             if snap.entries[idx].icon_url is .Some(url) {
-                if url.starts_with("https://") && model.icons.get(url) is .None && requested.get_cloned(url) is .None {
+                if url.starts_with("https://") && model.icons.get(url) is .None && !requested.contains(url) {
                     requested.insert(url.clone(), true)
                     batch.push(url.clone())
                 }
@@ -356,7 +356,7 @@ pub fn collect_missing_startup_icons(
         let url = startup_urls[i]
         if icons.get(url) is .Some(_) {
             requested.insert(url.clone(), true)
-        } else if url.starts_with("https://") && requested.get_cloned(url.clone()) is .None {
+        } else if url.starts_with("https://") && !requested.contains(url) {
             requested.insert(url.clone(), true)
             missing.push(url.clone())
         }
@@ -376,7 +376,7 @@ priv fn alias_uploaded_icon_keys(mut model: Model, url: str, id: ui.ImageId) {
     for ci in 0..CORE_ICON_URLS.len() {
         let (cur_key, core_url) = CORE_ICON_URLS[ci]
         if core_url == url {
-            model.icons.insert(cur_key, id)
+            model.icons.alias_key(cur_key, url, id)
             model.icons.mark_real(cur_key)
         }
     }
@@ -384,7 +384,7 @@ priv fn alias_uploaded_icon_keys(mut model: Model, url: str, id: ui.ImageId) {
     for i in 0..snap.entries.len() {
         if snap.entries[i].icon_url is .Some(eu) && eu == url {
             if currency_store_key_for_name(snap.entries[i].name) is .Some(key) {
-                model.icons.insert(key, id)
+                model.icons.alias_key(key, url, id)
                 model.icons.mark_real(key)
             }
         }
@@ -413,7 +413,7 @@ pub fn upload_decoded_icon(
             } else {
                 sh.upload_image(rgba, w, h)
             }
-            model.icons.insert(url, uploaded)
+            model.icons.insert_sized(url, uploaded, w, h)
             uploaded
         }
     }

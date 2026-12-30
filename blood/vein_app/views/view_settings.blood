@@ -16,7 +16,7 @@ pub fn render_settings(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
         }
         v.col("settings_pane_wrap", ui.Box { w: .Fill, h: .Fill, pad: pane_wrap_pad }) { mut v =>
             let pane_st = v.style(ui.Style {
-                bg: .Some(p.bg_base)
+                bg: .Some(if p.dark { color_alpha(p.bg_base, 0.96) } else { p.bg_base })
                 border: .Some(p.border_muted)
                 border_w: 1.0
                 radius: 12.0
@@ -87,7 +87,7 @@ pub fn render_settings(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
 priv fn render_sidebar(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let open = model.sidebar_open
     let w = if open { SIDEBAR_EXPANDED_W } else { SIDEBAR_COLLAPSED_W }
-    let sb_st = v.style(ui.Style { bg: .Some(p.bg_deep) })
+    let sb_st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
 
     v.col("sidebar", ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 0.0, style: sb_st }) { mut v =>
         if open {
@@ -272,6 +272,11 @@ priv fn render_appearance_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
             v.row("r_compact", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "cmp_c", "Compact listings", "Denser listing rows so more trade results fit without scrolling.", p)
                 themed_switch(mut v, "sw_compact", s.compact_listings, p, .ToggleCompactListings(!s.compact_listings))
+            }
+            divider_h(mut v, "d_ap_m1b", p)
+            v.row("r_compact_popup", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                settings_row_copy(mut v, "cmpp_c", "Compact popup by default", "Start price checks with only key filters & modifiers; press D for full details.", p)
+                themed_switch(mut v, "sw_compact_popup", s.compact_popup_default, p, .ToggleCompactPopupDefault(!s.compact_popup_default))
             }
             divider_h(mut v, "d_ap_m2", p)
             v.row("r_links", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>

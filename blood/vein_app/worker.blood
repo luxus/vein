@@ -258,6 +258,73 @@ pub fn load_loot_filter(path_opt: Option<str>) -> (Option<vein_core.LootFilterPr
     (.Some(profile), summary)
 }
 
+/// Loads Layer 3 `crafting_knowledge.json` off the UI thread from bundled data roots.
+pub fn load_crafting_knowledge() -> Option<vein_core.CraftingKnowledgeDb> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        let bytes = try {
+            std.sys.Fs.read_regular_bounded("${roots[i]}/crafting_knowledge.json", 2 * 1024 * 1024)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        if vein_core.load_crafting_knowledge_json(bytes.view_of()) is .Ok(db) {
+            return .Some(db)
+        }
+    }
+    .None
+}
+
+/// Loads Layer 2 `mod_pools.json` and applies `weights_overrides.json` off the UI thread.
+pub fn load_mod_pools() -> Option<vein_core.ModPoolDb> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        let mp_bytes = try {
+            std.sys.Fs.read_regular_bounded("${roots[i]}/mod_pools.json", 4 * 1024 * 1024)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        if vein_core.load_mod_pools_json(mp_bytes.view_of()) is .Ok(db) {
+            if (try std.sys.Fs.read_regular_bounded("${roots[i]}/weights_overrides.json", 512 * 1024)) is .Ok(ov_bytes) {
+                let _ = vein_core.apply_weight_overrides_json(mut db, ov_bytes.view_of())
+            }
+            return .Some(db)
+        }
+    }
+    .None
+}
+
+/// Loads official RePoE `craft_tools.json` (tool tooltips + base slot overrides) off the UI thread.
+pub fn load_craft_tools() -> Option<vein_core.CraftToolsDb> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        let bytes = try {
+            std.sys.Fs.read_regular_bounded("${roots[i]}/craft_tools.json", 2 * 1024 * 1024)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        if vein_core.load_craft_tools_json(bytes.view_of()) is .Ok(db) {
+            return .Some(db)
+        }
+    }
+    .None
+}
+
+/// Loads bundled `neversink_bases.json` as a default fallback loot filter profile.
+pub fn load_default_neversink_filter() -> Option<vein_core.LootFilterProfile> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        let bytes = try {
+            std.sys.Fs.read_regular_bounded("${roots[i]}/neversink_bases.json", 1024 * 1024)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        if vein_core.load_neversink_bases_json(bytes.view_of()) is .Ok(profile) {
+            return .Some(profile)
+        }
+    }
+    .None
+}
+
 /// Loads an empty fallback `StatDatabase` when bundled data files are missing.
 pub fn empty_stat_database() -> Option<vein_core.StatDatabase> {
     let stats = std.bytes.of_str("{\"result\":[]}")

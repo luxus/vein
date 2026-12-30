@@ -73,12 +73,55 @@ pub fn scroll_key_for_target(model: Model, target: ScrollFollowTarget) -> u64 {
     }
 }
 
-/// Returns the rendered visible row index of `mod_cursor`, skipping hidden modifiers when collapsed.
-pub fn visible_mod_row_index(check: vein_overlay.ActiveCheck, mod_cursor: u64) -> u64 {
+/// Returns `true` when a modifier row is important enough to remain visible in compact popup mode.
+pub fn mod_row_is_key_compact(m: vein_overlay.ModFilterRow) -> bool {
+    !(m.mode is .Off)
+        || m.ai_rating is .Some(.Key)
+        || m.filter_chase
+        || m.danger_tag.is_some()
+        || m.origin is .Fractured
+        || m.origin is .Desecrated
+}
+
+/// Counts non-hidden modifiers considered key/selected in compact popup mode.
+pub fn count_compact_visible_mods(check: vein_overlay.ActiveCheck) -> u64 {
+    let n: u64 = 0
+    for i in 0..check.mods.len() {
+        let m = check.mods[i]
+        if m.hidden && !check.show_hidden_mods {
+            continue
+        }
+        if mod_row_is_key_compact(m) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Returns `true` when modifier `idx` is currently displayed in the popup left list.
+pub fn popup_mod_row_is_visible(check: vein_overlay.ActiveCheck, idx: u64, show_details: bool) -> bool {
+    if idx >= check.mods.len() {
+        return false
+    }
+    let m = check.mods[idx]
+    if m.hidden && !check.show_hidden_mods {
+        return false
+    }
+    if show_details {
+        return true
+    }
+    if count_compact_visible_mods(check) == 0 {
+        return true
+    }
+    mod_row_is_key_compact(m)
+}
+
+/// Returns the rendered visible row index of `mod_cursor`, skipping hidden or collapsed modifiers.
+pub fn visible_mod_row_index(check: vein_overlay.ActiveCheck, mod_cursor: u64, show_details: bool) -> u64 {
     let vis: u64 = 0
     let limit = if mod_cursor < check.mods.len() { mod_cursor } else { check.mods.len() }
     for i in 0..limit {
-        if check.mods[i].hidden && !check.show_hidden_mods {
+        if !popup_mod_row_is_visible(check, i, show_details) {
             continue
         }
         vis += 1

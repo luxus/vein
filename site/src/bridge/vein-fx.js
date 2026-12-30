@@ -35,16 +35,31 @@ async function loadVeinWasm(url = "/vein-web.wasm") {
     const fissureOut = new Float32Array(FISSURE_FLOATS);
     const embersOut = new Float32Array(EMBERS_FLOATS);
     const btnDripOut = new Float32Array(BTN_DRIP_FLOATS);
+    let dead = false;
+    const call = (fn)=>{
+        if (dead) {
+            throw new Error("vein-web.wasm trapped and must be reloaded");
+        }
+        try {
+            return fn();
+        } catch (err) {
+            if (err instanceof WebAssembly.RuntimeError) {
+                dead = true;
+            }
+            throw err;
+        }
+    };
     return {
+        get dead () { return dead; },
         byteSize: rawBytes.byteLength,
         cardiacPulse (elapsedMs) {
-            return api.vein_web_cardiac_pulse(BigInt(Math.max(0, Math.floor(elapsedMs))));
+            return call(()=>api.vein_web_cardiac_pulse(BigInt(Math.max(0, Math.floor(elapsedMs)))));
         },
         searchPulse (elapsedMs) {
-            return api.vein_web_search_pulse(BigInt(Math.max(0, Math.floor(elapsedMs))));
+            return call(()=>api.vein_web_search_pulse(BigInt(Math.max(0, Math.floor(elapsedMs)))));
         },
         dripsStep (elapsedMs, cx, reduced) {
-            const n = api.vein_web_drips_step(BigInt(Math.max(0, Math.floor(elapsedMs))), cx, reduced ? 1 : 0, dripsPtr, DRIPS_FLOATS);
+            const n = call(()=>api.vein_web_drips_step(BigInt(Math.max(0, Math.floor(elapsedMs))), cx, reduced ? 1 : 0, dripsPtr, DRIPS_FLOATS));
             if (n === DRIPS_FLOATS) {
                 dripsOut.set(new Float32Array(api.memory.buffer, dripsPtr, n));
             } else {
@@ -53,14 +68,14 @@ async function loadVeinWasm(url = "/vein-web.wasm") {
             return dripsOut;
         },
         fissureStep (spanW, baseY, surgeU, pulse, fillFrac, jagAmp, seed, symmetric) {
-            const n = api.vein_web_fissure_step(spanW, baseY, surgeU, pulse, fillFrac, jagAmp, seed >>> 0, symmetric ? 1 : 0, fissurePtr, FISSURE_FLOATS);
+            const n = call(()=>api.vein_web_fissure_step(spanW, baseY, surgeU, pulse, fillFrac, jagAmp, seed >>> 0, symmetric ? 1 : 0, fissurePtr, FISSURE_FLOATS));
             if (n > 0) {
                 fissureOut.set(new Float32Array(api.memory.buffer, fissurePtr, n));
             }
             return fissureOut;
         },
         embersStep (elapsedMs, beat, reduced) {
-            const n = api.vein_web_embers_step(BigInt(Math.max(0, Math.floor(elapsedMs))), beat, reduced ? 1 : 0, embersPtr, EMBERS_FLOATS);
+            const n = call(()=>api.vein_web_embers_step(BigInt(Math.max(0, Math.floor(elapsedMs))), beat, reduced ? 1 : 0, embersPtr, EMBERS_FLOATS));
             if (n === EMBERS_FLOATS) {
                 embersOut.set(new Float32Array(api.memory.buffer, embersPtr, n));
             } else {
@@ -69,7 +84,7 @@ async function loadVeinWasm(url = "/vein-web.wasm") {
             return embersOut;
         },
         buttonDrip (animMs, spanW, primary, reduced) {
-            const n = api.vein_web_button_drip(BigInt(Math.max(0, Math.floor(animMs))), spanW, primary ? 1 : 0, reduced ? 1 : 0, btnDripPtr, BTN_DRIP_FLOATS);
+            const n = call(()=>api.vein_web_button_drip(BigInt(Math.max(0, Math.floor(animMs))), spanW, primary ? 1 : 0, reduced ? 1 : 0, btnDripPtr, BTN_DRIP_FLOATS));
             if (n > 0) {
                 btnDripOut.set(new Float32Array(api.memory.buffer, btnDripPtr, n));
             }
@@ -85,7 +100,7 @@ async function loadVeinWasm(url = "/vein-web.wasm") {
                 }
             }
             new Uint8Array(api.memory.buffer, textInPtr, len).set(encoded.subarray(0, len));
-            const outLen = api.vein_web_parse_item(textOutPtr, TEXT_OUT_CAP, textInPtr, len) >>> 0;
+            const outLen = call(()=>api.vein_web_parse_item(textOutPtr, TEXT_OUT_CAP, textInPtr, len)) >>> 0;
             const parseMs = Math.max(0.01, performance.now() - t0);
             if (outLen === 0 || outLen > TEXT_OUT_CAP) {
                 throw new Error("WASM parser output buffer overflow or empty result");

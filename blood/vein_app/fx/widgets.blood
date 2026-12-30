@@ -7,11 +7,14 @@ pub fn detent_spring() -> ui.Transition {
 
 /// Tier-1 tray card container (`bg_base` with subtle obsidian depth and crisp hairline edge).
 pub fn card_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui.StyleId {
+    let base_bg = if p.dark { color_alpha(p.bg_base, 0.95) } else { p.bg_base }
+    let grad_from = if p.dark { color_alpha(p.layer_01, 0.96) } else { p.layer_01 }
+    let grad_to = if p.dark { color_alpha(p.bg_base, 0.94) } else { p.bg_base }
     v.style(ui.Style {
-        bg: .Some(p.bg_base)
+        bg: .Some(base_bg)
         gradient: .Some(ui.Gradient {
-            from: p.layer_01
-            to: p.bg_base
+            from: grad_from
+            to: grad_to
             vertical: true
         })
         border: .Some(p.tray_edge)
@@ -29,11 +32,15 @@ pub fn card_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui
 
 /// Active/hero obsidian card with a subtle arterial crimson rim.
 pub fn hero_card_style(mut v: ui.View<Msg>, p: Palette, pad_v: f32, pad_h: f32) -> ui.StyleId {
+    let tint_top = ui.Color.over_srgb(p.layer_01, p.bg_accent, 0.08)
+    let base_bg = if p.dark { color_alpha(p.bg_base, 0.96) } else { p.bg_base }
+    let grad_from = if p.dark { color_alpha(tint_top, 0.97) } else { tint_top }
+    let grad_to = if p.dark { color_alpha(p.bg_base, 0.95) } else { p.bg_base }
     v.style(ui.Style {
-        bg: .Some(p.bg_base)
+        bg: .Some(base_bg)
         gradient: .Some(ui.Gradient {
-            from: ui.Color.over_srgb(p.layer_01, p.bg_accent, 0.08)
-            to: p.bg_base
+            from: grad_from
+            to: grad_to
             vertical: true
         })
         border: .Some(p.crimson_edge())
@@ -370,7 +377,7 @@ pub fn scroll_box(
     metrics: [ScrollMetric],
     b: ui.Box,
     p: Palette,
-    body: |mut ui.View<Msg>| -> (),
+    body: (mut ui.View<Msg>) -> (),
 ) -> u64 {
     let out_key: u64 = 0u64
     v.row("${key}_frame", ui.Box { w: b.w, min_w: b.min_w, max_w: b.max_w, h: b.h, min_h: b.min_h, max_h: b.max_h, gap: 0.0 }) { mut v =>

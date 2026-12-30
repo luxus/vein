@@ -48,6 +48,11 @@ pub fn WindowsGamepadListener.set_config(mut listener: WindowsGamepadListener, d
     listener.fsm.set_config(deadzone, chord)
 }
 
+/// Whether a repeat or long-press timer is currently armed.
+pub fn WindowsGamepadListener.has_active_timers(listener: WindowsGamepadListener) -> bool {
+    listener.fsm.has_active_timers()
+}
+
 /// Polls XInput slots (with `dwPacketNumber` skip and `1000ms` absent-slot throttle in C),
 /// advances repeat timers to `now_ms`, and returns any emitted `GamepadAction`s.
 pub fn WindowsGamepadListener.poll_actions(mut listener: WindowsGamepadListener, now_ms: u64) -> Vec<GamepadAction> needs { WindowsNative } {

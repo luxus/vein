@@ -78,7 +78,7 @@ test "handle_mcp_request_line discovers local and cached PoE 2 build guides and 
                     && !s.contains("High Level")
                     && !s.contains("node_a")
 
-                let _ = try std.r#test.TempDir.close(move dir)
+                (try std.r#test.TempDir.close(move dir)).ok() ?? ()
             }
             .Err(_) => assert false
         }

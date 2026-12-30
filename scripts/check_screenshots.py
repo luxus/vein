@@ -20,7 +20,7 @@ from pathlib import Path
 import struct
 
 EXPECTED_SCENES: list[tuple[str, tuple[int, int]]] = [
-    ("popup", (1840, 1120)),
+    ("popup", (2000, 1200)),
     ("search", (1480, 1160)),
     ("settings", (1760, 1280)),
     ("startup-splash", (600, 680)),

@@ -144,7 +144,7 @@ pub fn mcp_get_recent_checks_text(
     limit: u64,
     include_raw_text: bool,
     db_path_override: str,
-) -> Result<str, str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+) -> Result<str, str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let trimmed_override = db_path_override.trim()
     let path = if !trimmed_override.is_empty() {
         trimmed_override.clone()

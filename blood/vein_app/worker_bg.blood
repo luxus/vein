@@ -298,7 +298,7 @@ priv fn bg_persist_and_upload_listings(
     eff_rates: vein_trade.ListingCurrencyRates,
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
-) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     let now_unix = vein_trade.now_unix_secs()
     let snap = vein_trade.wealth_snapshot_from_account_listings(league, now_unix, res, eff_rates)
     let count = res.items.len()
@@ -349,7 +349,7 @@ priv fn bg_sync_account_listings(
     rates: vein_trade.ListingCurrencyRates,
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
-) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     let client = match vein_trade.TradeClient.new(creds.clone()) {
         .Ok(c) => c
         .Err(err) => {
@@ -583,7 +583,7 @@ priv fn bg_persist_recent_check(
     mut record: vein_trade.RecentCheckRecord,
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
-) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, vein_platform.LinuxNative } {
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, vein_platform.LinuxNative } {
     if record.raw_text.trim().is_empty() {
         return
     }

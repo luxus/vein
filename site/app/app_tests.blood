@@ -29,7 +29,7 @@ test "parse_release_update validates github URLs and updates assets" {
 test "ver_notify updates tag from sticky broadcast" {
     let s = ver_new("")
     let cmds = web.Cmds.new<VerMsg>()
-    assert s.tag == "v0.9.6"
+    assert s.tag == "v0.9.7"
     assert ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "release_tag\nv1.2.3", mut cmds)
     assert s.tag == "v1.2.3"
     assert !ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "other\nv9.9.9", mut cmds)
@@ -49,7 +49,7 @@ test "islands render valid SSR HTML" {
     assert rhtml.contains("linux-flatpak")
 
     let vv = web.View.new<VerMsg>()
-    ver_draw(ver_new("v0.9.6"), mut vv)
+    ver_draw(ver_new("v0.9.7"), mut vv)
     let vhtml = vv.render_html(.Resumable)
-    assert vhtml.contains("v0.9.6")
+    assert vhtml.contains("v0.9.7")
 }

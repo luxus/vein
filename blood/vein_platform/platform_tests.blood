@@ -406,11 +406,11 @@ test "find_running_gamescope_poe2_in follows process tree" {
         std.sys.write_text(std.path.join(p100, "cmdline"), "/usr/bin/gamescope\0--backend\0headless\0")?
 
         std.sys.write_text(std.path.join(p110, "stat"), "110 (gamescopereaper) S 100 1 1\n")?
-        std.sys.write_text(std.path.join(p110, "environ"), "DISPLAY=:0\0")?
+        std.sys.write_text(std.path.join(p110, "environ"), "DISPLAY=:1\0GAMESCOPE_WAYLAND_DISPLAY=gamescope-0\0LIBEI_SOCKET=gamescope-0-ei\0")?
         std.sys.write_text(std.path.join(p110, "cmdline"), "/usr/bin/gamescopereaper\0--\0")?
 
         std.sys.write_text(std.path.join(p200, "stat"), "200 (Main) S 110 1 1\n")?
-        std.sys.write_text(std.path.join(p200, "environ"), "DISPLAY=:1\0")?
+        std.sys.write_text(std.path.join(p200, "environ"), "DISPLAY=:1\0GAMESCOPE_WAYLAND_DISPLAY=/run/pressure-vessel/gamescope-socket\0")?
         std.sys.write_text(std.path.join(p200, "cmdline"), "PathOfExileSteam.exe\0--nopatch\0")?
 
         std.sys.write_text(std.path.join(p300, "stat"), "300 (loop) S 301 1 1\n")?
@@ -422,6 +422,15 @@ test "find_running_gamescope_poe2_in follows process tree" {
         assert gs.inner_display is .Some(":1")
         assert gs.poe2_pid is .Some(200)
         assert gs.headless
+        assert gs.wayland_display is .Some("gamescope-0")
+        assert gs.libei_socket is .Some("gamescope-0-ei")
+
+        // Fallback derives Wayland socket name from LIBEI_SOCKET when GAMESCOPE_WAYLAND_DISPLAY is containerized.
+        std.sys.write_text(std.path.join(p110, "environ"), "DISPLAY=:1\0LIBEI_SOCKET=gamescope-2-ei\0")?
+        let scanned2 = find_running_gamescope_poe2_in(root)
+        let .Some(gs2) = scanned2 else { assert false }
+        assert gs2.wayland_display is .Some("gamescope-2")
+        assert gs2.libei_socket is .Some("gamescope-2-ei")
     }
 }
 

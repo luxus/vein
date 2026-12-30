@@ -1,0 +1,694 @@
+namespace vein_core
+
+// Headless, deterministic PoE 2 crafting legality & odds simulator.
+// Pure Blood (`caps: []`). Reports exact hit probabilities ONLY when `weight_verified == true`.
+
+@derive(std.Json)
+pub struct SimMod {
+    pub stat_id: str = ""
+    pub group: str = ""
+    pub side: str = ""
+    pub tier: u32 = 1
+    pub min_ilvl: u32 = 1
+    pub fractured: bool = false
+    pub desecrated: bool = false
+}
+
+@derive(std.Json)
+pub struct SimItemState {
+    pub item_class: str = ""
+    pub base_type: str = ""
+    pub rarity: str = "Rare"
+    pub item_level: u32 = 82
+    pub sockets: u32 = 0
+    pub corrupted: bool = false
+    pub mirrored: bool = false
+    pub socketables: Vec<str> = []
+    pub mods: Vec<SimMod> = []
+    pub catalyst_quality: u32 = 0
+    pub catalyst_type: str = ""
+}
+
+@derive(std.Json)
+pub struct SimStep {
+    pub action: str = ""
+    pub currency: str = ""
+    pub omens: Vec<str> = []
+    pub target_stat_id: str = ""
+    pub target_side: str = ""
+}
+
+@derive(std.Json)
+pub struct SimStepReport {
+    pub order: u32 = 1
+    pub action: str = ""
+    pub legal: bool = true
+    pub deterministic: bool = false
+    pub reason: str = ""
+    pub target_reachable: Option<bool> = .None
+    pub target_min_ilvl: Option<u32> = .None
+    pub hit_prob: Option<f64> = .None
+    pub weights_verified: bool = false
+    pub competing_groups: u64 = 0
+    pub whittle_target_stat: Option<str> = .None
+    pub warnings: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct SimPlanReport {
+    pub overall_legal: bool = true
+    pub max_prefixes: u32 = 3
+    pub max_suffixes: u32 = 3
+    pub steps: Vec<SimStepReport> = []
+    pub final_prefixes: u32 = 0
+    pub final_suffixes: u32 = 0
+    pub final_fractured: u32 = 0
+    pub final_desecrated: u32 = 0
+}
+
+@derive(std.Json)
+pub struct PoolModSummary {
+    pub side: str = ""
+    pub group: str = ""
+    pub stat_id: str = ""
+    pub text: str = ""
+    pub t1_min_ilvl: u32 = 1
+    pub can_roll_t1: bool = true
+    pub tier_count: u32 = 0
+    pub weight_verified: bool = false
+    pub t1_weight: u32 = 0
+    pub tags: Vec<str> = []
+}
+
+priv struct SimEnv {
+    pub max_prefixes: u32
+    pub max_suffixes: u32
+    pub mod_pools: Option<ModPoolDb>
+}
+
+priv fn list_contains_ci(items: [str], needle: str) -> bool {
+    let want = ascii_lower_str(needle)
+    for i in 0..items.len() {
+        if ascii_lower_str(items[i]).contains(want) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn count_side_mods(mods: [SimMod], side: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..mods.len() {
+        if ascii_lower_str(mods[i].side) == side { n += 1 }
+    }
+    n
+}
+
+priv fn count_removable_mods(mods: [SimMod], side_filter: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..mods.len() {
+        if mods[i].fractured { continue }
+        if side_filter != "" && ascii_lower_str(mods[i].side) != side_filter { continue }
+        n += 1
+    }
+    n
+}
+
+priv fn count_fracturable_mods(mods: [SimMod]) -> u32 {
+    let n: u32 = 0
+    for i in 0..mods.len() {
+        if !mods[i].desecrated && !mods[i].fractured { n += 1 }
+    }
+    n
+}
+
+priv fn count_flag_mods(mods: [SimMod], want_fractured: bool) -> u32 {
+    let n: u32 = 0
+    for i in 0..mods.len() {
+        if want_fractured {
+            if mods[i].fractured { n += 1 }
+        } else {
+            if mods[i].desecrated { n += 1 }
+        }
+    }
+    n
+}
+
+priv fn side_from_step(step: SimStep, default_side: str) -> str {
+    if list_contains_ci(step.omens.view_of(), "sinistral") { return "prefix" }
+    if list_contains_ci(step.omens.view_of(), "dextral") { return "suffix" }
+    let s = ascii_lower_str(step.target_side.trim())
+    if s == "prefix" || s == "suffix" { return s }
+    default_side.clone()
+}
+
+priv fn find_group_in_side(groups: [ModGroupPool], stat_id: str) -> Option<(ModGroupPool, str)> {
+    for i in 0..groups.len() {
+        if groups[i].stat_ids.contains(stat_id) {
+            return .Some((groups[i].clone(), groups[i].group.clone()))
+        }
+    }
+    .None
+}
+
+priv fn find_mod_pool_entry(
+    mp: ModPoolDb,
+    item_class: str,
+    stat_id: str,
+    prefer_side: str,
+) -> Option<(ModGroupPool, str)> {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = mp.classes.get_view(key) else { return .None }
+    if prefer_side != "suffix" {
+        if find_group_in_side(cp.prefixes.view_of(), stat_id) is .Some((g, _)) {
+            return .Some((move g, "prefix"))
+        }
+    }
+    if prefer_side != "prefix" {
+        if find_group_in_side(cp.suffixes.view_of(), stat_id) is .Some((g, _)) {
+            return .Some((move g, "suffix"))
+        }
+    }
+    .None
+}
+
+priv fn group_already_present(mods: [SimMod], group_name: str, stat_id: str) -> bool {
+    for i in 0..mods.len() {
+        if mods[i].stat_id == stat_id && stat_id != "" { return true }
+        if group_name != "" && mods[i].group == group_name { return true }
+    }
+    false
+}
+
+priv fn group_t1_min_ilvl(g: ModGroupPool) -> u32 {
+    if g.tiers.is_empty() { return 1u32 }
+    let best = g.tiers[0].min_ilvl
+    for i in 0..g.tiers.len() {
+        if g.tiers[i].tier == 1u32 { best = g.tiers[i].min_ilvl }
+    }
+    best
+}
+
+priv fn group_t1_weight(g: ModGroupPool) -> u32 {
+    if g.tiers.is_empty() { return 0u32 }
+    for i in 0..g.tiers.len() {
+        if g.tiers[i].tier == 1u32 { return g.tiers[i].weight }
+    }
+    g.tiers[0].weight
+}
+
+priv fn count_competing_groups(mp: ModPoolDb, item_class: str, side: str, ilvl: u32, mods: [SimMod]) -> u64 {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = mp.classes.get_view(key) else { return 0u64 }
+    let groups = if side == "prefix" { cp.prefixes.view_of() } else { cp.suffixes.view_of() }
+    let count: u64 = 0
+    for i in 0..groups.len() {
+        let g = groups[i]
+        if group_already_present(mods, g.group, "") { continue }
+        if legal_group_weight(g, ilvl) > 0 { count += 1 }
+    }
+    count
+}
+
+priv fn validate_pool_target_group(
+    state: SimItemState,
+    g: ModGroupPool,
+    sid: str,
+    ilvl_label: str,
+    mut rep: SimStepReport,
+) -> Option<u32> {
+    let req_ilvl = group_t1_min_ilvl(g)
+    rep.target_min_ilvl = .Some(req_ilvl)
+    if group_already_present(state.mods.view_of(), g.group, sid) {
+        rep.legal = false
+        rep.target_reachable = .Some(false)
+        rep.reason = "Mod group `${g.group}` is already present on item"
+        return .None
+    }
+    if state.item_level < req_ilvl {
+        rep.legal = false
+        rep.target_reachable = .Some(false)
+        rep.reason = "Requires iLvl $req_ilvl+ for $ilvl_label (item is iLvl ${state.item_level})"
+        return .None
+    }
+    rep.target_reachable = .Some(true)
+    .Some(req_ilvl)
+}
+
+priv fn sim_resolve_target_mod(
+    env: SimEnv,
+    state: SimItemState,
+    step: SimStep,
+    side: str,
+    mut rep: SimStepReport,
+) -> Option<(str, str, u32)> {
+    let sid = step.target_stat_id.trim()
+    if sid == "" { return .None }
+    if ascii_lower_str(state.item_class) == "gloves" && sid == "explicit.stat_1202301673" {
+        if !list_contains_ci(state.socketables.view_of(), "kolr") {
+            rep.legal = false
+            rep.target_reachable = .Some(false)
+            rep.reason = "+2 Projectile Skills requires Kolr's Hunt socketed first"
+            return .None
+        }
+    }
+    let .Some(mp) = env.mod_pools else { return .Some((sid.clone(), "", 1u32)) }
+    let .Some((g, found_side)) = find_mod_pool_entry(mp, state.item_class, sid, side) else {
+        rep.warnings.push("Target stat `$sid` not found in ${state.item_class} $side pool")
+        return .Some((sid.clone(), "", 1u32))
+    }
+    let .Some(req_ilvl) = validate_pool_target_group(state, g, sid, "T1", mut rep) else {
+        return .None
+    }
+    rep.competing_groups = count_competing_groups(mp, state.item_class, found_side, state.item_level, state.mods.view_of())
+    let blocked: Vec<str> = []
+    for i in 0..state.mods.len() {
+        if state.mods[i].stat_id != "" { blocked.push(state.mods[i].stat_id.clone()) }
+    }
+    let target_ids: Vec<str> = [sid.clone()]
+    if mp.open_slot_hit_odds(state.item_class, found_side == "prefix", state.item_level, blocked, target_ids) is .Some(odds) {
+        rep.weights_verified = odds.weights_verified
+        if odds.weights_verified {
+            rep.hit_prob = .Some(odds.hit_prob)
+        } else {
+            rep.warnings.push("Spawn weights unverified; exact hit odds omitted (fail-closed)")
+        }
+    }
+    .Some((sid.clone(), g.group.clone(), req_ilvl))
+}
+
+priv fn remove_one_non_fractured(mut mods: Vec<SimMod>, side_filter: str) -> bool {
+    for i in 0..mods.len() {
+        if mods[i].fractured { continue }
+        if side_filter != "" && ascii_lower_str(mods[i].side) != side_filter { continue }
+        return (try mods.remove(i)).is_ok()
+    }
+    false
+}
+
+priv fn find_whittle_target_index(mods: [SimMod]) -> Option<u64> {
+    let best_idx: Option<u64> = .None
+    let best_lvl: u32 = 9999u32
+    for i in 0..mods.len() {
+        if mods[i].fractured { continue }
+        if mods[i].min_ilvl < best_lvl {
+            best_lvl = mods[i].min_ilvl
+            best_idx = .Some(i)
+        }
+    }
+    best_idx
+}
+
+priv fn sim_step_chance(mut state: SimItemState, mut rep: SimStepReport) {
+    if ascii_lower_str(state.rarity) != "normal" {
+        rep.legal = false
+        rep.reason = "Orb of Chance requires a Normal rarity item"
+        return
+    }
+    rep.reason = "Legal chancing attempt (iLvl ignored for chance outcome)"
+    state.rarity = "Unique"
+}
+
+priv fn sim_step_fracture(mut state: SimItemState, mut rep: SimStepReport) {
+    if ascii_lower_str(state.rarity) != "rare" {
+        rep.legal = false
+        rep.reason = "Fracturing Orb requires a Rare item"
+        return
+    }
+    if count_flag_mods(state.mods.view_of(), true) > 0u32 {
+        rep.legal = false
+        rep.reason = "Item already has a fractured modifier"
+        return
+    }
+    let frac_pool = count_fracturable_mods(state.mods.view_of())
+    if frac_pool < 4u32 {
+        rep.legal = false
+        rep.reason = "Need >= 4 non-desecrated modifiers to fracture (have $frac_pool)"
+        return
+    }
+    rep.hit_prob = .Some(1.0 / frac_pool.to_f64())
+    rep.weights_verified = true
+    rep.reason = "1-in-$frac_pool fracture chance (desecrated mods excluded)"
+    for i in 0..state.mods.len() {
+        if !state.mods[i].desecrated && !state.mods[i].fractured {
+            state.mods[i].fractured = true
+            break
+        }
+    }
+}
+
+priv fn sim_step_exalt(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    if ascii_lower_str(state.rarity) != "rare" {
+        rep.legal = false
+        rep.reason = "Exalted Orb requires a Rare item"
+        return
+    }
+    let side = side_from_step(step, "")
+    let open_p = env.max_prefixes > count_side_mods(state.mods.view_of(), "prefix")
+    let open_s = env.max_suffixes > count_side_mods(state.mods.view_of(), "suffix")
+    let eff_side = if side != "" { side } else if open_p { "prefix" } else if open_s { "suffix" } else { "" }
+    if eff_side == "" || (eff_side == "prefix" && !open_p) || (eff_side == "suffix" && !open_s) {
+        rep.legal = false
+        let slot_lbl = if eff_side != "" { eff_side } else { "affix" }
+        rep.reason = "No open $slot_lbl slot (max ${env.max_prefixes}P/${env.max_suffixes}S)"
+        return
+    }
+    if list_contains_ci(step.omens.view_of(), "catalysing") && state.catalyst_quality == 0u32 {
+        rep.warnings.push("Omen of Catalysing Exaltation has no effect without catalyst quality")
+    }
+    let resolved = sim_resolve_target_mod(env, state, step, eff_side, mut rep)
+    if !rep.legal { return }
+    let (sid, grp, min_lv) = resolved ?? (step.target_stat_id.clone(), "", 1u32)
+    state.mods.push(SimMod { stat_id: sid, group: grp, side: eff_side.clone(), tier: 1u32, min_ilvl: min_lv })
+    if list_contains_ci(step.omens.view_of(), "greater") {
+        rep.warnings.push("Omen of Greater Exaltation adds a second mod if another slot is open")
+    }
+    if rep.reason == "" { rep.reason = "Open $eff_side slot filled" }
+}
+
+priv fn sim_step_essence(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    if ascii_lower_str(state.rarity) != "rare" {
+        rep.legal = false
+        rep.reason = "Corrupted/Perfect Essence requires a Rare item"
+        return
+    }
+    let rm_side = side_from_step(step, "")
+    let removable = count_removable_mods(state.mods.view_of(), rm_side)
+    if removable == 0u32 {
+        rep.legal = false
+        rep.reason = "No removable non-fractured modifier on constrained side"
+        return
+    }
+    let cur_low = ascii_lower_str(step.currency)
+    let is_abyss = cur_low.contains("abyss")
+    let add_side = if step.target_side != "" { ascii_lower_str(step.target_side) } else if cur_low.contains("breach") { "prefix" } else { "suffix" }
+    let resolved = sim_resolve_target_mod(env, state, step, add_side, mut rep)
+    if !rep.legal { return }
+    let _ = remove_one_non_fractured(mut state.mods, rm_side)
+    let (sid, grp, min_lv) = resolved ?? (step.target_stat_id.clone(), "", 1u32)
+    state.mods.push(SimMod { stat_id: sid, group: grp, side: add_side, tier: 1u32, min_ilvl: min_lv, desecrated: is_abyss })
+    rep.deterministic = removable == 1u32
+    rep.hit_prob = .Some(1.0 / removable.to_f64())
+    rep.weights_verified = true
+    rep.reason = if removable == 1u32 { "Deterministic swap (only 1 removable mod on side)" } else { "Removes 1 of $removable non-fractured mods" }
+}
+
+priv fn sim_step_annul(mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    let side = side_from_step(step, "")
+    let removable = count_removable_mods(state.mods.view_of(), side)
+    if removable == 0u32 {
+        rep.legal = false
+        rep.reason = "No removable non-fractured modifier available"
+        return
+    }
+    let _ = remove_one_non_fractured(mut state.mods, side)
+    rep.deterministic = removable == 1u32
+    rep.hit_prob = .Some(1.0 / removable.to_f64())
+    rep.weights_verified = true
+    rep.reason = "Removes 1 of $removable non-fractured modifiers"
+}
+
+priv fn sim_step_whittle(mut state: SimItemState, mut rep: SimStepReport) {
+    let .Some(idx) = find_whittle_target_index(state.mods.view_of()) else {
+        rep.legal = false
+        rep.reason = "No non-fractured modifier for Omen of Whittling"
+        return
+    }
+    let target = state.mods[idx].stat_id.clone()
+    let lvl = state.mods[idx].min_ilvl
+    if (try state.mods.remove(idx)).is_err() {
+        rep.legal = false
+        rep.reason = "Failed to remove whittle target modifier"
+        return
+    }
+    rep.whittle_target_stat = .Some(target.clone())
+    rep.deterministic = true
+    rep.reason = "Whittles lowest-level mod `$target` (min iLvl $lvl)"
+}
+
+priv fn find_desecrated_pool_entry(
+    mp: ModPoolDb,
+    item_class: str,
+    stat_id: str,
+    prefer_side: str,
+) -> Option<(ModGroupPool, str)> {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = mp.classes.get_view(key) else { return .None }
+    if prefer_side != "suffix" {
+        if find_group_in_side(cp.desecrated_prefixes.view_of(), stat_id) is .Some((g, _)) {
+            return .Some((move g, "prefix"))
+        }
+    }
+    if prefer_side != "prefix" {
+        if find_group_in_side(cp.desecrated_suffixes.view_of(), stat_id) is .Some((g, _)) {
+            return .Some((move g, "suffix"))
+        }
+    }
+    .None
+}
+
+priv fn sim_resolve_desecrate_target(
+    env: SimEnv,
+    state: SimItemState,
+    step: SimStep,
+    side: str,
+    mut rep: SimStepReport,
+) -> Option<(str, str, u32)> {
+    let sid = step.target_stat_id.trim()
+    if sid == "" { return .None }
+    let .Some(mp) = env.mod_pools else { return .Some((sid.clone(), "", 1u32)) }
+    let found = find_desecrated_pool_entry(mp, state.item_class, sid, side)
+    if found.is_none() {
+        found = find_mod_pool_entry(mp, state.item_class, sid, side)
+    }
+    let .Some((g, _)) = found else {
+        rep.warnings.push("Target stat `$sid` not found in ${state.item_class} desecrated pool")
+        return .Some((sid.clone(), "", 1u32))
+    }
+    let .Some(req_ilvl) = validate_pool_target_group(state, g, sid, "T1 desecrated mod", mut rep) else {
+        return .None
+    }
+    .Some((sid.clone(), g.group.clone(), req_ilvl))
+}
+
+priv fn sim_step_desecrate(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    if list_contains_ci(step.omens.view_of(), "light") {
+        let removed = for i in 0..state.mods.len() {
+            if state.mods[i].desecrated {
+                break (try state.mods.remove(i)).is_ok()
+            }
+        } else {
+            false
+        }
+        if !removed {
+            rep.legal = false
+            rep.reason = "Omen of Light requires an existing desecrated modifier"
+            return
+        }
+        rep.deterministic = true
+        rep.reason = "Removes existing desecrated modifier via Omen of Light"
+        return
+    }
+    let side = side_from_step(step, "")
+    let open_p = env.max_prefixes > count_side_mods(state.mods.view_of(), "prefix")
+    let open_s = env.max_suffixes > count_side_mods(state.mods.view_of(), "suffix")
+    let eff_side = if side != "" { side } else if open_p { "prefix" } else if open_s { "suffix" } else { "" }
+    if eff_side == "" || (eff_side == "prefix" && !open_p) || (eff_side == "suffix" && !open_s) {
+        rep.legal = false
+        rep.reason = "No open $eff_side slot for Desecration"
+        return
+    }
+    let resolved = sim_resolve_desecrate_target(env, state, step, eff_side, mut rep)
+    if !rep.legal { return }
+    let (sid, grp, min_lv) = resolved ?? (step.target_stat_id.clone(), "", 1u32)
+    state.mods.push(SimMod { stat_id: sid, group: grp, side: eff_side.clone(), tier: 1u32, min_ilvl: min_lv, desecrated: true })
+    rep.reason = "Adds veiled desecrated $eff_side (unfracturable)"
+}
+
+priv fn sim_step_catalyst(mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    let cls = ascii_lower_str(state.item_class)
+    if cls != "amulet" && cls != "ring" && cls != "belt" {
+        rep.legal = false
+        rep.reason = "Catalysts only apply to Jewellery (Amulet, Ring, Belt)"
+        return
+    }
+    state.catalyst_type = step.currency.clone()
+    if state.catalyst_quality < 20u32 { state.catalyst_quality = 20u32 }
+    rep.deterministic = true
+    rep.reason = "Applied ${step.currency} quality"
+}
+
+priv fn sim_step_socket(mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    if state.sockets == 0u32 {
+        rep.legal = false
+        rep.reason = "Item has 0 sockets"
+        return
+    }
+    if state.socketables.len().to_u32() >= state.sockets {
+        rep.legal = false
+        rep.reason = "All ${state.sockets} sockets are already filled"
+        return
+    }
+    state.socketables.push(step.currency.clone())
+    rep.deterministic = true
+    rep.reason = "Socketed ${step.currency}"
+}
+
+priv fn run_single_sim_step(env: SimEnv, mut state: SimItemState, step: SimStep, order: u32) -> SimStepReport {
+    let act = ascii_lower_str(step.action.trim())
+    let rep = SimStepReport { order, action: act.clone() }
+    if state.corrupted || state.mirrored {
+        rep.legal = false
+        rep.reason = if state.corrupted { "Item is Corrupted and cannot be modified" } else { "Item is Mirrored and cannot be modified" }
+        return rep
+    }
+    match act {
+        "chance" => sim_step_chance(mut state, mut rep)
+        "fracture" => sim_step_fracture(mut state, mut rep)
+        "exalt" => sim_step_exalt(env, mut state, step, mut rep)
+        "essence" | "alloy" => sim_step_essence(env, mut state, step, mut rep)
+        "annul" => sim_step_annul(mut state, step, mut rep)
+        "whittle" => sim_step_whittle(mut state, mut rep)
+        "desecrate" => sim_step_desecrate(env, mut state, step, mut rep)
+        "catalyst" => sim_step_catalyst(mut state, step, mut rep)
+        "flux" => {
+            rep.reason = "Transforms an existing Elemental Resistance into another element/chaos"
+            rep.deterministic = false
+        }
+        "socket" => sim_step_socket(mut state, step, mut rep)
+        _ => {
+            rep.legal = false
+            rep.reason = "Unknown simulator action `$act`"
+        }
+    }
+    rep
+}
+
+/// Simulates a sequence of PoE 2 crafting steps against official slot rules and mod pools.
+pub fn simulate_craft_plan(
+    initial: SimItemState,
+    steps: [SimStep],
+    mod_pools: Option<ModPoolDb>,
+    tools: Option<CraftToolsDb>,
+) -> SimPlanReport {
+    let (max_p, max_s): (u32, u32) = match tools {
+        .Some(ct) => ct.max_slots_for_base(initial.base_type)
+        .None => (3u32, 3u32)
+    }
+    let env = SimEnv { max_prefixes: max_p, max_suffixes: max_s, mod_pools: mod_pools.clone() }
+    let state = initial.clone()
+    let reports: Vec<SimStepReport> = []
+    let overall_legal = true
+    for i in 0..steps.len() {
+        let rep = run_single_sim_step(env, mut state, steps[i], (i + 1).to_u32())
+        if !rep.legal { overall_legal = false }
+        reports.push(move rep)
+    }
+    SimPlanReport {
+        overall_legal
+        max_prefixes: max_p
+        max_suffixes: max_s
+        steps: reports
+        final_prefixes: count_side_mods(state.mods.view_of(), "prefix")
+        final_suffixes: count_side_mods(state.mods.view_of(), "suffix")
+        final_fractured: count_flag_mods(state.mods.view_of(), true)
+        final_desecrated: count_flag_mods(state.mods.view_of(), false)
+    }
+}
+
+priv fn append_pool_side_summaries(
+    groups: [ModGroupPool],
+    side: str,
+    ilvl: u32,
+    search_lc: str,
+    limit: u64,
+    mut out: Vec<PoolModSummary>,
+) {
+    for i in 0..groups.len() {
+        if out.len() >= limit { return }
+        let g = groups[i]
+        let sid = if g.stat_ids.is_empty() { "" } else { g.stat_ids[0].clone() }
+        if search_lc != "" {
+            let hit = ascii_lower_str(g.group).contains(search_lc)
+                || ascii_lower_str(sid).contains(search_lc)
+                || ascii_lower_str(g.text).contains(search_lc)
+                || list_contains_ci(g.tags.view_of(), search_lc)
+            if !hit { continue }
+        }
+        let req_lvl = group_t1_min_ilvl(g)
+        out.push(PoolModSummary {
+            side: side.clone()
+            group: g.group.clone()
+            stat_id: sid
+            text: g.text.clone()
+            t1_min_ilvl: req_lvl
+            can_roll_t1: ilvl >= req_lvl
+            tier_count: g.tiers.len().to_u32()
+            weight_verified: g.weight_verified
+            t1_weight: if g.weight_verified { group_t1_weight(g) } else { 0u32 }
+            tags: g.tags.clone()
+        })
+    }
+}
+
+/// Queries summarized mod pool entries for one item class, iLvl, side (`""`, `"prefix"`, `"suffix"`,
+/// `"desecrated"`, `"desecrated_prefix"`, `"desecrated_suffix"`), and optional search substring.
+pub fn query_craft_pool_summary(
+    db: ModPoolDb,
+    item_class: str,
+    ilvl: u32,
+    side: str,
+    search: str,
+    limit: u64,
+) -> Vec<PoolModSummary> {
+    let out: Vec<PoolModSummary> = []
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = db.classes.get_view(key) else { return out }
+    let eff_limit = if limit == 0u64 { 40u64 } else { limit }
+    let side_lc = ascii_lower_str(side.trim())
+    let search_lc = ascii_lower_str(search.trim())
+    if side_lc == "desecrated" || side_lc == "desecrated_prefix" {
+        append_pool_side_summaries(cp.desecrated_prefixes.view_of(), "desecrated_prefix", ilvl, search_lc, eff_limit, mut out)
+    }
+    if side_lc == "desecrated" || side_lc == "desecrated_suffix" {
+        append_pool_side_summaries(cp.desecrated_suffixes.view_of(), "desecrated_suffix", ilvl, search_lc, eff_limit, mut out)
+    }
+    if side_lc == "desecrated" || side_lc == "desecrated_prefix" || side_lc == "desecrated_suffix" {
+        return out
+    }
+    if side_lc != "suffix" {
+        append_pool_side_summaries(cp.prefixes.view_of(), "prefix", ilvl, search_lc, eff_limit, mut out)
+    }
+    if side_lc != "prefix" {
+        append_pool_side_summaries(cp.suffixes.view_of(), "suffix", ilvl, search_lc, eff_limit, mut out)
+    }
+    if side_lc == "" {
+        append_pool_side_summaries(cp.desecrated_prefixes.view_of(), "desecrated_prefix", ilvl, search_lc, eff_limit, mut out)
+        append_pool_side_summaries(cp.desecrated_suffixes.view_of(), "desecrated_suffix", ilvl, search_lc, eff_limit, mut out)
+    }
+    out
+}
+
+/// Builds a `SimItemState` from a parsed PoE 2 clipboard item and resolved modifier list.
+pub fn sim_item_from_parsed(item: ParsedItem, mods: [SimMod]) -> SimItemState {
+    let cls = match item.category {
+        .Some(c) => cat_serde_name(c)
+        .None => item.item_class.trim().clone()
+    }
+    let rar = match item.rarity {
+        .Some(r) => rarity_serde_name(r)
+        .None => "Rare"
+    }
+    let copied: Vec<SimMod> = []
+    for i in 0..mods.len() { copied.push(mods[i].clone()) }
+    SimItemState {
+        item_class: cls
+        base_type: item.base_type.clone() ?? ""
+        rarity: rar
+        item_level: item.item_level ?? 82u32
+        sockets: item.augment_sockets ?? 0u32
+        corrupted: item.flags.corrupted
+        mirrored: item.flags.mirrored
+        mods: copied
+    }
+}

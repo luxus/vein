@@ -66,6 +66,7 @@ pub struct ActiveCheck {
     pub outcome: SearchOutcome
     pub ml_estimate: MlEstimateState = .Idle
     pub ai_triage: AiTriageState = .Idle
+    pub craft_intel: LocalCraftIntel = LocalCraftIntel {}
     pub travel_status: TravelStatus = .Idle
 }
 

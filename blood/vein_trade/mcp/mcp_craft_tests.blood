@@ -1,0 +1,37 @@
+namespace vein_trade
+
+test "MCP query_craft_pool and simulate_craft work against live game data" {
+    provide { std.sys.Host } {
+        let q_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"search\":\"Fire Resistance\",\"data_dir\":\"vein_app/data\"}}}"
+        let q_rep = handle_mcp_request_line(q_req) ?? ""
+        assert q_rep.contains("FireResistance")
+        assert q_rep.contains("explicit.stat_3372524247")
+        assert q_rep.contains("\\\"text\\\":")
+
+        let q_melee = "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"search\":\"Melee Skills\",\"data_dir\":\"vein_app/data\"}}}"
+        let q_melee_rep = handle_mcp_request_line(q_melee) ?? ""
+        assert q_melee_rep.contains("explicit.stat_9187492")
+
+        let q_des = "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"side\":\"desecrated\",\"data_dir\":\"vein_app/data\"}}}"
+        let q_des_rep = handle_mcp_request_line(q_des) ?? ""
+        assert q_des_rep.contains("desecrated_")
+
+        let s_req = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"simulate_craft\",\"arguments\":{\"data_dir\":\"vein_app/data\",\"item\":{\"item_class\":\"Amulet\",\"base_type\":\"Lament Amulet\",\"rarity\":\"Rare\",\"item_level\":82,\"mods\":[{\"stat_id\":\"a\",\"group\":\"A\",\"side\":\"prefix\",\"min_ilvl\":50},{\"stat_id\":\"b\",\"group\":\"B\",\"side\":\"prefix\",\"min_ilvl\":50}]},\"steps\":[{\"action\":\"exalt\",\"currency\":\"Exalted Orb\",\"omens\":[\"Omen of Sinistral Exaltation\"]}]}}}"
+        let s_rep = handle_mcp_request_line(s_req) ?? ""
+        assert !s_rep.contains("\"isError\":true")
+        assert s_rep.contains("\\\"overall_legal\\\":false")
+        assert s_rep.contains("No open prefix slot")
+
+        let c_req = "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"simulate_craft\",\"arguments\":{\"data_dir\":\"vein_app/data\",\"item_text\":\"Item Class: Belts\\nRarity: Normal\\nHeavy Belt\\n--------\\nItem Level: 54\",\"steps\":[{\"action\":\"chance\",\"currency\":\"Orb of Chance\"}]}}}"
+        let c_rep = handle_mcp_request_line(c_req) ?? ""
+        assert !c_rep.contains("\"isError\":true")
+        assert c_rep.contains("\\\"overall_legal\\\":true")
+
+        let multi_req = "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"simulate_craft\",\"arguments\":{\"data_dir\":\"vein_app/data\",\"item_text\":\"Item Class: Amulets\\nRarity: Rare\\nTest Amulet\\nGold Amulet\\n--------\\nItem Level: 82\\n--------\\n+85 to maximum Life\\n+42% to Fire Resistance (fractured)\\n+14 to Dexterity\",\"steps\":[{\"action\":\"whittle\",\"currency\":\"Chaos Orb\",\"omens\":[\"Omen of Whittling\"]}]}}}"
+        let multi_rep = handle_mcp_request_line(multi_req) ?? ""
+        assert !multi_rep.contains("\"isError\":true")
+        assert multi_rep.contains("\\\"overall_legal\\\":true")
+        assert multi_rep.contains("\\\"final_fractured\\\":1")
+        assert multi_rep.contains("whittle_target_stat")
+    }
+}

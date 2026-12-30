@@ -187,9 +187,85 @@ test "market_analysis normalizes currencies, flags price-fixers, and assigns con
         ]
         distribution: .None
     }
-    let small_a = analyze_market(small_res, .Some(snap), now_unix, rules)
+    let small_a = analyze_market(small_res, .Some(snap.clone()), now_unix, rules)
     assert small_a.fixer_count == 0
     assert small_a.confidence == .Thin
+
+    // Instant Buyout listings (has_buyout or hideout_token) can be bought directly -> never flagged.
+    let buyout_res = vein_trade.PriceCheckResult {
+        query_id: "q-buyout"
+        total: 6
+        browser_url: ""
+        listings: [
+            vein_trade.TradeListing { id: "1", account_name: "b1", amount: 15.0, currency: "exalted", indexed: .Some("2025-10-09T08:00:00Z"), listed_times: 1, has_buyout: true },
+            vein_trade.TradeListing { id: "2", account_name: "b2", amount: 50.0, currency: "exalted", indexed: .Some("2025-10-09T08:40:00Z"), listed_times: 3, hideout_token: .Some("tok") },
+            vein_trade.TradeListing { id: "3", account_name: "ok1", amount: 95.0, currency: "exalted", indexed: .Some("2025-10-09T08:45:00Z"), listed_times: 1, has_buyout: true },
+            vein_trade.TradeListing { id: "4", account_name: "ok2", amount: 1.0, currency: "divine", indexed: .Some("2025-10-09T08:50:00Z"), listed_times: 1, has_buyout: true },
+            vein_trade.TradeListing { id: "5", account_name: "ok3", amount: 20.0, currency: "chaos", indexed: .Some("2025-10-09T08:52:00Z"), listed_times: 1, has_buyout: true },
+            vein_trade.TradeListing { id: "6", account_name: "ok4", amount: 105.0, currency: "exalted", indexed: .Some("2025-10-09T08:53:00Z"), listed_times: 1, has_buyout: true },
+        ]
+        distribution: .None
+    }
+    let buyout_a = analyze_market(buyout_res, .Some(snap.clone()), now_unix, rules)
+    assert buyout_a.fixer_count == 0
+    assert buyout_a.valid_count == 6
+
+    // Mind Branch-style wide rare gear ladder (5..1400 div + Mirror): never mass-flag fixers.
+    let staff_snap = vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: now_unix
+        divine_to_exalted: 100.0
+        divine_to_chaos: 20.0
+        ninja_count: 1
+        scout_count: 0
+        entries: [
+            vein_trade.EconomyEntry { name: "Mirror of Kalandra", category: "Currency", source: .PoeNinja, chaos_value: 100_000.0, exalted_value: 500_000.0, divine_value: 5_000.0 },
+        ]
+    }
+    let staff_res = vein_trade.PriceCheckResult {
+        query_id: "q-staff"
+        total: 10
+        browser_url: ""
+        listings: [
+            vein_trade.TradeListing { id: "s1", account_name: "a", amount: 5.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s2", account_name: "b", amount: 10.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s3", account_name: "c", amount: 18.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s4", account_name: "d", amount: 35.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s5", account_name: "e", amount: 65.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s6", account_name: "f", amount: 140.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s7", account_name: "g", amount: 300.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s8", account_name: "h", amount: 1200.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s9", account_name: "i", amount: 1400.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "s10", account_name: "j", amount: 1.0, currency: "mirror", indexed: .None, listed_times: 1 },
+        ]
+        distribution: .None
+    }
+    let staff_a = analyze_market(staff_res, .Some(staff_snap), now_unix, rules)
+    assert staff_a.fixer_count == 0
+    assert staff_a.normalized_amount is .Some(med_div) && med_div < 200.0
+
+    // Blueflame Bracers-style wide corrupted spread (5..500 div): never flag fixers.
+    let glove_res = vein_trade.PriceCheckResult {
+        query_id: "q-gloves"
+        total: 11
+        browser_url: ""
+        listings: [
+            vein_trade.TradeListing { id: "g1", account_name: "a", amount: 5.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g2", account_name: "b", amount: 8.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g3", account_name: "c", amount: 9.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g4", account_name: "d", amount: 12.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g5", account_name: "e", amount: 13.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g6", account_name: "f", amount: 15.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g7", account_name: "g", amount: 20.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g8", account_name: "h", amount: 30.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g9", account_name: "i", amount: 35.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g10", account_name: "j", amount: 50.0, currency: "divine", indexed: .None, listed_times: 1 },
+            vein_trade.TradeListing { id: "g11", account_name: "k", amount: 500.0, currency: "divine", indexed: .None, listed_times: 1 },
+        ]
+        distribution: .None
+    }
+    let glove_a = analyze_market(glove_res, .Some(snap), now_unix, rules)
+    assert glove_a.fixer_count == 0
 }
 
 test "smart_relax suggests prioritized actions only for 0-2 listings and applies cleanly" {

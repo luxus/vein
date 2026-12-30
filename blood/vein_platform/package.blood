@@ -15,6 +15,10 @@ Package {
             "vein_platform_uinput_open",
             "vein_platform_uinput_emit",
             "vein_platform_uinput_close",
+            "vein_platform_ei_open",
+            "vein_platform_ei_emit",
+            "vein_platform_ei_close",
+            "vein_platform_set_wayland_display_override",
             "vein_platform_evdev_count_keyboards",
             "vein_platform_evdev_open_all",
             "vein_platform_evdev_poll",
@@ -22,6 +26,7 @@ Package {
             "vein_platform_evdev_open_mice",
             "vein_platform_evdev_poll_wheel",
             "vein_platform_evdev_open_gamepads",
+            "vein_platform_evdev_gamepad_grab",
             "vein_platform_evdev_gamepad_abs_info",
             "vein_platform_evdev_gamepad_poll",
             "vein_platform_win_cursor_pos",
@@ -83,7 +88,7 @@ Package {
             "vein_platform_stop_child",
         ]
         linux: Link {
-            c_sources: ["fs_private.c", "linux_native.c", "linux_evdev.c", "linux_tray.c", "linux_tray_dbus.c", "linux_runtime.c"]
+            c_sources: ["fs_private.c", "linux_native.c", "linux_evdev.c", "linux_ei.c", "linux_x11_clip.c", "linux_tray.c", "linux_tray_dbus.c", "linux_runtime.c"]
         }
         windows: Link {
             c_sources: ["win_native.c", "win_tray_clip.c", "win_hotkeys.c"]

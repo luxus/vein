@@ -33,6 +33,13 @@ blood-guards:
     mkdir -p blood/target
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_tool.main -o target/vein-tool
     ./blood/target/vein-tool guards .
+    ./blood/target/vein-tool validate-knowledge --repo .
+
+# Validate ingested PoE 2 crafting knowledge against canonical game data.
+validate-knowledge *args:
+    mkdir -p blood/target
+    cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_tool.main -o target/vein-tool
+    ./blood/target/vein-tool validate-knowledge {{args}}
 
 # Build the native Blood overlay (`pkg/ui` direct-dlopen EGL 1.5 + GLES 3.0). Needs Clang 19+
 # and the Wayland/XCB/xkbcommon/FreeType/Fontconfig/HarfBuzz development packages.
@@ -57,13 +64,17 @@ sync-stats *args:
 # Sync live PoE 2 game data and run the full CI audit (including corpus checks).
 audit-data: sync-stats ci
 
+# Sync Layer 1/2 RePoE PoE 2 mod pools and NeverSink chancing/crafting bases.
+sync-craft-data *args:
+    python3 scripts/sync_craft_data.py {{args}}
+
 # Build the standalone Blood Chrome Native Messaging host.
 vein-chrome-sync:
     mkdir -p blood/target
     cd blood && BLOOD_HOST_CC="${BLOOD_HOST_CC:-${BLOOD_CC:-clang}}" BLOOD_CC="$PWD/cc.sh" blood build vein_chrome_sync.main -o target/vein-chrome-sync
 
 # Build the Linux x86_64 single-file Flatpak bundle in dist/.
-flatpak version="0.9.6":
+flatpak version="0.9.7":
     bash packaging/build-flatpak.sh "{{version}}"
 
 # Build the Chrome Web Store upload ZIP (strips pinned dev "key" and README.md).

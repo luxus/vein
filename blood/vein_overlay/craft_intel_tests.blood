@@ -1,0 +1,322 @@
+namespace vein_overlay
+
+priv fn sample_econ_snapshot() -> vein_trade.EconomySnapshot {
+    let entries: Vec<vein_trade.EconomyEntry> = [
+        vein_trade.EconomyEntry { name: "Headhunter", base_type: .Some("Heavy Belt"), category: "UniqueAccessories", source: .Poe2Scout, chaos_value: 2000.0, exalted_value: 12000.0, divine_value: 60.0 },
+        vein_trade.EconomyEntry { name: "Orb of Chance", category: "Currency", source: .PoeNinja, chaos_value: 3.0, exalted_value: 18.0, divine_value: 0.09 },
+        vein_trade.EconomyEntry { name: "Fracturing Orb", category: "Currency", source: .PoeNinja, chaos_value: 140.0, exalted_value: 800.0, divine_value: 4.0 },
+        vein_trade.EconomyEntry { name: "Exalted Orb", category: "Currency", source: .PoeNinja, chaos_value: 0.2, exalted_value: 1.0, divine_value: 0.005 },
+        vein_trade.EconomyEntry { name: "Essence of the Breach", category: "Currency", source: .PoeNinja, chaos_value: 30.0, exalted_value: 180.0, divine_value: 0.9 },
+    ]
+    let idx = vein_trade.EconomySnapshot.build_name_index(entries)
+    vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: 1000
+        divine_to_exalted: 200.0
+        divine_to_chaos: 33.0
+        ninja_count: 4
+        scout_count: 1
+        entries
+        name_index: idx
+    }
+}
+
+test "craft intel detects Heavy Belt chancing target with live economy prices" {
+    let ck_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "special_bases": [
+    { "base_type": "Heavy Belt", "kind": "chancing_target", "target_unique": "Headhunter", "currency": "Orb of Chance", "reason": "Headhunter chance base" }
+  ]
+}
+"""
+    let .Ok(ck) = vein_core.load_crafting_knowledge_json(std.bytes.of_str(ck_json)) else {
+        assert false
+        return
+    }
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Belts", category: .Some(.Belt), rarity: .Some(.Normal), base_type: .Some("Heavy Belt"), item_level: .Some(70u32) }
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let intel = evaluate_local_craft_intel(check, .Some(ck), .None, .None, .Some(sample_econ_snapshot()))
+    assert intel.has_findings()
+    assert intel.base_signal is .Some(sig) && sig.kind is .ChancingTarget && sig.detail.contains("Headhunter") && sig.detail.contains("60.0d")
+    assert intel.ev_summary is .Some(ev) && ev.label == "Chance"
+}
+
+test "craft intel flags Lament Amulet as avoid_base and triggers anti-pattern" {
+    let ck_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "special_bases": [
+    { "base_type": "Lament Amulet", "kind": "avoid_base", "reason": "-1 prefix slot" }
+  ],
+  "anti_patterns": [
+    { "id": "no_lament_amulet_base", "rule_type": "legality", "item_class": "Amulet", "base_types": ["Lament Amulet"], "summary": "Avoid Lament Amulet" }
+  ]
+}
+"""
+    let .Ok(ck) = vein_core.load_crafting_knowledge_json(std.bytes.of_str(ck_json)) else {
+        assert false
+        return
+    }
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Amulets", category: .Some(.Amulet), rarity: .Some(.Rare), base_type: .Some("Lament Amulet"), item_level: .Some(82u32) }
+        raw_text: "Item Class: Amulets\nRarity: Rare\nTest\nLament Amulet"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let intel = evaluate_local_craft_intel(check, .Some(ck), .None, .None, .None)
+    assert intel.base_signal is .Some(sig) && sig.kind is .AvoidBase
+    assert intel.headline_tone == 4u8
+    assert intel.anti_patterns.len() == 1
+}
+
+test "craft intel matches Gold Amulet recipe with live driver prices and pivot alerts on gloves" {
+    let ck_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "recipes": [
+    {
+      "id": "amulet_melee_4",
+      "title": "+4 Melee Amulet",
+      "patch": "1.0",
+      "item_class": "Amulet",
+      "base_types": ["Gold Amulet"],
+      "excluded_base_types": ["Lament Amulet"],
+      "start_state": { "min_ilvl": 76, "recommended_ilvl": 82, "fractured_mod_ids": ["explicit.stat_9187492"] },
+      "cost_profile": { "key_cost_drivers": ["Fracturing Orb", "Essence of the Breach"] }
+    },
+    {
+      "id": "gloves_proj_2",
+      "title": "+2 Proj Gloves",
+      "patch": "1.0",
+      "item_class": "Gloves",
+      "start_state": { "min_ilvl": 65, "recommended_ilvl": 75, "min_sockets": 2 },
+      "pivot_builds": [
+        { "archetype": "attack_ele", "mod_ids": ["explicit.stat_1202301673", "explicit.stat_681332047", "explicit.stat_4067062424"], "note": "Sell to bow builds!" }
+      ]
+    }
+  ],
+  "popular_mods": [
+    { "item_class": "Amulet", "stat_id": "explicit.stat_3981240776", "role": "core", "confirmations": 2 }
+  ]
+}
+"""
+    let .Ok(ck) = vein_core.load_crafting_knowledge_json(std.bytes.of_str(ck_json)) else {
+        assert false
+        return
+    }
+    let ammy = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Amulets", category: .Some(.Amulet), rarity: .Some(.Rare), base_type: .Some("Gold Amulet"), item_level: .Some(82u32) }
+        raw_text: "Item Class: Amulets\nRarity: Rare\nA\nGold Amulet"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [
+            ModFilterRow { stat_id: .Some("explicit.stat_9187492"), text: "+3 to Level of all Melee Skills", mode: .Include },
+            ModFilterRow { stat_id: .Some("explicit.stat_3981240776"), text: "+48 to Spirit", mode: .Include },
+        ]
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let ammy_intel = evaluate_local_craft_intel(ammy, .Some(ck.clone()), .None, .None, .Some(sample_econ_snapshot()))
+    assert ammy_intel.matched_recipes.len() == 1
+    assert ammy_intel.matched_recipes[0].cost_drivers_line.contains("Fracturing Orb 4.0d")
+    assert ammy_intel.mod_insights.len() == 1 && ammy_intel.mod_insights[0].confirmations == 2u32
+
+    let gloves = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Gloves", category: .Some(.Gloves), rarity: .Some(.Rare), base_type: .Some("Sirenscale Gloves"), item_level: .Some(78u32), augment_sockets: .Some(2u32) }
+        raw_text: "Item Class: Gloves\nRarity: Rare\nG\nSirenscale Gloves"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [
+            ModFilterRow { stat_id: .Some("explicit.stat_1202301673"), text: "+2 to Level of all Projectile Skills", mode: .Include },
+            ModFilterRow { stat_id: .Some("explicit.stat_681332047"), text: "16% increased Attack Speed", mode: .Include },
+        ]
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let glove_intel = evaluate_local_craft_intel(gloves, .Some(ck), .None, .None, .None)
+    assert glove_intel.pivot_alerts.len() == 1 && glove_intel.pivot_alerts[0].contains("bow builds")
+}
+
+test "craft intel suppresses iLvl breakpoint on chancing base and uses clean EV pill" {
+    let ck_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "special_bases": [
+    { "base_type": "Heavy Belt", "kind": "chancing_target", "target_unique": "Headhunter", "currency": "Orb of Chance", "reason": "Headhunter chance base" }
+  ],
+  "anti_patterns": [
+    { "id": "ilvl_tier_breakpoint_warning", "rule_type": "threshold_tip", "item_class": "", "summary": "Low iLvl warning" }
+  ]
+}
+"""
+    let .Ok(ck) = vein_core.load_crafting_knowledge_json(std.bytes.of_str(ck_json)) else {
+        assert false
+        return
+    }
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Belts", category: .Some(.Belt), rarity: .Some(.Normal), base_type: .Some("Heavy Belt"), item_level: .Some(54u32) }
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let intel = evaluate_local_craft_intel(check, .Some(ck), .None, .None, .Some(sample_econ_snapshot()))
+    assert intel.anti_patterns.is_empty()
+    assert intel.base_signal is .Some(sig) && sig.kind is .ChancingTarget
+    assert intel.ev_summary is .Some(ev) && ev.label == "Chance" && ev.detail == "Any iLvl · Keep Normal"
+}
+
+test "craft intel gates omen of light tip to desecrated daggers and avoids false recipe match" {
+    let ck_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "recipes": [
+    {
+      "id": "amulet_melee_4",
+      "title": "+4 Melee Amulet",
+      "patch": "1.0",
+      "item_class": "Amulet",
+      "base_types": ["Gold Amulet", "Solar Amulet"],
+      "start_state": { "min_ilvl": 76, "recommended_ilvl": 82, "fractured_mod_ids": ["explicit.stat_9187492"] }
+    }
+  ],
+  "anti_patterns": [
+    { "id": "no_omen_of_light_without_synergy", "rule_type": "cost_trap", "item_class": "Dagger", "summary": "Omen of Light trap" },
+    { "id": "ilvl_tier_breakpoint_warning", "rule_type": "threshold_tip", "item_class": "", "summary": "Low iLvl warning" }
+  ]
+}
+"""
+    let .Ok(ck) = vein_core.load_crafting_knowledge_json(std.bytes.of_str(ck_json)) else {
+        assert false
+        return
+    }
+    let normal_dagger = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Daggers", category: .Some(.Dagger), rarity: .Some(.Normal), base_type: .Some("Glass Shank"), item_level: .Some(50u32) }
+        raw_text: "Item Class: Daggers\nRarity: Normal\nGlass Shank"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let nd_intel = evaluate_local_craft_intel(normal_dagger, .Some(ck.clone()), .None, .None, .None)
+    assert nd_intel.anti_patterns.is_empty()
+
+    let desc_dagger = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Daggers", category: .Some(.Dagger), rarity: .Some(.Rare), base_type: .Some("Spectral Kris"), item_level: .Some(82u32), flags: vein_core.ItemFlags { desecrated: true } }
+        raw_text: "Item Class: Daggers\nRarity: Rare\nTest\nSpectral Kris"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let dd_intel = evaluate_local_craft_intel(desc_dagger, .Some(ck.clone()), .None, .None, .None)
+    assert dd_intel.anti_patterns.len() == 1 && dd_intel.anti_patterns[0].id == "no_omen_of_light_without_synergy"
+
+    let coral_ammy = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Amulets", category: .Some(.Amulet), rarity: .Some(.Rare), base_type: .Some("Coral Amulet"), item_level: .Some(80u32) }
+        raw_text: "Item Class: Amulets\nRarity: Rare\nX\nCoral Amulet"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [ModFilterRow { stat_id: .Some("explicit.stat_999"), text: "+12 to Dexterity", mode: .Include }]
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let ca_intel = evaluate_local_craft_intel(coral_ammy, .Some(ck), .None, .None, .None)
+    assert ca_intel.matched_recipes.is_empty()
+    assert ca_intel.anti_patterns.is_empty()
+}
+
+test "craft intel detects extra sockets above normal slot cap for uniques and corrupted gear" {
+    let gloves_2s = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Gloves"
+            category: .Some(.Gloves)
+            rarity: .Some(.Unique)
+            name: .Some("Blueflame Bracers")
+            base_type: .Some("Goldcast Cuffs")
+            item_level: .Some(71u32)
+            augment_sockets: .Some(2u32)
+            flags: vein_core.ItemFlags { corrupted: true }
+        }
+        raw_text: "Item Class: Gloves\nRarity: Unique\nBlueflame Bracers\nGoldcast Cuffs"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let g2 = evaluate_local_craft_intel(gloves_2s, .None, .None, .None, .None)
+    assert g2.extra_sockets == 1u32 && g2.normal_sockets == 1u32
+    assert g2.has_findings()
+    assert g2.extra_socket_note.contains("Corrupted +1 socket")
+    assert g2.provenance_tags.contains("Sockets:2/1(+1)")
+
+    let gloves_1s = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Gloves"
+            category: .Some(.Gloves)
+            rarity: .Some(.Unique)
+            name: .Some("Blueflame Bracers")
+            base_type: .Some("Goldcast Cuffs")
+            item_level: .Some(71u32)
+            augment_sockets: .Some(1u32)
+        }
+        raw_text: "Item Class: Gloves\nRarity: Unique\nBlueflame Bracers\nGoldcast Cuffs"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let g1 = evaluate_local_craft_intel(gloves_1s, .None, .None, .None, .None)
+    assert g1.extra_sockets == 0u32 && !g1.has_findings()
+
+    let morior_4s = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Body Armours"
+            category: .Some(.BodyArmour)
+            rarity: .Some(.Unique)
+            name: .Some("Morior Invictus")
+            base_type: .Some("Grand Regalia")
+            augment_sockets: .Some(4u32)
+        }
+        raw_text: "Item Class: Body Armours\nRarity: Unique\nMorior Invictus"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert evaluate_local_craft_intel(morior_4s, .None, .None, .None, .None).extra_sockets == 0u32
+
+    let morior_5s = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Body Armours"
+            category: .Some(.BodyArmour)
+            rarity: .Some(.Unique)
+            name: .Some("Morior Invictus")
+            base_type: .Some("Grand Regalia")
+            augment_sockets: .Some(5u32)
+            flags: vein_core.ItemFlags { corrupted: true }
+        }
+        raw_text: "Item Class: Body Armours\nRarity: Unique\nMorior Invictus"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let m5 = evaluate_local_craft_intel(morior_5s, .None, .None, .None, .None)
+    assert m5.extra_sockets == 1u32 && m5.normal_sockets == 4u32
+}

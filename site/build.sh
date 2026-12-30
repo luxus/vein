@@ -63,7 +63,7 @@ run_inner() {
     ./target/site-build dist/assets
 }
 
-if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.26"; then
+if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.27"; then
     if [[ -n "${IN_NIX_SHELL:-}" ]]; then
         UNWRAPPED_CLANG="$(ls -d /nix/store/*-clang-21.*/bin/clang 2>/dev/null | grep -v wrapper | head -n 1 || true)"
         run_inner "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh"

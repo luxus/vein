@@ -1,15 +1,5 @@
 namespace vein_trade
 
-/// Reply metadata written by `encode_http_reply_meta_json`.
-priv struct ReplyMeta {
-    pub ok: bool
-    pub status: u16
-    pub headers: Vec<(str, str)>
-    pub final_url: str
-    pub kind: str
-    pub message: str
-}
-
 /// One HTTP exchange with the status, headers, and body kept separate.
 pub struct Response {
     pub status: u16
@@ -72,91 +62,8 @@ pub fn validate_url(raw: str, allowed_hosts: Vec<str>, allow_loopback_http: bool
     }
 }
 
-priv fn meta_u16(c: std.json.Cursor, key: str) -> Option<u16> {
-    try { .Some(c.field(key)?.as_u64()?.to_u16()) } catch { std.json.Bad { .. } => .None }
-}
-
-priv fn meta_str(c: std.json.Cursor, key: str) -> Option<str> {
-    try { .Some(c.field(key)?.as_str()?) } catch { std.json.Bad { .. } => .None }
-}
-
-priv fn meta_bool(c: std.json.Cursor, key: str) -> Option<bool> {
-    try { .Some(c.field(key)?.as_bool()?) } catch { std.json.Bad { .. } => .None }
-}
-
-priv fn meta_headers(c: std.json.Cursor) -> Option<Vec<(str, str)>> {
-    try {
-        let out: Vec<(str, str)> = []
-        let walk = c.field("headers")?
-        loop {
-            let .Some(elem) = walk.next_elem()? else { break }
-            out.push((elem.index(0)?.as_str()?, elem.index(1)?.as_str()?))
-        }
-        .Some(out)
-    } catch {
-        std.json.Bad { .. } => .None
-    }
-}
-
-priv fn parse_reply_meta(raw: str) -> Option<ReplyMeta> {
-    let root = std.json.Cursor.new(raw)
-    let .Some(ok) = meta_bool(root, "ok") else { return .None }
-    let status = meta_u16(root, "status") ?? 0
-    let headers = meta_headers(root) ?? []
-    let final_url = meta_str(root, "final_url") ?? ""
-    let kind = meta_str(root, "kind") ?? ""
-    let message = meta_str(root, "message") ?? ""
-    .Some(ReplyMeta {
-        ok
-        status: status
-        headers: headers
-        final_url: final_url
-        kind: kind
-        message: message
-    })
-}
-
-priv fn map_reply_error(kind: str, message: str, max_bytes: u64) -> TradeError {
-    if kind == "invalid_url" {
-        return .InvalidUrl(message.clone())
-    }
-    if kind == "too_large" {
-        return .ResponseTooLarge { max_bytes }
-    }
-    .Network(message.clone())
-}
-
 /// Sends `req` through the HTTP/1.1 + TLS 1.3 bridge.
 pub fn send(move req: Request) -> Result<Response, TradeError> needs { http.Client } {
     let url = validate_url(req.url, req.allowed_hosts, req.allow_loopback_http)?
-    let max_bytes = req.max_bytes
-    let spec = HttpReqSpec {
-        method: req.method
-        url: url.clone()
-        headers: req.headers
-        body: req.body
-        has_body: req.has_body
-        is_json_body: req.is_json_body
-        connect_ms: req.connect_ms
-        headers_ms: req.total_ms
-        total_ms: req.total_ms
-        idle_ms: req.total_ms
-        max_bytes: max_bytes
-        max_redirects: req.max_redirects
-        allowed_hosts: req.allowed_hosts
-        allow_loopback_http: req.allow_loopback_http
-    }
-    let reply = http_execute_request_spec(spec, url)
-    let meta = parse_reply_meta(reply.meta_json) ?? {
-        return .Err(.Network("HTTP bridge wrote unreadable metadata"))
-    }
-    if !meta.ok {
-        return .Err(map_reply_error(meta.kind, meta.message, max_bytes))
-    }
-    .Ok(Response {
-        status: meta.status
-        headers: meta.headers
-        final_url: meta.final_url
-        body: reply.body
-    })
+    execute_request_spec(req, url)
 }

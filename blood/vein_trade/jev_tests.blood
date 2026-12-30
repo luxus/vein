@@ -43,6 +43,7 @@ test "encode_jev_triage_request follows OpenAPI 3.1 criteria schema" {
     assert encoded.contains("\"m2\":{\"type\":\"choice\"")
     assert encoded.contains("\"criteria\":[")
     assert encoded.contains("\"criteria\":{")
+    assert encoded.contains("\"chance_orb\"")
     assert !encoded.contains("\"options\"")
     assert !encoded.contains("\"levels\"")
     let parsed = try std.json.decode_value_bytes(encoded, 16)
@@ -123,6 +124,54 @@ test "parse_jev_triage_json enforces corrupted and full-slot crafting guardrails
         return
     }
     assert suf_res.craft_action == "omen_suffix"
+
+    let chance_body = """
+{"model":"jev-latest","usage":{"input_tokens":150,"output_tokens":6},"answers":{"sellable":{"type":"noul","noul":0.8},"value_tier":{"type":"score","score":2.0,"confidence":0.8,"legend":{},"probabilities":{}},"worth_crafting":{"type":"noul","noul":0.8},"craft_action":{"type":"choice","choice":"chance_orb","confidence":0.9,"probabilities":{}},"craft_target":{"type":"choice","choice":"none","confidence":0.9,"probabilities":{}}}}
+"""
+    let .Ok(corrupted_chance) = parse_jev_triage_json(chance_body, sample_jev_input(true, 0u32, 0u32), 20u64) else {
+        assert false
+        return
+    }
+    assert corrupted_chance.craft_action == "sell_as_is"
+    assert corrupted_chance.worth_crafting_prob == 0.0
+
+    let normal_input = JevTriageInput {
+        league: "Standard"
+        item_class: "Belts"
+        rarity: "Normal"
+        base_type: "Heavy Belt"
+        item_level: .Some(54u32)
+        affix_slots_known: false
+    }
+    let .Ok(normal_exalt) = parse_jev_triage_json(body, normal_input, 20u64) else {
+        assert false
+        return
+    }
+    assert normal_exalt.craft_action == "sell_as_is"
+    assert normal_exalt.guardrail_note.contains("blocked rare-only action on normal")
+    assert format_jev_item_state(normal_input).contains("Affixes: 0 (Normal base item)")
+
+    let magic_belt = JevTriageInput {
+        league: "Standard"
+        item_class: "Belts"
+        rarity: "magic"
+        base_type: "Heavy Belt"
+        name: "Inspiring Heavy Belt of Reveling"
+        item_level: .Some(81u32)
+        prefixes: 1u32
+        suffixes: 1u32
+        open_prefixes: 0u32
+        open_suffixes: 0u32
+        affix_slots_known: true
+    }
+    let .Ok(magic_chance) = parse_jev_triage_json(chance_body, magic_belt, 20u64) else {
+        assert false
+        return
+    }
+    assert magic_chance.craft_action == "sell_as_is"
+    assert magic_chance.craft_target == "none"
+    assert magic_chance.worth_crafting_prob <= 0.25
+    assert magic_chance.guardrail_note.contains("blocked chance_orb on magic")
 }
 
 test "JevClient.triage mock-http handles 200, 401, 429, and 422" {

@@ -41,6 +41,8 @@ test_bin="$tmp_dir/test_c_shims"
 for src in \
     "$blood_dir/vein_platform/linux_native.c" \
     "$blood_dir/vein_platform/linux_evdev.c" \
+    "$blood_dir/vein_platform/linux_ei.c" \
+    "$blood_dir/vein_platform/linux_x11_clip.c" \
     "$blood_dir/vein_platform/linux_tray.c" \
     "$blood_dir/vein_platform/linux_tray_dbus.c" \
     "$blood_dir/vein_platform/linux_runtime.c"

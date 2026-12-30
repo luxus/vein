@@ -321,8 +321,8 @@ test "economy snapshot index lookup and circuit breaker classification" {
     assert !is_circuit_breaker_error(.SessionExpired)
 
     provide { std.sys.MemFs } {
-        let _ = try std.sys.Fs.make_dir_all("/cache")
-        let _ = try std.sys.Fs.write_atomic("/cache/big.json", "0123456789abcdef")
+        (try std.sys.Fs.make_dir_all("/cache")).ok() ?? ()
+        (try std.sys.Fs.write_atomic("/cache/big.json", "0123456789abcdef")).ok() ?? ()
         assert read_text_bounded("/cache/big.json", 8, "economy cache").is_err()
         assert read_text_bounded("/cache/big.json", 16, "economy cache").is_ok()
     }
@@ -457,8 +457,8 @@ test "economy cache invalidates legacy snapshots without schema_version" {
         }
         """
     provide { std.sys.MemFs } {
-        let _ = try std.sys.Fs.make_dir_all("/cache")
-        let _ = try std.sys.Fs.write_atomic("/cache/legacy.json", legacy_json)
+        (try std.sys.Fs.make_dir_all("/cache")).ok() ?? ()
+        (try std.sys.Fs.write_atomic("/cache/legacy.json", legacy_json)).ok() ?? ()
         let .Ok(.Some(legacy)) = economy_cache_load_from_path("/cache/legacy.json") else { assert false }
         assert legacy.schema_version == 0u32
         assert legacy.is_stale(50_001, DEFAULT_ECONOMY_TTL_SECS)

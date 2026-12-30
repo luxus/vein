@@ -185,10 +185,16 @@ pub fn render_gamepad_hints(model: Model, p: Palette, mut v: ui.View<Msg>) {
         return
     }
     v.row("gp_hints", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        gamepad_cap(mut v, "gp_a", "A", "Select", p)
-        gamepad_cap(mut v, "gp_b", "B", "Close", p)
-        gamepad_cap(mut v, "gp_x", "X", "Search", p)
-        gamepad_cap(mut v, "gp_lr", "LB/RB", "Screen", p)
+        if model.screen is .Popup {
+            gamepad_cap(mut v, "gp_a", "A", "Toggle", p)
+            gamepad_cap(mut v, "gp_b", "B", "Exclude", p)
+            gamepad_cap(mut v, "gp_y", "Y", "Search · Hold HO", p)
+            gamepad_cap(mut v, "gp_x", "X", "Close", p)
+        } else {
+            gamepad_cap(mut v, "gp_a", "A", "Select", p)
+            gamepad_cap(mut v, "gp_x", "X", "Close", p)
+            gamepad_cap(mut v, "gp_lr", "LB/RB", "Screen", p)
+        }
     }
 }
 

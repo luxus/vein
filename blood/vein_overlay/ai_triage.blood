@@ -1,9 +1,15 @@
 namespace vein_overlay
 
 /// Returns `true` when `check` is suitable for instant Jev sellability and crafting triage.
+/// Pure Normal chancing bases are decided locally in 0 ms and skip Jev calls.
 pub fn is_item_triage_eligible(check: ActiveCheck) -> bool {
     if check.raw_text.trim().is_empty() || check.is_pure_currency() {
         return false
+    }
+    if check.item.rarity is .Some(.Normal) {
+        if check.craft_intel.base_signal is .Some(sig) && sig.kind is .ChancingTarget {
+            return false
+        }
     }
     match check.item.rarity {
         .Some(.Currency) | .Some(.DivinationCard) | .Some(.Quest) => false
@@ -63,6 +69,147 @@ priv fn format_triage_stats_summary(item: vein_core.ParsedItem) -> str {
     out
 }
 
+priv const CONTEXT_CURRENCIES: [str; 12] = [
+    "Orb of Chance",
+    "Fracturing Orb",
+    "Omen of Whittling",
+    "Omen of Dextral Crystallisation",
+    "Omen of Dextral Annulment",
+    "Omen of Abyssal Echoes",
+    "Omen of Light",
+    "Essence of the Breach",
+    "Perfect Essence of Battle",
+    "Ancient Collarbone",
+    "Perfect Exalted Orb",
+    "Chaos Orb",
+]
+
+priv fn append_jev_economy_prefix(snap: vein_trade.EconomySnapshot, mut out: std.bytes.Bytes) {
+    let div_rate = if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 1.0 { snap.divine_to_exalted } else { 0.0 }
+    if div_rate > 0.0 {
+        let cheap_hi = format_ex_or_div(div_rate * 0.15, div_rate)
+        let mid_hi = format_ex_or_div(div_rate, div_rate)
+        let high_hi = format_ex_or_div(div_rate * 10.0, div_rate)
+        out.push_str("\nLive Economy: 1 Divine = ${format_amount(div_rate)}ex | Value Anchors: Cheap < $cheap_hi, Mid $cheap_hi-$mid_hi, High $mid_hi-$high_hi, Jackpot > $high_hi")
+    }
+    let price_parts = ""
+    let count: u64 = 0
+    for i in 0..CONTEXT_CURRENCIES.len() {
+        if snap.lookup(CONTEXT_CURRENCIES[i], .None) is .Some(entry) {
+            if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
+                if count > 0 { price_parts.push(" | ") }
+                price_parts.push("${CONTEXT_CURRENCIES[i]}=${format_ex_or_div(entry.exalted_value, div_rate)}")
+                count += 1
+            }
+        }
+    }
+    if count > 0 {
+        out.push_str("\nCraft Costs: ")
+        out.push_str(price_parts)
+    }
+}
+
+/// Builds a session-stable, prefix-cache-friendly patch & live-economy header for Jev.
+pub fn build_jev_context_prefix(
+    league: str,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> str {
+    let patch_lbl = match knowledge {
+        .Some(ck) if ck.patch.trim() != "" => ck.patch.trim().clone()
+        _ => "1.0"
+    }
+    let out = std.bytes.Bytes.with_capacity(768)
+    out.push_str("PoE 2 Patch $patch_lbl Context (League: ")
+    out.push_str(if league.trim().is_empty() { "Standard" } else { league.trim() })
+    out.push_str(")\nRules: T1 = highest/best tier; desecrated mods are unfracturable; 34-40% catalyst quality scales +3 skill mods to +4; Extra sockets over normal slot cap (e.g. 2-socket Gloves/Boots/Helmet/1H/Shield vs normal 1, 3-socket Body Armour/2H vs normal 2) are rare Vaal/Exceptional outcomes worth far more than base/poe.ninja prices — always sellable, always price-check with socket filter; Orb of Chance ONLY works on Normal (white) items (PoE 2 has NO Orb of Scouring, so Magic/Rare bases like a Magic Heavy Belt can NEVER be chanced); Normal chancing bases (e.g. Normal Heavy Belt -> Headhunter) ignore iLvl and should use chance_orb or sell_as_is, never vendor; Rare crafting iLvl breakpoints: Jewellery 82+, Wand/Staff 81+, Proj Gloves 75+ (min 65 w/ Kolr's Hunt).")
+    if economy is .Some(snap) {
+        append_jev_economy_prefix(snap, mut out)
+    }
+    (try out.to_str()).ok() ?? ""
+}
+
+priv fn format_mod_insight_line(mi: LocalModInsight) -> str {
+    let tag = if mi.is_rare_chase { "RARE" } else if mi.role != "" { mi.role } else { "pool" }
+    let share = match mi.pool_share_pct {
+        .Some(pct) => " ${vein_trade.format_one_decimal(pct)}% pool"
+        .None => ""
+    }
+    let conf = if mi.confirmations > 0u32 { " (${mi.confirmations}x meta)" } else { "" }
+    "Mod[${mi.stat_id}]: $tag$share$conf"
+}
+
+priv fn append_craft_intel_lines(ci: LocalCraftIntel, mut lines: Vec<str>) {
+    if ci.extra_sockets > 0u32 {
+        lines.push("ExtraSocketSignal: ${ci.extra_socket_note}")
+    }
+    if ci.base_signal is .Some(sig) {
+        if sig.kind is .ChancingTarget {
+            lines.push("BaseSignal [Chancing]: DO NOT VENDOR — ${sig.detail} (iLvl irrelevant; use chance_orb or sell_as_is)")
+        } else {
+            lines.push("BaseSignal [${sig.label}]: ${sig.detail}")
+        }
+    }
+    for i in 0..ci.matched_recipes.len() {
+        let r = ci.matched_recipes[i]
+        if r.cost_drivers_line != "" {
+            lines.push("MatchedRecipe: ${r.title} (${r.cost_drivers_line})")
+        } else {
+            lines.push("MatchedRecipe: ${r.title}")
+        }
+    }
+    for i in 0..ci.pivot_alerts.len() { lines.push("PivotAlert: ${ci.pivot_alerts[i]}") }
+    for i in 0..ci.anti_patterns.len() { lines.push("AntiPattern [${ci.anti_patterns[i].rule_type}]: ${ci.anti_patterns[i].summary}") }
+    if ci.ilvl_gate_warning is .Some(iw) { lines.push("iLvlGate: $iw") }
+    if ci.ev_summary is .Some(ev) { lines.push("LocalEV [${ev.label}]: ${ev.detail}") }
+    for i in 0..ci.mod_insights.len() {
+        lines.push(format_mod_insight_line(ci.mod_insights[i]))
+    }
+}
+
+/// Formats local Vein signals (pseudos, economy ref, craft intel, anti-patterns, EV) for Jev.
+pub fn format_local_intel_for_jev(check: ActiveCheck) -> str {
+    let lines: Vec<str> = []
+    let pseudo_parts = ""
+    for i in 0..check.mods.len() {
+        let m = check.mods[i]
+        if m.origin is .Pseudo {
+            if !pseudo_parts.is_empty() { pseudo_parts.push("; ") }
+            pseudo_parts.push(m.text.trim())
+        }
+    }
+    if !pseudo_parts.is_empty() { lines.push("Pseudos: $pseudo_parts") }
+    if check.filter_badge is .Some(fb) && fb != "" { lines.push("LootFilter: $fb") }
+    if check.economy is .Some(ec) && ec.exalted_value > 0.0 {
+        if check.craft_intel.extra_sockets > 0u32 {
+            let total_s = check.craft_intel.normal_sockets + check.craft_intel.extra_sockets
+            lines.push("EconomyRef: ${ec.name} NORMAL ${check.craft_intel.normal_sockets}-socket base ≈ ${format_amount(ec.exalted_value)}ex (NOT valid for this $total_s-socket item — extra sockets trade for far more)")
+        } else {
+            lines.push("EconomyRef: ${ec.name} ≈ ${format_amount(ec.exalted_value)}ex")
+        }
+    }
+    append_craft_intel_lines(check.craft_intel, mut lines)
+    let out = ""
+    for i in 0..lines.len() {
+        if i >= 12 { break }
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+/// Builds a rich `JevTriageInput` including cacheable economy/patch context and local craft intel.
+pub fn build_jev_triage_input_with_context(
+    check: ActiveCheck,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> vein_trade.JevTriageInput {
+    let base = build_jev_triage_input(check)
+    base.context_prefix = build_jev_context_prefix(check.league, knowledge, economy)
+    base.local_intel_summary = format_local_intel_for_jev(check)
+    base
+}
+
 /// Builds a compact `JevTriageInput` from an `ActiveCheck`, including open prefix/suffix counts.
 pub fn build_jev_triage_input(check: ActiveCheck) -> vein_trade.JevTriageInput {
     let item = check.item
@@ -78,6 +225,9 @@ pub fn build_jev_triage_input(check: ActiveCheck) -> vein_trade.JevTriageInput {
         }
         let m = check.mods[i]
         if m.origin is .Pseudo {
+            continue
+        }
+        if item.rarity is .Some(.Normal) && m.origin is .Implicit {
             continue
         }
         let (slot_lbl, _) = origin_badge_label(m.origin, m.affix_slot)
@@ -102,6 +252,10 @@ pub fn build_jev_triage_input(check: ActiveCheck) -> vein_trade.JevTriageInput {
         item_level: item.item_level
         quality: item.quality
         sockets: item.augment_sockets
+        normal_sockets: match item.category {
+            .Some(cat) => vein_core.normal_augment_sockets(cat, item.name)
+            .None => 0u32
+        }
         corrupted: item.flags.corrupted
         mirrored: item.flags.mirrored
         unmodifiable: item.flags.unmodifiable
@@ -117,9 +271,87 @@ pub fn build_jev_triage_input(check: ActiveCheck) -> vein_trade.JevTriageInput {
     }
 }
 
-/// Stores `state` on `a` and applies any per-modifier Jev ratings onto `a.mods`.
+priv fn append_jev_guardrail_note(mut res: vein_trade.JevTriageResult, note: str) {
+    if note.is_empty() { return }
+    if res.guardrail_note.is_empty() {
+        res.guardrail_note = note.clone()
+    } else {
+        res.guardrail_note.push(" · ")
+        res.guardrail_note.push(note)
+    }
+}
+
+priv fn apply_extra_socket_jev_floor(extra: u32, mut res: vein_trade.JevTriageResult) {
+    if extra == 0u32 { return }
+    if res.sellable_prob < 0.78 { res.sellable_prob = 0.78 }
+    if res.value_score < 1.6 {
+        res.value_score = 1.6
+        res.value_label = vein_trade.jev_value_tier_label(res.value_score)
+    }
+    if res.craft_action == "vendor" || res.craft_action == "" {
+        res.craft_action = "sell_as_is"
+    }
+    append_jev_guardrail_note(mut res, "extra socket (+$extra over cap) — check trade price")
+}
+
+/// Reconciles probabilistic Jev triage verdicts with deterministic local Craft Intel signals.
+pub fn reconcile_jev_triage_with_local_intel(
+    check: ActiveCheck,
+    move res: vein_trade.JevTriageResult,
+) -> vein_trade.JevTriageResult {
+    apply_extra_socket_jev_floor(check.craft_intel.extra_sockets, mut res)
+    let .Some(sig) = check.craft_intel.base_signal else { return res }
+    let modifiable = !check.item.flags.corrupted && !check.item.flags.mirrored && !check.item.flags.unmodifiable
+    match sig.kind {
+        .ChancingTarget => {
+            if !modifiable || !(check.item.rarity is .Some(.Normal)) { return res }
+            let changed = false
+            if res.craft_action == "vendor"
+                || res.craft_action == ""
+                || vein_trade.is_rare_only_craft_action(res.craft_action) {
+                res.craft_action = "chance_orb"
+                res.craft_target = "none"
+                changed = true
+            }
+            if res.sellable_prob < 0.72 {
+                res.sellable_prob = 0.72
+                changed = true
+            }
+            if res.worth_crafting_prob < 0.75 {
+                res.worth_crafting_prob = 0.75
+                changed = true
+            }
+            if res.value_score < 1.0 {
+                res.value_score = 1.0
+                res.value_label = vein_trade.jev_value_tier_label(res.value_score)
+                changed = true
+            }
+            if res.archetype == "vendor" || res.archetype == "" {
+                res.archetype = "craft_base"
+                changed = true
+            }
+            if changed {
+                append_jev_guardrail_note(mut res, "local chancing override")
+            }
+        }
+        .AvoidBase => {
+            if res.worth_crafting_prob > 0.25 {
+                res.worth_crafting_prob = 0.25
+                append_jev_guardrail_note(mut res, "avoid_base cap")
+            }
+        }
+        .CraftBase => {}
+    }
+    res
+}
+
+/// Stores `state` on `a`, reconciles it with local craft intel, and applies per-modifier Jev ratings.
 pub fn ActiveCheck.apply_ai_triage(mut a: ActiveCheck, state: AiTriageState) {
-    a.ai_triage = state.clone()
+    let next_state: AiTriageState = match state {
+        .Ready { triage } => .Ready { triage: reconcile_jev_triage_with_local_intel(a, triage.clone()) }
+        other => other.clone()
+    }
+    a.ai_triage = next_state
     if a.ai_triage is .Ready { triage } {
         for i in 0..triage.mod_ratings.len() {
             let r = triage.mod_ratings[i]
@@ -132,6 +364,9 @@ pub fn ActiveCheck.apply_ai_triage(mut a: ActiveCheck, state: AiTriageState) {
 
 /// Selects `.Key` modifiers and deselects `.Dead` modifiers without touching `.Exclude` or unmatched rows.
 pub fn ActiveCheck.apply_ai_mod_picks(mut a: ActiveCheck) -> u64 {
+    if a.item.rarity is .Some(.Normal) {
+        return 0
+    }
     let changed: u64 = 0
     for i in 0..a.mods.len() {
         let m = a.mods[i]
@@ -161,8 +396,104 @@ pub fn ActiveCheck.apply_ai_mod_picks(mut a: ActiveCheck) -> u64 {
     changed
 }
 
+priv fn is_roll_range_byte(b: u8) -> bool {
+    (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '+' || b == '%' || b == ' '
+}
+
+priv fn strip_roll_range_parens(text: str) -> str {
+    let raw: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '(' {
+            let j = i + 1
+            let all_num = j < raw.len()
+            while j < raw.len() && raw[j] != ')' {
+                if !is_roll_range_byte(raw[j]) { all_num = false }
+                j += 1
+            }
+            if all_num && j < raw.len() && raw[j] == ')' {
+                i = j + 1
+                continue
+            }
+        }
+        out.push_byte(raw[i])
+        i += 1
+    }
+    ((try out.to_str()).ok() ?? text.clone()).trim().clone()
+}
+
+priv fn collect_key_mod_labels(check: ActiveCheck, triage: vein_trade.JevTriageResult) -> str {
+    let out = ""
+    let count: u64 = 0
+    for i in 0..triage.mod_ratings.len() {
+        if count >= 2 { break }
+        let r = triage.mod_ratings[i]
+        if !(r.verdict is .Key) || r.row_index >= check.mods.len() { continue }
+        if count > 0 { out.push(" + ") }
+        let clean = strip_roll_range_parens(check.mods[r.row_index].text.trim())
+        out.push(clip_line(clean, 48))
+        count += 1
+    }
+    out
+}
+
+priv fn synthesize_chancing_note(sig: BaseSignal, div_rate: f64) -> str {
+    let target = if sig.target_unique != "" { sig.target_unique.clone() } else { "chase Unique" }
+    let tp_txt = match sig.target_price_ex {
+        .Some(tp) => " (${format_ex_or_div(tp, div_rate)})"
+        .None => ""
+    }
+    let orb_txt = match sig.currency_price_ex {
+        .Some(cp) => " (${format_ex_or_div(cp, div_rate)})"
+        .None => ""
+    }
+    "Normal base for $target$tp_txt — Orb of Chance$orb_txt or sell."
+}
+
+/// Synthesizes a concise 1-line deterministic "Why + Next Step" explanation for beginners.
+pub fn synthesize_advisor_note(
+    check: ActiveCheck,
+    triage_opt: Option<vein_trade.JevTriageResult>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> str {
+    let ci = check.craft_intel
+    let div_rate = econ_div_rate(economy)
+    if ci.base_signal is .Some(sig) {
+        if sig.kind is .ChancingTarget { return synthesize_chancing_note(sig, div_rate) }
+        if sig.kind is .AvoidBase { return sig.detail.clone() }
+    }
+    if ci.extra_sockets > 0u32 && ci.extra_socket_note != "" {
+        return ci.extra_socket_note.clone()
+    }
+    if triage_opt is .Some(triage) {
+        let keys = collect_key_mod_labels(check, triage)
+        let arch = vein_trade.jev_archetype_label(triage.archetype)
+        if keys != "" {
+            return if arch != "" { "Key: $keys · $arch" } else { "Key: $keys" }
+        }
+        if triage.craft_action == "vendor" && !ci.anti_patterns.is_empty() {
+            return ci.anti_patterns[0].summary.clone()
+        }
+        if triage.craft_action == "vendor" {
+            return "Weak/mismatched modifiers and no profitable craft path — vendor or disenchant."
+        }
+        if arch != "" {
+            return arch
+        }
+    }
+    if !ci.pivot_alerts.is_empty() { return ci.pivot_alerts[0].clone() }
+    if !ci.anti_patterns.is_empty() { return ci.anti_patterns[0].summary.clone() }
+    if ci.ilvl_gate_warning is .Some(iw) { return iw.clone() }
+    if ci.base_signal is .Some(sig) { return sig.detail.clone() }
+    ci.headline.clone()
+}
+
 /// Returns `true` when applying Jev's modifier ratings would change at least one toggleable filter row.
 pub fn ActiveCheck.has_unapplied_ai_picks(a: ActiveCheck) -> bool {
+    if a.item.rarity is .Some(.Normal) {
+        return false
+    }
     for i in 0..a.mods.len() {
         let m = a.mods[i]
         if m.stat_id.is_none() || m.mode is .Exclude {

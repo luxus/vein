@@ -1,0 +1,188 @@
+namespace vein_core
+
+priv const TEST_MOD_POOLS_JSON: str = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "classes": {
+    "Amulet": {
+      "prefixes": [
+        {
+          "group": "BaseSpirit",
+          "stat_ids": ["explicit.stat_3981240776"],
+          "weight_source": "uniform",
+          "tiers": [
+            { "tier": 1, "min_ilvl": 54, "weight": 1000 },
+            { "tier": 2, "min_ilvl": 46, "weight": 1000 }
+          ]
+        },
+        {
+          "group": "IncreasedLife",
+          "stat_ids": ["explicit.stat_3299347043"],
+          "weight_source": "uniform",
+          "tiers": [
+            { "tier": 1, "min_ilvl": 60, "weight": 1000 }
+          ]
+        }
+      ],
+      "suffixes": [
+        {
+          "group": "IncreaseSocketedGemLevel",
+          "stat_ids": ["explicit.stat_9187492"],
+          "weight_source": "uniform",
+          "tiers": [
+            { "tier": 1, "min_ilvl": 75, "weight": 1000 }
+          ]
+        },
+        {
+          "group": "IncreaseSocketedGemLevel",
+          "stat_ids": ["explicit.stat_124131830"],
+          "weight_source": "uniform",
+          "tiers": [
+            { "tier": 1, "min_ilvl": 75, "weight": 1000 }
+          ]
+        },
+        {
+          "group": "FireResistance",
+          "stat_ids": ["explicit.stat_3372524247"],
+          "weight_source": "uniform",
+          "tiers": [
+            { "tier": 1, "min_ilvl": 82, "weight": 1000 }
+          ]
+        }
+      ]
+    }
+  }
+}
+"""
+
+priv const TEST_WEIGHTS_OVERRIDES_JSON: str = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "overrides": [
+    {
+      "item_class": "Amulet",
+      "stat_id": "explicit.stat_3981240776",
+      "tier_weights": { "1": 250, "2": 400 },
+      "default_weight": 500,
+      "source": "unit-test"
+    },
+    {
+      "item_class": "*",
+      "stat_id": "explicit.stat_9187492",
+      "tier_weights": { "1": 100 },
+      "default_weight": 200,
+      "source": "unit-test"
+    }
+  ]
+}
+"""
+
+test "mod pools apply weight overrides and enforce ilvl T1 gate" {
+    let .Ok(db) = load_mod_pools_json(std.bytes.of_str(TEST_MOD_POOLS_JSON)) else {
+        assert false
+        return
+    }
+    let .Ok(applied) = apply_weight_overrides_json(mut db, std.bytes.of_str(TEST_WEIGHTS_OVERRIDES_JSON)) else {
+        assert false
+        return
+    }
+    assert applied == 2
+
+    let .Some(sp) = db.mod_rarity("Amulet", "explicit.stat_3981240776", 82u32, .Some(1u32)) else {
+        assert false
+        return
+    }
+    assert sp.weight_verified
+    assert sp.mod_weight == 250
+    assert sp.is_rare_chase
+    assert sp.can_roll_t1
+
+    let .Some(fire_low) = db.mod_rarity("Amulet", "explicit.stat_3372524247", 75u32, .None) else {
+        assert false
+        return
+    }
+    assert !fire_low.can_roll_t1
+    assert fire_low.best_tier_min_ilvl == 82u32
+}
+
+test "open_slot_hit_odds excludes blocked mod groups sharing group name" {
+    let .Ok(db) = load_mod_pools_json(std.bytes.of_str(TEST_MOD_POOLS_JSON)) else {
+        assert false
+        return
+    }
+    let blocked: Vec<str> = ["explicit.stat_9187492"]
+    let targets: Vec<str> = ["explicit.stat_124131830"]
+    let .Some(odds) = db.open_slot_hit_odds("Amulet", false, 82u32, blocked, targets) else {
+        assert false
+        return
+    }
+    // Spell skills shares `IncreaseSocketedGemLevel` with Melee skills, so it must be blocked.
+    assert odds.target_weight == 0
+    assert odds.hit_prob == 0.0
+}
+
+test "live crafting_knowledge, mod_pools, weights_overrides, and neversink_bases load cleanly" {
+    // Paths relative to blood/ so this works in nix build path:.#default where src = ./blood.
+    provide { std.sys.SystemFs } {
+        let .Ok(ck_bytes) = (try std.sys.Fs.read_regular_bounded("vein_app/data/crafting_knowledge.json", 2 * 1024 * 1024)) else {
+            assert false
+            return
+        }
+        let .Ok(ck) = load_crafting_knowledge_json(ck_bytes.view_of()) else {
+            assert false
+            return
+        }
+        assert ck.recipes.len() >= 5
+        assert ck.lookup_special_base("Heavy Belt").len() >= 1
+        assert ck.lookup_popular_mod("Amulet", "explicit.stat_3981240776") is .Some(pm) && pm.confirmations == 2u32
+
+        let .Ok(mp_bytes) = (try std.sys.Fs.read_regular_bounded("vein_app/data/mod_pools.json", 4 * 1024 * 1024)) else {
+            assert false
+            return
+        }
+        let .Ok(mp) = load_mod_pools_json(mp_bytes.view_of()) else {
+            assert false
+            return
+        }
+        let .Ok(ov_bytes) = (try std.sys.Fs.read_regular_bounded("vein_app/data/weights_overrides.json", 512 * 1024)) else {
+            assert false
+            return
+        }
+        let .Ok(applied) = apply_weight_overrides_json(mut mp, ov_bytes.view_of()) else {
+            assert false
+            return
+        }
+        // Fail-closed live file may intentionally carry 0 overrides until verified weights are imported.
+        let _ = applied
+
+        let .Ok(ns_bytes) = (try std.sys.Fs.read_regular_bounded("vein_app/data/neversink_bases.json", 1024 * 1024)) else {
+            assert false
+            return
+        }
+        let .Ok(ns) = load_neversink_bases_json(ns_bytes.view_of()) else {
+            assert false
+            return
+        }
+        assert ns.bases.get_view("heavy belt") is .Some(hb) && hb.label == "Chancing Base"
+
+        let .Ok(ct_bytes) = (try std.sys.Fs.read_regular_bounded("vein_app/data/craft_tools.json", 2 * 1024 * 1024)) else {
+            assert false
+            return
+        }
+        let .Ok(ct) = load_craft_tools_json(ct_bytes.view_of()) else {
+            assert false
+            return
+        }
+        assert ct.lookup_tool("Omen of Whittling").is_some()
+        assert ct.lookup_tool("Fracturing Orb").is_some()
+        assert ct.lookup_tool("Orb of Chance").is_some()
+        assert ct.lookup_tool("Essence of the Breach").is_some()
+        let (lp, ls) = ct.max_slots_for_base("Lament Amulet")
+        assert lp == 2u32 && ls == 3u32
+        let (gp, gs) = ct.max_slots_for_base("Gold Amulet")
+        assert gp == 3u32 && gs == 3u32
+    }
+}

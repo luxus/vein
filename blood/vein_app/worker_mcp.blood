@@ -88,7 +88,7 @@ priv fn mcp_serve_one_round(
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
     mut cfg: McpServerConfig,
-) -> bool needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) -> bool needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     if !cfg.enabled {
         mcp_emit_status(ev_tx, wake_tok, false, "", "Stopped", "")
         return mcp_wait_next_cmd(mcp_rx, mut cfg)
@@ -119,7 +119,7 @@ priv fn mcp_serve_one_round(
         target.addr,
         cfg.auth_token.clone(),
         150u64,
-        |_ms: u64| -> http.TickAction { mcp_drain_pending_cmds(mcp_rx, mut cfg, mut saw_cmd, mut should_exit) },
+        { _ms => mcp_drain_pending_cmds(mcp_rx, mut cfg, mut saw_cmd, mut should_exit) },
     )
     if (try std.sys.Net.close(move listener)) is .Err(close_err) {
         let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP listener close failed: ${std.text.show(close_err)}" })
@@ -144,7 +144,7 @@ pub fn run_mcp_worker_loop(
     init_bind: str,
     init_port: u16,
     init_token: Option<str>,
-) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     let cfg = McpServerConfig {
         enabled: init_enabled
         bind: init_bind.clone()

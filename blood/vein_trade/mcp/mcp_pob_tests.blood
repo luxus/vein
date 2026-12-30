@@ -227,7 +227,7 @@ test "handle_mcp_request_line scans TempDir PoB2 builds and filters slots" {
                 let code_reply = dispatch_mcp_request_line(code_req, empty_wf)
                 assert code_reply is .Some(s) && s.contains("Ventor's Gamble")
 
-                let _ = try std.r#test.TempDir.close(move dir)
+                (try std.r#test.TempDir.close(move dir)).ok() ?? ()
             }
             .Err(_) => assert false
         }

@@ -150,6 +150,21 @@ priv fn apply_travel_hideout(mut model: Model, index: u64) {
     }
 }
 
+priv fn apply_travel_selected_listing(mut model: Model) {
+    if !(model.screen is .Popup) { return }
+    let .Active { check } = model.phase else { return }
+    match check.outcome {
+        .Results { result } if !result.listings.is_empty() => {
+            let raw_idx = model.popup_hovered_listing ?? model.popup_listing_cursor
+            let idx = if raw_idx < result.listings.len() { raw_idx } else { 0u64 }
+            apply_travel_hideout(mut model, idx)
+        }
+        _ => {
+            model.toast = "Search first to travel to a hideout"
+        }
+    }
+}
+
 priv fn apply_adjust_active_mod_roll(mut model: Model, delta_pct: f64) {
     if !(model.screen is .Popup) || model.popup_focus_pane != 0u8 { return }
     let .Active { check } = model.phase else { return }
@@ -265,6 +280,7 @@ priv fn apply_popup_select_history(mut model: Model, id: u64) {
             model.popup_hovered_listing = .None
             model.popup_listing_cursor = 0
             model.popup_mod_cursor = 0
+            model.popup_show_details = !model.settings.compact_popup_default
             model.screen = .Popup
             model.phase = .Active { check: model.check_history[i].check.clone() }
             break
@@ -293,10 +309,10 @@ priv fn apply_popup_request_triage(mut model: Model) {
         let next = check.clone()
         next.ai_triage = .Loading
         model.ai_request_seq += 1
-        let input = vein_overlay.build_jev_triage_input(next)
+        let input = vein_overlay.build_jev_triage_input_with_context(next, model.crafting_knowledge, model.economy_snapshot)
         let endpoint_url = model.settings.ai_triage_url.clone()
         let model_name = model.settings.ai_triage_model.clone()
-        let cache_key = "$endpoint_url\n$model_name\n${next.league}\n${next.raw_text}"
+        let cache_key = "$endpoint_url\n$model_name\n${model.economy_rev}\n${next.league}\n${next.raw_text}"
         model.pending_effects.push(.RequestAiTriage {
             input
             url: endpoint_url
@@ -358,6 +374,12 @@ priv fn apply_popup_action_msg(move model: Model, move msg: Msg) -> Model {
         .RequestMlEstimate => apply_popup_request_ml(mut model)
         .RequestAiTriage => apply_popup_request_triage(mut model)
         .ApplyAiModPicks => apply_popup_ai_mod_picks(mut model)
+        .CopyCraftPrompt => {
+            if model.phase is .Active { check } {
+                let prompt = vein_overlay.build_llm_craft_prompt(check, model.crafting_knowledge, model.mod_pools, model.craft_tools, model.economy_snapshot)
+                model.pending_effects.push(.CopyText { text: prompt, toast: "Craft prompt copied" })
+            }
+        }
         .OpenAiSettings => {
             model.screen = .Settings
             model.settings_tab = .AiMcp
@@ -384,6 +406,7 @@ priv fn apply_popup_action_msg(move model: Model, move msg: Msg) -> Model {
             }
         }
         .TravelHideout(index) => apply_travel_hideout(mut model, index)
+        .TravelSelectedListing => apply_travel_selected_listing(mut model)
         .DismissWhisper => apply_popup_dismiss_whisper(mut model)
         .CopyWhisperReply(reply) => model.pending_effects.push(.CopyText { text: reply, toast: "Reply copied" })
         .InjectWhisperReply(label, reply) => model.pending_effects.push(.InjectChat { text: reply, label: "Whisper: $label", submit: true })
@@ -443,6 +466,7 @@ pub fn apply(move model: Model, move msg: Msg) -> Model {
         .ToggleMatchSpirit => apply_popup_item_flag_msg(mut model, .ToggleMatchSpirit)
         .SetRarity(r) => apply_popup_item_flag_msg(mut model, .SetRarity(r))
         .ToggleExactValues => apply_popup_item_flag_msg(mut model, .ToggleExactValues)
+        .TogglePopupDetails => model.popup_show_details = !model.popup_show_details
         .ToggleNumeric(k) => apply_popup_numeric_msg(mut model, .ToggleNumeric(k))
         .SetNumericMin(k, t) => apply_popup_numeric_msg(mut model, .SetNumericMin(k, t))
         .SetNumericMax(k, t) => apply_popup_numeric_msg(mut model, .SetNumericMax(k, t))

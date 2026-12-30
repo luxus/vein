@@ -175,7 +175,20 @@ int32_t vein_platform_wake_close(uint64_t tok) {
 extern void blood_linux_suspend_active_gpu(void) __attribute__((weak));
 extern int32_t blood_linux_arm_gpu_suspend_snapshot(void) __attribute__((weak));
 extern void blood_linux_trim_gpu_scratch(void) __attribute__((weak));
+extern void blood_linux_set_wayland_display_override(const char *name) __attribute__((weak));
 #endif
+
+int32_t vein_platform_set_wayland_display_override(const char *name) {
+#if defined(__linux__)
+    if (blood_linux_set_wayland_display_override) {
+        blood_linux_set_wayland_display_override(name);
+        return 1;
+    }
+#else
+    (void)name;
+#endif
+    return 0;
+}
 
 int32_t vein_platform_suspend_idle_gpu(void) {
 #if defined(__linux__)

@@ -9,27 +9,15 @@ Package {
         Dep { name: "abi" },
         Dep {
             name: "color"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/color"
-            }
+            source: .Blood
         }
         Dep {
             name: "gpu"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/gpu"
-            }
+            source: .Blood
         }
         Dep {
             name: "motion"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/motion"
-            }
+            source: .Blood
         }
         Dep { name: "ui.authority" },
         Dep { name: "ui.doc" },

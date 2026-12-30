@@ -162,6 +162,13 @@ int vein_platform_uinput_writable(void) { return -1; }
 int vein_platform_uinput_open(void) { return -1; }
 int vein_platform_uinput_emit(int fd, int keycode, int pressed) { (void)fd; (void)keycode; (void)pressed; return -1; }
 void vein_platform_uinput_close(int fd) { (void)fd; }
+int64_t vein_platform_ei_open(const char *socket_path) { (void)socket_path; return 0; }
+int32_t vein_platform_ei_emit(int64_t handle, int32_t keycode, int32_t pressed) {
+    (void)handle; (void)keycode; (void)pressed;
+    return -1;
+}
+void vein_platform_ei_close(int64_t handle) { (void)handle; }
+int32_t vein_platform_set_wayland_display_override(const char *name) { (void)name; return 0; }
 int vein_platform_evdev_count_keyboards(void) { return 0; }
 int vein_platform_evdev_open_all(int32_t *fds_out, size_t cap) { (void)fds_out; (void)cap; return 0; }
 int vein_platform_evdev_poll(const int32_t *fds, size_t count, int32_t *out_code, int32_t *out_value) {
@@ -175,6 +182,10 @@ int vein_platform_evdev_poll_wheel(const int32_t *fds, size_t count, int32_t *ou
     return 0;
 }
 int vein_platform_evdev_open_gamepads(int32_t *fds_out, size_t max_fds) { (void)fds_out; (void)max_fds; return 0; }
+int vein_platform_evdev_gamepad_grab(const int32_t *fds, size_t count, int32_t grab) {
+    (void)fds; (void)count; (void)grab;
+    return 0;
+}
 int vein_platform_evdev_gamepad_abs_info(int32_t fd, int32_t axis_code, int32_t *out_min, int32_t *out_max) {
     (void)fd; (void)axis_code; (void)out_min; (void)out_max;
     return -1;

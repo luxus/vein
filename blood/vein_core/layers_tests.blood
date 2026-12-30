@@ -305,3 +305,25 @@ Show # vowel hack
     assert plan.chase_mod_indices.len() == 1 && plan.chase_mod_indices[0]
     assert plan.selected_indices.len() == 1 && plan.selected_indices[0]
 }
+
+test "loot filter recognizes [0301] chancing bases and item_db maps uniques_for_base" {
+    let filter_txt = """
+#   [0301] Crafting and Chancing Bases
+Show # %D7 $$type->chancing $$tier->chancea !itemproperty_achancing
+\tRarity Normal
+\tBaseType == "Heavy Belt" "Utility Belt"
+"""
+    let profile = parse_loot_filter(filter_txt, "ns.filter")
+    assert profile.bases.get_view("heavy belt") is .Some(hb) && hb.label == "Chancing Base" && hb.tier_rank == 1u8
+
+    let ndjson = """
+{"n":"Heavy Belt","ns":"I","c":"Belt"}
+{"n":"Headhunter","ns":"U","u":"Heavy Belt"}
+"""
+    let .Some(idb) = load_item_database(std.bytes.of_str(ndjson)) else {
+        assert false
+        return
+    }
+    let uniques = idb.uniques_for_base("Heavy Belt")
+    assert uniques.len() == 1 && uniques[0] == "Headhunter"
+}

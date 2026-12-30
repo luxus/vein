@@ -220,20 +220,23 @@ priv fn render_economy_row(
         || vein_core.ascii_lower_str(entry.category).starts_with("unique")
     let (price_val, price_cur) = resolve_display_price(entry, model.item_search.primary_currency)
     let price_str = vein_overlay.format_amount(price_val)
-    let icon_opt: Option<ui.ImageId> = match entry.icon_url {
+    let icon_opt: Option<(ui.ImageId, str)> = match entry.icon_url {
         .Some(url) => match model.icons.get(url) {
-            .Some(img_id) => .Some(img_id)
-            .None => model.icons.currency_image(entry.name)
+            .Some(img_id) => .Some((img_id, url.clone()))
+            .None => model.icons.currency_image_with_key(entry.name)
         }
-        .None => model.icons.currency_image(entry.name)
+        .None => model.icons.currency_image_with_key(entry.name)
     }
     let row_st = interactive_row_style_padded(mut v, p, focused, ui.Insets.xy(12.0, 7.0))
 
     // Exact 46pt height (+ 1pt divider = 47pt stride) preserved for scroll_follow.blood.
     v.row("erow", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
-        // Icon (24x24)
-        if icon_opt is .Some(img_id) {
-            v.image("ic_img", ui.Size { w: 24.0, h: 24.0 }, img_id)
+        // Icon (contain-fitted inside 24x24)
+        if icon_opt is .Some((img_id, icon_key)) {
+            let ic_sz = model.icons.fit_size(icon_key, 24.0, 24.0)
+            v.row("ic_wrap", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.image("ic_img", ic_sz, img_id)
+            }
         } else {
             let dot_fill = if is_unique {
                 color_alpha(preview_palette().unique_accent, 0.25)

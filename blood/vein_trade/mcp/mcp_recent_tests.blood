@@ -1,7 +1,7 @@
 namespace vein_trade
 
 test "mcp_recent_checks_query_db handles empty memory sqlite cleanly" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Random.Fixed } {
         provide { sql.sqlite.Memory } {
             let res = mcp_recent_checks_query_db("", "", "", 10, true, ":memory:")
             assert res is .Ok(text) && text.contains("\"count\":0") && text.contains("recent_checks table not created yet")
@@ -47,7 +47,7 @@ test "handle_mcp_request_line queries recent_checks sqlite with filters and miss
                     && !s.contains("Gold Ring")
                     && !s.contains("raw_text")
 
-                let _ = try std.r#test.TempDir.close(move dir)
+                (try std.r#test.TempDir.close(move dir)).ok() ?? ()
             }
             .Err(_) => assert false
         }

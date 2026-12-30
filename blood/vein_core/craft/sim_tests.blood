@@ -1,0 +1,228 @@
+namespace vein_core
+
+priv const SIM_MOD_POOLS_JSON: str = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "classes": {
+    "Amulet": {
+      "prefixes": [
+        {
+          "group": "IncreasedLife",
+          "stat_ids": ["explicit.stat_3299347043"],
+          "tags": ["life", "resource"],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 60, "weight": 1000 } ]
+        },
+        {
+          "group": "BaseSpirit",
+          "stat_ids": ["explicit.stat_3981240776"],
+          "tags": ["spirit"],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 54, "weight": 1000 } ]
+        },
+        {
+          "group": "MaxQuality",
+          "stat_ids": ["explicit.stat_2039822488"],
+          "tags": [],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 1, "weight": 1000 } ]
+        }
+      ],
+      "suffixes": [
+        {
+          "group": "IncreaseSocketedGemLevel",
+          "stat_ids": ["explicit.stat_9187492"],
+          "tags": ["gem", "attack"],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 75, "weight": 1000 } ]
+        },
+        {
+          "group": "IncreaseSocketedGemLevel",
+          "stat_ids": ["explicit.stat_124131830"],
+          "tags": ["gem", "caster"],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 75, "weight": 1000 } ]
+        },
+        {
+          "group": "FireResistance",
+          "stat_ids": ["explicit.stat_3372524247"],
+          "tags": ["fire", "elemental", "resistance"],
+          "weight_source": "uniform",
+          "tiers": [ { "tier": 1, "min_ilvl": 82, "weight": 1000 } ]
+        }
+      ]
+    }
+  }
+}
+"""
+
+priv const SIM_TOOLS_JSON: str = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "tools": [
+    {
+      "id": "FracturingOrb",
+      "name": "Fracturing Orb",
+      "category": "orb",
+      "drop_level": 1,
+      "description": "Fracture a random modifier on a rare item with at least 4 fracturable modifiers.",
+      "desc_sha256": "0123456789abcdef"
+    }
+  ],
+  "base_slot_overrides": [
+    { "base_type": "Lament Amulet", "max_prefixes": 2, "max_suffixes": 3, "note": "2P/3S" }
+  ]
+}
+"""
+
+test "simulate_craft_plan allows 3-prefix Gold Amulet and blocks Lament Amulet" {
+    let .Ok(mp) = load_mod_pools_json(std.bytes.of_str(SIM_MOD_POOLS_JSON)) else {
+        assert false
+        return
+    }
+    let .Ok(ct) = load_craft_tools_json(std.bytes.of_str(SIM_TOOLS_JSON)) else {
+        assert false
+        return
+    }
+    let start_mods: Vec<SimMod> = [
+        SimMod { stat_id: "explicit.stat_3299347043", group: "IncreasedLife", side: "prefix", tier: 1u32, min_ilvl: 60u32 },
+        SimMod { stat_id: "explicit.stat_3981240776", group: "BaseSpirit", side: "prefix", tier: 1u32, min_ilvl: 54u32 },
+    ]
+    let steps: Vec<SimStep> = [
+        SimStep { action: "exalt", currency: "Exalted Orb", omens: ["Omen of Sinistral Exaltation"], target_stat_id: "explicit.stat_2039822488", target_side: "prefix" },
+    ]
+    let gold = SimItemState { item_class: "Amulet", base_type: "Gold Amulet", rarity: "Rare", item_level: 82u32, mods: start_mods.clone() }
+    let gold_rep = simulate_craft_plan(gold, steps.view_of(), .Some(mp.clone()), .Some(ct.clone()))
+    assert gold_rep.overall_legal
+    assert gold_rep.max_prefixes == 3u32
+    assert gold_rep.final_prefixes == 3u32
+    assert gold_rep.steps[0].hit_prob is .None
+    assert !gold_rep.steps[0].weights_verified
+
+    let lament = SimItemState { item_class: "Amulet", base_type: "Lament Amulet", rarity: "Rare", item_level: 82u32, mods: start_mods }
+    let lament_rep = simulate_craft_plan(lament, steps.view_of(), .Some(mp), .Some(ct))
+    assert !lament_rep.overall_legal
+    assert lament_rep.max_prefixes == 2u32
+    assert lament_rep.steps[0].reason.contains("No open prefix slot")
+}
+
+test "simulate_craft_plan excludes desecrated mods from fracture pool" {
+    let steps: Vec<SimStep> = [ SimStep { action: "fracture", currency: "Fracturing Orb" } ]
+    let three_plus_desc = SimItemState {
+        item_class: "Amulet"
+        rarity: "Rare"
+        mods: [
+            SimMod { stat_id: "a", side: "prefix", min_ilvl: 50u32 },
+            SimMod { stat_id: "b", side: "prefix", min_ilvl: 50u32 },
+            SimMod { stat_id: "c", side: "suffix", min_ilvl: 50u32 },
+            SimMod { stat_id: "d", side: "suffix", min_ilvl: 50u32, desecrated: true },
+        ]
+    }
+    let bad = simulate_craft_plan(three_plus_desc, steps.view_of(), .None, .None)
+    assert !bad.overall_legal
+    assert bad.steps[0].reason.contains("have 3")
+
+    let four_plus_desc = SimItemState {
+        item_class: "Amulet"
+        rarity: "Rare"
+        mods: [
+            SimMod { stat_id: "a", side: "prefix", min_ilvl: 50u32 },
+            SimMod { stat_id: "b", side: "prefix", min_ilvl: 50u32 },
+            SimMod { stat_id: "c", side: "suffix", min_ilvl: 50u32 },
+            SimMod { stat_id: "e", side: "suffix", min_ilvl: 50u32 },
+            SimMod { stat_id: "d", side: "suffix", min_ilvl: 50u32, desecrated: true },
+        ]
+    }
+    let ok = simulate_craft_plan(four_plus_desc, steps.view_of(), .None, .None)
+    assert ok.overall_legal
+    assert ok.steps[0].hit_prob is .Some(p) && std.f64.abs(p - 0.25) < 0.001
+}
+
+test "simulate_craft_plan enforces ilvl gate, group collision, and whittle target" {
+    let .Ok(mp) = load_mod_pools_json(std.bytes.of_str(SIM_MOD_POOLS_JSON)) else {
+        assert false
+        return
+    }
+    let low_ilvl = SimItemState { item_class: "Amulet", rarity: "Rare", item_level: 75u32 }
+    let fire_step: Vec<SimStep> = [
+        SimStep { action: "exalt", currency: "Exalted Orb", target_stat_id: "explicit.stat_3372524247", target_side: "suffix" },
+    ]
+    let ilvl_rep = simulate_craft_plan(low_ilvl, fire_step.view_of(), .Some(mp.clone()), .None)
+    assert !ilvl_rep.overall_legal
+    assert ilvl_rep.steps[0].reason.contains("iLvl 82+")
+
+    let has_melee = SimItemState {
+        item_class: "Amulet"
+        rarity: "Rare"
+        item_level: 82u32
+        mods: [
+            SimMod { stat_id: "explicit.stat_9187492", group: "IncreaseSocketedGemLevel", side: "suffix", min_ilvl: 75u32 },
+            SimMod { stat_id: "explicit.stat_low", group: "LowJunk", side: "prefix", min_ilvl: 12u32 },
+        ]
+    }
+    let spell_step: Vec<SimStep> = [
+        SimStep { action: "exalt", currency: "Exalted Orb", target_stat_id: "explicit.stat_124131830", target_side: "suffix" },
+    ]
+    let col_rep = simulate_craft_plan(has_melee, spell_step.view_of(), .Some(mp.clone()), .None)
+    assert !col_rep.overall_legal
+    assert col_rep.steps[0].reason.contains("IncreaseSocketedGemLevel")
+
+    let whittle_step: Vec<SimStep> = [ SimStep { action: "whittle", currency: "Chaos Orb", omens: ["Omen of Whittling"] } ]
+    let wh_rep = simulate_craft_plan(has_melee, whittle_step.view_of(), .Some(mp.clone()), .None)
+    assert wh_rep.overall_legal
+    assert wh_rep.steps[0].whittle_target_stat == .Some("explicit.stat_low")
+
+    let pool = query_craft_pool_summary(mp, "Amulet", 82u32, "suffix", "fire", 10u64)
+    assert pool.len() == 1 && pool[0].stat_id == "explicit.stat_3372524247" && pool[0].can_roll_t1 && !pool[0].weight_verified
+}
+
+test "query_craft_pool_summary matches human-readable text and desecrated pool" {
+    let json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "classes": {
+    "Amulet": {
+      "prefixes": [
+        { "group": "IncreasedLife", "stat_ids": ["explicit.stat_3299347043"], "text": "+# to maximum Life", "tags": ["life"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 60, "weight": 1000 } ] }
+      ],
+      "suffixes": [
+        { "group": "FireResistance", "stat_ids": ["explicit.stat_3372524247"], "text": "+#% to Fire Resistance", "tags": ["fire", "resistance"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 82, "weight": 1000 } ] }
+      ],
+      "desecrated_suffixes": [
+        { "group": "AbyssFire", "stat_ids": ["desecrated.stat_999"], "text": "Desecrated Fire Resistance", "tags": ["fire"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 70, "weight": 1000 } ] }
+      ]
+    }
+  }
+}
+"""
+    let .Ok(mp) = load_mod_pools_json(std.bytes.of_str(json)) else {
+        assert false
+        return
+    }
+    let by_text = query_craft_pool_summary(mp, "Amulet", 82u32, "suffix", "Fire Resistance", 10u64)
+    assert by_text.len() == 1 && by_text[0].text == "+#% to Fire Resistance"
+    let des = query_craft_pool_summary(mp, "Amulet", 82u32, "desecrated", "Fire", 10u64)
+    assert des.len() == 1 && des[0].side == "desecrated_suffix" && des[0].stat_id == "desecrated.stat_999"
+
+    let parsed = ParsedItem {
+        item_class: "Amulets"
+        category: .Some(.Amulet)
+        rarity: .Some(.Rare)
+        item_level: .Some(82u32)
+        modifiers: [
+            ParsedModifier { origin: .Explicit, stat_id: .Some("explicit.stat_3299347043"), tier: .Some(1u32) },
+            ParsedModifier { origin: .Fractured, stat_id: .Some("fractured.stat_3372524247"), tier: .Some(1u32) },
+            ParsedModifier { origin: .Implicit, stat_id: .Some("implicit.stat_1") },
+        ]
+    }
+    let sim_mods = resolve_parsed_mods_for_sim(parsed, .Some(mp))
+    assert sim_mods.len() == 2
+    assert sim_mods[0].group == "IncreasedLife" && sim_mods[0].side == "prefix" && sim_mods[0].min_ilvl == 60u32
+    assert sim_mods[1].group == "FireResistance" && sim_mods[1].side == "suffix" && sim_mods[1].fractured && sim_mods[1].min_ilvl == 82u32
+}

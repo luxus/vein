@@ -63,3 +63,190 @@ test "apply_ai_triage and apply_ai_mod_picks preserve excludes and unmatched row
     assert check.mods[3].mode is .Off
     assert !check.has_unapplied_ai_picks()
 }
+
+test "build_jev_triage_input_with_context injects live economy prefix and local intel" {
+    let check = make_test_triage_check()
+    check.filter_badge = .Some("Craft T1")
+    check.mods.push(ModFilterRow { origin: .Pseudo, text: "+38% total to Fire Resistance", mode: .Off })
+    check.craft_intel = LocalCraftIntel {
+        headline: "Craft Base"
+        headline_tone: 2u8
+        base_signal: .Some(BaseSignal { kind: .CraftBase, label: "Craft Base", detail: "Endgame ES boots" })
+    }
+    let econ = sample_econ_snapshot()
+    let input = build_jev_triage_input_with_context(check, .None, .Some(econ))
+    assert input.context_prefix.contains("T1 = highest/best tier")
+    assert input.context_prefix.contains("1 Divine = 200ex")
+    assert input.context_prefix.contains("Fracturing Orb=4.0d")
+    assert input.local_intel_summary.contains("Pseudos: +38% total to Fire Resistance")
+    assert input.local_intel_summary.contains("LootFilter: Craft T1")
+    assert input.local_intel_summary.contains("BaseSignal [Craft Base]")
+
+    let rendered = vein_trade.format_jev_item_state(input)
+    assert rendered.starts_with("PoE 2 Patch 1.0 Context")
+    assert rendered.contains("Modifiers (T1 = highest/best tier):")
+    assert rendered.contains("Vein Local Intel:")
+}
+
+test "Normal chancing base skips implicit mods and reconciles bad Jev vendor verdict" {
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Belts", category: .Some(.Belt), rarity: .Some(.Normal), base_type: .Some("Heavy Belt"), item_level: .Some(54u32) }
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [
+            ModFilterRow { origin: .Implicit, stat_id: .Some("implicit.stat_1"), text: "25% increased Stun Threshold", mode: .Off },
+        ]
+        craft_intel: LocalCraftIntel {
+            base_signal: .Some(BaseSignal {
+                kind: .ChancingTarget
+                label: "Chancing"
+                detail: "Chance → Headhunter (283.1d)"
+                target_unique: "Headhunter"
+                currency: "Orb of Chance"
+            })
+            headline: "Chance → Headhunter (283.1d)"
+            headline_tone: 1u8
+        }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let input = build_jev_triage_input_with_context(check, .None, .None)
+    assert input.mods.is_empty()
+    let rendered = vein_trade.format_jev_item_state(input)
+    assert rendered.contains("Affixes: 0 (Normal base item)")
+    assert rendered.contains("DO NOT VENDOR")
+
+    let bad_jev = vein_trade.JevTriageResult {
+        sellable_prob: 0.58
+        value_score: 0.8
+        value_label: "Cheap"
+        archetype: "vendor"
+        worth_crafting_prob: 0.20
+        craft_action: "vendor"
+        craft_target: "life_es_def"
+        mod_ratings: [
+            vein_trade.JevModRating { row_index: 0, verdict: .Key, confidence: 0.9 },
+        ]
+    }
+    check.apply_ai_triage(.Ready { triage: bad_jev })
+    assert !check.has_unapplied_ai_picks()
+    match check.ai_triage {
+        .Ready { triage } => {
+            assert triage.sellable_prob >= 0.72
+            assert triage.worth_crafting_prob >= 0.75
+            assert triage.craft_action == "chance_orb"
+            assert triage.craft_target == "none"
+            assert triage.archetype == "craft_base"
+            assert triage.value_score >= 1.0
+        }
+        _ => assert false
+    }
+}
+
+test "Magic Heavy Belt never receives chance_orb and records guardrail provenance" {
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Belts"
+            category: .Some(.Belt)
+            rarity: .Some(.Magic)
+            name: .Some("Inspiring Heavy Belt of Reveling")
+            base_type: .Some("Heavy Belt")
+            item_level: .Some(81u32)
+            prefix_count: .Some(1u32)
+            suffix_count: .Some(1u32)
+            has_advanced_mods: true
+        }
+        raw_text: "Item Class: Belts\nRarity: Magic\nInspiring Heavy Belt of Reveling\n--------\nItem Level: 81"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        craft_intel: LocalCraftIntel {
+            base_signal: .Some(BaseSignal {
+                kind: .ChancingTarget
+                label: "Chancing"
+                detail: "Chance → Headhunter (283.1d)"
+                target_unique: "Headhunter"
+                currency: "Orb of Chance"
+            })
+        }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let input = build_jev_triage_input_with_context(check, .None, .None)
+    assert input.context_prefix.contains("NO Orb of Scouring")
+    let bad_body = """
+{"model":"jev-1.16","usage":{"input_tokens":180,"output_tokens":6},"answers":{"sellable":{"type":"noul","noul":0.85},"value_tier":{"type":"score","score":2.0,"confidence":0.8,"legend":{},"probabilities":{}},"worth_crafting":{"type":"noul","noul":0.82},"craft_action":{"type":"choice","choice":"chance_orb","confidence":0.91,"probabilities":{}},"craft_target":{"type":"choice","choice":"none","confidence":0.9,"probabilities":{}}}}
+"""
+    let .Ok(parsed) = vein_trade.parse_jev_triage_json(bad_body, input, 110u64) else {
+        assert false
+        return
+    }
+    check.apply_ai_triage(.Ready { triage: parsed })
+    match check.ai_triage {
+        .Ready { triage } => {
+            assert triage.craft_action != "chance_orb"
+            assert triage.craft_action == "sell_as_is"
+            assert triage.worth_crafting_prob <= 0.25
+            assert triage.guardrail_note.contains("blocked chance_orb on magic")
+        }
+        _ => assert false
+    }
+}
+
+test "extra-socket Blueflame Bracers qualifies base EconomyRef, lifts Jev verdict, and warns player" {
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Gloves"
+            category: .Some(.Gloves)
+            rarity: .Some(.Unique)
+            name: .Some("Blueflame Bracers")
+            base_type: .Some("Goldcast Cuffs")
+            item_level: .Some(71u32)
+            augment_sockets: .Some(2u32)
+            flags: vein_core.ItemFlags { corrupted: true }
+        }
+        raw_text: "Item Class: Gloves\nRarity: Unique\nBlueflame Bracers\nGoldcast Cuffs\n--------\nSockets: S S\n--------\nCorrupted"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        economy: .Some(vein_trade.EconomyEntry {
+            name: "Blueflame Bracers"
+            base_type: .Some("Goldcast Cuffs")
+            category: "UniqueArmour"
+            source: .PoeNinja
+            chaos_value: 0.2
+            exalted_value: 1.0
+            divine_value: 0.005
+        })
+        outcome: .ManualReady { browser_url: "" }
+    }
+    check.craft_intel = evaluate_local_craft_intel(check, .None, .None, .None, .None)
+    let input = build_jev_triage_input_with_context(check, .None, .None)
+    assert input.normal_sockets == 1u32
+    assert input.local_intel_summary.contains("ExtraSocketSignal:")
+    assert input.local_intel_summary.contains("NOT valid for this 2-socket item")
+    let rendered = vein_trade.format_jev_item_state(input)
+    assert rendered.contains("EXTRA OVER NORMAL CAP 1")
+
+    let low_jev = vein_trade.JevTriageResult {
+        sellable_prob: 0.59
+        value_score: 0.9
+        value_label: "Cheap"
+        archetype: "es_caster"
+        craft_action: "vendor"
+        modifiable: false
+    }
+    check.apply_ai_triage(.Ready { triage: low_jev })
+    match check.ai_triage {
+        .Ready { triage } => {
+            assert triage.sellable_prob >= 0.78
+            assert triage.value_score >= 1.6
+            assert triage.value_label == "Mid"
+            assert triage.craft_action == "sell_as_is"
+            assert triage.guardrail_note.contains("extra socket (+1 over cap)")
+            let note = synthesize_advisor_note(check, .Some(triage.clone()), .None)
+            assert note.contains("price-check with socket filter")
+        }
+        _ => assert false
+    }
+}

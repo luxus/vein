@@ -12,7 +12,7 @@ pub struct ProcStat {
     pub ppid: u32
 }
 
-/// Detected Gamescope compositor ancestor and optional inner XWayland `DISPLAY`.
+/// Detected Gamescope compositor ancestor and optional inner XWayland/Wayland/libei endpoints.
 @derive(Eq)
 pub struct GamescopeInfo {
     pub gamescope_pid: u32
@@ -20,6 +20,8 @@ pub struct GamescopeInfo {
     pub poe2_pid: Option<u32>
     /// True when Gamescope was launched with `--backend headless` (not nested inside Hyprland).
     pub headless: bool
+    pub wayland_display: Option<str> = .None
+    pub libei_socket: Option<str> = .None
 }
 
 /// Parses `/proc/<pid>/stat`, splitting on the final `)` so command names with
@@ -81,11 +83,14 @@ pub fn find_running_gamescope_poe2_in(proc_root: str) -> Option<GamescopeInfo> n
         }
         let (poe2_pid, inner_display) = find_poe2_descendant_display(proc_root, stats, pids.view_of(), pid)
         if poe2_pid.is_some() {
+            let (wayland_display, libei_socket) = find_gamescope_sockets(proc_root, stats, pids.view_of(), pid)
             return .Some(GamescopeInfo {
                 gamescope_pid: pid
                 inner_display: inner_display
                 poe2_pid: poe2_pid
                 headless: is_headless_gamescope(cmdline)
+                wayland_display: wayland_display
+                libei_socket: libei_socket
             })
         }
     }
@@ -247,10 +252,88 @@ priv fn read_proc_cmdline(proc_root: str, pid: u32) -> Option<str> needs { std.s
     if text.is_empty() { .None } else { .Some(text) }
 }
 
-priv fn read_proc_display(proc_root: str, pid: u32) -> Option<str> needs { std.sys.Fs } {
+priv fn is_host_wayland_socket_name(val: str) -> bool {
+    let trimmed = val.trim()
+    !trimmed.is_empty() && !trimmed.contains("/pressure-vessel/")
+}
+
+priv fn derive_wayland_from_ei(ei_sock: str) -> Option<str> {
+    if ei_sock.ends_with("-ei") && ei_sock.len() > 3 {
+        .Some(ei_sock[0..ei_sock.len() - 3].clone())
+    } else {
+        .None
+    }
+}
+
+priv fn probe_gamescope_pid_env(
+    proc_root: str,
+    pid: u32,
+    mut wl_disp: Option<str>,
+    mut ei_sock: Option<str>,
+) needs { std.sys.Fs } {
+    if wl_disp.is_none() {
+        if read_proc_environ_var_named(proc_root, pid, "GAMESCOPE_WAYLAND_DISPLAY") is .Some(w) && is_host_wayland_socket_name(w) {
+            wl_disp = .Some(w)
+        }
+    }
+    if ei_sock.is_none() {
+        if read_proc_environ_var_named(proc_root, pid, "LIBEI_SOCKET") is .Some(e) && !e.trim().is_empty() {
+            ei_sock = .Some(e)
+        }
+    }
+}
+
+priv fn find_gamescope_sockets(
+    proc_root: str,
+    stats: Map<u32, ProcStat>,
+    pids: [u32],
+    gamescope_pid: u32,
+) -> (Option<str>, Option<str>) needs { std.sys.Fs } {
+    let wl_disp: Option<str> = .None
+    let ei_sock: Option<str> = .None
+    for i in 0..pids.len() {
+        let pid = pids[i]
+        if pid == gamescope_pid || !is_descendant_of(stats, pid, gamescope_pid) {
+            continue
+        }
+        probe_gamescope_pid_env(proc_root, pid, mut wl_disp, mut ei_sock)
+        if wl_disp.is_some() && ei_sock.is_some() {
+            break
+        }
+    }
+    if wl_disp.is_none() {
+        if ei_sock.clone() is .Some(ei) {
+            wl_disp = derive_wayland_from_ei(ei)
+        }
+    }
+    (wl_disp, ei_sock)
+}
+
+/// Resolves a Wayland or libei socket name relative to `XDG_RUNTIME_DIR` unless already absolute.
+pub fn resolve_runtime_socket_path(sock: str) -> Option<str> needs { std.sys.Env } {
+    let trimmed = sock.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    if trimmed.starts_with("/") {
+        return .Some(trimmed.clone())
+    }
+    let .Some(rt) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return .None }
+    let rt_trimmed = rt.trim()
+    if rt_trimmed.is_empty() {
+        return .None
+    }
+    .Some(std.path.join(rt_trimmed, trimmed))
+}
+
+priv fn read_proc_environ_var_named(proc_root: str, pid: u32, key: str) -> Option<str> needs { std.sys.Fs } {
     let path = std.path.join(std.path.join(proc_root, "$pid"), "environ")
     let bytes = read_limited_bytes(path, MAX_ENVIRON_BYTES) ?? return .None
-    parse_proc_environ_var(bytes.view_of(), "DISPLAY")
+    parse_proc_environ_var(bytes.view_of(), key)
+}
+
+priv fn read_proc_display(proc_root: str, pid: u32) -> Option<str> needs { std.sys.Fs } {
+    read_proc_environ_var_named(proc_root, pid, "DISPLAY")
 }
 
 priv fn read_limited_bytes(path: str, limit: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {

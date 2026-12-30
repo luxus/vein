@@ -1,0 +1,333 @@
+namespace vein_core
+
+// Layer 3 runtime loader for validated `crafting_knowledge.json`.
+// Pure Blood (`caps: []` at parse time) with O(1) indexed lookups by base, class, and stat_id.
+
+pub struct CraftTargetMod {
+    pub stat_id: str = ""
+    pub priority: str = ""
+    pub min_tier: u32 = 0
+}
+
+pub struct CraftPivotBuild {
+    pub archetype: str = ""
+    pub mod_ids: Vec<str> = []
+    pub note: str = ""
+}
+
+pub struct CraftRecipe {
+    pub id: str = ""
+    pub title: str = ""
+    pub patch: str = ""
+    pub item_class: str = ""
+    pub archetypes: Vec<str> = []
+    pub base_types: Vec<str> = []
+    pub excluded_base_types: Vec<str> = []
+    pub required_socketables: Vec<str> = []
+    pub min_ilvl: u32 = 0
+    pub recommended_ilvl: u32 = 0
+    pub min_sockets: u32 = 0
+    pub fractured_mod_ids: Vec<str> = []
+    pub required_mod_ids: Vec<str> = []
+    pub target_mods: Vec<CraftTargetMod> = []
+    pub key_cost_drivers: Vec<str> = []
+    pub variance: str = ""
+    pub budget_tier: str = ""
+    pub pivot_builds: Vec<CraftPivotBuild> = []
+}
+
+pub struct PopularModRule {
+    pub item_class: str = ""
+    pub stat_id: str = ""
+    pub role: str = ""
+    pub confirmations: u32 = 0
+    pub note: str = ""
+}
+
+pub struct SpecialBaseRule {
+    pub base_type: str = ""
+    pub kind: str = ""
+    pub target_unique: str = ""
+    pub currency: str = ""
+    pub min_ilvl: u32 = 0
+    pub reason: str = ""
+}
+
+pub struct AntiPatternRule {
+    pub id: str = ""
+    pub rule_type: str = ""
+    pub item_class: str = ""
+    pub base_types: Vec<str> = []
+    pub currencies: Vec<str> = []
+    pub summary: str = ""
+}
+
+pub struct CraftMechanicRule {
+    pub id: str = ""
+    pub title: str = ""
+    pub patch: str = ""
+    pub currencies: Vec<str> = []
+    pub summary: str = ""
+}
+
+pub struct CraftingKnowledgeDb {
+    pub patch: str = ""
+    pub updated_at: str = ""
+    pub recipes: Vec<CraftRecipe> = []
+    pub popular_mods: Vec<PopularModRule> = []
+    pub special_bases: Vec<SpecialBaseRule> = []
+    pub anti_patterns: Vec<AntiPatternRule> = []
+    pub mechanics: Vec<CraftMechanicRule> = []
+    pub special_by_base: Map<str, Vec<u64>> = Map.new()
+    pub popular_by_key: Map<str, u64> = Map.new()
+    pub recipes_by_class: Map<str, Vec<u64>> = Map.new()
+}
+
+priv fn push_index_bucket(mut map: Map<str, Vec<u64>>, move key: str, idx: u64) {
+    if key == "" { return }
+    let bucket = map.remove(key.clone()) ?? []
+    bucket.push(idx)
+    map.insert(move key, move bucket)
+}
+
+priv fn parse_recipe_start(cur: std.json.Cursor, mut out: CraftRecipe) {
+    if !((try cur.kind()) is .Ok(.Object)) { return }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("min_ilvl") {
+            if (try f.value.as_u64()) is .Ok(v) { out.min_ilvl = v.to_u32() }
+        } else if f.key_eq("recommended_ilvl") {
+            if (try f.value.as_u64()) is .Ok(v) { out.recommended_ilvl = v.to_u32() }
+        } else if f.key_eq("min_sockets") {
+            if (try f.value.as_u64()) is .Ok(v) { out.min_sockets = v.to_u32() }
+        } else if f.key_eq("fractured_mod_ids") {
+            read_nonempty_strs(f.value, mut out.fractured_mod_ids)
+        } else if f.key_eq("required_mod_ids") {
+            read_nonempty_strs(f.value, mut out.required_mod_ids)
+        }
+    }
+}
+
+priv fn parse_recipe_targets(cur: std.json.Cursor, mut out: Vec<CraftTargetMod>) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let tm = CraftTargetMod {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("stat_id") { json_read_str(f.value, mut tm.stat_id) }
+            else if f.key_eq("priority") { json_read_str(f.value, mut tm.priority) }
+            else if f.key_eq("min_tier") {
+                if (try f.value.as_u64()) is .Ok(v) { tm.min_tier = v.to_u32() }
+            }
+        }
+        if tm.stat_id != "" { out.push(move tm) }
+    }
+}
+
+priv fn parse_recipe_cost_profile(cur: std.json.Cursor, mut out: CraftRecipe) {
+    if !((try cur.kind()) is .Ok(.Object)) { return }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("variance") { json_read_str(f.value, mut out.variance) }
+        else if f.key_eq("budget_tier") { json_read_str(f.value, mut out.budget_tier) }
+        else if f.key_eq("key_cost_drivers") { read_nonempty_strs(f.value, mut out.key_cost_drivers) }
+    }
+}
+
+priv fn parse_recipe_pivots(cur: std.json.Cursor, mut out: Vec<CraftPivotBuild>) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let pv = CraftPivotBuild {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("archetype") { json_read_str(f.value, mut pv.archetype) }
+            else if f.key_eq("note") { json_read_str(f.value, mut pv.note) }
+            else if f.key_eq("mod_ids") { read_nonempty_strs(f.value, mut pv.mod_ids) }
+        }
+        if !pv.mod_ids.is_empty() { out.push(move pv) }
+    }
+}
+
+priv fn parse_recipe_field(f: std.json.Field, mut r: CraftRecipe) {
+    if f.key_eq("id") { json_read_str(f.value, mut r.id) }
+    else if f.key_eq("title") { json_read_str(f.value, mut r.title) }
+    else if f.key_eq("patch") { json_read_str(f.value, mut r.patch) }
+    else if f.key_eq("item_class") { json_read_str(f.value, mut r.item_class) }
+    else if f.key_eq("archetypes") { read_nonempty_strs(f.value, mut r.archetypes) }
+    else if f.key_eq("base_types") { read_nonempty_strs(f.value, mut r.base_types) }
+    else if f.key_eq("excluded_base_types") { read_nonempty_strs(f.value, mut r.excluded_base_types) }
+    else if f.key_eq("required_socketables") { read_nonempty_strs(f.value, mut r.required_socketables) }
+    else if f.key_eq("start_state") { parse_recipe_start(f.value, mut r) }
+    else if f.key_eq("target_mods") { parse_recipe_targets(f.value, mut r.target_mods) }
+    else if f.key_eq("cost_profile") { parse_recipe_cost_profile(f.value, mut r) }
+    else if f.key_eq("pivot_builds") { parse_recipe_pivots(f.value, mut r.pivot_builds) }
+}
+
+priv fn parse_recipes_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let r = CraftRecipe {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            parse_recipe_field(f, mut r)
+        }
+        if r.id == "" || r.item_class == "" { continue }
+        let idx = db.recipes.len()
+        let cls_key = ascii_lower_str(r.item_class.trim())
+        db.recipes.push(move r)
+        push_index_bucket(mut db.recipes_by_class, cls_key, idx)
+    }
+}
+
+priv fn parse_popular_mods_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let pm = PopularModRule {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("item_class") { json_read_str(f.value, mut pm.item_class) }
+            else if f.key_eq("stat_id") { json_read_str(f.value, mut pm.stat_id) }
+            else if f.key_eq("role") { json_read_str(f.value, mut pm.role) }
+            else if f.key_eq("note") { json_read_str(f.value, mut pm.note) }
+            else if f.key_eq("confirmations") {
+                if (try f.value.as_u64()) is .Ok(v) { pm.confirmations = v.to_u32() }
+            }
+        }
+        if pm.item_class == "" || pm.stat_id == "" { continue }
+        let idx = db.popular_mods.len()
+        let key = "${ascii_lower_str(pm.item_class.trim())}|${pm.stat_id}"
+        db.popular_mods.push(move pm)
+        db.popular_by_key.insert(move key, idx)
+    }
+}
+
+priv fn parse_special_bases_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let sb = SpecialBaseRule {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("base_type") { json_read_str(f.value, mut sb.base_type) }
+            else if f.key_eq("kind") { json_read_str(f.value, mut sb.kind) }
+            else if f.key_eq("target_unique") { json_read_str(f.value, mut sb.target_unique) }
+            else if f.key_eq("currency") { json_read_str(f.value, mut sb.currency) }
+            else if f.key_eq("reason") { json_read_str(f.value, mut sb.reason) }
+            else if f.key_eq("min_ilvl") {
+                if (try f.value.as_u64()) is .Ok(v) { sb.min_ilvl = v.to_u32() }
+            }
+        }
+        if sb.base_type == "" || sb.kind == "" { continue }
+        let idx = db.special_bases.len()
+        let key = ascii_lower_str(sb.base_type.trim())
+        db.special_bases.push(move sb)
+        push_index_bucket(mut db.special_by_base, key, idx)
+    }
+}
+
+priv fn parse_anti_patterns_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let ap = AntiPatternRule {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("id") { json_read_str(f.value, mut ap.id) }
+            else if f.key_eq("rule_type") { json_read_str(f.value, mut ap.rule_type) }
+            else if f.key_eq("item_class") { json_read_str(f.value, mut ap.item_class) }
+            else if f.key_eq("base_types") { read_nonempty_strs(f.value, mut ap.base_types) }
+            else if f.key_eq("currencies") { read_nonempty_strs(f.value, mut ap.currencies) }
+            else if f.key_eq("summary") { json_read_str(f.value, mut ap.summary) }
+        }
+        if ap.id != "" && ap.summary != "" { db.anti_patterns.push(move ap) }
+    }
+}
+
+priv fn parse_mechanics_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let mr = CraftMechanicRule {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("id") { json_read_str(f.value, mut mr.id) }
+            else if f.key_eq("title") { json_read_str(f.value, mut mr.title) }
+            else if f.key_eq("patch") { json_read_str(f.value, mut mr.patch) }
+            else if f.key_eq("currencies") { read_nonempty_strs(f.value, mut mr.currencies) }
+            else if f.key_eq("summary") { json_read_str(f.value, mut mr.summary) }
+        }
+        if mr.id != "" && mr.summary != "" { db.mechanics.push(move mr) }
+    }
+}
+
+/// Parses `crafting_knowledge.json` into indexed in-memory lookup tables.
+pub fn load_crafting_knowledge_json(data: [u8]) -> Result<CraftingKnowledgeDb, str> {
+    let root = std.json.Cursor.new(data)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err("crafting_knowledge.json: expected JSON object")
+    }
+    let db = CraftingKnowledgeDb {}
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("patch") { json_read_str(f.value, mut db.patch) }
+        else if f.key_eq("updated_at") { json_read_str(f.value, mut db.updated_at) }
+        else if f.key_eq("recipes") { parse_recipes_array(f.value, mut db) }
+        else if f.key_eq("popular_mods") { parse_popular_mods_array(f.value, mut db) }
+        else if f.key_eq("special_bases") { parse_special_bases_array(f.value, mut db) }
+        else if f.key_eq("anti_patterns") { parse_anti_patterns_array(f.value, mut db) }
+        else if f.key_eq("mechanics") { parse_mechanics_array(f.value, mut db) }
+    }
+    .Ok(db)
+}
+
+/// Returns all special base rules matching `base_type` (case-insensitive).
+pub fn CraftingKnowledgeDb.lookup_special_base(db: CraftingKnowledgeDb, base_type: str) -> Vec<SpecialBaseRule> {
+    let out: Vec<SpecialBaseRule> = []
+    let key = ascii_lower_str(base_type.trim())
+    if key == "" { return out }
+    let .Some(indices) = db.special_by_base.get_view(key) else { return out }
+    for i in 0..indices.len() {
+        let idx = indices[i]
+        if idx < db.special_bases.len() {
+            out.push(db.special_bases[idx].clone())
+        }
+    }
+    out
+}
+
+/// Looks up popular mod metadata for `(item_class, stat_id)`.
+pub fn CraftingKnowledgeDb.lookup_popular_mod(
+    db: CraftingKnowledgeDb,
+    item_class: str,
+    stat_id: str,
+) -> Option<PopularModRule> {
+    let key = "${ascii_lower_str(item_class.trim())}|$stat_id"
+    let idx = db.popular_by_key.get_cloned(key)?
+    if idx < db.popular_mods.len() { .Some(db.popular_mods[idx].clone()) } else { .None }
+}
+
+/// Returns all recipes matching `item_class` (case-insensitive).
+pub fn CraftingKnowledgeDb.recipes_for_class(db: CraftingKnowledgeDb, item_class: str) -> Vec<CraftRecipe> {
+    let out: Vec<CraftRecipe> = []
+    let key = ascii_lower_str(item_class.trim())
+    if key == "" { return out }
+    let .Some(indices) = db.recipes_by_class.get_view(key) else { return out }
+    for i in 0..indices.len() {
+        let idx = indices[i]
+        if idx < db.recipes.len() {
+            out.push(db.recipes[idx].clone())
+        }
+    }
+    out
+}

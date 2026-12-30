@@ -258,6 +258,25 @@ test "active_listing_preview_index prioritizes hover and falls back to keyboard 
     assert md.popup_hovered_listing is .None
 }
 
+test "IconGpuStore.fit_size preserves 2:1, 1:3, and 1:1 aspect ratios" {
+    let store = IconGpuStore.new()
+    store.insert_sized("belt", ui.ImageId { raw: 1u32 }, 156u64, 78u64)
+    store.insert_sized("staff", ui.ImageId { raw: 2u32 }, 78u64, 234u64)
+    store.insert_sized("orb", ui.ImageId { raw: 3u32 }, 64u64, 64u64)
+    store.alias_key("belt_alias", "belt", ui.ImageId { raw: 1u32 })
+
+    let belt_sz = store.fit_size("belt", 64.0, 38.0)
+    assert std.f32.abs(belt_sz.w - 64.0) < 0.01 && std.f32.abs(belt_sz.h - 32.0) < 0.01
+    let alias_sz = store.fit_size("belt_alias", 64.0, 38.0)
+    assert std.f32.abs(alias_sz.w - 64.0) < 0.01 && std.f32.abs(alias_sz.h - 32.0) < 0.01
+
+    let staff_sz = store.fit_size("staff", 64.0, 38.0)
+    assert std.f32.abs(staff_sz.h - 38.0) < 0.01 && std.f32.abs(staff_sz.w - (38.0 / 3.0)) < 0.05
+
+    let orb_sz = store.fit_size("orb", 64.0, 38.0)
+    assert std.f32.abs(orb_sz.w - 38.0) < 0.01 && std.f32.abs(orb_sz.h - 38.0) < 0.01
+}
+
 test "check history records, deduplicates, caps at 15, and restores with zero network effects" {
     let m = Model { screen: .Popup }
     for i in 0..17 {
@@ -459,13 +478,14 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: true
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, false, true, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == std.u64.MAX
-    assert compute_next_poll_wait_ms(true, false, true, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 16u64
+    assert compute_next_poll_wait_ms(false, false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(false, false, true, true, false, true, 0u64, .None, .None, st, 5_000_000_000u64) == 2000u64
+    assert compute_next_poll_wait_ms(true, false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 16u64
     // Non-Linux or missing FD wake falls back to 100 ms visible / 500 ms hidden polling.
-    assert compute_next_poll_wait_ms(false, true, false, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
-    assert compute_next_poll_wait_ms(false, false, false, true, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
-    assert compute_next_poll_wait_ms(false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
-    assert compute_next_poll_wait_ms(false, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    assert compute_next_poll_wait_ms(false, true, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(false, false, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    assert compute_next_poll_wait_ms(false, true, true, false, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(false, false, true, false, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
     // Hidden / unfocused countdown to BG_GPU_SUSPEND_NS when GPU is not yet suspended.
     let st_hid = IdlePowerState {
         window_focused: false
@@ -476,7 +496,7 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, false, true, true, false, 0u64, .None, .None, st_hid, 2_000_000_000u64) == 2000u64
+    assert compute_next_poll_wait_ms(false, false, true, true, false, false, 0u64, .None, .None, st_hid, 2_000_000_000u64) == 2000u64
     let st_blur = IdlePowerState {
         window_focused: false
         last_paint_ns: 0u64
@@ -486,7 +506,7 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_blur, 2_250_000_000u64) == 1750u64
+    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_blur, 2_250_000_000u64) == 1750u64
     let st_fg = IdlePowerState {
         window_focused: true
         last_paint_ns: 1_000_000_000u64
@@ -496,10 +516,10 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_fg, 1_500_000_000u64) == 1500u64
+    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_fg, 1_500_000_000u64) == 1500u64
     st_fg.fg_scratch_trimmed = true
-    assert compute_next_poll_wait_ms(false, true, true, true, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == std.u64.MAX
-    assert compute_next_poll_wait_ms(false, true, true, true, true, 0u64, .None, .None, st_fg, 5_000_000_000u64) == 1000u64
+    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(false, true, true, true, true, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == 1000u64
 }
 
 test "show_startup_splash defaults to true and ToggleStartupSplash persists" {
@@ -553,4 +573,125 @@ test "compute_multiclick_selection selects word tokens on double-click and full 
     let empty_bytes: [u8] = empty
     assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 2u32) is .None
     assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 3u32) is .None
+}
+
+test "TravelSelectedListing travels to hovered or cursor listing and toasts without results" {
+    let chk_empty = vein_overlay.ActiveCheck {
+        raw_text: "test"
+        league: "Standard"
+        copy_ms: 0u64
+        primary_currency: "exalted"
+        item: vein_core.ParsedItem { item_class: "Boots" }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "https://example.invalid" }
+    }
+    let m_no_res = apply(Model { screen: .Popup, phase: .Active { check: chk_empty } }, .TravelSelectedListing)
+    assert m_no_res.pending_effects.is_empty()
+    assert m_no_res.toast == "Search first to travel to a hideout"
+
+    let l0 = vein_trade.TradeListing {
+        id: "l0"
+        account_name: "a0"
+        amount: 1.0
+        currency: "exalted"
+        indexed: .None
+        listed_times: 1
+        hideout_token: .Some("tok0")
+    }
+    let l1 = vein_trade.TradeListing {
+        id: "l1"
+        account_name: "a1"
+        amount: 2.0
+        currency: "exalted"
+        indexed: .None
+        listed_times: 1
+        hideout_token: .Some("tok1")
+    }
+    let chk_res = vein_overlay.ActiveCheck {
+        raw_text: "test"
+        league: "Standard"
+        copy_ms: 0u64
+        primary_currency: "exalted"
+        item: vein_core.ParsedItem { item_class: "Boots" }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .Results {
+            result: vein_trade.PriceCheckResult {
+                query_id: "q1"
+                total: 2
+                browser_url: "https://www.pathofexile.com/trade2/search/poe2/Standard/q1"
+                listings: [l0, l1]
+                distribution: .None
+                session_authenticated: true
+            }
+        }
+    }
+    let m_cursor = apply(Model { screen: .Popup, popup_listing_cursor: 1, phase: .Active { check: chk_res.clone() } }, .TravelSelectedListing)
+    assert m_cursor.pending_effects.len() == 1
+    match m_cursor.pending_effects[0] {
+        .TravelHideout { listing_id, token, .. } => assert listing_id == "l1" && token == "tok1"
+        _ => assert false
+    }
+
+    let m_hover = apply(Model { screen: .Popup, popup_listing_cursor: 1, popup_hovered_listing: .Some(0), phase: .Active { check: chk_res } }, .TravelSelectedListing)
+    assert m_hover.pending_effects.len() == 1
+    match m_hover.pending_effects[0] {
+        .TravelHideout { listing_id, token, .. } => assert listing_id == "l0" && token == "tok0"
+        _ => assert false
+    }
+}
+
+test "NavSecondary excludes highlighted mod on Popup left pane" {
+    let chk = vein_overlay.ActiveCheck {
+        raw_text: "test"
+        league: "Standard"
+        copy_ms: 0u64
+        primary_currency: "exalted"
+        item: vein_core.ParsedItem { item_class: "Ring" }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "https://example.invalid" }
+        mods: [
+            vein_overlay.ModFilterRow {
+                text: "+50 to maximum Life"
+                stat_id: .Some("explicit.stat_life")
+                mode: .Include
+                origin: .Explicit
+            }
+        ]
+    }
+    let m1 = apply(Model { screen: .Popup, popup_focus_pane: 0u8, popup_mod_cursor: 0, phase: .Active { check: chk } }, .NavSecondary)
+    match m1.phase {
+        .Active { check: c1 } => assert c1.mods[0].mode is .Exclude
+        _ => assert false
+    }
+    let m2 = apply(m1, .NavSecondary)
+    match m2.phase {
+        .Active { check: c2 } => assert c2.mods[0].mode is .Off
+        _ => assert false
+    }
+}
+
+test "scene bare d toggles popup_show_details while typing ignores it and Ctrl+D dismisses" {
+    let chk = vein_overlay.ActiveCheck {
+        raw_text: "Item Class: Belts\nRarity: Rare\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0u64
+        item: vein_core.ParsedItem { item_class: "Belts", rarity: .Some(.Rare), base_type: .Some("Heavy Belt") }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let w = ui.Scene.open<Msg>(1024u64, 1000.0, 600.0)
+    let m0 = Model { screen: .Popup, popup_show_details: false, phase: .Active { check: chk.clone() } }
+    let m1 = step_scene_key(mut w, m0, ui.KeyIn.Char { ch: 100u32 }, ui.Mods {})
+    assert m1.popup_show_details
+    let m2 = step_scene_key(mut w, m1, ui.KeyIn.Char { ch: 68u32 }, ui.Mods { shift: true })
+    assert !m2.popup_show_details
+
+    let m_typing = Model { screen: .Popup, popup_show_details: false, typing_field: true, phase: .Active { check: chk.clone() } }
+    let m_typing2 = step_scene_key(mut w, m_typing, ui.KeyIn.Char { ch: 100u32 }, ui.Mods {})
+    assert !m_typing2.popup_show_details
+
+    let m_ctrl = Model { screen: .Popup, popup_show_details: false, phase: .Active { check: chk } }
+    let m_ctrl2 = step_scene_key(mut w, m_ctrl, ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true })
+    assert !m_ctrl2.popup_show_details
+    assert m_ctrl2.pending_effects.len() == 1 && m_ctrl2.pending_effects[0] is .CloseApp
 }

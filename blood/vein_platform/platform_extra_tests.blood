@@ -159,7 +159,7 @@ test "new settings defaults, sanitization, and backwards-compatible legacy JSON 
     assert !defaults.compact_listings
     assert defaults.gamepad_enabled
     assert std.f32.abs(defaults.gamepad_deadzone - 0.28) < 0.001
-    assert defaults.gamepad_chord == "back+rb"
+    assert defaults.gamepad_chord == "lt+a"
     assert defaults.telemetry_hud_enabled
     assert defaults.whisper_hud_enabled
     assert defaults.zone_reminder_enabled
@@ -170,7 +170,7 @@ test "new settings defaults, sanitization, and backwards-compatible legacy JSON 
     assert san_legacy.stash_scroll_enabled
     assert san_legacy.hotkey_find_item == "ctrl+alt+f"
     assert san_legacy.gamepad_enabled
-    assert san_legacy.gamepad_chord == "back+rb"
+    assert san_legacy.gamepad_chord == "lt+a"
     assert san_legacy.telemetry_hud_enabled && san_legacy.whisper_hud_enabled && san_legacy.zone_reminder_enabled
 
     let dirty = AppSettings {
@@ -267,19 +267,76 @@ test "gamepad FSM radial deadzone hysteresis, triggers, repeat 320->95, scroll 5
     assert s1.len() == 1 && s1[0] == .ScrollUp
     assert fsm.handle_event(.Axis { axis: .RightY, value: 0.0 }, 1060).is_empty()
 
-    // Trigger hysteresis 0.45 engage / 0.30 release
+    // Trigger hysteresis 0.45 engage / 0.30 release (standalone LT fires TriggerLeft on release)
     assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.44 }, 1100).is_empty()
-    let lt1 = fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.45 }, 1101)
-    assert lt1.len() == 1 && lt1[0] == .TriggerLeft
+    assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.45 }, 1101).is_empty()
+    assert fsm.has_chord_inputs_held()
     assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.35 }, 1102).is_empty()
     assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.50 }, 1103).is_empty()
-    assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.25 }, 1104).is_empty()
-    let lt2 = fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.46 }, 1105)
+    let lt1 = fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.25 }, 1104)
+    assert lt1.len() == 1 && lt1[0] == .TriggerLeft
+    assert !fsm.has_chord_inputs_held()
+    assert fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.46 }, 1105).is_empty()
+    let lt2 = fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.20 }, 1106)
     assert lt2.len() == 1 && lt2[0] == .TriggerLeft
 
-    // Default chord: back+rb edge-latched
+    // Default chord: lt+a (both LT-then-A and A-then-LT) suppresses Confirm and TriggerLeft
+    let lt_fsm = GamepadRepeatState.new(0.28, "lt+a")
+    assert lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.8 }, 2000).is_empty()
+    let lta1 = lt_fsm.handle_event(.Button { button: .South, pressed: true }, 2010)
+    assert lta1.len() == 1 && lta1[0] == .PriceCheckChord
+    assert lt_fsm.is_chord_held()
+    assert lt_fsm.handle_event(.Button { button: .South, pressed: false }, 2020).is_empty()
+    assert lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.0 }, 2030).is_empty()
+    assert !lt_fsm.is_chord_held()
+
+    let a_first = lt_fsm.handle_event(.Button { button: .South, pressed: true }, 2100)
+    assert a_first.len() == 1 && a_first[0] == .Confirm
+    let lta2 = lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.9 }, 2110)
+    assert lta2.len() == 1 && lta2[0] == .PriceCheckChord
+    assert lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.0 }, 2120).is_empty()
+    assert lt_fsm.handle_event(.Button { button: .South, pressed: false }, 2130).is_empty()
+
+    // Item search chord: lt+b suppresses Secondary and TriggerLeft
+    assert lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.8 }, 2200).is_empty()
+    let ltb1 = lt_fsm.handle_event(.Button { button: .East, pressed: true }, 2210)
+    assert ltb1.len() == 1 && ltb1[0] == .OpenSearch
+    assert lt_fsm.is_search_chord_held()
+    assert lt_fsm.handle_event(.Button { button: .East, pressed: false }, 2220).is_empty()
+    assert lt_fsm.handle_event(.Axis { axis: .LeftTrigger, value: 0.0 }, 2230).is_empty()
+    assert !lt_fsm.is_search_chord_held()
+
+    // Standalone overlay buttons: A=Confirm, B=Secondary, X=Cancel
+    let act_a = lt_fsm.handle_event(.Button { button: .South, pressed: true }, 2300)
+    assert act_a.len() == 1 && act_a[0] == .Confirm
+    assert lt_fsm.handle_event(.Button { button: .South, pressed: false }, 2310).is_empty()
+    let act_b = lt_fsm.handle_event(.Button { button: .East, pressed: true }, 2320)
+    assert act_b.len() == 1 && act_b[0] == .Secondary
+    assert lt_fsm.handle_event(.Button { button: .East, pressed: false }, 2330).is_empty()
+    let act_x = lt_fsm.handle_event(.Button { button: .West, pressed: true }, 2340)
+    assert act_x.len() == 1 && act_x[0] == .Cancel
+    assert lt_fsm.handle_event(.Button { button: .West, pressed: false }, 2350).is_empty()
+
+    // Y short press (< 450ms) emits TogglePrimary on release
+    assert lt_fsm.handle_event(.Button { button: .North, pressed: true }, 2400).is_empty()
+    assert lt_fsm.has_active_timers()
+    assert lt_fsm.tick(2400 + GAMEPAD_HOLD_MS - 1).is_empty()
+    let y_short = lt_fsm.handle_event(.Button { button: .North, pressed: false }, 2400 + GAMEPAD_HOLD_MS - 1)
+    assert y_short.len() == 1 && y_short[0] == .TogglePrimary
+    assert !lt_fsm.has_active_timers()
+
+    // Y long press (>= 450ms) emits TravelHideout on tick and suppresses TogglePrimary on release
+    assert lt_fsm.handle_event(.Button { button: .North, pressed: true }, 3000).is_empty()
+    assert lt_fsm.has_active_timers()
+    let y_hold = lt_fsm.tick(3000 + GAMEPAD_HOLD_MS)
+    assert y_hold.len() == 1 && y_hold[0] == .TravelHideout
+    assert !lt_fsm.has_active_timers()
+    assert lt_fsm.handle_event(.Button { button: .North, pressed: false }, 3600).is_empty()
+
+    // Legacy chord: back+rb edge-latched
     let b1 = fsm.handle_event(.Button { button: .Back, pressed: true }, 1200)
     assert b1.len() == 1 && b1[0] == .Back
+    assert fsm.has_chord_inputs_held()
     let c1 = fsm.handle_event(.Button { button: .Rb, pressed: true }, 1210)
     assert c1.len() == 1 && c1[0] == .PriceCheckChord
     assert fsm.is_chord_held()
@@ -288,15 +345,19 @@ test "gamepad FSM radial deadzone hysteresis, triggers, repeat 320->95, scroll 5
     assert fsm.handle_event(.Button { button: .Rb, pressed: false }, 1230).is_empty()
     assert !fsm.is_chord_held()
 
-    // Configurable chord: l3+r3
+    // Legacy chord: l3+r3
     fsm.set_config(0.28, "l3+r3")
     assert fsm.handle_event(.Button { button: .L3, pressed: true }, 1300).is_empty()
+    assert fsm.has_chord_inputs_held()
     let c2 = fsm.handle_event(.Button { button: .R3, pressed: true }, 1310)
     assert c2.len() == 1 && c2[0] == .PriceCheckChord
 }
 
 test "evdev and xinput gamepad normalization helpers" {
     assert evdev_button_to_gamepad(304) is .Some(.South)
+    assert evdev_button_to_gamepad(305) is .Some(.East)
+    assert evdev_button_to_gamepad(307) is .Some(.West)
+    assert evdev_button_to_gamepad(308) is .Some(.North)
     assert evdev_button_to_gamepad(311) is .Some(.Rb)
     assert evdev_button_to_gamepad(314) is .Some(.Back)
     assert evdev_button_to_gamepad(317) is .Some(.L3)

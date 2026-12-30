@@ -110,7 +110,7 @@ priv fn cli_probe() -> u8 needs { std.sys.Host, vein_platform.LinuxNative, vein_
         let evdev_count = vein_platform.check_evdev_keyboards_readable()
         write_line("evdev keyboards: $evdev_count")
         if vein_platform.find_running_gamescope_poe2() is .Some(gs) {
-            write_line("gamescope poe2: pid=${gs.poe2_pid} display=${gs.inner_display}")
+            write_line("gamescope poe2: pid=${gs.poe2_pid} display=${gs.inner_display} wayland=${gs.wayland_display} libei=${gs.libei_socket} headless=${gs.headless}")
         } else {
             write_line("gamescope poe2: not detected")
         }
@@ -309,7 +309,11 @@ priv fn cli_triage(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.s
         write_line("error: Jev API key missing — set $hint or save in Account settings")
         return 1u8
     }
-    let input = vein_overlay.build_jev_triage_input(check)
+    let ck = load_crafting_knowledge()
+    let mp = load_mod_pools()
+    let idb = load_item_database()
+    check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, ck, mp, idb, .None)
+    let input = vein_overlay.build_jev_triage_input_with_context(check, ck, .None)
     let client = vein_trade.JevClient {
         base_url: endpoint_url
         model: model_name
@@ -318,7 +322,8 @@ priv fn cli_triage(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.s
     }
     match client.triage(input) {
         .Ok(res) => {
-            if json { write_triage_json(res, input) } else { write_triage_text(res, input) }
+            let final_res = vein_overlay.reconcile_jev_triage_with_local_intel(check, move res)
+            if json { write_triage_json(final_res, input) } else { write_triage_text(final_res, input) }
             0u8
         }
         .Err(err) => {

@@ -179,6 +179,9 @@ priv fn classify_base_rule(
     let ch = ascii_lower_str(header_comment)
     let sec = ascii_lower_str(section)
 
+    if ch.contains("$$type->chancing ") || sec.contains("[0301]") {
+        return .Some((1u8, "Chancing Base"))
+    }
     if ch.contains("exoticbases") || sec.contains("[[0200]]") {
         return .Some((1u8, "Exotic Base"))
     }
@@ -310,8 +313,15 @@ priv fn apply_filter_block_line(code_part: str, mut b: FilterBlockState) {
     }
 }
 
+priv fn is_section_comment(trimmed: str) -> bool {
+    if trimmed.starts_with("# [[") { return true }
+    if !trimmed.starts_with("#") { return false }
+    let rest = str_slice_owned(trimmed, 1, trimmed.len()).trim()
+    rest.starts_with("[") && rest.len() >= 4 && rest.contains("]")
+}
+
 priv fn apply_filter_comment_line(trimmed: str, mut b: FilterBlockState, mut version: str, mut filter_type: str, mut profile: LootFilterProfile) {
-    if trimmed.starts_with("# [[") {
+    if is_section_comment(trimmed) {
         if b.in_block {
             flush_filter_block(b, mut profile)
             b.in_block = false
@@ -412,4 +422,60 @@ pub fn evaluate_loot_filter(profile: LootFilterProfile, item: ParsedItem) -> Loo
     }
 
     LootFilterMatch { base_tier, boost_base_type, boost_ilvl, chase_mod_indices }
+}
+
+priv fn apply_neversink_base_entry(el: std.json.Cursor, mut profile: LootFilterProfile) {
+    if !((try el.kind()) is .Ok(.Object)) { return }
+    let base_type = ""
+    let min_ilvl: u32 = 0
+    let tier_rank: u8 = 3
+    let label = ""
+    let is_chancing = false
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("base_type") { json_read_str(f.value, mut base_type) }
+        else if f.key_eq("label") { json_read_str(f.value, mut label) }
+        else if f.key_eq("min_ilvl") {
+            if (try f.value.as_u64()) is .Ok(v) { min_ilvl = v.to_u32() }
+        } else if f.key_eq("tier_rank") {
+            if (try f.value.as_u64()) is .Ok(v) { tier_rank = v.to_u8() }
+        } else if f.key_eq("is_chancing") {
+            if (try f.value.as_bool()) is .Ok(b) { is_chancing = b }
+        }
+    }
+    let clean = base_type.trim()
+    if clean == "" { return }
+    let key = ascii_lower_str(clean)
+    let mask: u8 = if is_chancing { 1u8 } else { 7u8 }
+    profile.bases.insert(key, FilterBaseRule {
+        base_type: clean
+        min_ilvl
+        rarities_mask: mask
+        tier_rank
+        label: if label == "" { "Craft Base" } else { label }
+    })
+}
+
+/// Loads bundled `neversink_bases.json` into a fallback `LootFilterProfile`.
+pub fn load_neversink_bases_json(data: [u8]) -> Result<LootFilterProfile, str> {
+    let root = std.json.Cursor.new(data)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err("neversink_bases.json: expected JSON object")
+    }
+    let profile = LootFilterProfile { source_name: "neversink_bases.json" }
+    let filter_ver = ""
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("filter_version") { json_read_str(f.value, mut filter_ver) }
+        else if f.key_eq("bases") && (try f.value.kind()) is .Ok(.Array) {
+            let ait = f.value
+            while (try ait.next_elem()) is .Ok(.Some(el)) {
+                apply_neversink_base_entry(el, mut profile)
+            }
+        }
+    }
+    profile.filter_title = if filter_ver != "" { "NeverSink $filter_ver (built-in)" } else { "NeverSink (built-in)" }
+    profile.base_count = profile.bases.len()
+    profile.total_rules = profile.base_count
+    .Ok(profile)
 }

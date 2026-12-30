@@ -1,0 +1,169 @@
+namespace vein_app
+
+/// Dimensions of the low-resolution procedural crimson atmospheric mist textures (64 KiB RGBA each).
+pub const CRIMSON_MIST_W: u64 = 160
+pub const CRIMSON_MIST_H: u64 = 100
+pub const CRIMSON_MIST_KEY: str = "fx:crimson_mist"
+pub const CRIMSON_MIST_WISP_KEY: str = "fx:crimson_mist_wisp"
+
+/// GPU-only transform pose for one drifting atmospheric mist layer (zero offscreen passes).
+@derive(Copy)
+pub struct MistLayerPose {
+    pub scale: f32
+    pub anchor_x: f32
+    pub anchor_y: f32
+    pub opacity: f32
+}
+
+priv fn backdrop_clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn backdrop_abs_f32(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn backdrop_fbm(n: noise.Noise, x: f32, y: f32) -> f32 {
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let freq: f32 = 1.0
+    let norm: f32 = 0.0
+    for _oct in 0..4 {
+        sum = sum + amp * n.perlin2(x * freq, y * freq).value
+        norm = norm + amp
+        freq = freq * 2.03
+        amp = amp * 0.5
+    }
+    backdrop_clamp01(0.5 + 0.5 * (sum / norm))
+}
+
+priv fn backdrop_soft_envelope(nx: f32, ny: f32) -> f32 {
+    let dx_nw = nx - 0.18
+    let dy_nw = ny - 0.22
+    let dx_se = nx - 0.82
+    let dy_se = ny - 0.78
+    let pool_nw = backdrop_clamp01(1.0 - glow_sqrt_pos(dx_nw * dx_nw * 1.9 + dy_nw * dy_nw * 2.1))
+    let pool_se = backdrop_clamp01(1.0 - glow_sqrt_pos(dx_se * dx_se * 1.8 + dy_se * dy_se * 2.0))
+    let pockets = 0.45 + 0.30 * pool_nw + 0.32 * pool_se
+    if pockets > 0.90 { 0.90 } else { pockets }
+}
+
+priv fn push_mist_pixel(mut buf: Vec<u8>, r: f32, g: f32, b: f32, a: f32) {
+    buf.push(glow_byte(r))
+    buf.push(glow_byte(g))
+    buf.push(glow_byte(b))
+    buf.push(glow_byte(a))
+}
+
+priv fn compute_warped_cloud(
+    sx: f32,
+    sy: f32,
+    n_wx: noise.Noise,
+    n_wy: noise.Noise,
+    n_cloud: noise.Noise,
+) -> (f32, f32, f32) {
+    let wx = (backdrop_fbm(n_wx, sx + 1.7, sy + 0.9) - 0.5) * 1.45
+    let wy = (backdrop_fbm(n_wy, sx - 2.3, sy + 3.1) - 0.5) * 1.25
+    let cloud_raw = backdrop_fbm(n_cloud, sx + wx, sy + wy)
+    (cloud_raw, wx, wy)
+}
+
+/// Generates Layer A: predominantly pitch-black obsidian with very subtle dark dried-blood clouds.
+pub fn generate_crimson_mist_rgba() -> Vec<u8> {
+    let w = CRIMSON_MIST_W
+    let h = CRIMSON_MIST_H
+    let buf: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let n_wx = noise.Noise { seed: 109u32 }
+    let n_wy = noise.Noise { seed: 251u32 }
+    let n_cloud = noise.Noise { seed: 419u32 }
+    let wf = if w > 1 { (w - 1).to_f32() } else { 1.0 }
+    let hf = if h > 1 { (h - 1).to_f32() } else { 1.0 }
+    for py in 0..h {
+        let ny = py.to_f32() / hf
+        for px in 0..w {
+            let nx = px.to_f32() / wf
+            let (cloud_raw, _, _) = compute_warped_cloud(nx * 2.9, ny * 2.0, n_wx, n_wy, n_cloud)
+            let cloud = glow_smoothstep(0.52, 0.86, cloud_raw)
+            let env = backdrop_soft_envelope(nx, ny)
+            let r = 78.0 + cloud * 52.0
+            let g = 5.0 + cloud * 6.0
+            let b = 10.0 + cloud * 9.0
+            let a = cloud * env * 130.0
+            push_mist_pixel(mut buf, r, g, b, a)
+        }
+    }
+    buf
+}
+
+/// Generates Layer B: sparse counter-drifting arterial smoke tendrils over deep obsidian.
+pub fn generate_crimson_wisp_rgba() -> Vec<u8> {
+    let w = CRIMSON_MIST_W
+    let h = CRIMSON_MIST_H
+    let buf: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let n_wx = noise.Noise { seed: 523u32 }
+    let n_wy = noise.Noise { seed: 739u32 }
+    let n_cloud = noise.Noise { seed: 887u32 }
+    let n_wisp = noise.Noise { seed: 991u32 }
+    let wf = if w > 1 { (w - 1).to_f32() } else { 1.0 }
+    let hf = if h > 1 { (h - 1).to_f32() } else { 1.0 }
+    for py in 0..h {
+        let ny = py.to_f32() / hf
+        for px in 0..w {
+            let nx = px.to_f32() / wf
+            let sx = nx * 3.5
+            let sy = ny * 2.4
+            let (cloud_raw, wx, wy) = compute_warped_cloud(sx, sy, n_wx, n_wy, n_cloud)
+            let cloud = glow_smoothstep(0.57, 0.90, cloud_raw)
+            let gate = glow_smoothstep(0.50, 0.78, cloud_raw)
+            let ridge_raw = backdrop_fbm(n_wisp, sx * 1.55 - wy * 0.85, sy * 1.55 + wx * 0.85)
+            let ridge = backdrop_clamp01(1.0 - backdrop_abs_f32(2.0 * ridge_raw - 1.0))
+            let r2 = ridge * ridge
+            let wisp = r2 * r2 * gate
+            let env = backdrop_soft_envelope(1.0 - nx, ny)
+            let lit = backdrop_clamp01(wisp * 0.72 + cloud * 0.35)
+            let r = 98.0 + lit * 54.0
+            let g = 6.0 + lit * 7.0
+            let b = 12.0 + lit * 10.0
+            let a = lit * env * 106.0
+            push_mist_pixel(mut buf, r, g, b, a)
+        }
+    }
+    buf
+}
+
+/// Computes ultra-cheap dual-layer parallax drift poses from `anim_now_ms`.
+/// Uses only `scale`, `anchor_x`/`anchor_y`, and `opacity` (zero offscreen passes).
+pub fn crimson_mist_poses(anim_now_ms: u64, reduced_motion: bool) -> (MistLayerPose, MistLayerPose) {
+    let t: f32 = if reduced_motion {
+        0.0
+    } else {
+        (anim_now_ms % 3_600_000u64).to_f32() * 0.001
+    }
+    let pose_a = MistLayerPose {
+        scale: 1.24 + 0.03 * std.f32.sin(t * 0.21)
+        anchor_x: 0.50 + 0.34 * std.f32.sin(t * 0.17)
+        anchor_y: 0.50 + 0.32 * std.f32.cos(t * 0.13 + 0.7)
+        opacity: 0.74 + 0.08 * std.f32.sin(t * 0.29)
+    }
+    let pose_b = MistLayerPose {
+        scale: 1.28 + 0.04 * std.f32.cos(t * 0.27 + 1.1)
+        anchor_x: 0.50 - 0.36 * std.f32.cos(t * 0.23 + 0.5)
+        anchor_y: 0.50 + 0.34 * std.f32.sin(t * 0.19 + 1.8)
+        opacity: 0.48 + 0.12 * std.f32.sin(t * 0.37 + 2.0)
+    }
+    (pose_a, pose_b)
+}
+
+/// Uploads both procedural crimson mist layers once into `store` (128 KiB total VRAM).
+pub fn seed_crimson_backdrop(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.WindowHost } {
+    if store.get(CRIMSON_MIST_KEY) is .None {
+        let rgba_a = generate_crimson_mist_rgba()
+        let id_a = sh.upload_image(rgba_a.view_of(), CRIMSON_MIST_W, CRIMSON_MIST_H)
+        store.insert_sized(CRIMSON_MIST_KEY, id_a, CRIMSON_MIST_W, CRIMSON_MIST_H)
+    }
+    if store.get(CRIMSON_MIST_WISP_KEY) is .None {
+        let rgba_b = generate_crimson_wisp_rgba()
+        let id_b = sh.upload_image(rgba_b.view_of(), CRIMSON_MIST_W, CRIMSON_MIST_H)
+        store.insert_sized(CRIMSON_MIST_WISP_KEY, id_b, CRIMSON_MIST_W, CRIMSON_MIST_H)
+    }
+}

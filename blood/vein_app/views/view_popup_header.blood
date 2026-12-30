@@ -10,12 +10,19 @@ pub fn close_button(mut v: ui.View<Msg>, key: str, p: Palette) {
     btn_ghost(mut v, key, "×", p, .DismissPopup)
 }
 
-priv fn resolve_header_icon(model: Model, check: vein_overlay.ActiveCheck) -> Option<ui.ImageId> {
+priv fn resolve_header_icon(model: Model, check: vein_overlay.ActiveCheck) -> Option<(ui.ImageId, str)> {
     if check.economy is .Some(entry) {
-        if entry.icon_url is .Some(url) { return model.icons.get(url) }
+        if entry.icon_url is .Some(url) {
+            if model.icons.get(url) is .Some(id) {
+                return .Some((id, url.clone()))
+            }
+        }
     }
     let .Some(url) = check.db_icon_url else { return .None }
-    model.icons.get(url)
+    match model.icons.get(url) {
+        .Some(id) => .Some((id, url.clone()))
+        .None => .None
+    }
 }
 
 priv fn render_header_identity(
@@ -29,13 +36,18 @@ priv fn render_header_identity(
     let item = check.item
     v.col("hdr_titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
         v.row("hdr_title_line", ui.Box { w: .Fill, min_w: 0.0, gap: 6.0, align: .Center }) { mut v =>
-            v.text("title", vein_overlay.clip_line(primary_title, 34), text_style(mut v, font_headline(), title_color))
+            v.text("title", vein_overlay.clip_line(primary_title, 46), text_style(mut v, font_headline(), title_color))
             if item.quality is .Some(q) && q > 0 { status_pill(mut v, "qual", "Q+$q%", .Neutral, p) }
             else if check.item_filters.q20_normalized { status_pill(mut v, "qual", "Q20", .Muted, p) }
             if item.flags.corrupted { status_pill(mut v, "hdr_corrupt", "Corrupted", .Danger, p) }
+            if check.craft_intel.extra_sockets > 0u32 {
+                if item.augment_sockets is .Some(socks) {
+                    status_pill(mut v, "hdr_xsock", "$socks Sock (+${check.craft_intel.extra_sockets})", .Warning, p)
+                }
+            }
         }
         v.row("hdr_sub_line", ui.Box { w: .Fill, min_w: 0.0, gap: 5.0, align: .Center }) { mut v =>
-            v.text("sub", vein_overlay.clip_line(subtitle, 32), text_style(mut v, font_meta(), p.text_muted))
+            v.text("sub", vein_overlay.clip_line(subtitle, 42), text_style(mut v, font_meta(), p.text_muted))
             render_header_stat_badges(item, p, mut v)
             if vein_core.item_affix_summary(item) is .Some(aff) {
                 let open = aff.empty_prefixes + aff.empty_suffixes
@@ -71,9 +83,14 @@ pub fn render_header_bar(
     let show_coe = model.settings.show_coe_link && !pure_currency && !check.raw_text.trim().is_empty()
     let item_icon_opt = resolve_header_icon(model, check)
     let rarity_glint = p.rarity_edge(item.rarity)
+    let hdr_tint = ui.Color.over_srgb(p.layer_01, title_color, 0.08)
     let hdr_st = v.style(ui.Style {
-        bg: .Some(p.bg_base)
-        gradient: .Some(ui.Gradient { from: ui.Color.over_srgb(p.layer_01, title_color, 0.08), to: p.bg_deep, vertical: true })
+        bg: .Some(if p.dark { color_alpha(p.bg_base, 0.96) } else { p.bg_base })
+        gradient: .Some(ui.Gradient {
+            from: if p.dark { color_alpha(hdr_tint, 0.97) } else { hdr_tint }
+            to: if p.dark { color_alpha(p.bg_deep, 0.95) } else { p.bg_deep }
+            vertical: true
+        })
         border: .Some(ui.Color.over_srgb(p.tray_edge, rarity_glint, 0.45))
         border_w: 1.0
         radius: R_CARD
@@ -87,7 +104,10 @@ pub fn render_header_bar(
         v.row("header_bar", ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
             v.row("hdr_drag", ui.Box { w: .Fill, min_w: 0.0, gap: 10.0, align: .Center }) { mut v =>
                 attach_window_drag(mut v)
-                if item_icon_opt is .Some(img_id) {
+                if item_icon_opt is .Some((img_id, icon_key)) {
+                    let img_sz = model.icons.fit_size(icon_key, 64.0, 38.0)
+                    let raw_w = img_sz.w + 8.0
+                    let frame_w = if raw_w < 46.0 { 46.0 } else if raw_w > 74.0 { 74.0 } else { raw_w }
                     let frame_st = v.style(ui.Style {
                         bg: .Some(p.well_canvas)
                         gradient: .Some(ui.Gradient { from: ui.Color.over_srgb(p.well_canvas, title_color, 0.14), to: p.well_canvas, vertical: true })
@@ -96,8 +116,8 @@ pub fn render_header_bar(
                         radius: R_WELL
                         corners: .Squircle
                     })
-                    v.row("icon_frame", ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 46.0 }, align: .Center, justify: .Center, style: frame_st }) { mut v =>
-                        v.image("icon", ui.Size { w: 38.0, h: 38.0 }, img_id)
+                    v.row("icon_frame", ui.Box { w: .Fixed { pt: frame_w }, h: .Fixed { pt: 46.0 }, align: .Center, justify: .Center, style: frame_st }) { mut v =>
+                        v.image("icon", img_sz, img_id)
                     }
                 }
                 render_header_identity(check, primary_title, subtitle, title_color, p, mut v)
@@ -109,6 +129,9 @@ pub fn render_header_bar(
                     if show_wiki { header_ext_link(mut v, "hdr_wiki", "Wiki", p, .OpenWiki) }
                     if show_db { header_ext_link(mut v, "hdr_db", "db", p, .OpenDb) }
                     if show_coe { header_ext_link(mut v, "hdr_coe", "CoE", p, .OpenCoE) }
+                    if !pure_currency && !check.raw_text.trim().is_empty() {
+                        header_ext_link(mut v, "hdr_prompt", "Copy Prompt", p, .CopyCraftPrompt)
+                    }
                     if !model.creds_vein_token.trim().is_empty() {
                         header_ext_link(mut v, "hdr_phone", "Phone", p, .SendActiveToPwa)
                     }
@@ -232,7 +255,7 @@ priv fn render_identity_filter_row(
     v.row("id_filter_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
         if item.base_type is .Some(bt) {
             let base_lbl = if f.match_base_type { "✓ $bt" } else { bt.clone() }
-            filter_chip(mut v, "chip_base", vein_overlay.clip_line(base_lbl, 22), if f.match_base_type { Tone.Accent } else { Tone.Neutral }, !f.match_base_type, p, .ToggleBaseType)
+            filter_chip(mut v, "chip_base", vein_overlay.clip_line(base_lbl, 28), if f.match_base_type { Tone.Accent } else { Tone.Neutral }, !f.match_base_type, p, .ToggleBaseType)
         }
         if item.flags.corrupted || item.is_modifiable() {
             let (corrupt_label, corrupt_tone, quiet) = match f.corrupted_filter {
@@ -325,12 +348,79 @@ priv fn render_waystone_alerts(check: vein_overlay.ActiveCheck, is_waystone: boo
     }
 }
 
+priv fn render_compact_numeric_chip(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    field: vein_overlay.NumericFilterField,
+    kind: vein_overlay.NumericFilterKind,
+    p: Palette,
+) {
+    if field.mode is .Off { return }
+    render_numeric_chip(mut v, key, label, field, kind, p)
+}
+
+priv fn render_compact_item_filters_row(
+    check: vein_overlay.ActiveCheck,
+    has_fractured_mods: bool,
+    any_fractured_exact: bool,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let item = check.item
+    let f = check.item_filters
+    let eff_rar = vein_overlay.effective_rarity_filter(f.rarity_filter, check.mods.view_of())
+    v.row("compact_filter_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        if f.match_base_type {
+            if item.base_type is .Some(bt) {
+                filter_chip(mut v, "cc_base", vein_overlay.clip_line("✓ $bt", 28), .Accent, false, p, .ToggleBaseType)
+            }
+        }
+        if !(f.corrupted_filter is .Any) {
+            let lbl = if f.corrupted_filter is .Yes { "✓ Corrupted" } else { "✕ Uncorrupted" }
+            filter_chip(mut v, "cc_corrupt", lbl, .Accent, false, p, .CycleCorrupted)
+        }
+        if has_fractured_mods && any_fractured_exact {
+            filter_chip(mut v, "cc_frac", "✓ Fractured", .Warning, false, p, .ToggleAllFractured)
+        }
+        if check.has_open_affix_row() && check.is_open_affix_active() {
+            filter_chip(mut v, "cc_open", "✓ Open Affix", .Success, false, p, .ToggleOpenAffix)
+        }
+        if f.match_spirit {
+            if item.armour.spirit is .Some(sp) {
+                filter_chip(mut v, "cc_sp", "+ Spirit $sp", .Accent, false, p, .ToggleMatchSpirit)
+            }
+        }
+        render_compact_numeric_chip(mut v, "cc_ilvl", "ilvl", f.ilvl, .Ilvl, p)
+        render_compact_numeric_chip(mut v, "cc_req", "Req", f.req_lvl, .ReqLevel, p)
+        render_compact_numeric_chip(mut v, "cc_ar", "AR", f.armour, .Armour, p)
+        render_compact_numeric_chip(mut v, "cc_ev", "EV", f.evasion, .Evasion, p)
+        render_compact_numeric_chip(mut v, "cc_es", "ES", f.energy_shield, .EnergyShield, p)
+        render_compact_numeric_chip(mut v, "cc_dps", "DPS", f.total_dps, .TotalDps, p)
+        render_compact_numeric_chip(mut v, "cc_sock", "Sock", f.rune_sockets, .RuneSockets, p)
+        if !(eff_rar is .NonUnique) && !(eff_rar is .Any) {
+            let opt_r: Option<(str, vein_core.Rarity)> = match eff_rar {
+                .Normal => .Some(("Normal", .Normal))
+                .Magic => .Some(("Magic", .Magic))
+                .Rare => .Some(("Rare", .Rare))
+                .Unique => .Some(("Unique", .Unique))
+                _ => .None
+            }
+            if opt_r is .Some((r_lbl, core_r)) {
+                rarity_chip(mut v, "cc_rar", r_lbl, core_r, true, p, .SetRarity(eff_rar))
+            }
+        }
+        v.spacer("cc_grow", .Fill, .Fixed { pt: 1.0 })
+        quiet_toggle(mut v, "cc_expand", "Filters · D", false, p, .TogglePopupDetails)
+    }
+}
+
 /// Renders all editable item-level filters together in calm, aligned rows inside the left pane:
-/// Row 1: `Base` toggle chip, `Corrupted`, `Fractured`, `ilvl`, `Req`.
-/// Row 2+: `AR`/`EV`/`ES` (or weapon/waystone stats), `Sock`, and `Normal`/`Magic`/`Rare`.
+/// When `show_details == false`, collapses unselected chips into a single calm active-only row.
 pub fn render_item_filters_block(
     check: vein_overlay.ActiveCheck,
     waystone_regex: str,
+    show_details: bool,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
@@ -354,11 +444,15 @@ pub fn render_item_filters_block(
     let has_stats = is_armour_like || is_weapon || is_waystone || has_sockets || item.armour.spirit is .Some(_) || item.gem.level is .Some(_) || show_rarity
     if !has_identity && !has_stats && check.waystone_dangers.is_empty() { return }
 
-    v.col("item_filters_block", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
-        if has_identity { render_identity_filter_row(check, has_fractured_mods, any_fractured_exact, p, mut v) }
-        if has_stats {
-            if is_armour_like { render_armour_filter_rows(check, has_sockets, show_rarity, p, mut v) }
-            else { render_non_armour_filter_rows(check, is_weapon, is_waystone, has_sockets, show_rarity, p, mut v) }
+    v.col("item_filters_block", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+        if !show_details {
+            render_compact_item_filters_row(check, has_fractured_mods, any_fractured_exact, p, mut v)
+        } else {
+            if has_identity { render_identity_filter_row(check, has_fractured_mods, any_fractured_exact, p, mut v) }
+            if has_stats {
+                if is_armour_like { render_armour_filter_rows(check, has_sockets, show_rarity, p, mut v) }
+                else { render_non_armour_filter_rows(check, is_weapon, is_waystone, has_sockets, show_rarity, p, mut v) }
+            }
         }
         render_waystone_alerts(check, is_waystone, waystone_regex, p, mut v)
     }

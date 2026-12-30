@@ -60,6 +60,20 @@ pub fn suspend_idle_gpu() -> bool needs { LinuxNative } {
     LinuxNative.suspend_idle_gpu() != 0i32
 }
 
+/// Sets or clears the thread-local Wayland display name override used on the next `Window.open_layer`.
+pub fn set_wayland_display_override(display: str) -> bool needs { LinuxNative } {
+    if !(std.os.target() is .Linux) {
+        return false
+    }
+    let ok: bool = provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str(display)).ok() {
+            .Some(cd) => LinuxNative.set_wayland_display_override(cd) != 0i32
+            .None => false
+        }
+    }
+    ok
+}
+
 /// Arms a pre-swap FB0 `wl_shm` snapshot + `eglTerminate` on the next rendered Wayland frame.
 pub fn arm_gpu_suspend_snapshot() -> bool needs { LinuxNative } {
     LinuxNative.arm_gpu_suspend_snapshot() != 0i32

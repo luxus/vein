@@ -1,0 +1,163 @@
+namespace vein_overlay
+
+// Builds a compact, paste-ready, grounded PoE 2 crafting prompt for any external LLM.
+// Pure Blood (`caps: []`). Zero hardcoded currency prices; fail-closed on unverified weights.
+
+priv const PROMPT_CORE_CURRENCIES: [str; 14] = [
+    "Orb of Chance",
+    "Exalted Orb",
+    "Greater Exalted Orb",
+    "Perfect Exalted Orb",
+    "Chaos Orb",
+    "Greater Chaos Orb",
+    "Orb of Annulment",
+    "Fracturing Orb",
+    "Omen of Whittling",
+    "Omen of Sinistral Exaltation",
+    "Omen of Dextral Exaltation",
+    "Omen of Dextral Crystallisation",
+    "Omen of Abyssal Echoes",
+    "Omen of Light",
+]
+
+priv fn prompt_append_economy(economy: Option<vein_trade.EconomySnapshot>, mut out: std.bytes.Bytes) {
+    let .Some(snap) = economy else { return }
+    let div_rate = if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 1.0 { snap.divine_to_exalted } else { 0.0 }
+    out.push_str("\n## Live Economy\n")
+    if div_rate > 0.0 {
+        out.push_str("1 Divine = ${format_amount(div_rate)}ex\n")
+    }
+    for i in 0..PROMPT_CORE_CURRENCIES.len() {
+        let name = PROMPT_CORE_CURRENCIES[i]
+        if lookup_econ_ex(economy, name, .None) is .Some(ex_val) {
+            out.push_str("- $name: ${format_ex_or_div(ex_val, div_rate)}\n")
+        }
+    }
+}
+
+priv fn prompt_append_tools(
+    check: ActiveCheck,
+    tools: Option<vein_core.CraftToolsDb>,
+    mut out: std.bytes.Bytes,
+) {
+    let .Some(ct) = tools else { return }
+    let is_normal = check.item.rarity is .Some(.Normal)
+    let want: [str; 10] = [
+        "Orb of Chance",
+        "Exalted Orb",
+        "Omen of Sinistral Exaltation",
+        "Omen of Dextral Exaltation",
+        "Omen of Catalysing Exaltation",
+        "Omen of Dextral Crystallisation",
+        "Omen of Whittling",
+        "Omen of Light",
+        "Fracturing Orb",
+        "Essence of the Breach",
+    ]
+    out.push_str("\n## Official PoE 2 Tools (RePoE)\n")
+    for i in 0..want.len() {
+        if is_normal && want[i] != "Orb of Chance" { continue }
+        if ct.lookup_tool(want[i]) is .Some(spec) {
+            out.push_str("- **${spec.name}**: ${spec.description}\n")
+        }
+    }
+}
+
+priv fn prompt_append_pool_facts(
+    check: ActiveCheck,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    mut out: std.bytes.Bytes,
+) {
+    let ci = check.craft_intel
+    if ci.mod_insights.is_empty() && ci.ilvl_gate_warning.is_none() && mod_pools.is_none() {
+        return
+    }
+    out.push_str("\n## Mod Pool Facts (Fail-Closed)\n")
+    if ci.ilvl_gate_warning is .Some(iw) {
+        out.push_str("- iLvl Gate: $iw\n")
+    }
+    for i in 0..ci.mod_insights.len() {
+        let mi = ci.mod_insights[i]
+        let rarity_txt = if mi.weight_verified {
+            match mi.pool_share_pct {
+                .Some(pct) => "${vein_trade.format_one_decimal(pct)}% pool (verified)"
+                .None => "verified weight"
+            }
+        } else {
+            "spawn weight UNVERIFIED (do not invent hit %)"
+        }
+        let t1_txt = if mi.can_roll_t1 { "T1 eligible" } else { "T1 locked" }
+        out.push_str("- `${mi.stat_id}`: $rarity_txt, $t1_txt\n")
+    }
+}
+
+priv fn prompt_append_knowledge(
+    check: ActiveCheck,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mut out: std.bytes.Bytes,
+) {
+    let ci = check.craft_intel
+    if ci.base_signal is .Some(sig) {
+        out.push_str("\n## Local Base Signal\n- [${sig.label}] ${sig.detail}\n")
+    }
+    if !ci.anti_patterns.is_empty() {
+        out.push_str("\n## Triggered Warnings\n")
+        for i in 0..ci.anti_patterns.len() {
+            out.push_str("- ${ci.anti_patterns[i].summary}\n")
+        }
+    }
+    let .Some(ck) = knowledge else { return }
+    if ck.mechanics.is_empty() { return }
+    out.push_str("\n## Verified PoE 2 Mechanics\n")
+    for i in 0..ck.mechanics.len() {
+        if i >= 8 { break }
+        out.push_str("- **${ck.mechanics[i].title}**: ${ck.mechanics[i].summary}\n")
+    }
+}
+
+priv fn prompt_append_jev_summary(check: ActiveCheck, mut out: std.bytes.Bytes) {
+    let .Ready { triage } = check.ai_triage else { return }
+    let sell_pct = std.f64.round(triage.sellable_prob * 100.0).to_u32()
+    out.push_str("\n## Jev Instant Triage\n")
+    out.push_str("- Sellable: $sell_pct% | Value: ${triage.value_label} | Archetype: ${vein_trade.jev_archetype_label(triage.archetype)} | Action: ${vein_trade.jev_craft_action_label(triage.craft_action)}\n")
+    for i in 0..triage.mod_ratings.len() {
+        let r = triage.mod_ratings[i]
+        if r.row_index >= check.mods.len() { continue }
+        let tag = match r.verdict { .Key => "KEY", .Useful => "USEFUL", .Dead => "DEAD" }
+        out.push_str("- [$tag] ${check.mods[r.row_index].text.trim()}\n")
+    }
+}
+
+/// Builds a concise, grounded, paste-ready PoE 2 crafting prompt for any external LLM.
+pub fn build_llm_craft_prompt(
+    check: ActiveCheck,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    tools: Option<vein_core.CraftToolsDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> str {
+    let patch_lbl = match knowledge {
+        .Some(ck) if ck.patch.trim() != "" => ck.patch.trim().clone()
+        _ => "1.0"
+    }
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("# PoE 2 Patch $patch_lbl Crafting Advisor Request\n")
+    out.push_str("IMPORTANT: Path of Exile 2 ONLY. Do NOT suggest PoE 1 mechanics (no Crafting Bench, no Alteration/Scouring Orbs, no Metacrafts, no Harvest, no Fossils). Do not invent hit probabilities when weights are unverified.\n")
+    out.push_str("\n## Item (League: ${check.league})\n```\n")
+    out.push_str(check.raw_text.trim())
+    out.push_str("\n```\n")
+    if check.item.base_type is .Some(bt) && tools is .Some(ct) {
+        let (mp, ms) = ct.max_slots_for_base(bt)
+        out.push_str("Base slot limits (Rare): ${mp}P/${ms}S\n")
+    }
+    if vein_core.item_affix_summary(check.item) is .Some(aff) {
+        out.push_str("Current slots: ${aff.prefixes}P/${aff.suffixes}S (${aff.empty_prefixes} open P, ${aff.empty_suffixes} open S)\n")
+    }
+    prompt_append_jev_summary(check, mut out)
+    prompt_append_knowledge(check, knowledge, mut out)
+    prompt_append_pool_facts(check, mod_pools, mut out)
+    prompt_append_economy(economy, mut out)
+    prompt_append_tools(check, tools, mut out)
+    out.push_str("\n## Question\n1. Why is this item valuable (or not)?\n2. What is the cheapest legal PoE 2 crafting or selling path using the live prices above?\n3. What traps/risks should I avoid? (Be honest if selling as-is beats crafting.)\n4. If Vein MCP tools are connected, verify any step sequence with `simulate_craft` and check mod pools with `query_craft_pool` before recommending it.\n")
+    (try out.to_str()).ok() ?? ""
+}

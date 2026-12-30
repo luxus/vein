@@ -184,6 +184,9 @@ pub struct StartupDbs {
     pub smart_rules: vein_core.SmartRuleSet = vein_core.SmartRuleSet.default_rules()
     pub loot_filter: Option<vein_core.LootFilterProfile> = .None
     pub loot_filter_path: Option<str> = .None
+    pub default_loot_filter: Option<vein_core.LootFilterProfile> = .None
+    pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
+    pub mod_pools: Option<vein_core.ModPoolDb> = .None
 }
 
 /// Collects real HTTPS icon URLs from an economy snapshot for background prefetching.
@@ -221,29 +224,186 @@ pub fn collect_economy_icon_urls(snap: vein_trade.EconomySnapshot) -> Vec<str> {
     urls
 }
 
-priv fn do_copy_item(
-    mut uinput_inj: Option<vein_platform.UinputInjector>,
+priv struct LinuxInputBackends {
+    pub uinput: Option<vein_platform.UinputInjector> = .None
+    pub ei_path: str = ""
+    pub ei: Option<vein_platform.EiInjector> = .None
+}
+
+priv fn LinuxInputBackends.close(mut inp: LinuxInputBackends) needs { vein_platform.LinuxNative } {
+    if std.mem.replace(mut inp.uinput, .None) is .Some(inj) { inj.close() }
+    if std.mem.replace(mut inp.ei, .None) is .Some(ei) { ei.close() }
+    inp.ei_path = ""
+}
+
+priv fn resolve_headless_gamescope_ei() -> Option<(Option<str>, str)> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(gs) = vein_platform.find_running_gamescope_poe2() else { return .None }
+    if !gs.headless { return .None }
+    let .Some(ei_sock) = gs.libei_socket else { return .None }
+    let .Some(full_path) = vein_platform.resolve_runtime_socket_path(ei_sock) else { return .None }
+    .Some((gs.inner_display, full_path))
+}
+
+priv fn ensure_ei_injector(mut inp: LinuxInputBackends, socket_path: str) -> bool needs { vein_platform.LinuxNative } {
+    if inp.ei.is_some() && inp.ei_path == socket_path {
+        return true
+    }
+    if std.mem.replace(mut inp.ei, .None) is .Some(stale) { stale.close() }
+    inp.ei_path = ""
+    match vein_platform.EiInjector.open(socket_path) {
+        .Ok(ei) => {
+            inp.ei = .Some(ei)
+            inp.ei_path = socket_path.clone()
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+priv fn linux_gamescope_x11_display() -> Option<str> needs { std.sys.Fs } {
+    match vein_platform.find_running_gamescope_poe2() {
+        .Some(gs) => gs.inner_display
+        .None => .None
+    }
+}
+
+priv fn do_copy_item_ei(
+    mut inp: LinuxInputBackends,
+    ei_path: str,
+    gs_disp: Option<str>,
     held_modifiers: [vein_platform.ModifierKey],
     restore_clipboard: bool,
-) -> Result<vein_platform.CopyOutcome, vein_platform.PlatformError> needs { std.sys.Clock, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+) -> Option<Result<vein_platform.CopyOutcome, vein_platform.PlatformError>> needs { std.sys.Clock, vein_platform.LinuxNative } {
+    if !ensure_ei_injector(mut inp, ei_path) { return .None }
+    let .Some(ei) = std.mem.replace(mut inp.ei, .None) else { return .None }
+    let res = vein_platform.copy_poe2_item_linux_ei(ei, held_modifiers, gs_disp, restore_clipboard)
+    if res is .Err(.GamescopeBridge(_)) {
+        ei.close()
+        inp.ei_path = ""
+        if ensure_ei_injector(mut inp, ei_path) {
+            if std.mem.replace(mut inp.ei, .None) is .Some(ei2) {
+                let res2 = vein_platform.copy_poe2_item_linux_ei(ei2, held_modifiers, gs_disp, restore_clipboard)
+                inp.ei = .Some(ei2)
+                return .Some(res2)
+            }
+        }
+        return .Some(res)
+    }
+    inp.ei = .Some(ei)
+    .Some(res)
+}
+
+priv fn do_copy_item(
+    mut inp: LinuxInputBackends,
+    held_modifiers: [vein_platform.ModifierKey],
+    restore_clipboard: bool,
+) -> Result<vein_platform.CopyOutcome, vein_platform.PlatformError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     if std.os.target() is .Windows {
         return vein_platform.copy_poe2_item_windows(held_modifiers, restore_clipboard)
     }
-    if uinput_inj is .None {
-        uinput_inj = vein_platform.UinputInjector.open().ok()
+    if resolve_headless_gamescope_ei() is .Some((gs_disp, ei_path)) {
+        if do_copy_item_ei(mut inp, ei_path, gs_disp, held_modifiers, restore_clipboard) is .Some(res) {
+            return res
+        }
     }
-    match std.mem.replace(mut uinput_inj, .None) {
+    if inp.uinput is .None {
+        inp.uinput = vein_platform.UinputInjector.open().ok()
+    }
+    match std.mem.replace(mut inp.uinput, .None) {
         .Some(inj) => {
-            let gs_disp: Option<str> = match vein_platform.find_running_gamescope_poe2() {
-                .Some(gs) => gs.inner_display
-                .None => .None
-            }
+            let gs_disp = linux_gamescope_x11_display()
             let res = vein_platform.copy_poe2_item_linux(inj, held_modifiers, gs_disp, restore_clipboard)
-            uinput_inj = .Some(inj)
+            inp.uinput = .Some(inj)
             res
         }
         .None => .Err(.UinputPermissionDenied)
     }
+}
+
+priv fn dispatch_ei_key_kind(
+    ei: vein_platform.EiInjector,
+    kind: u8,
+    held_modifiers: [vein_platform.ModifierKey],
+    submit: bool,
+    go_left: bool,
+    timing: vein_platform.CopyTiming,
+) -> bool needs { std.sys.Clock, vein_platform.LinuxNative } {
+    let res = match kind {
+        0u8 => ei.send_find_sequence(held_modifiers, timing)
+        1u8 => ei.send_chat_command([], submit, timing)
+        2u8 => ei.send_paste([], timing)
+        _ => ei.send_arrow(go_left, timing)
+    }
+    res is .Ok(_)
+}
+
+priv fn dispatch_uinput_key_kind(
+    inj: vein_platform.UinputInjector,
+    kind: u8,
+    held_modifiers: [vein_platform.ModifierKey],
+    submit: bool,
+    go_left: bool,
+    timing: vein_platform.CopyTiming,
+) -> bool needs { std.sys.Clock, vein_platform.LinuxNative } {
+    let res = match kind {
+        0u8 => inj.send_find_sequence(held_modifiers, timing)
+        1u8 => inj.send_chat_command([], submit, timing)
+        2u8 => inj.send_paste([], timing)
+        _ => inj.send_arrow(go_left, timing)
+    }
+    res is .Ok(_)
+}
+
+priv fn try_send_ei_key_kind(
+    mut inp: LinuxInputBackends,
+    ei_path: str,
+    kind: u8,
+    held_modifiers: [vein_platform.ModifierKey],
+    submit: bool,
+    go_left: bool,
+    timing: vein_platform.CopyTiming,
+) -> bool needs { std.sys.Clock, vein_platform.LinuxNative } {
+    if !ensure_ei_injector(mut inp, ei_path) {
+        return false
+    }
+    let .Some(ei) = std.mem.replace(mut inp.ei, .None) else {
+        return false
+    }
+    if dispatch_ei_key_kind(ei, kind, held_modifiers, submit, go_left, timing) {
+        inp.ei = .Some(ei)
+        return true
+    }
+    ei.close()
+    inp.ei_path = ""
+    if !ensure_ei_injector(mut inp, ei_path) {
+        return false
+    }
+    let .Some(ei2) = std.mem.replace(mut inp.ei, .None) else {
+        return false
+    }
+    let ok = dispatch_ei_key_kind(ei2, kind, held_modifiers, submit, go_left, timing)
+    inp.ei = .Some(ei2)
+    ok
+}
+
+priv fn linux_send_key_kind(
+    mut inp: LinuxInputBackends,
+    kind: u8,
+    held_modifiers: [vein_platform.ModifierKey],
+    submit: bool,
+    go_left: bool,
+) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative } {
+    let timing = vein_platform.CopyTiming {}
+    if resolve_headless_gamescope_ei() is .Some((_, ei_path)) {
+        return try_send_ei_key_kind(mut inp, ei_path, kind, held_modifiers, submit, go_left, timing)
+    }
+    if inp.uinput is .None { inp.uinput = vein_platform.UinputInjector.open().ok() }
+    let .Some(inj) = std.mem.replace(mut inp.uinput, .None) else {
+        return false
+    }
+    let ok = dispatch_uinput_key_kind(inj, kind, held_modifiers, submit, go_left, timing)
+    inp.uinput = .Some(inj)
+    ok
 }
 
 /// Interactive worker loop: handles clipboard price checks, trade searches, hideout travel,
@@ -257,6 +417,8 @@ priv fn emit_copied_active_check(
     smart_rules: vein_core.SmartRuleSet,
     loot_filter: Option<vein_core.LootFilterProfile>,
     economy: Option<vein_trade.EconomySnapshot>,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mod_pools: Option<vein_core.ModPoolDb>,
     mut locale_cache: Map<str, vein_core.LocaleDb>,
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
@@ -268,13 +430,16 @@ priv fn emit_copied_active_check(
     }
     let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
     match build_active_check_with_locale(out.text, settings, db, item_db, loc_db, anoint_db, smart_rules, loot_filter, economy, out.elapsed_ms) {
-        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq }) }
+        .Ok(check) => {
+            check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, knowledge, mod_pools, item_db, economy)
+            let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq })
+        }
         .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
     }
 }
 
 priv fn worker_find_and_search_item(
-    mut uinput_inj: Option<vein_platform.UinputInjector>,
+    mut inp: LinuxInputBackends,
     settings: vein_platform.AppSettings,
     held_modifiers: [vein_platform.ModifierKey],
     stat_db: Option<vein_core.StatDatabase>,
@@ -284,16 +449,17 @@ priv fn worker_find_and_search_item(
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
 ) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    let gs_disp: Option<str> = if std.os.target() is .Windows { .None } else { linux_gamescope_x11_display() }
     let prev_clip: Option<str> = if settings.restore_clipboard {
         if std.os.target() is .Windows {
             vein_platform.windows_clipboard_read().ok() ?? .None
         } else {
-            vein_platform.linux_clipboard_read(.None).ok() ?? .None
+            vein_platform.linux_clipboard_read(gs_disp).ok() ?? .None
         }
     } else {
         .None
     }
-    let .Ok(out) = do_copy_item(mut uinput_inj, held_modifiers, false) else { return }
+    let .Ok(out) = do_copy_item(mut inp, held_modifiers, false) else { return }
     let .Some(db) = stat_db else { return }
     let loc_db = resolve_locale_db(out.text, settings.game_language, mut locale_cache)
     let .Ok(item) = vein_core.parse_item_with_locale(out.text, db, item_db, loc_db, settings.game_language) else { return }
@@ -307,16 +473,12 @@ priv fn worker_find_and_search_item(
             if prev_clip is .Some(old) { let _ = vein_platform.windows_clipboard_write(old) }
         }
     } else {
-        let _ = vein_platform.linux_clipboard_write(term, .None)
-        if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-        if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
-            std.time.sleep(std.time.millis(15))
-            let _ = inj.send_find_sequence(held_modifiers, vein_platform.CopyTiming {})
-            uinput_inj = .Some(inj)
-        }
+        let _ = vein_platform.linux_clipboard_write(term, gs_disp)
+        std.time.sleep(std.time.millis(15))
+        let _ = linux_send_key_kind(mut inp, 0u8, held_modifiers, false, false)
         if settings.restore_clipboard {
             std.time.sleep(std.time.millis(90))
-            if prev_clip is .Some(old) { let _ = vein_platform.linux_clipboard_write(old, .None) }
+            if prev_clip is .Some(old) { let _ = vein_platform.linux_clipboard_write(old, gs_disp) }
         }
     }
     let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Find: $term" })
@@ -345,7 +507,7 @@ priv fn worker_travel_hideout(
     }
 }
 
-priv fn worker_inject_chat(mut uinput_inj: Option<vein_platform.UinputInjector>, text: str, label: str, submit: bool, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+priv fn worker_inject_chat(mut inp: LinuxInputBackends, text: str, label: str, submit: bool, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     if std.os.target() is .Windows {
         let _ = vein_platform.windows_clipboard_write(text)
         std.time.sleep(std.time.millis(20))
@@ -353,20 +515,14 @@ priv fn worker_inject_chat(mut uinput_inj: Option<vein_platform.UinputInjector>,
         let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
         return
     }
-    let _ = vein_platform.linux_clipboard_write(text, .None)
-    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-    match std.mem.replace(mut uinput_inj, .None) {
-        .Some(inj) => {
-            std.time.sleep(std.time.millis(20))
-            let ok = inj.send_chat_command([], submit, vein_platform.CopyTiming {}) is .Ok(_)
-            uinput_inj = .Some(inj)
-            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
-        }
-        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
-    }
+    let gs_disp = linux_gamescope_x11_display()
+    let _ = vein_platform.linux_clipboard_write(text, gs_disp)
+    std.time.sleep(std.time.millis(20))
+    let ok = linux_send_key_kind(mut inp, 1u8, [], submit, false)
+    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Sent: $label" } else { "Copied: $label" } })
 }
 
-priv fn worker_inject_paste(mut uinput_inj: Option<vein_platform.UinputInjector>, text: str, label: str, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+priv fn worker_inject_paste(mut inp: LinuxInputBackends, text: str, label: str, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     if std.os.target() is .Windows {
         let _ = vein_platform.windows_clipboard_write(text)
         std.time.sleep(std.time.millis(20))
@@ -374,17 +530,11 @@ priv fn worker_inject_paste(mut uinput_inj: Option<vein_platform.UinputInjector>
         let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
         return
     }
-    let _ = vein_platform.linux_clipboard_write(text, .None)
-    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-    match std.mem.replace(mut uinput_inj, .None) {
-        .Some(inj) => {
-            std.time.sleep(std.time.millis(20))
-            let ok = inj.send_paste([], vein_platform.CopyTiming {}) is .Ok(_)
-            uinput_inj = .Some(inj)
-            let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
-        }
-        .None => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Copied: $label" }) }
-    }
+    let gs_disp = linux_gamescope_x11_display()
+    let _ = vein_platform.linux_clipboard_write(text, gs_disp)
+    std.time.sleep(std.time.millis(20))
+    let ok = linux_send_key_kind(mut inp, 2u8, [], false, false)
+    let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: if ok { "Pasted regex: $label" } else { "Copied: $label" } })
 }
 
 priv fn worker_copy_and_check_err(err: vein_platform.PlatformError) -> str {
@@ -396,7 +546,7 @@ priv fn worker_copy_and_check_err(err: vein_platform.PlatformError) -> str {
 }
 
 priv fn worker_hover_open_external(
-    mut uinput_inj: Option<vein_platform.UinputInjector>,
+    mut inp: LinuxInputBackends,
     kind: u8,
     held_modifiers: [vein_platform.ModifierKey],
     restore_clipboard: bool,
@@ -404,7 +554,7 @@ priv fn worker_hover_open_external(
     item_db: Option<vein_core.ItemDatabase>,
     mut locale_cache: Map<str, vein_core.LocaleDb>,
 ) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative, vein_platform.WindowsNative } {
-    let .Ok(out) = do_copy_item(mut uinput_inj, held_modifiers, restore_clipboard) else { return }
+    let .Ok(out) = do_copy_item(mut inp, held_modifiers, restore_clipboard) else { return }
     if kind == 1u8 {
         let _ = safe_open_external_url(vein_trade.craft_of_exile_poe2_url(out.text))
     } else if stat_db is .Some(db) {
@@ -425,7 +575,14 @@ priv struct WorkerState {
     pub anoint_db: Option<vein_core.AnointmentDb>
     pub smart_rules: vein_core.SmartRuleSet
     pub loot_filter: Option<vein_core.LootFilterProfile>
+    pub default_loot_filter: Option<vein_core.LootFilterProfile>
+    pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb>
+    pub mod_pools: Option<vein_core.ModPoolDb>
     pub locale_cache: Map<str, vein_core.LocaleDb> = Map.new()
+}
+
+priv fn effective_worker_filter(ws: WorkerState) -> Option<vein_core.LootFilterProfile> {
+    if ws.loot_filter is .Some(prof) { Option.Some(prof.clone()) } else { ws.default_loot_filter.clone() }
 }
 
 priv fn init_worker_state(
@@ -456,7 +613,19 @@ priv fn init_worker_state(
         loot_filter = prof
         let _ = emit_worker_event(ev_tx, wake_tok, .LootFilterLoaded { summary, ok: loot_filter is .Some(_), toast: "" })
     }
-    WorkerState { creds: initial_creds.clone(), economy: initial_economy.clone(), stat_db, item_db, anoint_db, smart_rules: dbs.smart_rules.clone(), loot_filter }
+    let default_loot_filter: Option<vein_core.LootFilterProfile> = match dbs.default_loot_filter.clone() {
+        .Some(d) => .Some(d)
+        .None => load_default_neversink_filter()
+    }
+    let crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = match dbs.crafting_knowledge.clone() {
+        .Some(d) => .Some(d)
+        .None => load_crafting_knowledge()
+    }
+    let mod_pools: Option<vein_core.ModPoolDb> = match dbs.mod_pools.clone() {
+        .Some(d) => .Some(d)
+        .None => load_mod_pools()
+    }
+    WorkerState { creds: initial_creds.clone(), economy: initial_economy.clone(), stat_db, item_db, anoint_db, smart_rules: dbs.smart_rules.clone(), loot_filter, default_loot_filter, crafting_knowledge, mod_pools }
 }
 
 priv fn worker_check_text(mut ws: WorkerState, text: str, settings: vein_platform.AppSettings, seq: u64, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative } {
@@ -465,42 +634,42 @@ priv fn worker_check_text(mut ws: WorkerState, text: str, settings: vein_platfor
         return
     }
     let loc_db = resolve_locale_db(text, settings.game_language, mut ws.locale_cache)
-    match build_active_check_with_locale(text, settings, db, ws.item_db, loc_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, 0) {
-        .Ok(check) => { let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq }) }
+    let eff_filter = effective_worker_filter(ws)
+    match build_active_check_with_locale(text, settings, db, ws.item_db, loc_db, ws.anoint_db, ws.smart_rules, eff_filter, ws.economy, 0) {
+        .Ok(check) => {
+            check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, ws.crafting_knowledge, ws.mod_pools, ws.item_db, ws.economy)
+            let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq })
+        }
         .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: msg }) }
     }
 }
 
-priv fn worker_stash_scroll(mut uinput_inj: Option<vein_platform.UinputInjector>, go_left: bool) needs { std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+priv fn worker_stash_scroll(mut inp: LinuxInputBackends, go_left: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     if std.os.target() is .Windows {
         let _ = vein_platform.windows_send_arrow(go_left, vein_platform.CopyTiming {})
         return
     }
-    if uinput_inj is .None { uinput_inj = vein_platform.UinputInjector.open().ok() }
-    if std.mem.replace(mut uinput_inj, .None) is .Some(inj) {
-        let _ = inj.send_arrow(go_left, vein_platform.CopyTiming {})
-        uinput_inj = .Some(inj)
-    }
+    let _ = linux_send_key_kind(mut inp, 3u8, [], false, go_left)
 }
 
-priv fn worker_handle_cmd(move cmd: WorkerCmd, mut ws: WorkerState, mut uinput_inj: Option<vein_platform.UinputInjector>, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
+priv fn worker_handle_cmd(move cmd: WorkerCmd, mut ws: WorkerState, mut inp: LinuxInputBackends, ev_tx: std.sync.Sink<WorkerEvent>, wake_tok: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
     match move cmd {
         .UpdateCreds { creds: next } => ws.creds = next
         .UpdateEconomy { snapshot } => ws.economy = .Some(snapshot)
         .UpdateStatDb { db } => ws.stat_db = .Some(db)
         .UpdateRules { rules } => ws.smart_rules = rules
         .CheckText { text, settings, seq } => worker_check_text(mut ws, text, settings, seq, ev_tx, wake_tok)
-        .CopyAndCheckItem { settings, held_modifiers, seq } => match do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard) {
-            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, mut ws.locale_cache, ev_tx, wake_tok, seq)
+        .CopyAndCheckItem { settings, held_modifiers, seq } => match do_copy_item(mut inp, held_modifiers.view_of(), settings.restore_clipboard) {
+            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, effective_worker_filter(ws), ws.economy, ws.crafting_knowledge, ws.mod_pools, mut ws.locale_cache, ev_tx, wake_tok, seq)
             .Err(err) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: worker_copy_and_check_err(err) }) }
         }
-        .CopyAndCheckItemWithFallback { settings, held_modifiers, seq } => match do_copy_item(mut uinput_inj, held_modifiers.view_of(), settings.restore_clipboard) {
-            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, ws.loot_filter, ws.economy, mut ws.locale_cache, ev_tx, wake_tok, seq)
+        .CopyAndCheckItemWithFallback { settings, held_modifiers, seq } => match do_copy_item(mut inp, held_modifiers.view_of(), settings.restore_clipboard) {
+            .Ok(out) => emit_copied_active_check(out, settings, ws.stat_db, ws.item_db, ws.anoint_db, ws.smart_rules, effective_worker_filter(ws), ws.economy, ws.crafting_knowledge, ws.mod_pools, mut ws.locale_cache, ev_tx, wake_tok, seq)
             .Err(_) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: "Select an item in inventory first" }) }
         }
-        .FindAndSearchItem { settings, held_modifiers } => worker_find_and_search_item(mut uinput_inj, settings, held_modifiers.view_of(), ws.stat_db, ws.item_db, ws.anoint_db, mut ws.locale_cache, ev_tx, wake_tok)
-        .StashScroll { go_left } => worker_stash_scroll(mut uinput_inj, go_left)
-        .HoverOpenExternal { kind, held_modifiers, restore_clipboard } => worker_hover_open_external(mut uinput_inj, kind, held_modifiers.view_of(), restore_clipboard, ws.stat_db, ws.item_db, mut ws.locale_cache)
+        .FindAndSearchItem { settings, held_modifiers } => worker_find_and_search_item(mut inp, settings, held_modifiers.view_of(), ws.stat_db, ws.item_db, ws.anoint_db, mut ws.locale_cache, ev_tx, wake_tok)
+        .StashScroll { go_left } => worker_stash_scroll(mut inp, go_left)
+        .HoverOpenExternal { kind, held_modifiers, restore_clipboard } => worker_hover_open_external(mut inp, kind, held_modifiers.view_of(), restore_clipboard, ws.stat_db, ws.item_db, mut ws.locale_cache)
         .ReloadLootFilter { path } => {
             let (next_profile, summary) = load_loot_filter(path)
             let ok = next_profile is .Some(_) || path is .None
@@ -513,8 +682,8 @@ priv fn worker_handle_cmd(move cmd: WorkerCmd, mut ws: WorkerState, mut uinput_i
             let _ = emit_worker_event(ev_tx, wake_tok, .SearchCompleted { seq, outcome, search_ms })
         }
         .TravelHideout { listing_id, token, referer } => worker_travel_hideout(ws.creds, listing_id, token, referer, ev_tx, wake_tok)
-        .InjectChat { text, label, submit } => worker_inject_chat(mut uinput_inj, text, label, submit, ev_tx, wake_tok)
-        .InjectPaste { text, label } => worker_inject_paste(mut uinput_inj, text, label, ev_tx, wake_tok)
+        .InjectChat { text, label, submit } => worker_inject_chat(mut inp, text, label, submit, ev_tx, wake_tok)
+        .InjectPaste { text, label } => worker_inject_paste(mut inp, text, label, ev_tx, wake_tok)
         .Shutdown => {}
     }
 }
@@ -528,16 +697,16 @@ pub fn run_worker_loop(
     dbs: StartupDbs,
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.NativeFs, vein_platform.LinuxNative, vein_platform.WindowsNative, vein_trade.NativeFs } {
     let ws = init_worker_state(initial_creds, initial_economy, dbs, ev_tx, wake_tok)
-    let uinput_inj: Option<vein_platform.UinputInjector> = if std.os.target() is .Linux { vein_platform.UinputInjector.open().ok() } else { .None }
-    defer {
-        if std.mem.replace(mut uinput_inj, .None) is .Some(inj) { inj.close() }
+    let inp = LinuxInputBackends {
+        uinput: if std.os.target() is .Linux { vein_platform.UinputInjector.open().ok() } else { .None }
     }
+    defer inp.close()
     loop {
         let cmd = match (try cmd_rx.recv()) {
             .Ok(c) => move c
             .Err(_) => break
         }
         if cmd is .Shutdown { break }
-        worker_handle_cmd(move cmd, mut ws, mut uinput_inj, ev_tx, wake_tok)
+        worker_handle_cmd(move cmd, mut ws, mut inp, ev_tx, wake_tok)
     }
 }

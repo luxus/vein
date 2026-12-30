@@ -29,6 +29,7 @@ __pycache__/
 
 # Local devenv cache
 .devenv/
+.cache/
 
 # Blood compiler local store and build outputs
 .blood/

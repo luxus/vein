@@ -23,7 +23,7 @@ priv fn mcp_http_dispatch_core(
     auth_header: Option<str>,
     body: [u8],
     auth_token: Option<str>,
-) -> http.Response needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+) -> http.Response needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token) {
         .Ok(s) => s
         .Err(resp) => return resp

@@ -102,9 +102,11 @@ pub struct AppSettings {
     pub char_level_override: u32 = 0
     pub waystone_regex: str = ""
     pub compact_listings: bool = false
+    pub compact_popup_default: bool = true
+    pub dev_inspector: bool = false
     pub gamepad_enabled: bool = true
     pub gamepad_deadzone: f32 = 0.28
-    pub gamepad_chord: str = "back+rb"
+    pub gamepad_chord: str = "lt+a"
     pub telemetry_hud_enabled: bool = true
     pub whisper_hud_enabled: bool = true
     pub zone_reminder_enabled: bool = true

@@ -21,31 +21,32 @@ test "validate_url_blood enforces scheme, userinfo, allowlist, and loopback" {
     assert loopback_on is .Ok("http://127.0.0.1:8080/api")
 }
 
-test "encode_http_reply_meta_json formats ok and error payloads" {
-    let headers: Vec<(str, str)> = [("content-type", "application/json"), ("cf-ray", "abc123")]
-    let json = encode_http_reply_meta_json(200u16, headers, "https://www.pathofexile.com/api")
-    assert json.contains("\"ok\":true")
-    assert json.contains("\"status\":200")
-    assert json.contains("[\"content-type\",\"application/json\"]")
-    assert json.contains("\"final_url\":\"https://www.pathofexile.com/api\"")
-
-    let err_json = encode_http_reply_error_json("too_large", "response exceeded 1024 byte limit")
-    assert err_json.contains("\"ok\":false")
-    assert err_json.contains("\"kind\":\"too_large\"")
-}
-
-test "classify_client_error maps PrivateAddress to invalid_url" {
-    let err = http.ClientError.Request {
-        method: http.Method.Get,
-        url: "https://internal.example/api",
+test "classify_client_error maps PrivateAddress and BodyTooLarge to typed TradeError" {
+    let priv_err = http.ClientError.Request {
+        method: http.Method.Get
+        url: "https://internal.example/api"
         kind: http.RequestError.PrivateAddress {
-            host: "internal.example",
-            addr: "10.0.0.1",
-        },
+            host: "internal.example"
+            addr: "10.0.0.1"
+        }
     }
-    let (kind, msg) = classify_client_error(err)
-    assert kind == "invalid_url"
-    assert msg == "blocked private address 10.0.0.1 for host internal.example"
+    match classify_client_error(priv_err, 4096) {
+        .InvalidUrl(msg) => assert msg == "blocked private address 10.0.0.1 for host internal.example"
+        _ => assert false
+    }
+
+    let big_err = http.ClientError.Response {
+        method: http.Method.Get
+        url: "https://www.pathofexile.com/api"
+        status: 200u16
+        headers: http.ClientHeaders.new()
+        body: []
+        kind: http.ResponseError.BodyTooLarge { seen: 1025, max: 1024 }
+    }
+    match classify_client_error(big_err, 1024) {
+        .ResponseTooLarge { max_bytes } => assert max_bytes == 1024
+        _ => assert false
+    }
 }
 
 test "http_bridge method validation and redirect header stripping" {

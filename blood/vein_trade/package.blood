@@ -8,30 +8,18 @@ Package {
         }
         Dep {
             name: "http"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/http"
-            }
+            source: .Blood
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep {
             name: "sql"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/sql"
-            }
+            source: .Blood
             caps: [.Clock]
         }
         Dep {
             name: "sql.sqlite"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/sql/sqlite"
-            }
-            caps: [.Clock, .Fs, .Stdio]
+            source: .Blood
+            caps: [.Clock, .Fs, .Random, .Stdio]
         }
     ]
     ffi: Ffi {

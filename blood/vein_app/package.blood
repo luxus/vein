@@ -1,6 +1,6 @@
 Package {
     name: "vein_app"
-    version: "0.9.6"
+    version: "0.9.7"
     entry: "vein_app.main"
     windows: Windows {
         icon: "vein.ico"
@@ -33,44 +33,29 @@ Package {
         Dep { name: "ui.tokens" }
         Dep {
             name: "image"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/image"
-            }
+            source: .Blood
         }
         Dep {
             name: "http"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/http"
-            }
+            source: .Blood
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
         Dep {
+            name: "tls"
+            source: .Blood
+            caps: [.Fs]
+        }
+        Dep {
             name: "motion"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/motion"
-            }
+            source: .Blood
         }
         Dep {
             name: "color"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/color"
-            }
+            source: .Blood
         }
         Dep {
             name: "noise"
-            source: .Git {
-                url: "https://github.com/anomalyco/blood.git"
-                rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-                path: "pkg/noise"
-            }
+            source: .Blood
         }
     ]
     ffi: Ffi {

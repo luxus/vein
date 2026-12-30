@@ -7,7 +7,7 @@ namespace vein_core
 @derive(Copy)
 pub struct MarketAnalysisRules {
     pub fixer_price_ratio: f64 = 0.55
-    pub fixer_extreme_ratio: f64 = 0.40
+    pub fixer_extreme_ratio: f64 = 0.30
     pub fixer_stale_hours: u64 = 6
     pub fixer_min_cluster_listings: u64 = 4
     pub solid_min_listings: u64 = 10

@@ -108,6 +108,7 @@ pub struct JevTriageInput {
     pub item_level: Option<u32> = .None
     pub quality: Option<u32> = .None
     pub sockets: Option<u32> = .None
+    pub normal_sockets: u32 = 0
     pub corrupted: bool = false
     pub mirrored: bool = false
     pub unmodifiable: bool = false
@@ -120,6 +121,8 @@ pub struct JevTriageInput {
     pub open_suffixes: u32 = 0
     pub affix_slots_known: bool = false
     pub mods: Vec<JevModInput> = []
+    pub context_prefix: str = ""
+    pub local_intel_summary: str = ""
 }
 
 /// Mapped Jev importance rating for one `ModFilterRow`.
@@ -151,6 +154,7 @@ pub struct JevTriageResult {
     pub open_suffixes: u32 = 0
     pub affix_slots_known: bool = false
     pub modifiable: bool = true
+    pub guardrail_note: str = ""
     pub mod_ratings: Vec<JevModRating> = []
 }
 
@@ -203,7 +207,14 @@ priv fn push_jev_header_meta(mut out: std.bytes.Bytes, input: JevTriageInput) {
     }
     if input.item_level is .Some(ilvl) { out.push_str(" | iLvl: $ilvl") }
     if input.quality is .Some(q) && q > 0 { out.push_str(" | Q+$q%") }
-    if input.sockets is .Some(s) && s > 0 { out.push_str(" | Sockets: $s") }
+    if input.sockets is .Some(s) && s > 0 {
+        if input.normal_sockets > 0 && s > input.normal_sockets {
+            let extra = s - input.normal_sockets
+            out.push_str(" | Sockets: $s (+$extra EXTRA OVER NORMAL CAP ${input.normal_sockets} — rare Vaal/Exceptional premium)")
+        } else {
+            out.push_str(" | Sockets: $s")
+        }
+    }
     if !input.stats_summary.trim().is_empty() {
         out.push_str("\nStats: ")
         out.push_str(input.stats_summary.trim())
@@ -224,11 +235,18 @@ priv fn push_jev_flags_and_mods(mut out: std.bytes.Bytes, input: JevTriageInput)
     if input.affix_slots_known {
         out.push_str("\nAffixes: ${input.prefixes}P/${input.suffixes}S (${input.open_prefixes} open prefix, ${input.open_suffixes} open suffix)")
     } else {
-        out.push_str("\nAffixes: unknown (non-advanced copy)")
+        let rarity_low = std.text.ascii_lower_str(input.rarity.trim())
+        if rarity_low == "normal" {
+            out.push_str("\nAffixes: 0 (Normal base item)")
+        } else if rarity_low == "unique" {
+            out.push_str("\nAffixes: Unique (fixed modifiers)")
+        } else {
+            out.push_str("\nAffixes: unknown (non-advanced copy)")
+        }
     }
     let count = jev_mod_count(input)
     if count == 0 { return }
-    out.push_str("\nModifiers:")
+    out.push_str("\nModifiers (T1 = highest/best tier):")
     for i in 0..count {
         let m = input.mods[i]
         out.push_str("\n[m$i] (")
@@ -240,24 +258,32 @@ priv fn push_jev_flags_and_mods(mut out: std.bytes.Bytes, input: JevTriageInput)
     }
 }
 
-/// Formats a compact human-readable PoE 2 item state string for Jev (~300-550 input tokens).
+/// Formats a compact human-readable PoE 2 item state string for Jev with optional cacheable context prefix.
 pub fn format_jev_item_state(input: JevTriageInput) -> str {
-    let out = std.bytes.Bytes.with_capacity(512)
+    let out = std.bytes.Bytes.with_capacity(1024)
+    if !input.context_prefix.trim().is_empty() {
+        out.push_str(input.context_prefix.trim())
+        out.push_str("\n---\n")
+    }
     push_jev_header_meta(mut out, input)
     push_jev_flags_and_mods(mut out, input)
+    if !input.local_intel_summary.trim().is_empty() {
+        out.push_str("\nVein Local Intel:\n")
+        out.push_str(input.local_intel_summary.trim())
+    }
     (try out.to_str()).ok() ?? ""
 }
 
 priv fn push_sellable_and_scores_questions(mut out: std.bytes.Bytes) {
-    out.push_str("\"sellable\":{\"type\":\"noul\",\"instructions\":\"Is this Path of Exile 2 item worth selling on trade rather than vendoring/disenchanting?\",\"criteria\":{\"true\":\"Good modifiers, strong synergy, or valuable crafting base that players buy on trade\",\"false\":\"Low-value vendor or disenchant trash with weak, low-tier, or mismatched modifiers\"}},")
-    out.push_str("\"value_tier\":{\"type\":\"score\",\"instructions\":\"Rate this Path of Exile 2 item's trade desirability from vendor trash to jackpot.\",\"criteria\":[\"Vendor or disenchant trash\",\"Cheap quick-sale filler\",\"Solid sellable mid-tier upgrade\",\"High-value strong endgame roll\",\"Exceptional jackpot or mirror-tier crafting base\"]},")
+    out.push_str("\"sellable\":{\"type\":\"noul\",\"instructions\":\"Is this Path of Exile 2 item worth selling on trade rather than vendoring/disenchanting? Use the live economy anchors and Vein Local Intel when provided. Vein-flagged Chancing Bases (BaseSignal [Chancing]) are NEVER vendor trash (true even at low iLvl). Items with extra sockets over their normal slot cap (e.g. 2-socket Gloves/Boots/Helmet/1H/Shield vs normal 1, 3-socket Body Armour/2H vs normal 2) are rare Vaal/Exceptional premium outcomes worth far more than base/poe.ninja prices — always sellable (true).\",\"criteria\":{\"true\":\"Good modifiers, strong synergy, extra sockets above normal slot cap, valuable crafting/chancing base (incl. BaseSignal [Chancing] at any iLvl), or matched endgame recipe\",\"false\":\"Low-value vendor or disenchant trash with weak, low-tier, or mismatched modifiers and no extra-socket/chancing/crafting base value\"}},")
+    out.push_str("\"value_tier\":{\"type\":\"score\",\"instructions\":\"Rate this Path of Exile 2 item's trade desirability using the dynamic price anchors in the context prefix when present. Do NOT rate extra-socket items (e.g. 2-socket Gloves, 3-socket Body Armour) as Cheap or Trash based on the normal base poe.ninja price.\",\"criteria\":[\"Vendor or disenchant trash\",\"Cheap quick-sale filler\",\"Solid sellable mid-tier upgrade\",\"High-value strong endgame roll\",\"Exceptional jackpot or mirror-tier crafting base\"]},")
     out.push_str("\"mod_synergy\":{\"type\":\"score\",\"instructions\":\"How well do the modifiers synergize for a real Path of Exile 2 build?\",\"criteria\":[\"Dead or mismatched modifiers\",\"Weak partial synergy\",\"Coherent build synergy\",\"Strong endgame synergy\"]},")
 }
 
 priv fn push_archetype_and_craft_questions(mut out: std.bytes.Bytes) {
-    out.push_str("\"archetype\":{\"type\":\"choice\",\"instructions\":\"Which Path of Exile 2 build archetype or role fits this item best?\",\"criteria\":{\"es_caster\":\"Energy Shield, Spell, Cast Speed, Mana, or Intelligence caster\",\"attack_phys_crit\":\"Physical or Crit Attack weapon, Bow, Crossbow, Melee, or Attack gear\",\"attack_ele\":\"Elemental Attack damage or Bow/Quiver elemental scaling\",\"minion_spirit\":\"Spirit, Minion skills, Sceptre, or Aura build\",\"defense_res\":\"Life, Armour, Evasion, Movement Speed, or Resistance general gear\",\"craft_base\":\"High-ilvl, fractured, or open-slot base mainly valuable for crafting\",\"vendor\":\"No coherent build fit; vendor or disenchant\"}},")
-    out.push_str("\"worth_crafting\":{\"type\":\"noul\",\"instructions\":\"Does this modifiable item have an open affix slot or strong base that can be easily and profitably improved with simple PoE 2 crafting (Exalt slam, Omen-targeted slam, Desecrate, Fracture, or Quality/Sockets)? False if corrupted/unmodifiable or not worth currency.\",\"criteria\":{\"true\":\"Modifiable item with clear low-effort crafting upside\",\"false\":\"Corrupted, unmodifiable, full of weak mods, or crafting cost exceeds upside\"}},")
-    out.push_str("\"craft_action\":{\"type\":\"choice\",\"instructions\":\"What is the single best next action for this Path of Exile 2 item?\",\"criteria\":{\"sell_as_is\":\"Sell as-is without spending crafting currency\",\"exalt_slam\":\"Simple Exalt slam into an open affix slot\",\"omen_prefix\":\"Targeted Prefix slam (Omen) into an open prefix slot\",\"omen_suffix\":\"Targeted Suffix slam (Omen) into an open suffix slot\",\"fracture\":\"Fracture a standout high-tier modifier as a crafting base\",\"desecrate\":\"Add a Desecrated/Abyssal modifier into an open slot\",\"annul_risk\":\"Annul or Whittle a dead mod to open a slot\",\"quality_sockets\":\"Only add Quality, Artificer Sockets/Runes, or Vaal\",\"vendor\":\"Vendor or disenchant; not worth listing or crafting\"}},")
+    out.push_str("\"archetype\":{\"type\":\"choice\",\"instructions\":\"Which Path of Exile 2 build archetype or role fits this item best?\",\"criteria\":{\"es_caster\":\"Energy Shield, Spell, Cast Speed, Mana, or Intelligence caster\",\"attack_phys_crit\":\"Physical or Crit Attack weapon, Bow, Crossbow, Melee, or Attack gear\",\"attack_ele\":\"Elemental Attack damage or Bow/Quiver elemental scaling\",\"minion_spirit\":\"Spirit, Minion skills, Sceptre, or Aura build\",\"defense_res\":\"Life, Armour, Evasion, Movement Speed, or Resistance general gear\",\"craft_base\":\"High-ilvl, fractured, chancing, or open-slot base mainly valuable for crafting\",\"vendor\":\"No coherent build fit; vendor or disenchant\"}},")
+    out.push_str("\"worth_crafting\":{\"type\":\"noul\",\"instructions\":\"Using live crafting currency costs, iLvl breakpoints, and Vein Local Intel, does this modifiable item have clear positive crafting or Orb of Chance upside over cost? Orb of Chance ONLY works on Normal (white) items (PoE 2 has NO Orb of Scouring, so Magic/Rare items can NEVER be chanced). Normal chancing bases ignore iLvl breakpoints and are true. False if corrupted/unmodifiable, avoid_base, iLvl-locked below T1 on a Rare craft, Magic/Rare item with no good upgrade path, or cost exceeds upside.\",\"criteria\":{\"true\":\"Modifiable item with clear low-effort/recipe-backed crafting upside, or a Normal (white) chancing base with Orb of Chance upside\",\"false\":\"Corrupted, unmodifiable, avoid base, iLvl-blocked Rare craft, non-Normal item relying on chancing, full of weak mods, or crafting cost exceeds upside\"}},")
+    out.push_str("\"craft_action\":{\"type\":\"choice\",\"instructions\":\"What is the single best next action for this Path of Exile 2 item? Orb of Chance ONLY works on Normal (white) items — NEVER pick chance_orb on Magic, Rare, or Unique items (PoE 2 has no Orb of Scouring).\",\"criteria\":{\"sell_as_is\":\"Sell as-is without spending crafting currency\",\"chance_orb\":\"Use Orb of Chance ONLY on a Normal (white) chancing base for a chase Unique (never on Magic/Rare/Unique)\",\"exalt_slam\":\"Simple Exalt slam into an open affix slot\",\"omen_prefix\":\"Targeted Prefix slam (Omen) into an open prefix slot\",\"omen_suffix\":\"Targeted Suffix slam (Omen) into an open suffix slot\",\"fracture\":\"Fracture a standout high-tier modifier as a crafting base\",\"desecrate\":\"Add a Desecrated/Abyssal modifier into an open slot\",\"annul_risk\":\"Annul or Whittle a dead mod to open a slot\",\"quality_sockets\":\"Only add Quality, Artificer Sockets/Runes, or Vaal\",\"vendor\":\"Vendor or disenchant; not worth listing or crafting\"}},")
     out.push_str("\"craft_target\":{\"type\":\"choice\",\"instructions\":\"If crafting into an open slot, which modifier family adds the most value?\",\"criteria\":{\"none\":\"No crafting recommended\",\"life_es_def\":\"Maximum Life, Energy Shield, Armour, or Evasion\",\"movement_speed\":\"Movement Speed\",\"resistances\":\"Elemental or Chaos Resistances\",\"damage_flat_pct\":\"Flat or % Physical, Elemental, or Spell Damage\",\"crit_speed\":\"Crit Chance/Bonus, Attack Speed, or Cast Speed\",\"gem_levels\":\"+Level to Skills\",\"spirit_mana\":\"Spirit or Maximum Mana\",\"attributes_rarity\":\"Attributes or Item Rarity\"}}")
 }
 
@@ -265,7 +291,7 @@ priv fn push_archetype_and_craft_questions(mut out: std.bytes.Bytes) {
 pub fn encode_jev_triage_request(model: str, input: JevTriageInput) -> str {
     let eff_model = if model.trim().is_empty() { DEFAULT_JEV_MODEL } else { model.trim() }
     let state = format_jev_item_state(input)
-    let out = std.bytes.Bytes.with_capacity(4096)
+    let out = std.bytes.Bytes.with_capacity(8192)
     out.push_byte('{')
     push_json_kv_str(mut out, "model", eff_model)
     out.push_byte(',')
@@ -340,14 +366,20 @@ priv fn parse_jev_mod_index(key: str, mod_count: u64) -> Option<u64> {
     if idx < mod_count { .Some(idx) } else { .None }
 }
 
-priv fn is_craft_mutation_action(action: str) -> bool {
+/// Returns `true` for crafting actions that are only legal on Magic/Rare items.
+pub fn is_rare_only_craft_action(action: str) -> bool {
     action == "exalt_slam"
         || action == "omen_prefix"
         || action == "omen_suffix"
         || action == "fracture"
         || action == "desecrate"
         || action == "annul_risk"
+}
+
+priv fn is_craft_mutation_action(action: str) -> bool {
+    action == "chance_orb"
         || action == "quality_sockets"
+        || is_rare_only_craft_action(action)
 }
 
 priv fn is_open_slot_action(action: str) -> bool {
@@ -357,20 +389,35 @@ priv fn is_open_slot_action(action: str) -> bool {
         || action == "desecrate"
 }
 
+priv fn append_guardrail_note(mut res: JevTriageResult, note: str) {
+    if note.is_empty() { return }
+    if res.guardrail_note.is_empty() {
+        res.guardrail_note = note.clone()
+    } else {
+        res.guardrail_note.push(" · ")
+        res.guardrail_note.push(note)
+    }
+}
+
 priv fn apply_slot_craft_guardrail(input: JevTriageInput, mut res: JevTriageResult) {
     if input.open_prefixes == 0 && input.open_suffixes == 0 {
         if is_open_slot_action(res.craft_action) {
+            let prev = res.craft_action.clone()
             res.craft_action = if res.sellable_prob >= 0.55 { "sell_as_is" } else { "annul_risk" }
+            append_guardrail_note(mut res, "clamped $prev (0 open slots)")
         }
         if res.craft_action != "fracture" && res.craft_action != "quality_sockets" && res.worth_crafting_prob > 0.35 {
             res.worth_crafting_prob = 0.35
+            append_guardrail_note(mut res, "capped craft prob (full slots)")
         }
         return
     }
     if input.open_prefixes == 0 && res.craft_action == "omen_prefix" {
         res.craft_action = if input.open_suffixes > 0 { "omen_suffix" } else { "sell_as_is" }
+        append_guardrail_note(mut res, "clamped omen_prefix (0 open prefixes)")
     } else if input.open_suffixes == 0 && res.craft_action == "omen_suffix" {
         res.craft_action = if input.open_prefixes > 0 { "omen_prefix" } else { "sell_as_is" }
+        append_guardrail_note(mut res, "clamped omen_suffix (0 open suffixes)")
     }
 }
 
@@ -381,14 +428,29 @@ priv fn apply_jev_guardrails(input: JevTriageInput, mut res: JevTriageResult) {
     res.affix_slots_known = input.affix_slots_known
     res.modifiable = !input.corrupted && !input.mirrored && !input.unmodifiable
     res.value_label = jev_value_tier_label(res.value_score)
+    let rarity_low = std.text.ascii_lower_str(input.rarity.trim())
 
     if !res.modifiable {
         res.worth_crafting_prob = 0.0
         res.craft_target = "none"
         if is_craft_mutation_action(res.craft_action) {
             res.craft_action = if res.sellable_prob >= 0.5 { "sell_as_is" } else { "vendor" }
+            append_guardrail_note(mut res, "clamped mutation on unmodifiable")
         }
         return
+    }
+    if rarity_low != "normal" && res.craft_action == "chance_orb" {
+        res.craft_action = if res.sellable_prob >= 0.55 { "sell_as_is" } else { "vendor" }
+        res.craft_target = "none"
+        if res.worth_crafting_prob > 0.25 { res.worth_crafting_prob = 0.25 }
+        append_guardrail_note(mut res, "blocked chance_orb on $rarity_low (Normal only)")
+    } else if rarity_low == "normal" && is_rare_only_craft_action(res.craft_action) {
+        res.craft_action = if res.sellable_prob >= 0.5 { "sell_as_is" } else { "vendor" }
+        append_guardrail_note(mut res, "blocked rare-only action on normal")
+    } else if rarity_low == "magic" && res.craft_action == "fracture" {
+        res.craft_action = if res.sellable_prob >= 0.55 { "sell_as_is" } else { "vendor" }
+        if res.worth_crafting_prob > 0.25 { res.worth_crafting_prob = 0.25 }
+        append_guardrail_note(mut res, "blocked fracture on magic")
     }
     if res.affix_slots_known {
         apply_slot_craft_guardrail(input, mut res)
@@ -603,6 +665,7 @@ pub fn jev_archetype_label(code: str) -> str {
 pub fn jev_craft_action_label(code: str) -> str {
     match code {
         "sell_as_is" => "Sell As-Is"
+        "chance_orb" => "Orb of Chance"
         "exalt_slam" => "Exalt Slam"
         "omen_prefix" => "Omen Prefix"
         "omen_suffix" => "Omen Suffix"

@@ -53,9 +53,9 @@ pub fn extract_https_host_and_path(raw: str) -> Option<(str, str)> {
         return .None
     }
     let host = if (try authority.find(":")) is .Ok(colon) {
-        authority[0..colon]
+        authority[0..colon].clone()
     } else {
-        authority
+        authority.clone()
     }
     let tail = rest[auth_end..rest.len()]
     let path_end = tail.len()
@@ -70,7 +70,7 @@ pub fn extract_https_host_and_path(raw: str) -> Option<(str, str)> {
     } else {
         tail[0..path_end].clone()
     }
-    .Some((ascii_lower_owned(host), path))
+    .Some((std.text.ascii_lower_str(host), path))
 }
 
 /// Returns `true` when `raw` is an `https://` URL on `expected_host` whose path begins with

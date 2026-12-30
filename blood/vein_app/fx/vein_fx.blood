@@ -8,6 +8,8 @@ pub const REFRESH_CONFIRM_TIMEOUT_MS: u64 = 3000
 pub const PULSE_PERIOD_MS: u64 = 2200
 /// Period of the organic double-beat (`lub-dub`) cardiac rhythm for Awakening & ambient FX.
 pub const CARDIAC_PERIOD_MS: u64 = 1600
+/// Frame cadence (~20 FPS) for the subtle GPU-drifting crimson mist backdrop while visible & focused.
+pub const CRIMSON_MIST_FRAME_MS: u64 = 50u64
 
 priv const PI_F32: f32 = 3.1415927
 priv const TWO_PI: f32 = 6.2831853
@@ -77,6 +79,20 @@ pub fn refresh_vein_progress(start_ms: u64, now_ms: u64) -> Option<f32> {
         return .None
     }
     .Some(elapsed.to_f32() / REFRESH_VEIN_DURATION_MS.to_f32())
+}
+
+/// Returns `true` when the subtle GPU-drifting crimson mist backdrop should advance (~20 FPS).
+pub fn has_crimson_mist_animation(model: Model, is_visible: bool) -> bool {
+    if !is_visible || effective_reduced_motion(model) {
+        return false
+    }
+    if model.screen is .Popup && model.phase is .NoItem { .. } {
+        return false
+    }
+    if !active_palette(model.settings.theme, model.settings.dark_mode).dark {
+        return false
+    }
+    model.icons.get(CRIMSON_MIST_KEY).is_some()
 }
 
 /// Returns `true` ONLY when an active hover/fissure/drip/onboarding animation is actually running.

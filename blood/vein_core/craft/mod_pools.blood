@@ -1,0 +1,369 @@
+namespace vein_core
+
+// Layer 2: Structural PoE 2 modifier pools (`mod_pools.json`) + community weight overrides
+// (`weights_overrides.json`). Pure Blood math computing mod rarity and open-slot hit odds.
+
+@derive(Copy)
+pub struct ModTierSpec {
+    pub tier: u32 = 1
+    pub min_ilvl: u32 = 1
+    pub weight: u32 = 1000
+}
+
+pub struct ModGroupPool {
+    pub group: str = ""
+    pub text: str = ""
+    pub stat_ids: Vec<str> = []
+    pub tags: Vec<str> = []
+    pub tiers: Vec<ModTierSpec> = []
+    pub weight_verified: bool = false
+}
+
+pub struct ModClassPool {
+    pub prefixes: Vec<ModGroupPool> = []
+    pub suffixes: Vec<ModGroupPool> = []
+    pub desecrated_prefixes: Vec<ModGroupPool> = []
+    pub desecrated_suffixes: Vec<ModGroupPool> = []
+}
+
+pub struct ModPoolDb {
+    pub patch: str = ""
+    pub repoe_version: str = ""
+    pub classes: Map<str, ModClassPool> = Map.new()
+}
+
+@derive(Copy)
+pub struct ModRarityInfo {
+    pub mod_weight: u64 = 0
+    pub pool_weight: u64 = 0
+    pub pool_share_pct: f64 = 0.0
+    pub best_tier_min_ilvl: u32 = 1
+    pub can_roll_t1: bool = true
+    pub is_rare_chase: bool = false
+    pub weight_verified: bool = false
+}
+
+@derive(Copy)
+pub struct SlotPoolOdds {
+    pub target_weight: u64 = 0
+    pub legal_pool_weight: u64 = 0
+    pub hit_prob: f64 = 0.0
+    pub expected_attempts: f64 = 0.0
+    pub weights_verified: bool = false
+}
+
+priv fn parse_single_tier(el: std.json.Cursor) -> Option<ModTierSpec> {
+    if !((try el.kind()) is .Ok(.Object)) { return .None }
+    let spec = ModTierSpec {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("tier") {
+            if (try f.value.as_u64()) is .Ok(v) { spec.tier = v.to_u32() }
+        } else if f.key_eq("min_ilvl") {
+            if (try f.value.as_u64()) is .Ok(v) { spec.min_ilvl = v.to_u32() }
+        } else if f.key_eq("weight") {
+            if (try f.value.as_u64()) is .Ok(v) { spec.weight = v.to_u32() }
+        }
+    }
+    if spec.tier >= 1 && spec.weight > 0 { .Some(spec) } else { .None }
+}
+
+priv fn parse_tier_list(cur: std.json.Cursor, mut out: Vec<ModTierSpec>) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if parse_single_tier(el) is .Some(spec) { out.push(spec) }
+    }
+}
+
+priv fn parse_group_list(cur: std.json.Cursor, mut out: Vec<ModGroupPool>) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let g = ModGroupPool {}
+        let fit = el
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if f.key_eq("group") { json_read_str(f.value, mut g.group) }
+            else if f.key_eq("text") { json_read_str(f.value, mut g.text) }
+            else if f.key_eq("stat_ids") { read_nonempty_strs(f.value, mut g.stat_ids) }
+            else if f.key_eq("tags") { read_nonempty_strs(f.value, mut g.tags) }
+            else if f.key_eq("tiers") { parse_tier_list(f.value, mut g.tiers) }
+            else if f.key_eq("weight_source") {
+                let src = ""
+                json_read_str(f.value, mut src)
+                g.weight_verified = src != "" && src != "uniform"
+            }
+        }
+        if !g.stat_ids.is_empty() && !g.tiers.is_empty() {
+            out.push(move g)
+        }
+    }
+}
+
+priv fn parse_class_pool(cur: std.json.Cursor) -> ModClassPool {
+    let cp = ModClassPool {}
+    if !((try cur.kind()) is .Ok(.Object)) { return cp }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("prefixes") { parse_group_list(f.value, mut cp.prefixes) }
+        else if f.key_eq("suffixes") { parse_group_list(f.value, mut cp.suffixes) }
+        else if f.key_eq("desecrated_prefixes") { parse_group_list(f.value, mut cp.desecrated_prefixes) }
+        else if f.key_eq("desecrated_suffixes") { parse_group_list(f.value, mut cp.desecrated_suffixes) }
+    }
+    cp
+}
+
+/// Loads structural mod pools from `mod_pools.json`.
+pub fn load_mod_pools_json(data: [u8]) -> Result<ModPoolDb, str> {
+    let root = std.json.Cursor.new(data)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err("mod_pools.json: expected JSON object")
+    }
+    let db = ModPoolDb {}
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("patch") { json_read_str(f.value, mut db.patch) }
+        else if f.key_eq("repoe_version") { json_read_str(f.value, mut db.repoe_version) }
+        else if f.key_eq("classes") && (try f.value.kind()) is .Ok(.Object) {
+            let cit = f.value
+            while (try cit.next_field()) is .Ok(.Some(cf)) {
+                let cls_name = (try cf.key_str()).ok() ?? ""
+                if cls_name == "" { continue }
+                let key = ascii_lower_str(cls_name.trim())
+                db.classes.insert(move key, parse_class_pool(cf.value))
+            }
+        }
+    }
+    .Ok(db)
+}
+
+priv struct WeightOverrideSpec {
+    pub item_class: str = "*"
+    pub stat_id: str = ""
+    pub default_weight: Option<u32> = .None
+    pub tier_weights: Vec<(u32, u32)> = []
+}
+
+priv fn find_tier_override(ov: WeightOverrideSpec, tier: u32) -> Option<u32> {
+    for i in 0..ov.tier_weights.len() {
+        let (t, w) = ov.tier_weights[i]
+        if t == tier { return .Some(w) }
+    }
+    ov.default_weight
+}
+
+priv fn apply_override_to_groups(mut groups: Vec<ModGroupPool>, ov: WeightOverrideSpec) -> u64 {
+    let updated: u64 = 0
+    for gi in 0..groups.len() {
+        if !groups[gi].stat_ids.contains(ov.stat_id) { continue }
+        for ti in 0..groups[gi].tiers.len() {
+            if find_tier_override(ov, groups[gi].tiers[ti].tier) is .Some(w) && w > 0 {
+                groups[gi].tiers[ti].weight = w
+            }
+        }
+        groups[gi].weight_verified = true
+        updated += 1
+    }
+    updated
+}
+
+priv fn apply_single_override(mut db: ModPoolDb, ov: WeightOverrideSpec) -> u64 {
+    if ov.stat_id == "" { return 0 }
+    let target_key = ascii_lower_str(ov.item_class.trim())
+    let is_wild = target_key == "*" || target_key == ""
+    let keys: Vec<str> = []
+    if is_wild {
+        for k in db.classes.keys() { keys.push(k.clone()) }
+    } else if db.classes.contains(target_key) {
+        keys.push(target_key)
+    }
+    let count: u64 = 0
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        if db.classes.remove(k.clone()) is .Some(cp) {
+            count += apply_override_to_groups(mut cp.prefixes, ov)
+            count += apply_override_to_groups(mut cp.suffixes, ov)
+            count += apply_override_to_groups(mut cp.desecrated_prefixes, ov)
+            count += apply_override_to_groups(mut cp.desecrated_suffixes, ov)
+            db.classes.insert(move k, move cp)
+        }
+    }
+    count
+}
+
+priv fn parse_tier_weights_map(cur: std.json.Cursor, mut out: Vec<(u32, u32)>) {
+    if !((try cur.kind()) is .Ok(.Object)) { return }
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        let ks = (try f.key_str()).ok() ?? ""
+        if parse_u32_quiet(ks) is .Some(t) {
+            if (try f.value.as_u64()) is .Ok(w) && w > 0 {
+                out.push((t, w.to_u32()))
+            }
+        }
+    }
+}
+
+priv fn parse_single_weight_override(el: std.json.Cursor) -> Option<WeightOverrideSpec> {
+    if !((try el.kind()) is .Ok(.Object)) { return .None }
+    let ov = WeightOverrideSpec {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(of)) {
+        if of.key_eq("item_class") { json_read_str(of.value, mut ov.item_class) }
+        else if of.key_eq("stat_id") { json_read_str(of.value, mut ov.stat_id) }
+        else if of.key_eq("default_weight") {
+            if (try of.value.as_u64()) is .Ok(v) && v > 0 { ov.default_weight = .Some(v.to_u32()) }
+        } else if of.key_eq("tier_weights") {
+            parse_tier_weights_map(of.value, mut ov.tier_weights)
+        }
+    }
+    .Some(ov)
+}
+
+/// Applies community spawn-weight overrides (`weights_overrides.json`) onto `db`.
+/// Overrides always win over uniform RePoE defaults.
+pub fn apply_weight_overrides_json(mut db: ModPoolDb, data: [u8]) -> Result<u64, str> {
+    let root = std.json.Cursor.new(data)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err("weights_overrides.json: expected JSON object")
+    }
+    let applied: u64 = 0
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if !f.key_eq("overrides") || !((try f.value.kind()) is .Ok(.Array)) { continue }
+        let ait = f.value
+        while (try ait.next_elem()) is .Ok(.Some(el)) {
+            if parse_single_weight_override(el) is .Some(ov) {
+                applied += apply_single_override(mut db, ov)
+            }
+        }
+    }
+    .Ok(applied)
+}
+
+priv fn legal_group_weight(g: ModGroupPool, ilvl: u32) -> u64 {
+    let sum: u64 = 0
+    for i in 0..g.tiers.len() {
+        if g.tiers[i].min_ilvl <= ilvl {
+            sum += g.tiers[i].weight.to_u64()
+        }
+    }
+    sum
+}
+
+priv fn side_total_weight(groups: [ModGroupPool], ilvl: u32) -> u64 {
+    let total: u64 = 0
+    for i in 0..groups.len() {
+        total += legal_group_weight(groups[i], ilvl)
+    }
+    total
+}
+
+priv fn find_mod_rarity_in_side(
+    groups: [ModGroupPool],
+    stat_id: str,
+    ilvl: u32,
+    tier: Option<u32>,
+) -> Option<ModRarityInfo> {
+    let match_idx: Option<u64> = .None
+    for i in 0..groups.len() {
+        if groups[i].stat_ids.contains(stat_id) {
+            match_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = match_idx else { return .None }
+    let g = groups[idx]
+    let pool_weight = side_total_weight(groups, ilvl)
+    if pool_weight == 0 { return .None }
+    let best_min_ilvl: u32 = g.tiers[0].min_ilvl
+    let mod_weight: u64 = 0
+    for i in 0..g.tiers.len() {
+        let ts = g.tiers[i]
+        if ts.tier == 1u32 { best_min_ilvl = ts.min_ilvl }
+        match tier {
+            .Some(want_t) => if ts.tier == want_t { mod_weight = ts.weight.to_u64() }
+            .None => if ts.min_ilvl <= ilvl { mod_weight += ts.weight.to_u64() }
+        }
+    }
+    if mod_weight == 0 { mod_weight = legal_group_weight(g, ilvl) }
+    let share_pct = (mod_weight.to_f64() / pool_weight.to_f64()) * 100.0
+    let rare_chase = g.weight_verified && (share_pct <= 1.5 || mod_weight <= 250u64)
+    .Some(ModRarityInfo {
+        mod_weight
+        pool_weight
+        pool_share_pct: share_pct
+        best_tier_min_ilvl: best_min_ilvl
+        can_roll_t1: ilvl >= best_min_ilvl
+        is_rare_chase: rare_chase
+        weight_verified: g.weight_verified
+    })
+}
+
+/// Computes modifier rarity, pool share %, and Tier-1 `ilvl` eligibility.
+pub fn ModPoolDb.mod_rarity(
+    db: ModPoolDb,
+    item_class: str,
+    stat_id: str,
+    ilvl: u32,
+    tier: Option<u32>,
+) -> Option<ModRarityInfo> {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = db.classes.get_view(key) else { return .None }
+    if find_mod_rarity_in_side(cp.prefixes.view_of(), stat_id, ilvl, tier) is .Some(info) {
+        return .Some(info)
+    }
+    find_mod_rarity_in_side(cp.suffixes.view_of(), stat_id, ilvl, tier)
+}
+
+priv fn group_overlaps_ids(g: ModGroupPool, ids: [str]) -> bool {
+    for i in 0..g.stat_ids.len() {
+        if str_slice_contains(ids, g.stat_ids[i]) { return true }
+    }
+    false
+}
+
+/// Computes open-slot hit probability excluding groups already present via `blocked_stat_ids`.
+pub fn ModPoolDb.open_slot_hit_odds(
+    db: ModPoolDb,
+    item_class: str,
+    is_prefix: bool,
+    ilvl: u32,
+    blocked_stat_ids: [str],
+    target_stat_ids: [str],
+) -> Option<SlotPoolOdds> {
+    let key = ascii_lower_str(item_class.trim())
+    let .Some(cp) = db.classes.get_view(key) else { return .None }
+    let groups = if is_prefix { cp.prefixes.view_of() } else { cp.suffixes.view_of() }
+    let blocked_groups: Vec<str> = []
+    for i in 0..groups.len() {
+        if group_overlaps_ids(groups[i], blocked_stat_ids) && groups[i].group != "" {
+            blocked_groups.push(groups[i].group.clone())
+        }
+    }
+    let legal_total: u64 = 0
+    let target_total: u64 = 0
+    let any_verified = false
+    for i in 0..groups.len() {
+        let g = groups[i]
+        if blocked_groups.contains(g.group) { continue }
+        let gw = legal_group_weight(g, ilvl)
+        if gw == 0 { continue }
+        legal_total += gw
+        if group_overlaps_ids(g, target_stat_ids) {
+            target_total += gw
+            if g.weight_verified { any_verified = true }
+        }
+    }
+    if legal_total == 0 { return .None }
+    let prob = target_total.to_f64() / legal_total.to_f64()
+    let expected = if prob > 0.0 { 1.0 / prob } else { 0.0 }
+    .Some(SlotPoolOdds {
+        target_weight: target_total
+        legal_pool_weight: legal_total
+        hit_prob: prob
+        expected_attempts: expected
+        weights_verified: any_verified
+    })
+}

@@ -26,6 +26,7 @@ pub struct ItemDatabase {
     pub by_base: Map<str, u64>
     pub by_gem: Map<str, u64>
     pub item_indices: Vec<u64> = []
+    pub uniques_by_base: Map<str, Vec<u64>> = Map.new()
 }
 
 /// Maps EE2 `craftable.category` labels to canonical `ItemCat`, falling back to `cat_from_item_class`.
@@ -199,15 +200,27 @@ priv struct ItemDbBuilder {
     pub by_base: Map<str, u64> = Map.new()
     pub by_gem: Map<str, u64> = Map.new()
     pub item_indices: Vec<u64> = []
+    pub uniques_by_base: Map<str, Vec<u64>> = Map.new()
 }
 
 priv fn insert_ndjson_entry(mut b: ItemDbBuilder, move entry: ItemDbEntry) {
     let idx = b.entries.len()
     let key = entry.name_lower.clone()
     let kind = entry.kind
+    let base_key = match entry.unique_base {
+        .Some(ub) => ascii_lower_str(ub.trim())
+        .None => ""
+    }
     b.entries.push(move entry)
     match kind {
-        .Unique => insert_index(mut b.by_unique, b.entries, key, idx)
+        .Unique => {
+            insert_index(mut b.by_unique, b.entries, key, idx)
+            if base_key != "" {
+                let bucket = b.uniques_by_base.remove(base_key.clone()) ?? []
+                bucket.push(idx)
+                b.uniques_by_base.insert(move base_key, move bucket)
+            }
+        }
         .Gem => insert_index(mut b.by_gem, b.entries, key, idx)
         .Item => {
             if key != "" {
@@ -244,6 +257,7 @@ pub fn load_item_database(ndjson: [u8]) -> Option<ItemDatabase> {
         by_base: b.by_base
         by_gem: b.by_gem
         item_indices: b.item_indices
+        uniques_by_base: b.uniques_by_base
     })
 }
 
@@ -272,6 +286,24 @@ pub fn ItemDatabase.lookup_base(db: ItemDatabase, base_type: str) -> Option<Item
 pub fn ItemDatabase.lookup_gem(db: ItemDatabase, name: str) -> Option<ItemDbEntry> {
     let idx = db.by_gem.get_cloned(ascii_lower_str(name.trim()))?
     if idx < db.entries.len() { .Some(clone_entry(db.entries[idx])) } else { .None }
+}
+
+/// Returns all unique item names sharing `base_type` (case-insensitive).
+pub fn ItemDatabase.uniques_for_base(db: ItemDatabase, base_type: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let key = ascii_lower_str(base_type.trim())
+    if key == "" { return out }
+    let .Some(indices) = db.uniques_by_base.get_view(key) else { return out }
+    for i in 0..indices.len() {
+        let idx = indices[i]
+        if idx < db.entries.len() {
+            let name = db.entries[idx].name
+            if !out.contains(name) {
+                out.push(name.clone())
+            }
+        }
+    }
+    out
 }
 
 priv fn contains_whole_word(haystack: str, needle: str) -> bool {

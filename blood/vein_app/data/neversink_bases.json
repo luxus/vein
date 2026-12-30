@@ -1,0 +1,1499 @@
+{
+  "schema_version": 1,
+  "source": "NeverSinkDev/NeverSink-Filter-for-PoE2",
+  "filter_version": "1.0.3b",
+  "generated": "2026-12-30",
+  "bases": [
+    {
+      "base_type": "Aberrant Sledge",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Absent Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Abyssal Signet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ancient Gauntlets",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ancient Leggings",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ancient Mail",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ancient Visor",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Anemic Flask",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Biostatic Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Breach Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Bronze Key",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Corona Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Diamond",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Distorted Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dusk Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dusk Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Enriched Bloodstone Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Enriched Crimson Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Forking Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Glacial Fortress",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Gloam Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Gloam Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Gold Key",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Grasping Mail",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Grasping Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Heartwood Shortbow",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Heavy Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Chancing Base",
+      "is_chancing": true
+    },
+    {
+      "base_type": "Invoking Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Kinetic Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Lament Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Loaded Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Mnemonic Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Oneiric Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ornate Ringmail",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Pearlescent Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Penumbra Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Penumbra Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Perching Staff",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Portent Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Primal Markings",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Primordial Blade",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Refined Breach Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Reflecting Staff",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Runic Fork",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sacrificial Regalia",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Scarlet Pendant",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Silver Charm",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Chancing Base",
+      "is_chancing": true
+    },
+    {
+      "base_type": "Silver Key",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sinew Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Stalking Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tenebrous Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tenebrous Crown",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tenebrous Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Time-Lost Diamond",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tribal Mask",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Chancing Base",
+      "is_chancing": true
+    },
+    {
+      "base_type": "Twisted Amulet",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Twisted Wand",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Two-Stone Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Utility Belt",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Chancing Base",
+      "is_chancing": true
+    },
+    {
+      "base_type": "Venerable Defender",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Veridical Chain",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Vitalic Ring",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Warding Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 1,
+      "label": "Exotic Base",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Abyss Tablet",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Abyssal Cuirass",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Adherent Cuffs",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Aeonic Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Akoyan Spear",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Alpha Talisman",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Amethyst Charm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Amphora Trap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ancestral Tiara",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Array Buckler",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ashbark Talisman",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Assassin Garb",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Balanced Longsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Blacksteel Crest Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Blacksteel Gauntlets",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Blacksteel Sabatons",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Blacksteel Tower Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Brimmed Helm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Chain Tiara",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Chiming Staff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Chronal Sceptre",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Cinquedea",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Commander Sword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Composite Bow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Condemned Talisman",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Conjurer Mantle",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Conqueror Plate",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Corsair Coat",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Covetous Blade",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Crucible Tower Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Cryptic Crown",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Cryptic Leggings",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Cursed Blade",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Daggerfoot Shoes",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dark Blade",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dastard Armour",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Death Mail",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Decorated Helm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Deified Crest Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Delirium Tablet",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Desert Buckler",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Desolate Crossbow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Drakeskin Boots",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dreaming Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Dueling Wand",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Embroidered Gloves",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Emerald",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Engraved Bracers",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Extravagant Crossbow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Falconer's Jacket",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Featherweight Boots",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Fierce Greathelm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Fine Bracers",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Flanged Mace",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Flying Spear",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Freebooter Cap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Galvanic Wand",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Gargantuan Mana Flask",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Garment",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Giant Maul",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Gladiatorial Helm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Glass Shank",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Golden Charm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Golden Targe",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Grand Manchettes",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Grand Regalia",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Greatsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Grinning Mask",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Heavy Crown",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Holy Longsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Honed Dagger",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Imperial Greathelm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Incense Relic",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Intricate Crest Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ironclad Vestments",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Jade Talisman",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Kalguuran Shortsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Lamellar Mail",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Lavish Crown",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Mail Belt",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Maji Platemail",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Maji Talisman",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Marauding Mace",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Massive Greathammer",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Massive Mitts",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Masterwork Trap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Mechanised Trap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Messer",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Molten Shortsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Morning Star",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Obliterator Bow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Omen Sceptre",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ornate Gauntlets",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Plate Piercer",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Plumed Cap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Polished Bracers",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Primed Quiver",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Pyrophyte Staff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Rattling Sceptre",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Razor Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Reckoner Jacket",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ring",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ritual Tablet",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Roaring Staff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ruby",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sacred Focus",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sanctified Staff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sapphire",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Scalper's Jacket",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Searing Wand",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Secured Wraps",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sekhema Sandals",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Shrine Sceptre",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Siege Crossbow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sinister Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sirenscale Gloves",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Skullcrusher Quarterstaff",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Slipstrike Vest",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Sombre Gloves",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Spired Greathelm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Stocky Mitts",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Stoic Sceptre",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Stone Charm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Storm Dagger",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tasalian Focus",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tasalian Greaves",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tawhoan Tower Shield",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Temple Tablet",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tethering Bands",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Thawing Charm",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Timeless Jewel",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Transcendent Mana Flask",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Trarthan Cannon",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tribal Bow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Trimmed Greaves",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Twilight Longsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Tyrant Blade",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Ultimate Mana Flask",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Unset Ring",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Vampiric Longsword",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Vase Relic",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Vermeil Circlet",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Vile Robe",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Viper Cap",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Visceral Quiver",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Warlord Cuirass",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Warmonger Bow",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Winged Dagger",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Withered Wand",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    },
+    {
+      "base_type": "Wolfskin Mantle",
+      "min_ilvl": 0,
+      "tier_rank": 2,
+      "label": "Exceptional",
+      "is_chancing": false
+    }
+  ]
+}

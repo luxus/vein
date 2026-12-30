@@ -115,7 +115,7 @@ priv fn mcp_write_out_line(line: str) needs { std.sys.Stdio } {
 
 priv fn mcp_negotiate_protocol_version(params_opt: Option<view std.json.Value>) -> str {
     let requested = mcp_opt_str_arg(params_opt, "protocolVersion", "")
-    if requested == "2025-06-18" || requested == "2025-03-26" || requested == "2024-11-05" {
+    if requested == "2025-11-25" || requested == "2025-06-18" || requested == "2025-03-26" || requested == "2024-11-05" {
         requested
     } else {
         MCP_PROTOCOL_VERSION
@@ -482,7 +482,7 @@ pub fn dispatch_mcp_request_line(line: str, wf: McpWealthFile) -> Option<str> {
         return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{}}")
     }
     if method == "tools/list" {
-        let tools = "[{\"name\":\"list_stash_tabs\",\"description\":\"List synced stash tabs and Chaos/Exalted/Divine totals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"query_stash_items\",\"description\":\"Filter items from the latest synced stash snapshot.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"tab\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"min_chaos\":{\"type\":\"number\"}}}},{\"name\":\"get_sold_items\",\"description\":\"Diff the two newest Trade2Listings snapshots to list sold or unlisted items.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"sync_stash_listings\",\"description\":\"Trigger a live public Trade 2 stash listing sync across all currencies and tabs (HTTP MCP mode only).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"account_name\":{\"type\":\"string\"},\"max_items\":{\"type\":\"integer\"}}}},{\"name\":\"list_characters\",\"description\":\"List local Path of Building 2 (.xml) character builds with class, ascendancy, level, and key stats.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_character_items\",\"description\":\"Get equipped items (with runes, implicits, explicits), skill gems, and key stats from a local Path of Building 2 build or raw share code.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\"},\"pob_code\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"include_unequipped\":{\"type\":\"boolean\"},\"include_skills\":{\"type\":\"boolean\"},\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_recent_checks\",\"description\":\"Read recently price-checked items persisted in stash.sqlite (with trade prices, listing counts, and Jev verdicts).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"rarity\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"include_raw_text\":{\"type\":\"boolean\"},\"db_path\":{\"type\":\"string\"}}}},{\"name\":\"list_build_guides\",\"description\":\"List local PoE 2 BuildPlanner (.build) files and cached OnlineBuildPlans guides.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guides_dir\":{\"type\":\"string\"},\"source\":{\"type\":\"string\"}}}},{\"name\":\"get_build_guide\",\"description\":\"Get recommended gear slots, affixes, uniques, and skill gems from a local PoE 2 build guide.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guide\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"level\":{\"type\":\"integer\"},\"include_passives\":{\"type\":\"boolean\"},\"guides_dir\":{\"type\":\"string\"}}}}]"
+        let tools = "[{\"name\":\"list_stash_tabs\",\"description\":\"List synced stash tabs and Chaos/Exalted/Divine totals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"query_stash_items\",\"description\":\"Filter items from the latest synced stash snapshot.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"tab\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"min_chaos\":{\"type\":\"number\"}}}},{\"name\":\"get_sold_items\",\"description\":\"Diff the two newest Trade2Listings snapshots to list sold or unlisted items.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"}}}},{\"name\":\"sync_stash_listings\",\"description\":\"Trigger a live public Trade 2 stash listing sync across all currencies and tabs (HTTP MCP mode only).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"account_name\":{\"type\":\"string\"},\"max_items\":{\"type\":\"integer\"}}}},{\"name\":\"list_characters\",\"description\":\"List local Path of Building 2 (.xml) character builds with class, ascendancy, level, and key stats.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_character_items\",\"description\":\"Get equipped items (with runes, implicits, explicits), skill gems, and key stats from a local Path of Building 2 build or raw share code.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\"},\"pob_code\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"include_unequipped\":{\"type\":\"boolean\"},\"include_skills\":{\"type\":\"boolean\"},\"builds_dir\":{\"type\":\"string\"}}}},{\"name\":\"get_recent_checks\",\"description\":\"Read recently price-checked items persisted in stash.sqlite (with trade prices, listing counts, and Jev verdicts).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"league\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"},\"rarity\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"include_raw_text\":{\"type\":\"boolean\"},\"db_path\":{\"type\":\"string\"}}}},{\"name\":\"list_build_guides\",\"description\":\"List local PoE 2 BuildPlanner (.build) files and cached OnlineBuildPlans guides.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guides_dir\":{\"type\":\"string\"},\"source\":{\"type\":\"string\"}}}},{\"name\":\"get_build_guide\",\"description\":\"Get recommended gear slots, affixes, uniques, and skill gems from a local PoE 2 build guide.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"guide\":{\"type\":\"string\"},\"slot\":{\"type\":\"string\"},\"level\":{\"type\":\"integer\"},\"include_passives\":{\"type\":\"boolean\"},\"guides_dir\":{\"type\":\"string\"}}}},{\"name\":\"query_craft_pool\",\"description\":\"Query RePoE PoE 2 mod pools (prefixes, suffixes, and desecrated mods), human-readable mod text, T1 iLvl gates, verified spawn weights, official crafting tool descriptions, and verified mechanics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"item_class\":{\"type\":\"string\"},\"ilvl\":{\"type\":\"integer\"},\"side\":{\"type\":\"string\",\"description\":\"prefix, suffix, desecrated, desecrated_prefix, desecrated_suffix, or empty for all\"},\"search\":{\"type\":\"string\",\"description\":\"Matches mod text, group, stat_id, or tag\"},\"include_tools\":{\"type\":\"boolean\"},\"league\":{\"type\":\"string\"},\"data_dir\":{\"type\":\"string\"}},\"required\":[\"item_class\"]}},{\"name\":\"simulate_craft\",\"description\":\"Simulate PoE 2 crafting steps against official slot limits, mod pools, iLvl gates, and live currency costs (fail-closed on unverified weights).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"item_text\":{\"type\":\"string\"},\"item\":{\"type\":\"object\"},\"steps\":{\"type\":\"array\"},\"league\":{\"type\":\"string\"},\"data_dir\":{\"type\":\"string\"}},\"required\":[\"steps\"]}}]"
         return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_json,\"result\":{\"tools\":$tools}}")
     }
     if method == "tools/call" {
@@ -502,7 +502,7 @@ priv fn dispatch_local_mcp_tool(
     tool_name: str,
     id_json: str,
     args_opt: Option<view std.json.Value>,
-) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     if tool_name == "list_characters" {
         let builds_dir = mcp_opt_str_arg(args_opt, "builds_dir", "")
         return .Some(mcp_tool_result(id_json, mcp_list_characters_text(builds_dir), false))
@@ -547,6 +547,12 @@ priv fn dispatch_local_mcp_tool(
             mcp_get_build_guide_text(guide, slot, level_opt, include_passives, guides_dir),
         )
     }
+    if tool_name == "query_craft_pool" {
+        return mcp_result_reply(id_json, mcp_query_craft_pool_text(args_opt))
+    }
+    if tool_name == "simulate_craft" {
+        return mcp_result_reply(id_json, mcp_simulate_craft_text(args_opt))
+    }
     .None
 }
 
@@ -556,10 +562,12 @@ priv fn is_local_mcp_tool(name: str) -> bool {
         || name == "get_recent_checks"
         || name == "list_build_guides"
         || name == "get_build_guide"
+        || name == "query_craft_pool"
+        || name == "simulate_craft"
 }
 
 /// Handles a single JSON-RPC line by dispatching local tools or loading the league wealth file.
-pub fn handle_mcp_request_line(line: str) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn handle_mcp_request_line(line: str) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let trimmed = line.trim()
     if trimmed.is_empty() {
         return .None
@@ -585,7 +593,7 @@ pub fn handle_mcp_request_line(line: str) -> Option<str> needs { std.sys.Clock, 
     dispatch_mcp_request_line(line, wf)
 }
 
-priv fn mcp_flush_pending_line(mut pending: Vec<u8>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn mcp_flush_pending_line(mut pending: Vec<u8>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     if pending.is_empty() {
         return
     }
@@ -598,7 +606,7 @@ priv fn mcp_flush_pending_line(mut pending: Vec<u8>) needs { std.sys.Clock, std.
 }
 
 /// Runs the local read-only stdio MCP loop until EOF.
-pub fn run_mcp_stdio() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn run_mcp_stdio() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let pending: Vec<u8> = []
     let tmp = std.bytes.Bytes.new()
     while true {

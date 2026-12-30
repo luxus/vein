@@ -286,6 +286,28 @@ int vein_platform_evdev_open_gamepads(int32_t *fds_out, size_t max_fds) {
     return open_evdev_matching(fds_out, max_fds, is_evdev_gamepad);
 }
 
+int vein_platform_evdev_gamepad_grab(const int32_t *fds, size_t count, int32_t grab) {
+    if (count > 0 && !fds) {
+        return -1;
+    }
+    int ok_count = 0;
+    uintptr_t flag = grab ? 1u : 0u;
+    for (size_t i = 0; i < count; i++) {
+        int fd = fds[i];
+        if (fd < 0) {
+            continue;
+        }
+        int rc;
+        do {
+            rc = ioctl(fd, EVIOCGRAB, (void *)flag);
+        } while (rc < 0 && errno == EINTR);
+        if (rc == 0) {
+            ok_count++;
+        }
+    }
+    return ok_count;
+}
+
 int vein_platform_evdev_gamepad_abs_info(int32_t fd, int32_t axis_code, int32_t *out_min, int32_t *out_max) {
     if (fd < 0 || axis_code < 0 || axis_code > ABS_MAX || !out_min || !out_max) {
         return -1;

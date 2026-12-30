@@ -40,17 +40,20 @@ pub fn default_preview_size(view: str) -> (f32, f32) {
         | "settings-shortcuts" | "settings-chat" | "settings-regex" | "settings-ai"
         | "settings-account" | "settings-account-manual" => (880.0, 640.0)
         "popup-item-search" | "search" | "search-refresh" => (vein_overlay.ITEM_SEARCH_WIDTH, vein_overlay.ITEM_SEARCH_HEIGHT)
-        "popup-currency" => (520.0, 275.0)
-        "popup-unique" => (940.0, 580.0)
+        "popup-currency" => (560.0, 285.0)
+        "popup-unique" => (1020.0, 620.0)
         "popup-empty" => (540.0, 330.0)
-        "popup-collapsed" | "popup-waystone" | "popup-base" | "popup-filter" => (560.0, 560.0)
-        "popup-left" | "popup-searching" => (920.0, 560.0)
-        "popup-bottom" => (620.0, 780.0)
+        "popup-chancing" => (620.0, 580.0)
+        "popup-advisor" => (1000.0, 680.0)
+        "popup-dev" => (1000.0, 710.0)
+        "popup-collapsed" | "popup-compact" | "popup-waystone" | "popup-base" | "popup-filter" => (620.0, 580.0)
+        "popup-left" | "popup-searching" => (1000.0, 600.0)
+        "popup-bottom" => (680.0, 800.0)
         "toast" => (216.0, 38.0)
         "startup-splash" | "startup-splash-1" | "startup-splash-2" | "startup-splash-3" => (STARTUP_SPLASH_W, STARTUP_SPLASH_H)
         other => {
             if other.starts_with("settings-theme:") { (880.0, 640.0) }
-            else { (920.0, 560.0) }
+            else { (1000.0, 600.0) }
         }
     }
 }
@@ -61,6 +64,74 @@ priv fn parse_size(raw: str) -> Option<(f32, f32)> {
     let w = (try std.num.parse_f64(parts[0].trim())).ok()?
     let h = (try std.num.parse_f64(parts[1].trim())).ok()?
     if w > 0.0 && h > 0.0 { .Some((w.to_f32(), h.to_f32())) } else { .None }
+}
+
+priv fn apply_preview_craft_dbs(mut model: Model) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    model.crafting_knowledge = load_crafting_knowledge()
+    model.mod_pools = load_mod_pools()
+    model.craft_tools = load_craft_tools()
+    model.item_db = load_item_database()
+}
+
+priv fn fallback_chancing_economy(league: str, now: u64) -> vein_trade.EconomySnapshot {
+    let entries: Vec<vein_trade.EconomyEntry> = [
+        vein_trade.EconomyEntry { name: "Headhunter", base_type: .Some("Heavy Belt"), category: "UniqueAccessories", source: .Poe2Scout, chaos_value: 9400.0, exalted_value: 56620.0, divine_value: 283.1 },
+        vein_trade.EconomyEntry { name: "Orb of Chance", category: "Currency", source: .PoeNinja, chaos_value: 1.9, exalted_value: 11.43, divine_value: 0.057 },
+    ]
+    let idx = vein_trade.EconomySnapshot.build_name_index(entries)
+    vein_trade.EconomySnapshot { league: league.clone(), updated_at_unix: now, divine_to_exalted: 200.0, divine_to_chaos: 33.0, ninja_count: 1, scout_count: 1, entries, name_index: idx }
+}
+
+priv fn apply_preview_chancing(mut model: Model, db: vein_core.StatDatabase, now: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    apply_preview_craft_dbs(mut model)
+    let econ: vein_trade.EconomySnapshot = (vein_trade.economy_cache_load_for_league(model.settings.league).ok() ?? .None) ?? fallback_chancing_economy(model.settings.league, now)
+    let ns = load_default_neversink_filter()
+    let (rules, _) = load_smart_rules_for_preset(model.settings.rules_preset)
+    let raw = "Item Class: Belts\nRarity: Normal\nHeavy Belt\n--------\nItem Level: 54\n--------\n25% increased Stun Threshold (implicit)"
+    model.economy_snapshot = .Some(econ.clone())
+    model.screen = .Popup
+    if build_active_check_with_locale(raw, model.settings, db, model.item_db, .None, .None, rules, ns, .Some(econ.clone()), 0) is .Ok(chk) {
+        chk.outcome = .ManualReady { browser_url: chk.browser_url() }
+        chk.craft_intel = vein_overlay.evaluate_local_craft_intel(chk, model.crafting_knowledge, model.mod_pools, model.item_db, .Some(econ))
+        model.phase = .Active { check: chk }
+    }
+}
+
+priv fn apply_preview_advisor(mut model: Model, db: vein_core.StatDatabase, now: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    apply_preview_craft_dbs(mut model)
+    let c = vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now)
+    c.craft_intel = vein_overlay.evaluate_local_craft_intel(c, model.crafting_knowledge, model.mod_pools, model.item_db, model.economy_snapshot)
+    let key_row: u64 = 0
+    for i in 0..c.mods.len() {
+        if !(c.mods[i].origin is .Pseudo) && !(c.mods[i].origin is .Rune) && c.mods[i].text.contains("Life") {
+            key_row = i
+            break
+        }
+    }
+    let triage = vein_trade.JevTriageResult {
+        model: "jev-1.16"
+        latency_ms: 342u64
+        sellable_prob: 0.86
+        value_score: 2.7
+        value_label: "High"
+        synergy_score: 2.5
+        archetype: "defense_res"
+        worth_crafting_prob: 0.78
+        craft_action: "omen_prefix"
+        craft_target: "life_es_def"
+        open_prefixes: 1u32
+        open_suffixes: 1u32
+        affix_slots_known: true
+        modifiable: true
+        guardrail_note: "blocked chance_orb on rare (Normal only)"
+        mod_ratings: [
+            vein_trade.JevModRating { row_index: key_row, verdict: .Key, confidence: 0.92 },
+        ]
+    }
+    c.apply_ai_triage(.Ready { triage })
+    model.screen = .Popup
+    model.popup_show_details = true
+    model.phase = .Active { check: c }
 }
 
 priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -89,7 +160,26 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
     match view {
         "popup" | "price" => {
             model.screen = .Popup
+            model.popup_show_details = true
             model.phase = .Active { check: vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now) }
+        }
+        "popup-chancing" => {
+            apply_preview_chancing(mut model, db, now)
+        }
+        "popup-advisor" => {
+            apply_preview_advisor(mut model, db, now)
+        }
+        "popup-dev" => {
+            apply_preview_advisor(mut model, db, now)
+            model.settings.dev_inspector = true
+        }
+        "popup-compact" => {
+            model.screen = .Popup
+            model.popup_show_details = false
+            let c = vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now)
+            c.outcome = .ManualReady { browser_url: c.browser_url() }
+            c.search_ms = .None
+            model.phase = .Active { check: c }
         }
         "popup-empty" => {
             model.screen = .Popup
@@ -97,6 +187,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-collapsed" => {
             model.screen = .Popup
+            model.popup_show_details = true
             let c = vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now)
             c.outcome = .ManualReady { browser_url: c.browser_url() }
             c.search_ms = .None
@@ -104,11 +195,13 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-left" => {
             model.screen = .Popup
+            model.popup_show_details = true
             model.settings.results_position = "left"
             model.phase = .Active { check: vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now) }
         }
         "popup-bottom" => {
             model.screen = .Popup
+            model.popup_show_details = true
             model.settings.results_position = "bottom"
             model.phase = .Active { check: vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now) }
         }
@@ -139,6 +232,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-unique" => {
             model.screen = .Popup
+            model.popup_show_details = true
             model.phase = .Active { check: vein_overlay.sample_demo_unique("Conquerors of Wraeclast", "securable", db, now) }
         }
         "popup-unique-collapsed" => {
@@ -405,6 +499,9 @@ priv fn collect_preview_icon_urls(model: Model) -> Vec<str> {
         if check.economy is .Some(econ) {
             if econ.icon_url is .Some(u) { extra_urls.push(u.clone()) }
         }
+        if check.db_icon_url is .Some(du) && !extra_urls.contains(du) {
+            extra_urls.push(du.clone())
+        }
     }
     if model.economy_snapshot is .Some(snap) {
         let sorted = vein_overlay.search_economy_entry_indices(snap, "", 0)
@@ -420,12 +517,9 @@ priv fn collect_preview_icon_urls(model: Model) -> Vec<str> {
     extra_urls
 }
 
-/// Renders one preview view offscreen and writes `path` as a PNG.
-pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide_topbar: bool) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
-    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" || view == "startup-splash-drip" {
-        return render_startup_splash_png(view, path, width, height)
-    }
-    let model = build_preview_model(view, hide_topbar)
+priv fn render_model_to_png(move model: Model, path: str, width: f32, height: f32) -> u8 needs { std.sys.Host, ui.WindowHost } {
+    model.card_w = width
+    model.card_h = height
     let sh = ui.Window.open(width, height, "vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
     if !sh.is_open() { return 2u8 }
     fonts_install(mut sh)
@@ -456,8 +550,88 @@ pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide
     if ok { 0u8 } else { 3u8 }
 }
 
-/// Checks for `--preview VIEW --out PATH [--size WxH]`, `--headless-shot PATH`, or `--headless-all DIR`.
+/// Renders an arbitrary PoE 2 item clipboard text file offscreen using live local databases and cached economy.
+pub fn render_item_file_to_png(item_path: str, out_path: str, size_opt: Option<(f32, f32)>) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
+    let bytes = match try std.sys.Fs.read(item_path) {
+        .Ok(b) => b
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein: failed to read item file $item_path: ${std.text.show(err)}")
+            return 1u8
+        }
+    }
+    let raw = std.text.from_utf8_lossy(bytes)
+    let settings = load_settings_or_default()
+    let db = load_stat_database() ?? (empty_stat_database() ?? return 1u8)
+    let econ: Option<vein_trade.EconomySnapshot> = vein_trade.economy_cache_load_for_league(settings.league).ok() ?? .None
+    let model = Model {
+        settings: settings.clone()
+        hide_topbar: true
+        screen: .Popup
+        economy_snapshot: econ.clone()
+        now_unix: vein_trade.now_unix_secs()
+    }
+    apply_preview_craft_dbs(mut model)
+    let anoint_db = load_anointment_database()
+    let (rules, _) = load_smart_rules_for_preset(settings.rules_preset)
+    let (user_filter, _) = load_loot_filter(settings.loot_filter_path)
+    let eff_filter: Option<vein_core.LootFilterProfile> = if user_filter is .Some(pf) { .Some(pf) } else { load_default_neversink_filter() }
+    let loc_cache: Map<str, vein_core.LocaleDb> = Map.new()
+    let loc_db = resolve_locale_db(raw, settings.game_language, mut loc_cache)
+    let .Ok(chk) = build_active_check_with_locale(raw, settings, db, model.item_db, loc_db, anoint_db, rules, eff_filter, econ, 0) else {
+        std.sys.Stdio.eprintln("vein: failed to parse item from $item_path")
+        return 1u8
+    }
+    chk.outcome = .ManualReady { browser_url: chk.browser_url() }
+    chk.craft_intel = vein_overlay.evaluate_local_craft_intel(chk, model.crafting_knowledge, model.mod_pools, model.item_db, econ)
+    model.popup_show_details = !settings.compact_popup_default
+    model.phase = .Active { check: chk }
+    let (w, h) = size_opt ?? desired_window_size(model)
+    render_model_to_png(move model, out_path, w, h)
+}
+
+/// Renders one preview view offscreen and writes `path` as a PNG.
+pub fn render_preview_to_png(view: str, path: str, width: f32, height: f32, hide_topbar: bool) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
+    if view == "startup-splash" || view == "startup-splash-1" || view == "startup-splash-2" || view == "startup-splash-3" || view == "startup-splash-drip" {
+        return render_startup_splash_png(view, path, width, height)
+    }
+    let model = build_preview_model(view, hide_topbar)
+    render_model_to_png(move model, path, width, height)
+}
+
+priv fn run_headless_all(dir: str) -> u8 needs { std.sys.Clock, std.sys.Host, ui.WindowHost } {
+    if (try std.sys.Fs.make_dir_all(dir)) is .Err(err) {
+        std.sys.Stdio.eprintln("vein: failed to create output dir $dir: ${std.text.show(err)}")
+        return 1u8
+    }
+    let items: Vec<(str, str, bool)> = [
+        ("popup", "price.png", false)
+        ("search", "search.png", false)
+        ("settings", "settings.png", false)
+        ("settings-appearance", "appearance.png", false)
+        ("guide", "guide.png", false)
+    ]
+    let code: u8 = 0
+    for i in 0..items.len() {
+        let (view, file, hide) = items[i]
+        let (w, h) = default_preview_size(if view == "search" { "popup-item-search" } else if view == "guide" { "settings-onboarding" } else { view })
+        let c = render_preview_to_png(view, std.path.join(dir, file), w, h, hide)
+        if c != 0u8 { code = c }
+    }
+    code
+}
+
+/// Checks for `--item PATH --out PNG [--size WxH]`, `--preview VIEW --out PATH [--size WxH]`, `--headless-shot PATH`, or `--headless-all DIR`.
 pub fn maybe_run_headless_snapshot() -> Option<u8> needs { std.sys.Clock, std.sys.Host, ui.WindowHost, vein_platform.WindowsNative } {
+    if arg_after("--item") is .Some(item_path) {
+        if arg_after("--out") is .Some(out_path) {
+            vein_platform.win_attach_parent_console()
+            let size_opt: Option<(f32, f32)> = match arg_after("--size") {
+                .Some(raw) => parse_size(raw)
+                .None => .None
+            }
+            return .Some(render_item_file_to_png(item_path, out_path, size_opt))
+        }
+    }
     if arg_after("--preview") is .Some(view) {
         vein_platform.win_attach_parent_console()
         let out = arg_after("--out") ?? "preview.png"
@@ -470,25 +644,7 @@ pub fn maybe_run_headless_snapshot() -> Option<u8> needs { std.sys.Clock, std.sy
     }
     if arg_after("--headless-all") is .Some(dir) {
         vein_platform.win_attach_parent_console()
-        if (try std.sys.Fs.make_dir_all(dir)) is .Err(err) {
-            std.sys.Stdio.eprintln("vein: failed to create output dir $dir: ${std.text.show(err)}")
-            return .Some(1u8)
-        }
-        let items: Vec<(str, str, bool)> = [
-            ("popup", "price.png", false)
-            ("search", "search.png", false)
-            ("settings", "settings.png", false)
-            ("settings-appearance", "appearance.png", false)
-            ("guide", "guide.png", false)
-        ]
-        let code: u8 = 0
-        for i in 0..items.len() {
-            let (view, file, hide) = items[i]
-            let (w, h) = default_preview_size(if view == "search" { "popup-item-search" } else if view == "guide" { "settings-onboarding" } else { view })
-            let c = render_preview_to_png(view, std.path.join(dir, file), w, h, hide)
-            if c != 0u8 { code = c }
-        }
-        return .Some(code)
+        return .Some(run_headless_all(dir))
     }
     if arg_after("--headless-shot") is .Some(path) {
         let view = match initial_screen() {

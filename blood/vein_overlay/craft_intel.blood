@@ -1,0 +1,747 @@
+namespace vein_overlay
+
+// Deterministic 0-ms crafting & market intelligence combining Layer 1/2/3 data
+// (`crafting_knowledge.json`, `mod_pools.json`, `ItemDatabase`, `LootFilterProfile`)
+// with live `EconomySnapshot` prices. Runs entirely locally without network calls.
+
+@derive(Copy, Eq)
+pub enum BaseSignalKind {
+    ChancingTarget
+    AvoidBase
+    CraftBase
+}
+
+pub struct BaseSignal {
+    pub kind: BaseSignalKind = .CraftBase
+    pub label: str = ""
+    pub detail: str = ""
+    pub target_unique: str = ""
+    pub currency: str = ""
+    pub target_price_ex: Option<f64> = .None
+    pub currency_price_ex: Option<f64> = .None
+}
+
+pub struct MatchedCraftRecipe {
+    pub id: str = ""
+    pub title: str = ""
+    pub match_score: u32 = 0
+    pub cost_drivers_line: str = ""
+}
+
+pub struct TriggeredAntiPattern {
+    pub id: str = ""
+    pub rule_type: str = ""
+    pub summary: str = ""
+}
+
+pub struct LocalModInsight {
+    pub row_index: u64 = 0
+    pub stat_id: str = ""
+    pub role: str = ""
+    pub confirmations: u32 = 0
+    pub pool_share_pct: Option<f64> = .None
+    pub best_tier_min_ilvl: Option<u32> = .None
+    pub can_roll_t1: bool = true
+    pub is_rare_chase: bool = false
+    pub weight_verified: bool = false
+}
+
+pub struct CraftEvSummary {
+    pub label: str = ""
+    pub detail: str = ""
+    pub ilvl_blocked: bool = false
+    pub cost_ex: Option<f64> = .None
+    pub div_rate: f64 = 0.0
+}
+
+pub struct LocalCraftIntel {
+    pub base_signal: Option<BaseSignal> = .None
+    pub matched_recipes: Vec<MatchedCraftRecipe> = []
+    pub anti_patterns: Vec<TriggeredAntiPattern> = []
+    pub pivot_alerts: Vec<str> = []
+    pub mod_insights: Vec<LocalModInsight> = []
+    pub ilvl_gate_warning: Option<str> = .None
+    pub ev_summary: Option<CraftEvSummary> = .None
+    pub headline: str = ""
+    pub headline_tone: u8 = 0u8
+    pub extra_sockets: u32 = 0
+    pub normal_sockets: u32 = 0
+    pub extra_socket_note: str = ""
+    pub provenance_tags: Vec<str> = []
+    pub verified_weight_mods: u32 = 0
+    pub total_pool_mods: u32 = 0
+}
+
+/// Returns `true` when deterministic local analysis produced any actionable signal.
+pub fn LocalCraftIntel.has_findings(intel: LocalCraftIntel) -> bool {
+    intel.base_signal.is_some()
+        || intel.extra_sockets > 0u32
+        || !intel.matched_recipes.is_empty()
+        || !intel.anti_patterns.is_empty()
+        || !intel.pivot_alerts.is_empty()
+        || intel.ev_summary.is_some()
+        || intel.ilvl_gate_warning.is_some()
+        || !intel.headline.is_empty()
+}
+
+/// Formats an Exalted Orb amount compactly using Divines when `>= div_rate`.
+pub fn format_ex_or_div(ex_amount: f64, div_to_ex: f64) -> str {
+    if !std.f64.is_finite(ex_amount) || ex_amount <= 0.0 {
+        return ""
+    }
+    if std.f64.is_finite(div_to_ex) && div_to_ex > 1.0 && ex_amount >= div_to_ex {
+        return "${vein_trade.format_one_decimal(ex_amount / div_to_ex)}d"
+    }
+    "${format_amount(ex_amount)}ex"
+}
+
+priv fn canonical_craft_class(item: vein_core.ParsedItem) -> str {
+    match item.category {
+        .Some(c) => vein_core.cat_serde_name(c)
+        .None => item.item_class.trim().clone()
+    }
+}
+
+priv fn list_contains_lower(items: [str], needle: str) -> bool {
+    let low = vein_core.ascii_lower_str(needle.trim())
+    if low == "" { return false }
+    for i in 0..items.len() {
+        if vein_core.ascii_lower_str(items[i].trim()) == low {
+            return true
+        }
+    }
+    false
+}
+
+priv fn collect_present_stat_ids(check: ActiveCheck) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..check.mods.len() {
+        let m = check.mods[i]
+        if m.origin is .Pseudo { continue }
+        if m.stat_id is .Some(sid) && sid != "" && !out.contains(sid) {
+            out.push(sid.clone())
+        }
+    }
+    out
+}
+
+priv fn lookup_econ_ex(econ: Option<vein_trade.EconomySnapshot>, name: str, base_opt: Option<str>) -> Option<f64> {
+    let .Some(snap) = econ else { return .None }
+    let .Some(entry) = snap.lookup(name, base_opt) else { return .None }
+    if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
+        .Some(entry.exalted_value)
+    } else {
+        .None
+    }
+}
+
+pub fn econ_div_rate(econ: Option<vein_trade.EconomySnapshot>) -> f64 {
+    match econ {
+        .Some(snap) => if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 1.0 { snap.divine_to_exalted } else { 0.0 }
+        .None => 0.0
+    }
+}
+
+priv fn match_chancing_base_rule(
+    r: vein_core.SpecialBaseRule,
+    base_type: str,
+    economy: Option<vein_trade.EconomySnapshot>,
+    div_rate: f64,
+) -> BaseSignal {
+    let t_price: Option<f64> = if r.target_unique != "" { lookup_econ_ex(economy, r.target_unique, .Some(base_type.clone())) } else { .None }
+    let c_price: Option<f64> = if r.currency != "" { lookup_econ_ex(economy, r.currency, .None) } else { .None }
+    let detail = match (t_price, c_price) {
+        (.Some(tp), .Some(cp)) => "Chance → ${r.target_unique} (${format_ex_or_div(tp, div_rate)}) · Orb ${format_ex_or_div(cp, div_rate)}"
+        (.Some(tp), .None) => "Chance → ${r.target_unique} (${format_ex_or_div(tp, div_rate)})"
+        _ => "Chance → ${r.target_unique}"
+    }
+    BaseSignal {
+        kind: .ChancingTarget
+        label: "Chancing"
+        detail
+        target_unique: r.target_unique.clone()
+        currency: r.currency.clone()
+        target_price_ex: t_price
+        currency_price_ex: c_price
+    }
+}
+
+priv fn match_special_base_rule(
+    r: vein_core.SpecialBaseRule,
+    check: ActiveCheck,
+    base_type: str,
+    economy: Option<vein_trade.EconomySnapshot>,
+    div_rate: f64,
+) -> Option<BaseSignal> {
+    if r.kind == "avoid_base" {
+        return .Some(BaseSignal {
+            kind: .AvoidBase
+            label: "Avoid Base"
+            detail: r.reason.clone()
+        })
+    }
+    if r.kind == "chancing_target" && check.item.rarity is .Some(.Normal) && !check.item.flags.corrupted {
+        return .Some(match_chancing_base_rule(r, base_type, economy, div_rate))
+    }
+    if (r.kind == "craft_base" || r.kind == "exceptional_base") && !check.item.flags.corrupted {
+        let ilvl = check.item.item_level ?? 0u32
+        let lbl = if r.kind == "exceptional_base" { "Exceptional" } else { "Craft Base" }
+        let detail = if r.min_ilvl > 0 && ilvl > 0 && ilvl < r.min_ilvl {
+            "$base_type (iLvl $ilvl < ${r.min_ilvl} target)"
+        } else {
+            r.reason.clone()
+        }
+        return .Some(BaseSignal { kind: .CraftBase, label: lbl, detail })
+    }
+    .None
+}
+
+priv fn evaluate_base_signal_from_knowledge(
+    check: ActiveCheck,
+    base_type: str,
+    knowledge: vein_core.CraftingKnowledgeDb,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> Option<BaseSignal> {
+    let rules = knowledge.lookup_special_base(base_type)
+    if rules.is_empty() { return .None }
+    let div_rate = econ_div_rate(economy)
+    for i in 0..rules.len() {
+        if match_special_base_rule(rules[i], check, base_type, economy, div_rate) is .Some(sig) {
+            return .Some(sig)
+        }
+    }
+    .None
+}
+
+priv fn evaluate_dynamic_chancing_base(
+    check: ActiveCheck,
+    base_type: str,
+    item_db: Option<vein_core.ItemDatabase>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> Option<BaseSignal> {
+    if !(check.item.rarity is .Some(.Normal)) || check.item.flags.corrupted || check.item.flags.mirrored {
+        return .None
+    }
+    let div_rate = econ_div_rate(economy)
+    let best_name = ""
+    let best_ex: f64 = 0.0
+    if item_db is .Some(idb) && economy is .Some(snap) {
+        let uniques = idb.uniques_for_base(base_type)
+        for i in 0..uniques.len() {
+            if snap.lookup(uniques[i], .Some(base_type.clone())) is .Some(entry) {
+                if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > best_ex {
+                    best_ex = entry.exalted_value
+                    best_name = uniques[i].clone()
+                }
+            }
+        }
+    }
+    let is_filter_chance = check.filter_badge is .Some("Chancing Base")
+    if best_name != "" && best_ex >= 50.0 {
+        let orb_ex = lookup_econ_ex(economy, "Orb of Chance", .None)
+        let detail = match orb_ex {
+            .Some(cp) => "Chance → $best_name (${format_ex_or_div(best_ex, div_rate)}) · Orb ${format_ex_or_div(cp, div_rate)}"
+            .None => "Chance → $best_name (${format_ex_or_div(best_ex, div_rate)})"
+        }
+        return .Some(BaseSignal {
+            kind: .ChancingTarget
+            label: "Chancing"
+            detail
+            target_unique: best_name
+            currency: "Orb of Chance"
+            target_price_ex: .Some(best_ex)
+            currency_price_ex: orb_ex
+        })
+    }
+    if is_filter_chance {
+        return .Some(BaseSignal {
+            kind: .ChancingTarget
+            label: "Chancing"
+            detail: "NeverSink chancing base ($base_type)"
+            currency: "Orb of Chance"
+        })
+    }
+    .None
+}
+
+priv fn format_recipe_cost_drivers(drivers: [str], economy: Option<vein_trade.EconomySnapshot>) -> str {
+    if economy.is_none() || drivers.len() == 0 { return "" }
+    let div_rate = econ_div_rate(economy)
+    let out = ""
+    let shown: u64 = 0
+    for i in 0..drivers.len() {
+        if shown >= 3 { break }
+        if lookup_econ_ex(economy, drivers[i], .None) is .Some(ex_val) {
+            if shown > 0 { out.push(" · ") }
+            out.push("${drivers[i]} ${format_ex_or_div(ex_val, div_rate)}")
+            shown += 1
+        }
+    }
+    out
+}
+
+priv fn pivot_mod_match_bonus(r: vein_core.CraftRecipe, present_stats: [str]) -> u32 {
+    let bonus: u32 = 0u32
+    for pi in 0..r.pivot_builds.len() {
+        let pv = r.pivot_builds[pi]
+        for mi in 0..pv.mod_ids.len() {
+            if vein_core.str_slice_contains(present_stats, pv.mod_ids[mi]) {
+                bonus += 1u32
+                if bonus >= 2u32 { return 2u32 }
+            }
+        }
+    }
+    bonus
+}
+
+priv fn score_recipe_match(r: vein_core.CraftRecipe, check: ActiveCheck, present_stats: [str]) -> u32 {
+    if check.item.flags.corrupted
+        || check.item.flags.mirrored
+        || check.item.flags.unmodifiable
+        || check.item.rarity is .Some(.Unique) {
+        return 0u32
+    }
+    let base_type = check.item.base_type ?? ""
+    if base_type != "" && list_contains_lower(r.excluded_base_types.view_of(), base_type) {
+        return 0u32
+    }
+    let score: u32 = 0u32
+    if base_type != "" && list_contains_lower(r.base_types.view_of(), base_type) {
+        score += 3u32
+    }
+    let ilvl = check.item.item_level ?? 0u32
+    if r.min_ilvl > 0 && ilvl >= r.min_ilvl { score += 1u32 }
+    if r.min_sockets > 0 && (check.item.augment_sockets ?? 0u32) >= r.min_sockets { score += 1u32 }
+    for i in 0..r.fractured_mod_ids.len() {
+        if vein_core.str_slice_contains(present_stats, r.fractured_mod_ids[i]) { score += 3u32 }
+    }
+    for i in 0..r.target_mods.len() {
+        if vein_core.str_slice_contains(present_stats, r.target_mods[i].stat_id) { score += 1u32 }
+    }
+    score + pivot_mod_match_bonus(r, present_stats)
+}
+
+priv fn match_recipes_and_pivots(
+    check: ActiveCheck,
+    canon_class: str,
+    present_stats: [str],
+    knowledge: vein_core.CraftingKnowledgeDb,
+    economy: Option<vein_trade.EconomySnapshot>,
+    mut out: LocalCraftIntel,
+) {
+    let candidates = knowledge.recipes_for_class(canon_class)
+    for i in 0..candidates.len() {
+        let r = candidates[i]
+        let score = score_recipe_match(r, check, present_stats)
+        if score < 3u32 { continue }
+        if out.matched_recipes.len() < 2 {
+            out.matched_recipes.push(MatchedCraftRecipe {
+                id: r.id.clone()
+                title: r.title.clone()
+                match_score: score
+                cost_drivers_line: format_recipe_cost_drivers(r.key_cost_drivers.view_of(), economy)
+            })
+        }
+        for pi in 0..r.pivot_builds.len() {
+            let pv = r.pivot_builds[pi]
+            let hits: u32 = 0u32
+            for mi in 0..pv.mod_ids.len() {
+                if vein_core.str_slice_contains(present_stats, pv.mod_ids[mi]) { hits += 1u32 }
+            }
+            if hits >= 2u32 && !out.pivot_alerts.contains(pv.note) {
+                out.pivot_alerts.push(pv.note.clone())
+            }
+        }
+    }
+}
+
+priv fn has_cross_build_glove_mods(present_stats: [str]) -> bool {
+    let has_proj = vein_core.str_slice_contains(present_stats, "explicit.stat_1202301673")
+    if !has_proj { return false }
+    vein_core.str_slice_contains(present_stats, "explicit.stat_681332047")
+        || vein_core.str_slice_contains(present_stats, "explicit.stat_4067062424")
+        || vein_core.str_slice_contains(present_stats, "explicit.stat_1754445556")
+}
+
+priv struct AntiPatternCtx {
+    pub class_low: str
+    pub base_type: str
+    pub ilvl: u32
+    pub has_matched_recipes: bool
+    pub has_ilvl_warning: bool
+}
+
+priv fn is_ilvl_breakpoint_warning(ctx: AntiPatternCtx) -> bool {
+    if ctx.has_ilvl_warning || !ctx.has_matched_recipes {
+        return false
+    }
+    let low_jewellery = (ctx.class_low == "amulet" || ctx.class_low == "ring") && ctx.ilvl >= 55u32 && ctx.ilvl < 82u32
+    let low_gloves = ctx.class_low == "gloves" && ctx.ilvl >= 55u32 && ctx.ilvl < 75u32
+    low_jewellery || low_gloves
+}
+
+priv fn is_modifiable_rarity(rarity: Option<vein_core.Rarity>) -> bool {
+    rarity is .Some(.Rare) | .Some(.Magic)
+}
+
+priv fn anti_pattern_matches(
+    ap: vein_core.AntiPatternRule,
+    check: ActiveCheck,
+    ctx: AntiPatternCtx,
+    present_stats: [str],
+) -> bool {
+    if ap.item_class != "" && vein_core.ascii_lower_str(ap.item_class) != ctx.class_low {
+        return false
+    }
+    if !ap.base_types.is_empty() && !list_contains_lower(ap.base_types.view_of(), ctx.base_type) {
+        return false
+    }
+    match ap.id {
+        "gloves_require_kolrs_hunt" => ctx.ilvl >= 65u32 && (check.item.augment_sockets ?? 0u32) < 2u32 && ctx.has_matched_recipes
+        "gloves_cross_build_do_not_roll_over" => has_cross_build_glove_mods(present_stats)
+        "no_whittling_on_hybrid_phys" => is_modifiable_rarity(check.item.rarity) && vein_core.str_slice_contains(present_stats, "explicit.stat_1509134228")
+        "no_omen_of_light_without_synergy" => check.item.flags.desecrated
+        "amulet_reaver_catalyst_34_cap" => vein_core.str_slice_contains(present_stats, "explicit.stat_9187492")
+        "self_fracture_expensive_base_trap" => !check.item.flags.fractured
+        "ilvl_tier_breakpoint_warning" => is_ilvl_breakpoint_warning(ctx)
+        "desecrated_mod_not_fracturable" => check.item.flags.desecrated && !check.item.flags.fractured
+        _ => true
+    }
+}
+
+priv fn evaluate_anti_patterns(
+    check: ActiveCheck,
+    canon_class: str,
+    present_stats: [str],
+    knowledge: vein_core.CraftingKnowledgeDb,
+    mut out: LocalCraftIntel,
+) {
+    if check.item.flags.corrupted
+        || check.item.flags.mirrored
+        || check.item.flags.unmodifiable
+        || check.item.rarity is .Some(.Unique) {
+        return
+    }
+    if out.base_signal is .Some(sig) && sig.kind is .ChancingTarget {
+        return
+    }
+    let base_ilvl_warn = match out.base_signal {
+        .Some(sig) => sig.detail.contains("iLvl")
+        .None => false
+    }
+    let ctx = AntiPatternCtx {
+        class_low: vein_core.ascii_lower_str(canon_class)
+        base_type: check.item.base_type.clone() ?? ""
+        ilvl: check.item.item_level ?? 0u32
+        has_matched_recipes: !out.matched_recipes.is_empty()
+        has_ilvl_warning: out.ilvl_gate_warning.is_some() || base_ilvl_warn
+    }
+    for i in 0..knowledge.anti_patterns.len() {
+        let ap = knowledge.anti_patterns[i]
+        if anti_pattern_matches(ap, check, ctx, present_stats) {
+            out.anti_patterns.push(TriggeredAntiPattern {
+                id: ap.id.clone()
+                rule_type: ap.rule_type.clone()
+                summary: ap.summary.clone()
+            })
+        }
+    }
+}
+
+priv fn build_single_mod_insight(
+    row_index: u64,
+    sid: str,
+    tier: Option<u32>,
+    canon_class: str,
+    ilvl: u32,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mod_pools: Option<vein_core.ModPoolDb>,
+) -> Option<(LocalModInsight, Option<u32>)> {
+    let insight = LocalModInsight { row_index, stat_id: sid.clone() }
+    let keep = false
+    let missing_t1: Option<u32> = .None
+    if knowledge is .Some(ck) {
+        if ck.lookup_popular_mod(canon_class, sid) is .Some(pm) {
+            insight.role = pm.role.clone()
+            insight.confirmations = pm.confirmations
+            keep = true
+        }
+    }
+    if mod_pools is .Some(mp) && ilvl > 0u32 {
+        if mp.mod_rarity(canon_class, sid, ilvl, tier) is .Some(info) {
+            insight.pool_share_pct = .Some(info.pool_share_pct)
+            insight.best_tier_min_ilvl = .Some(info.best_tier_min_ilvl)
+            insight.can_roll_t1 = info.can_roll_t1
+            insight.is_rare_chase = info.is_rare_chase
+            insight.weight_verified = info.weight_verified
+            keep = keep || info.is_rare_chase || !info.can_roll_t1
+            if !info.can_roll_t1 {
+                missing_t1 = .Some(info.best_tier_min_ilvl)
+            }
+        }
+    }
+    if keep { .Some((move insight, missing_t1)) } else { .None }
+}
+
+priv fn record_pool_mod_count(
+    mod_pools: Option<vein_core.ModPoolDb>,
+    canon_class: str,
+    sid: str,
+    ilvl: u32,
+    tier: Option<u32>,
+    mut out: LocalCraftIntel,
+) {
+    if ilvl == 0u32 { return }
+    let .Some(mp) = mod_pools else { return }
+    if mp.mod_rarity(canon_class, sid, ilvl, tier) is .Some(info) {
+        out.total_pool_mods += 1u32
+        if info.weight_verified { out.verified_weight_mods += 1u32 }
+    }
+}
+
+priv fn evaluate_mod_insights(
+    check: ActiveCheck,
+    canon_class: str,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    mut out: LocalCraftIntel,
+) {
+    let ilvl = check.item.item_level ?? 0u32
+    let lowest_missing_t1: Option<u32> = .None
+    for i in 0..check.mods.len() {
+        let m = check.mods[i]
+        if m.origin is .Pseudo { continue }
+        let .Some(sid) = m.stat_id else { continue }
+        record_pool_mod_count(mod_pools, canon_class, sid, ilvl, m.tier, mut out)
+        if build_single_mod_insight(i, sid, m.tier, canon_class, ilvl, knowledge, mod_pools) is .Some((insight, miss_opt)) {
+            if miss_opt is .Some(req) {
+                lowest_missing_t1 = match lowest_missing_t1 {
+                    .Some(prev) if prev >= req => .Some(prev)
+                    _ => .Some(req)
+                }
+            }
+            out.mod_insights.push(move insight)
+        }
+    }
+    if lowest_missing_t1 is .Some(req_ilvl) && !check.item.flags.corrupted {
+        out.ilvl_gate_warning = .Some("iLvl $ilvl < $req_ilvl (top T1 mod locked)")
+    }
+}
+
+priv fn has_rare_or_mandatory_mod(insights: [LocalModInsight]) -> bool {
+    for i in 0..insights.len() {
+        if insights[i].is_rare_chase || insights[i].role == "mandatory" {
+            return true
+        }
+    }
+    false
+}
+
+priv fn evaluate_ev_summary(
+    check: ActiveCheck,
+    canon_class: str,
+    present_stats: [str],
+    mod_pools: Option<vein_core.ModPoolDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+    mut out: LocalCraftIntel,
+) {
+    if check.item.flags.corrupted || check.item.flags.mirrored || check.item.flags.unmodifiable {
+        return
+    }
+    let div_rate = econ_div_rate(economy)
+    if out.base_signal is .Some(sig) && sig.kind is .ChancingTarget {
+        out.ev_summary = .Some(CraftEvSummary {
+            label: "Chance"
+            detail: "Any iLvl · Keep Normal"
+        })
+        return
+    }
+    let .Some(aff) = vein_core.item_affix_summary(check.item) else { return }
+    if aff.prefixes + aff.suffixes == 4u32 && !check.item.flags.fractured && has_rare_or_mandatory_mod(out.mod_insights.view_of()) {
+        let frac_ex = lookup_econ_ex(economy, "Fracturing Orb", .None)
+        let frac_cost: Option<f64> = match frac_ex {
+            .Some(fx) => .Some(fx * 4.0)
+            .None => .None
+        }
+        let frac_detail = match frac_cost {
+            .Some(fc) => "1/4 (25%) · avg ~${format_ex_or_div(fc, div_rate)}"
+            .None => "1/4 (25%) Fracture candidate"
+        }
+        out.ev_summary = .Some(CraftEvSummary {
+            label: "Fracture"
+            detail: frac_detail
+            ilvl_blocked: out.ilvl_gate_warning.is_some()
+            cost_ex: frac_cost
+            div_rate
+        })
+        return
+    }
+    let open_p = aff.empty_prefixes > 0u32
+    let open_s = aff.empty_suffixes > 0u32
+    if (!open_p && !open_s) || mod_pools.is_none() { return }
+    let ilvl = check.item.item_level ?? 0u32
+    let .Some(mp) = mod_pools else { return }
+    let targets: Vec<str> = []
+    for i in 0..out.mod_insights.len() {
+        targets.push(out.mod_insights[i].stat_id.clone())
+    }
+    if targets.is_empty() { return }
+    if mp.open_slot_hit_odds(canon_class, open_p, ilvl, present_stats, targets) is .Some(odds) && odds.weights_verified && odds.hit_prob > 0.0 {
+        let pct_txt = vein_trade.format_one_decimal(odds.hit_prob * 100.0)
+        let att_txt = vein_trade.format_one_decimal(odds.expected_attempts)
+        let side_lbl = if open_p { "Prefix" } else { "Suffix" }
+        let slot_cost: Option<f64> = match lookup_econ_ex(economy, "Exalted Orb", .None) {
+            .Some(ex_p) => .Some(ex_p * odds.expected_attempts)
+            .None => .None
+        }
+        let cost_part = match slot_cost {
+            .Some(sc) => " · avg ~${format_ex_or_div(sc, div_rate)}"
+            .None => ""
+        }
+        out.ev_summary = .Some(CraftEvSummary {
+            label: "$side_lbl EV"
+            detail: "$pct_txt% hit (~$att_txt tries)$cost_part"
+            ilvl_blocked: out.ilvl_gate_warning.is_some()
+            cost_ex: slot_cost
+            div_rate
+        })
+    }
+}
+
+priv fn evaluate_extra_sockets(check: ActiveCheck, mut out: LocalCraftIntel) {
+    let .Some(actual) = check.item.augment_sockets else { return }
+    let .Some(cat) = check.item.category else { return }
+    if !(vein_core.cat_is_armour_or_shield(cat) || vein_core.cat_is_weapon(cat) || vein_core.cat_is_jewellery(cat)) {
+        return
+    }
+    let normal_cap = vein_core.normal_augment_sockets(cat, check.item.name)
+    if actual <= normal_cap {
+        return
+    }
+    let extra = actual - normal_cap
+    let kind_lbl = if check.item.flags.corrupted { "Corrupted" } else { "Exceptional" }
+    let sock_word = if extra == 1u32 { "socket" } else { "sockets" }
+    out.extra_sockets = extra
+    out.normal_sockets = normal_cap
+    out.extra_socket_note = "$kind_lbl +$extra $sock_word ($actual vs normal $normal_cap) — far above base price; price-check with socket filter."
+}
+
+priv fn finalize_craft_headline(mut out: LocalCraftIntel) {
+    if out.base_signal is .Some(sig) {
+        out.headline = sig.detail.clone()
+        out.headline_tone = match sig.kind {
+            .AvoidBase => 4u8
+            .ChancingTarget => 1u8
+            .CraftBase => 2u8
+        }
+        return
+    }
+    if out.extra_sockets > 0u32 {
+        out.headline = out.extra_socket_note.clone()
+        out.headline_tone = 2u8
+        return
+    }
+    if !out.pivot_alerts.is_empty() {
+        out.headline = out.pivot_alerts[0].clone()
+        out.headline_tone = 3u8
+        return
+    }
+    if !out.matched_recipes.is_empty() {
+        out.headline = "Recipe: ${out.matched_recipes[0].title}"
+        out.headline_tone = 2u8
+        return
+    }
+    if out.ilvl_gate_warning is .Some(warn) {
+        out.headline = warn.clone()
+        out.headline_tone = 3u8
+        return
+    }
+    if !out.anti_patterns.is_empty() {
+        out.headline = out.anti_patterns[0].summary.clone()
+        out.headline_tone = 3u8
+    }
+}
+
+priv fn build_provenance_tags(
+    check: ActiveCheck,
+    base_from_knowledge: bool,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    mut out: LocalCraftIntel,
+) {
+    if mod_pools is .Some(mp) && mp.repoe_version.trim() != "" {
+        out.provenance_tags.push("RePoE ${mp.repoe_version.trim()}")
+    }
+    if out.base_signal is .Some(sig) {
+        let src = if base_from_knowledge {
+            "Base:knowledge"
+        } else if sig.target_unique != "" {
+            "Base:items+econ"
+        } else {
+            "Base:NeverSink"
+        }
+        out.provenance_tags.push(src)
+    }
+    if out.extra_sockets > 0u32 {
+        out.provenance_tags.push("Sockets:${out.normal_sockets + out.extra_sockets}/${out.normal_sockets}(+${out.extra_sockets})")
+    }
+    if check.filter_badge is .Some(badge) && badge.trim() != "" {
+        out.provenance_tags.push("NS:${badge.trim()}")
+    }
+    if !out.matched_recipes.is_empty() {
+        let ids = ""
+        for i in 0..out.matched_recipes.len() {
+            if i > 0 { ids.push(",") }
+            ids.push(out.matched_recipes[i].id.clone())
+        }
+        out.provenance_tags.push("Recipes:$ids")
+    }
+    if !out.anti_patterns.is_empty() {
+        let ids = ""
+        for i in 0..out.anti_patterns.len() {
+            if i > 0 { ids.push(",") }
+            ids.push(out.anti_patterns[i].id.clone())
+        }
+        out.provenance_tags.push("Rules:$ids")
+    }
+    if out.total_pool_mods > 0u32 {
+        out.provenance_tags.push("Weights:${out.verified_weight_mods}/${out.total_pool_mods} verified")
+    }
+}
+
+/// Evaluates all local 0-ms crafting signals, recipes, anti-patterns, mod rarities, and EV.
+pub fn evaluate_local_craft_intel(
+    check: ActiveCheck,
+    knowledge: Option<vein_core.CraftingKnowledgeDb>,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    item_db: Option<vein_core.ItemDatabase>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> LocalCraftIntel {
+    let out = LocalCraftIntel {}
+    if check.is_pure_currency() || check.raw_text.trim().is_empty() {
+        return out
+    }
+    let canon_class = canonical_craft_class(check.item)
+    let base_type = check.item.base_type ?? ""
+    let present_stats = collect_present_stat_ids(check)
+    let base_from_knowledge = false
+
+    if base_type != "" && knowledge is .Some(ck) {
+        out.base_signal = evaluate_base_signal_from_knowledge(check, base_type, ck, economy)
+        base_from_knowledge = out.base_signal.is_some()
+    }
+    if out.base_signal.is_none() && base_type != "" {
+        out.base_signal = evaluate_dynamic_chancing_base(check, base_type, item_db, economy)
+    }
+    if knowledge is .Some(ck) {
+        match_recipes_and_pivots(check, canon_class, present_stats, ck, economy, mut out)
+    }
+    evaluate_mod_insights(check, canon_class, knowledge, mod_pools, mut out)
+    if knowledge is .Some(ck) {
+        evaluate_anti_patterns(check, canon_class, present_stats, ck, mut out)
+    }
+    evaluate_extra_sockets(check, mut out)
+    evaluate_ev_summary(check, canon_class, present_stats, mod_pools, economy, mut out)
+    finalize_craft_headline(mut out)
+    build_provenance_tags(check, base_from_knowledge, mod_pools, mut out)
+    out
+}

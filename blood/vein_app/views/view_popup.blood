@@ -51,7 +51,7 @@ pub fn render_popup(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
 
 priv fn render_empty_popup(model: Model, p: Palette, mut v: ui.View<Msg>) {
     let root_st = v.style(ui.Style {
-        bg: .Some(p.bg_deep)
+        bg: .Some(ui.Color.clear())
         pad: ui.Insets.xy(14.0, 12.0)
         color: .Some(p.text_base)
     })
@@ -142,6 +142,18 @@ priv fn render_status_popup(
     }
 }
 
+priv fn render_popup_top_strips(
+    model: Model,
+    check: vein_overlay.ActiveCheck,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    render_header_bar(model, check, p, mut v)
+    render_advisor_strip(model, check, p, mut v)
+    render_ml_estimate_strip(model.icons, check.ml_estimate, p, mut v)
+    render_telemetry_strip(model, p, mut v)
+}
+
 priv fn render_active_popup(
     mut model: Model,
     check: vein_overlay.ActiveCheck,
@@ -149,19 +161,15 @@ priv fn render_active_popup(
     mut v: ui.View<Msg>,
 ) {
     let pure_currency = is_pure_currency(check)
-    let is_searching = check.outcome is .Searching { .. }
     let root_st = v.style(ui.Style {
-        bg: .Some(if is_searching { ui.Color.clear() } else { p.bg_deep })
+        bg: .Some(ui.Color.clear())
         pad: ui.Insets.xy(14.0, 12.0)
         color: .Some(p.text_base)
     })
 
     if pure_currency {
         v.col("popup_active", ui.Box { w: .Fill, h: .Fill, min_h: 0.0, gap: 10.0, style: root_st }) { mut v =>
-            render_header_bar(model, check, p, mut v)
-            render_ai_triage_strip(check, p, mut v)
-            render_ml_estimate_strip(model.icons, check.ml_estimate, p, mut v)
-            render_telemetry_strip(model, p, mut v)
+            render_popup_top_strips(model, check, p, mut v)
             if check.economy is .Some(entry) {
                 render_currency_economy_card(model, entry, check.primary_currency, p, mut v)
             }
@@ -186,10 +194,7 @@ priv fn render_active_popup(
     // Collapsed while nothing has been searched yet (`ManualReady`); expands Left / Right / Bottom on search.
     v.stack("popup_active_stack", ui.Box { w: .Fill, h: .Fill, min_h: 0.0 }) { mut v =>
         v.col("popup_active", ui.Box { w: .Fill, h: .Fill, min_h: 0.0, gap: 10.0, style: root_st }) { mut v =>
-            render_header_bar(model, check, p, mut v)
-            render_ai_triage_strip(check, p, mut v)
-            render_ml_estimate_strip(model.icons, check.ml_estimate, p, mut v)
-            render_telemetry_strip(model, p, mut v)
+            render_popup_top_strips(model, check, p, mut v)
             if !expanded {
                 render_left_tray(mut model, check, p, mut v)
             } else if pos == "left" {
@@ -230,6 +235,8 @@ priv fn render_left_mod_header(
     title: str,
     fill_label: str,
     hidden_count: u64,
+    show_details: bool,
+    compact_hidden_count: u64,
     pane_active: bool,
     p: Palette,
     mut v: ui.View<Msg>,
@@ -246,7 +253,15 @@ priv fn render_left_mod_header(
             }
             quiet_toggle(mut v, "toggle_min_match", match_lbl, eff_min.is_some(), p, .CycleMinMatchCount)
         }
-        if hidden_count > 0 {
+        let det_lbl = if show_details {
+            "Compact · D"
+        } else if compact_hidden_count > 0 {
+            "+$compact_hidden_count · D"
+        } else {
+            "Details · D"
+        }
+        quiet_toggle(mut v, "toggle_details", det_lbl, show_details, p, .TogglePopupDetails)
+        if show_details && hidden_count > 0 {
             let h_lbl = if check.show_hidden_mods { "Hide ($hidden_count)" } else { "Hidden ($hidden_count)" }
             btn_ghost(mut v, "toggle_hidden", h_lbl, p, .ToggleHiddenMods)
         }
@@ -264,9 +279,12 @@ priv fn render_left_mod_list(
 ) {
     let total_count = check.mods.len()
     let rclick_excl = model.settings.right_click_exclude_mod
+    let show_details = model.popup_show_details
+    let use_compact_filter = !show_details && count_compact_visible_mods(check) > 0
     model.scroll_key_mods = scroll_box(mut v, "mods_scroll", model.scroll_metrics.view_of(), ui.Box { w: .Fill, h: .Fill, min_h: 0.0, gap: 2.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 2.0, bottom: 6.0 } }, p) { mut v =>
         for i in 0..total_count {
             if check.mods[i].hidden && !check.show_hidden_mods { continue }
+            if use_compact_filter && !mod_row_is_key_compact(check.mods[i]) { continue }
             let focused = pane_active && i == model.popup_mod_cursor
             let regex_offend = waystone_verdict.offending_mod_indices.contains(i)
             render_mod_row(i, check.mods[i], focused, regex_offend, rclick_excl, p, mut v)
@@ -303,7 +321,7 @@ priv fn render_left_tray(
 
     v.col("pane_left", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, min_h: 0.0, gap: 0.0, style: tray_st }) { mut v =>
         if pane_active { glint_bar(mut v, "left_glint", p.crimson_glint()) }
-        render_item_filters_block(check, model.settings.waystone_regex.clone(), p, mut v)
+        render_item_filters_block(check, model.settings.waystone_regex.clone(), model.popup_show_details, p, mut v)
         divider_h(mut v, "left_div_top", p)
         let waystone_verdict = if check.item.waystone.tier is .Some(_) && !model.settings.waystone_regex.trim().is_empty() {
             vein_overlay.evaluate_waystone_regex(check.item, model.settings.waystone_regex.clone())
@@ -311,7 +329,9 @@ priv fn render_left_tray(
             vein_overlay.WaystoneRegexVerdict {}
         }
         if total_count > 0 {
-            render_left_mod_header(check, title, fill_label, hidden_count, pane_active, p, mut v)
+            let compact_vis = count_compact_visible_mods(check)
+            let compact_hidden = if compact_vis > 0 && shown_count > compact_vis { shown_count - compact_vis } else { 0u64 }
+            render_left_mod_header(check, title, fill_label, hidden_count, model.popup_show_details, compact_hidden, pane_active, p, mut v)
             render_left_mod_list(mut model, check, waystone_verdict, pane_active, p, mut v)
         } else {
             v.col("em_body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
@@ -330,14 +350,6 @@ priv fn render_left_tray(
             }
             btn_with_kbd_shimmer(mut v, "mod_search", "Search", "S", .Primary, sh_ms, sh_reduced, p, .TriggerSearch)
             btn_with_kbd_shimmer(mut v, "mod_browser", "Open in Browser", "B", .Secondary, sh_ms, sh_reduced, p, .OpenBrowser)
-            if vein_overlay.is_item_triage_eligible(check) {
-                let ai_lbl = if check.ai_triage is .Loading { "AI…" } else { "Triage" }
-                btn_with_kbd(mut v, "mod_triage", ai_lbl, "T", false, p, .RequestAiTriage)
-            }
-            if check.item.rarity is .Some(.Rare) && !check.raw_text.trim().is_empty() {
-                let ml_lbl = if check.ml_estimate is .Loading { "ML…" } else { "ML Est" }
-                btn_with_kbd(mut v, "mod_ml", ml_lbl, "F", false, p, .RequestMlEstimate)
-            }
             v.spacer("ma_sp", .Fill, .Fixed { pt: 1.0 })
             btn_neutral(mut v, "mod_status", status_lbl, p, .CycleListingStatus)
         }

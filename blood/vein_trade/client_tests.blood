@@ -141,15 +141,6 @@ test "parses chrome firefox ansi-c and fallback curl credentials" {
     assert parse_curl_credentials("curl -H 'Cookie: POESESSID=unterminated") is .Err(_)
 }
 
-test "maps http bridge reply errors including too_large" {
-    assert map_reply_error("too_large", "response exceeded 512 byte limit", 512)
-        == .ResponseTooLarge { max_bytes: 512 }
-    assert map_reply_error("invalid_url", "bad host", 512)
-        == .InvalidUrl("bad host")
-    assert map_reply_error("network", "connection reset", 512)
-        == .Network("connection reset")
-}
-
 test "typical price skips single lowball and picks dominant lower cluster" {
     let clustered: [f64] = [2.0, 18.0, 20.0, 20.0, 21.0, 35.0, 50.0, 80.0]
     let t1 = compute_typical_price(clustered)

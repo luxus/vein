@@ -1,0 +1,122 @@
+namespace vein_core
+
+// Layer 1/2 runtime loader for official RePoE crafting tools (`craft_tools.json`)
+// and base-specific prefix/suffix slot overrides (e.g., Lament Amulet = 2P/3S).
+
+pub struct CraftToolSpec {
+    pub id: str = ""
+    pub name: str = ""
+    pub category: str = ""
+    pub drop_level: u32 = 0
+    pub description: str = ""
+    pub desc_sha256: str = ""
+}
+
+pub struct BaseSlotOverride {
+    pub base_type: str = ""
+    pub max_prefixes: u32 = 3
+    pub max_suffixes: u32 = 3
+    pub note: str = ""
+}
+
+pub struct CraftToolsDb {
+    pub patch: str = ""
+    pub repoe_version: str = ""
+    pub synced_at: str = ""
+    pub tools: Vec<CraftToolSpec> = []
+    pub by_name: Map<str, u64> = Map.new()
+    pub slot_overrides: Map<str, BaseSlotOverride> = Map.new()
+}
+
+priv fn parse_single_craft_tool(el: std.json.Cursor) -> Option<CraftToolSpec> {
+    if !((try el.kind()) is .Ok(.Object)) { return .None }
+    let t = CraftToolSpec {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("id") { json_read_str(f.value, mut t.id) }
+        else if f.key_eq("name") { json_read_str(f.value, mut t.name) }
+        else if f.key_eq("category") { json_read_str(f.value, mut t.category) }
+        else if f.key_eq("description") { json_read_str(f.value, mut t.description) }
+        else if f.key_eq("desc_sha256") { json_read_str(f.value, mut t.desc_sha256) }
+        else if f.key_eq("drop_level") {
+            if (try f.value.as_u64()) is .Ok(v) { t.drop_level = v.to_u32() }
+        }
+    }
+    if t.name != "" && t.description != "" { .Some(move t) } else { .None }
+}
+
+priv fn parse_single_slot_override(el: std.json.Cursor) -> Option<BaseSlotOverride> {
+    if !((try el.kind()) is .Ok(.Object)) { return .None }
+    let ov = BaseSlotOverride {}
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("base_type") { json_read_str(f.value, mut ov.base_type) }
+        else if f.key_eq("note") { json_read_str(f.value, mut ov.note) }
+        else if f.key_eq("max_prefixes") {
+            if (try f.value.as_u64()) is .Ok(v) { ov.max_prefixes = v.to_u32() }
+        } else if f.key_eq("max_suffixes") {
+            if (try f.value.as_u64()) is .Ok(v) { ov.max_suffixes = v.to_u32() }
+        }
+    }
+    if ov.base_type != "" { .Some(move ov) } else { .None }
+}
+
+priv fn parse_craft_tools_array(cur: std.json.Cursor, mut db: CraftToolsDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if parse_single_craft_tool(el) is .Some(tool) {
+            let idx = db.tools.len()
+            let key = ascii_lower_str(tool.name.trim())
+            db.tools.push(move tool)
+            db.by_name.insert(move key, idx)
+        }
+    }
+}
+
+priv fn parse_slot_overrides_array(cur: std.json.Cursor, mut db: CraftToolsDb) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if parse_single_slot_override(el) is .Some(ov) {
+            let key = ascii_lower_str(ov.base_type.trim())
+            db.slot_overrides.insert(move key, move ov)
+        }
+    }
+}
+
+/// Loads official RePoE crafting tool descriptions and base slot overrides from `craft_tools.json`.
+pub fn load_craft_tools_json(data: [u8]) -> Result<CraftToolsDb, str> {
+    let root = std.json.Cursor.new(data)
+    if !((try root.kind()) is .Ok(.Object)) {
+        return .Err("craft_tools.json: expected JSON object")
+    }
+    let db = CraftToolsDb {}
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("patch") { json_read_str(f.value, mut db.patch) }
+        else if f.key_eq("repoe_version") { json_read_str(f.value, mut db.repoe_version) }
+        else if f.key_eq("synced_at") { json_read_str(f.value, mut db.synced_at) }
+        else if f.key_eq("tools") { parse_craft_tools_array(f.value, mut db) }
+        else if f.key_eq("base_slot_overrides") { parse_slot_overrides_array(f.value, mut db) }
+    }
+    .Ok(db)
+}
+
+/// Looks up one crafting tool specification by display name (case-insensitive).
+pub fn CraftToolsDb.lookup_tool(db: CraftToolsDb, name: str) -> Option<CraftToolSpec> {
+    let key = ascii_lower_str(name.trim())
+    if key == "" { return .None }
+    let idx = db.by_name.get_cloned(key)?
+    if idx < db.tools.len() { .Some(db.tools[idx].clone()) } else { .None }
+}
+
+/// Returns `(max_prefixes, max_suffixes)` for a Rare `base_type`, honoring RePoE overrides (e.g. Lament Amulet -> `(2, 3)`).
+pub fn CraftToolsDb.max_slots_for_base(db: CraftToolsDb, base_type: str) -> (u32, u32) {
+    let key = ascii_lower_str(base_type.trim())
+    if key == "" { return (3u32, 3u32) }
+    match db.slot_overrides.get_view(key) {
+        .Some(ov) => (ov.max_prefixes, ov.max_suffixes)
+        .None => (3u32, 3u32)
+    }
+}

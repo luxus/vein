@@ -1,0 +1,58 @@
+namespace vein_tool
+
+@derive(std.Json)
+priv struct SimPlanInput {
+    pub item: vein_core.SimItemState
+    pub steps: Vec<vein_core.SimStep> = []
+}
+
+priv fn load_sim_mod_pools(data_dir: str) -> Option<vein_core.ModPoolDb> needs { std.sys.Fs } {
+    let mp_bytes = (try std.sys.Fs.read_regular_bounded(join_path(data_dir, "mod_pools.json"), 4 * 1024 * 1024)).ok() ?? return .None
+    let .Ok(mp) = vein_core.load_mod_pools_json(mp_bytes.view_of()) else { return .None }
+    if (try std.sys.Fs.read_regular_bounded(join_path(data_dir, "weights_overrides.json"), 512 * 1024)) is .Ok(ov_bytes) {
+        let _ = vein_core.apply_weight_overrides_json(mut mp, ov_bytes.view_of())
+    }
+    .Some(move mp)
+}
+
+priv fn load_sim_craft_tools(data_dir: str) -> Option<vein_core.CraftToolsDb> needs { std.sys.Fs } {
+    let ct_bytes = (try std.sys.Fs.read_regular_bounded(join_path(data_dir, "craft_tools.json"), 2 * 1024 * 1024)).ok() ?? return .None
+    vein_core.load_craft_tools_json(ct_bytes.view_of()).ok()
+}
+
+priv fn run_sim_craft_cmd(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let repo = "."
+    let plan_path = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--plan" && i + 1 < args.len() {
+            plan_path = args[i + 1].clone()
+            i += 2
+        } else if a == "--repo" && i + 1 < args.len() {
+            repo = args[i + 1].clone()
+            i += 2
+        } else {
+            std.sys.Stdio.eprintln("usage: vein-tool sim-craft --plan <path> [--repo ROOT]")
+            return 2
+        }
+    }
+    if plan_path.trim() == "" {
+        std.sys.Stdio.eprintln("usage: vein-tool sim-craft --plan <path> [--repo ROOT]")
+        return 2
+    }
+    let raw = read_text_opt(plan_path) ?? {
+        std.sys.Stdio.eprintln("failed to read plan file: $plan_path")
+        return 1
+    }
+    let .Ok(plan) = (try std.json.decode<SimPlanInput>(raw)) else {
+        std.sys.Stdio.eprintln("invalid sim plan JSON: $plan_path")
+        return 1
+    }
+    let data_dir = join_path(repo, "blood/vein_app/data")
+    let mp = load_sim_mod_pools(data_dir)
+    let ct = load_sim_craft_tools(data_dir)
+    let report = vein_core.simulate_craft_plan(plan.item, plan.steps.view_of(), mp, ct)
+    write_out_line(std.json.encode(report))
+    if report.overall_legal { 0u8 } else { 1u8 }
+}
