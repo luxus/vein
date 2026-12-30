@@ -13,22 +13,17 @@ Source of truth for *what exists* in PoE 2:
 | `blood/vein_app/data/trade2_stats.json` | Canonical GGG `trade2` stat IDs (`explicit.stat_*`, `pseudo.*`, etc.) and display texts | `vein-tool sync-stats` (`.github/workflows/sync-game-data.yml`) |
 | `blood/vein_app/data/items.ndjson` | Canonical item names, classes, bases, uniques (`u` → base type), socketables, omens, catalysts, currencies | `vein-tool sync-stats` (EE2 mirror) |
 | `blood/vein_app/data/stat_aliases.json` | Matcher aliases mapping clipboard lines to canonical `stat_*` suffixes | `vein-tool sync-stats` |
-| `repoe-fork/poe2` (`1.0.1.2.2+`, planned) | Structural datamine (`mods.json`, `mods_by_base.json`, `base_items.json`, `uniques.json`, affix groups, iLvl breakpoints, tags) | Planned sync script |
-| NeverSink PoE 2 `.filter` rules | Economy-tiered crafting & chancing bases (`[0301]` / `[0700]`) and `HasExplicitMod` chase mods | `blood/vein_core/loot_filter.blood` (user filter + planned default sync) |
+| `repoe-fork/poe2` (`1.0.1.2.2+`, active) | Structural datamine (`blood/vein_app/data/mod_pools.json` incl. 229 desecrated mods + `craft_tools.json`, affix groups, iLvl breakpoints, tags) | `scripts/sync_craft_data.py` (`just sync-craft-data`) |
+| NeverSink PoE 2 `.filter` rules (active) | Economy-tiered crafting & chancing bases (`blood/vein_app/data/neversink_bases.json`) and `HasExplicitMod` chase mods | `scripts/sync_craft_data.py` (`just sync-craft-data`) + `blood/vein_core/loot_filter.blood` |
 
 ---
 
-## Layer 2 — Mod Spawn Weights & Overrides (Planned)
+## Layer 2 — Weight Overrides (Fail-Closed)
 
-In Path of Exile 2, GGG does **not** ship numeric modifier spawn weights inside client `.datc64` tables (client dumps expose only binary `0`/`1` rollable flags). When the deterministic expected-value (EV) calculator is added, Layer 2 will store per-patch weight tables under `blood/vein_app/data/patches/<patch>/`:
+In Path of Exile 2, GGG does **not** ship numeric modifier spawn weights inside client `.datc64` tables (client dumps expose only binary `0`/`1` rollable flags). Layer 2 therefore uses a **fail-closed** override file:
 
-- `mod_weights.json`: community-verified spawn weights joined onto Layer 1 structure by `(item_class, affix_side, mod_group, ilvl)` — stamped with `{"patch", "generated", "source"}`.
-- `weights_overrides.json`: hand-authored, source-annotated overrides. **Overrides always win over `mod_weights.json`.** Never patch incorrect probabilities with ad-hoc branches in engine code.
-
-Combined with live `EconomySnapshot` prices (`poe.ninja` + `poe2scout`), Layer 2 allows Vein to compute:
-- Modifier rarity: `P(mod) = weight(mod) / sum(weight(legal_pool))`
-- iLvl eligibility (refusing expensive crafts when target T1 cannot roll)
-- Expected currency cost for open-slot slams, targeted Omens, Fractures, and Desecration loops.
+- `blood/vein_app/data/weights_overrides.json`: hand-authored, source-annotated spawn weight overrides (`"overrides": []` by default). **Never invent or guess weights** in engine code or JSON; only explicit, verified entries are allowed.
+- Combined with live `EconomySnapshot` prices (`poe.ninja` + `poe2scout`) and Layer 1 `mod_pools.json`, Vein only computes deterministic EV/probabilities when verified weights exist — otherwise it reports legality, iLvl eligibility, and currency cost transparently.
 
 ---
 
@@ -134,6 +129,14 @@ python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py prepa
 # 2. Look up canonical item names and trade2 stat IDs
 python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py lookup "Omen of Dextral"
 
-# 3. Validate grounded knowledge JSON against items.ndjson & trade2_stats.json
+# 3. Refresh Layer 1 RePoE mod pools, craft tools, and NeverSink bases
+nix develop path:. -c just sync-craft-data
+
+# 4. Validate grounded knowledge JSON (incl. verified_tool_hashes tooltip-drift check)
 nix develop path:. -c just validate-knowledge
+
+# 5. Sanity-check crafting recipes against local craft simulator
+nix develop path:. -c ./blood/target/vein-tool sim --help
 ```
+
+Whenever a new PoE 2 patch updates `craft_tools.json`, `validate-knowledge` checks every entry in `verified_tool_hashes` and fails if a currency/omen tooltip changed so affected rules are reviewed before shipping.

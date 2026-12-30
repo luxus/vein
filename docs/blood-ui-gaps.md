@@ -7,7 +7,7 @@ Blood **`v0.0.27`** (`635fdfc3b31d20361847ba01d5da6d3fd8193937`) +
 click-through startup splash HUD, Awakening ritual + 4-step onboarding wizard,
 Telemetry & Whisper Mini-HUD, Wealth tracker, Linux evdev / Windows XInput
 gamepad support, Sidekick-style shortcuts, 10-language PoE 2 support,
-`pkg/{motion,color,fuzzy,noise,html,gpu}` adoption, `v0.0.24` `vendor/{ui,abi}`
+`pkg/{motion,color,fuzzy,noise,html,gpu}` adoption, `v0.0.27` `vendor/{ui,abi}`
 sync, strict zero-allow lint & `@budget` suites, mock-HTTP tests, Blood-native
 guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
 
@@ -20,7 +20,7 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
   foreground detection, XInput gamepad (`win_gamepad.blood`), HKCU Native Messaging
   registration, and panel origin control.
 - **Linux/Hyprland uses native `zwlr_layer_shell_v1`.** `FloatingPanel` popups open via
-  `ui.Window.open_layer` (`WaylandLayer.Overlay`, `exclusive_zone: -1`, `keyboard: .OnDemand`)
+  `ui.Window.open_layer` (`WaylandLayer.Overlay`, `exclusive_zone: -1`, `keyboard: .Exclusive` for `.Popup` overlays so `Esc` dismisses reliably in PoE 2; `.OnDemand` for Settings)
   with Hyprland cursor-anchored margins, daemon hide/show (tray resident by default),
   a click-through `300×340` transparent startup splash HUD (`OverlayHud`), evdev
   gamepad (`linux_gamepad.blood`), and a custom `StatusNotifierItem` tray in

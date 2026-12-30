@@ -27,6 +27,8 @@ enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
 | Declarative rules over hardcoded pricing/filter hotfixes | `SmartRuleSet` (`smart_rules.json` / `ee2_parity.json`) + `blood/vein_core/smart_rules*.blood` + rule tests in `ee2_parity_tests.blood` & `filter_state_tests.blood` |
 | Zero-import Blood-WASM artifacts (`vein-web.wasm`, `vein-ui.wasm`, `site/target/page.wasm`), `blood-web` static build & frontend type safety | `site/wasm/build.sh` + `site/build.sh` (`WebAssembly.Module.imports` check) + `cd site && npm run typecheck && npx cf build` |
 | Zero-GPU `DT_NEEDED` ELF contract & automated screenshot gate | `readelf -d blood/target/vein` check in `.github/workflows/ci.yml` + `scripts/check_screenshots.py` (`just screenshot-check`) |
+| Duplication (`0.0%`) & cognitive complexity (`<= 25`) | `just bandage` (`bandage --fail-on warn blood --top 0` and `bandage complexity --fail-on warn blood --top 0`) |
+| Canonical crafting knowledge grounding, zero `unresolved` entries & tooltip-hash drift | `just validate-knowledge` / `just blood-guards` (`vein-tool validate-knowledge --repo .`) |
 | Reproducible dependency resolution | Committed `blood/package.lock` (`blood pkg lock` / `blood pkg fetch`) + `flake.lock` |
 
 ## Honest Error Variants
@@ -88,6 +90,10 @@ Error types must name the real cause rather than collapsing distinct failures:
 - **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
   `text_linux.c` / GLES measurement fixes, preserve `int8_t fb_idx = -1`,
   `resolve_fallback_glyph`, `MEASURE_FALLBACK_CAP 16u`, and `ui_measure_resolve_fallback_adv_locked`.
+- **Wayland overlay focus & empty-clipboard safety:** Price-check popups require `keyboard: .Exclusive` so `Esc` closes the overlay instead of leaking into PoE 2 (Settings stays `.OnDemand`); do not open focus-stealing `"No item under cursor"` popups.
+- **Ambient FX without offscreen card passes:** `ui.Style.rotation != 0` allocates offscreen cards in `pkg/ui`; animate ambient backdrops strictly via low-res textures + `scale`/`anchor_x`/`anchor_y`/`opacity` (~20 FPS only while visible & focused, 0% idle CPU).
+- **Headless render dimensions:** `render_model_to_png` in `blood/vein_app/headless.blood` must set `model.card_w = width` and `model.card_h = height` so stretched backdrops and width-dependent trays render accurately offscreen.
+- **Price-fixer & `Orb of Chance` invariants:** Instant Buyout listings are never flagged as price fixers; wide heterogeneous spreads (`p75 > p35 * 2.5`) suppress fixer flags; `Orb of Chance` guidance applies strictly to `Normal`-rarity bases.
 - **Blood `0.0.27` capability propagation & `priv` dot-methods:** `Dep` grants
   must propagate callee `caps` (`vein_core` is `[.Fs]`; `vein_platform` is
   `[.Clock, .Env, .Fs]`; `vein_app`/`vein_web_ui` keep `.Tty` via

@@ -19,6 +19,14 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 1. `docs/engineering-core.md` — rule core (`Strict` profile).
 2. `docs/code-quality.md` — bug-to-enforcer registry and trust boundaries.
 3. `docs/blood-ui-gaps.md` — live migration ledger, Wave 2 backports, and remaining `pkg/ui` platform gaps.
+4. `docs/crafting-knowledge-schema.md` — 3-layer crafting data contract, fail-closed weight overrides, and tooltip-drift validation.
+5. `docs/release.md` — version-bump file list and pre-push release verification checklist.
+
+## Local Reference Clones & Toolchain Upgrades
+
+- **Prefer local clones over web search:** For Blood compiler, stdlib, `pkg/ui`, or Nix packaging questions, read sibling clones `../blood` and `../blood-nix` directly instead of searching online or guessing.
+- **Blood version upgrades — always read the commit log:** Whenever upgrading Blood (`vX.Y.Z`), update `../blood` (`git -C ../blood fetch --tags` / `git -C ../blood pull --ff-only`) and inspect every commit between the old and new pinned revisions (`git -C ../blood log --oneline <old_rev>..<new_rev>` plus key diffs) so every new language/stdlib feature, lint, breaking change, and `pkg/ui` or `web/js` fix is captured.
+- **UI reference (`../hex`):** For `pkg/ui` layout, styling, widget, and interaction patterns, reference sibling repo `../hex` — run `git -C ../hex pull --ff-only` first so examples are current.
 
 ## Workspace
 
@@ -26,10 +34,10 @@ Profile: **`docs/engineering-core.md` (`Strict`)**.
 |---|---|---|
 | `vein_app` | First-Party (`strict`) | Native overlay binary (`views/`, `fx/`): `Window.open(OverlayHud)`, clipboard price check, listings, hotkeys, tray, telemetry, wealth, onboarding, gamepad. |
 | `vein_overlay` | First-Party (`strict`) | Pure overlay logic: `ParsedItem` → `TradeSearchRequest`, `ModFilterRow`, Smart Relax, `pkg/fuzzy` item search, market analysis. |
-| `vein_trade` | First-Party (`strict`) | GGG `trade2` client, HTTP bridge, models, cookie/header store, `poe2scout`, economy cache, wealth snapshots, icons, updater. |
-| `vein_platform` | First-Party (`strict`) | Settings, hotkeys, gamepad (Linux evdev / Windows XInput), geometry, Steam discovery, `Client.txt` tailing, SNI/Win32 tray, private atomic writes (`caps: [.Clock, .Env, .Fs]`). |
-| `vein_core` | First-Party (`strict`) | PoE 2 clipboard parser, 10-language locale engine, stat matcher, pseudo stats, Smart Preselect v2, anointments, waystones, telemetry, loot filter parser (`caps: [.Fs]`, `.Net`-free / no `http`). |
-| `vein_tool` | First-Party (`strict`) | Repository guardrails (`guards`, `guards_purity`, `purity_tests`), dependency budget (`dep-budget`), and stat alias sync (`sync-stats`). |
+| `vein_trade` | First-Party (`strict`) | GGG `trade2` client, HTTP bridge, models, cookie/header store, `poe2scout`, economy cache, wealth snapshots, icons, updater, and `mcp/` (Streamable HTTP MCP server + crafting tools). |
+| `vein_platform` | First-Party (`strict`) | Settings, hotkeys, gamepad (Linux evdev / Windows XInput), geometry, Steam discovery, `Client.txt` tailing, SNI/Win32 tray, Linux `libei` (`linux_ei.c`), X11 clipboard (`linux_x11_clip.c`), private atomic writes (`caps: [.Clock, .Env, .Fs]`). |
+| `vein_core` | First-Party (`strict`) | PoE 2 clipboard parser, 10-language locale engine, stat matcher, pseudo stats, Smart Preselect v2, anointments, waystones, telemetry, loot filter parser, and `craft/` (RePoE mod pools, craft simulator, crafting knowledge loader) (`caps: [.Fs]`, `.Net`-free / no `http`). |
+| `vein_tool` | First-Party (`strict`) | Repository guardrails (`guards`, `guards_purity`, `purity_tests`), dependency budget (`dep-budget`), stat alias sync (`sync-stats`), crafting knowledge validator (`validate-knowledge`), and craft simulator CLI (`sim`). |
 | `vein_chrome_sync` | First-Party (`strict`) | Standalone Chrome Native Messaging host (`io.vein.sync`). |
 | `vein_web_ui` | First-Party (`strict`) | 1:1 `pkg/ui/web` Blood-WASM overlay compiled to `site/public/vein-ui.wasm` (zero host imports). |
 | `promo_video` | First-Party (`strict`) | Deterministic 10s 1080p60 showcase video generator. |
@@ -75,6 +83,10 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 - **Rules first, engine second.** Put preselect, pseudo-stat, and filter
   defaults in `blood/vein_app/data/smart_rules.json` / `ee2_parity.json`, not
   ad-hoc branches in `vein_overlay` or `vein_app`.
+- **Headless visual verification for UI changes.** Render affected screens with `LIBGL_ALWAYS_SOFTWARE=1 ./blood/target/vein --preview <view>` and/or `--item <clipboard.txt>` inside `nix develop path:.` and visually inspect the PNGs before reporting done (don't rely solely on `screenshot-check` luma gates). Keep `headless.blood` setting `model.card_w` / `model.card_h` to the render viewport.
+- **Overlay focus & cheap GPU ambient FX.** Keep Wayland popup overlays on `keyboard: .Exclusive` (so `Esc` always dismisses the overlay in PoE 2, while Settings uses `.OnDemand`); never pop up focus-stealing empty-clipboard toasts; avoid `ui.Style.rotation` on large ambient layers (`pkg/ui` allocates offscreen cards for rotation — use low-res textures + `scale`/`anchor_x`/`anchor_y`/`opacity`, throttled to ~20 FPS while visible & focused, 0% idle CPU when hidden/unfocused or under `reduced_motion`).
+- **Calm UI vs. Dev Inspector.** Keep raw millisecond timings (`copy_ms`, `search_ms`, `Jev <ms>`/`cached`), provenance tags, and guardrail notes inside `dev_inspector` only — never clutter the normal footer.
+- **Fail-closed crafting data.** Never invent mod spawn weights (`blood/vein_app/data/weights_overrides.json` stays fail-closed); run `just validate-knowledge` (incl. `verified_tool_hashes` tooltip-drift check) and `vein-tool sim` for recipe changes; do not ingest external guides without explicit user approval.
 - **No Rust, no Cargo.** Only `.blood`, C shims, vendored UI C, the MV3 Chrome
   extension, and the `site/` TypeScript/Workers frontend.
 
@@ -90,6 +102,8 @@ Dependency direction: `vein_app` → `vein_overlay`, `vein_trade`,
 | Rules first, engine second | `docs/engineering-core.md` (rule 7), `blood/vein_core/smart_rules*.blood` |
 | File size (`<= 800`), folder shape (`<= 40`), no private paths/hosts/CGNAT IPs | `vein_tool guards` |
 | C11 shim safety (ASan/UBSan + `-Wall -Wextra -Werror`) | `just blood-c-tests` (`blood/scripts/test-c-shims.sh`) |
+| Duplication (`0.0%`) & cognitive complexity (`<= 25`) | `just bandage` (`bandage --fail-on warn blood --top 0` + `bandage complexity`) |
+| Canonical crafting knowledge grounding & tooltip-hash drift | `just validate-knowledge` (also invoked by `just blood-guards`) |
 | Parser/spec/concurrency & zero-alloc invariants | `blood test` (`pkg/verify`, property tests, `@budget(max_heap_allocs: 0)`) |
 
 ## Verification
@@ -101,7 +115,9 @@ Run inside `nix develop path:.` before reporting a change complete:
 - `nix develop path:. -c just blood-dead` — dead-code audit
 - `nix develop path:. -c just blood-test` — `blood test` (`pkg/verify` proofs, mock-HTTP tests, `@budget` & `purity_tests.blood` suites)
 - `nix develop path:. -c just blood-c-tests` — C11 ASan/UBSan shim tests + strict Linux C syntax checks
-- `nix develop path:. -c just blood-guards` — repository guardrails + dependency budget
+- `nix develop path:. -c just blood-guards` — repository guardrails + dependency budget + `validate-knowledge`
+- `nix develop path:. -c just bandage` — duplication (`0.0%`) & cognitive complexity (`<= 25`) gate
+- `nix develop path:. -c just validate-knowledge` — standalone crafting knowledge grounding & tooltip-drift validator
 - `nix develop path:. -c just vein-app` — native overlay binary (`blood/target/vein`)
 - `nix develop path:. -c just screenshot-check` — automated PNG luma/stddev/size/alpha screenshot gate (`LIBGL_ALWAYS_SOFTWARE=1` in headless CI)
 - `nix develop path:. -c just vein-chrome-sync` — Chrome Native Messaging host (`blood/target/vein-chrome-sync`)
@@ -112,3 +128,4 @@ Run inside `nix develop path:.` before reporting a change complete:
 
 UI host changes must additionally be verified live on a real Wayland (Hyprland)
 or Windows desktop; headless build environments cannot open a GPU window.
+For version bumps and releases, follow `docs/release.md`.
