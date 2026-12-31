@@ -356,7 +356,14 @@ int vein_fs_write_atomic_private(const char *dir_path, const char *file_path, co
         }
         off += (size_t)n;
     }
-    if (fsync(fd) != 0 || fchmod(fd, 0600) != 0) {
+    while (fsync(fd) != 0) {
+        if (errno != EINTR) {
+            close(fd);
+            unlink(tmp_path);
+            return -1;
+        }
+    }
+    if (fchmod(fd, 0600) != 0) {
         close(fd);
         unlink(tmp_path);
         return -1;
@@ -368,6 +375,12 @@ int vein_fs_write_atomic_private(const char *dir_path, const char *file_path, co
     if (rename(tmp_path, file_path) != 0) {
         unlink(tmp_path);
         return -1;
+    }
+    int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd >= 0) {
+        while (fsync(dir_fd) != 0 && errno == EINTR) {
+        }
+        close(dir_fd);
     }
     return 0;
 }

@@ -363,7 +363,14 @@ priv fn cli_import_curl(args: [str]) -> u8 needs { std.sys.Host, std.sys.Stdio, 
     let raw = read_item_arg(args)
     match vein_trade.parse_curl_credentials(raw) {
         .Ok(creds) => {
-            let prev = load_credentials_or_default()
+            let prev = match vein_trade.load_default() {
+                .Ok(.Some(loaded)) => loaded
+                .Ok(.None) => vein_trade.TradeCredentials {}
+                .Err(err) => {
+                    write_line("refusing to overwrite unreadable/corrupt credentials.json: ${std.text.show(err)}")
+                    return 1u8
+                }
+            }
             creds.vein_api_token = prev.vein_api_token.clone()
             creds.typesafe_api_key = prev.typesafe_api_key.clone()
             creds.mcp_auth_token = prev.mcp_auth_token.clone()

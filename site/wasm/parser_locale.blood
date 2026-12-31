@@ -1,0 +1,313 @@
+namespace vein_web
+
+fn locale_class_keys() -> [str; 11] {
+    [
+        "Item Class:",
+        "Gegenstandsklasse:",
+        "Classe d'objet:",
+        "Clase de objeto:",
+        "Classe do Item:",
+        "Класс предмета:",
+        "アイテムクラス:",
+        "아이템 종류:",
+        "ชนิดไอเทม:",
+        "物品種類:",
+        "物品类别:",
+    ]
+}
+
+fn locale_rarity_keys() -> [str; 11] {
+    [
+        "Rarity:",
+        "Seltenheit:",
+        "Rareté:",
+        "Rareza:",
+        "Raridade:",
+        "Редкость:",
+        "レアリティ:",
+        "아이템 희귀도:",
+        "ความหายาก:",
+        "稀有度:",
+        "稀 有 度:",
+    ]
+}
+
+fn locale_ilvl_keys() -> [str; 12] {
+    [
+        "Item Level:",
+        "Gegenstandsstufe:",
+        "Niveau de l'objet:",
+        "Nivel del objeto:",
+        "Nivel de objeto:",
+        "Nível do Item:",
+        "Уровень предмета:",
+        "アイテムレベル:",
+        "아이템 레벨:",
+        "เลเวลไอเทม:",
+        "物品等級:",
+        "物品等级:",
+    ]
+}
+
+fn locale_quality_keys() -> [str; 10] {
+    [
+        "Quality:",
+        "Qualität:",
+        "Qualité:",
+        "Calidad:",
+        "Qualidade:",
+        "Качество:",
+        "品質:",
+        "퀄리티:",
+        "คุณภาพ:",
+        "品质:",
+    ]
+}
+
+fn locale_socket_keys() -> [str; 6] {
+    ["Sockets:", "Sockel:", "Châsses:", "Engarces:", "Encaixes:", "Гнезда:"]
+}
+
+fn locale_stack_keys() -> [str; 6] {
+    ["Stack Size:", "Stapelgröße:", "Taille de la pile:", "Tamaño de pila:", "Tamanho da Pilha:", "Размер стопки:"]
+}
+
+fn locale_req_lvl_keys() -> [str; 8] {
+    ["Level:", "Stufe:", "Niveau:", "Nivel:", "Nível:", "Уровень:", "レベル:", "레벨:"]
+}
+
+fn locale_waystone_keys() -> [str; 4] {
+    ["Waystone Tier:", "Wegsteinstufe:", "Palier de Pierre de chemin:", "Grado de piedra de camino:"]
+}
+
+fn normalize_rarity(raw: str) -> str {
+    let low = ascii_lower(raw)
+    if low == "normal" || low == "normale" || low == "обычный" || low == "Обычный" || low == "ノーマル" || low == "일반" || low == "普通" || low == "ปกติ" {
+        return "Normal"
+    }
+    if low == "magic" || low == "magisch" || low == "magique" || low == "mágico" || low == "magico" || low == "волшебный" || low == "Волшебный" || low == "マジック" || low == "마법" || low == "魔法" || low == "เมจิก" {
+        return "Magic"
+    }
+    if low == "rare" || low == "selten" || low == "raro" || low == "редкий" || low == "Редкий" || low == "レア" || low == "희귀" || low == "稀有" || low == "แรร์" {
+        return "Rare"
+    }
+    if low == "unique" || low == "einzigartig" || low == "único" || low == "unico" || low == "уникальный" || low == "Уникальный" || low == "ユニーク" || low == "고유" || low == "傳奇" || low == "传奇" || low == "ยูนิค" {
+        return "Unique"
+    }
+    if low == "currency" || low == "währung" || low == "objet monétaire" || low == "moneda" || low == "moeda" || low == "валюта" || low == "Валюта" || low == "カレンシー" || low == "화폐" || low == "通貨" || low == "通货" {
+        return "Currency"
+    }
+    if low == "gem" || low == "gemme" || low == "gema" || low == "камень" || low == "Камень" || low == "ジェム" || low == "젬" || low == "寶石" || low == "宝石" {
+        return "Gem"
+    }
+    raw.clone()
+}
+
+fn is_corrupted_line(first_low: str) -> bool {
+    first_low == "corrupted"
+        || first_low == "verderbt"
+        || first_low == "corrompu"
+        || first_low == "corrupto"
+        || first_low == "corrompido"
+        || first_low == "осквернено"
+        || first_low == "Осквернено"
+        || first_low == "コラプト状態"
+        || first_low == "타락"
+        || first_low == "มีมลทิน"
+        || first_low == "已汙染"
+        || first_low == "已污染"
+}
+
+fn is_mirrored_line(first_low: str) -> bool {
+    first_low == "mirrored"
+        || first_low == "gespiegelt"
+        || first_low == "reproduit"
+        || first_low == "espejado"
+        || first_low == "espelhado"
+        || first_low == "отражено"
+        || first_low == "Отражено"
+        || first_low == "ミラー状態"
+        || first_low == "복제"
+        || first_low == "已複製"
+        || first_low == "已复制"
+}
+
+fn is_unidentified_line(first_low: str) -> bool {
+    first_low == "unidentified"
+        || first_low == "unidentifiziert"
+        || first_low == "non identifié"
+        || first_low == "sin identificar"
+        || first_low == "não identificado"
+        || first_low == "не опознано"
+        || first_low == "Не опознано"
+        || first_low == "未鑑定"
+        || first_low == "미확인"
+        || first_low == "ยังไม่ได้ตรวจสอบ"
+        || first_low == "未鉴定"
+}
+
+fn is_requirements_header(first_low: str) -> bool {
+    first_low == "requirements:"
+        || first_low == "anforderungen:"
+        || first_low == "prérequis :"
+        || first_low == "requisitos:"
+        || first_low == "требования:"
+        || first_low == "Требования:"
+        || first_low == "要求:"
+        || first_low == "요구사항:"
+        || first_low == "需求:"
+}
+
+fn accumulate_pseudo_stat(mod_low: str, num_i: i64, mut item: ParsedItemWeb) {
+    let is_all_ele = mod_low.contains("to all elemental resistances")
+        || mod_low.contains("alle elementarwiderstände")
+        || mod_low.contains("allen elementarwiderständen")
+        || mod_low.contains("toutes les résistances élémentaires")
+        || mod_low.contains("todas las resistencias elementales")
+        || mod_low.contains("todas as resistências elementais")
+        || mod_low.contains("ко всем сопротивлениям стихиям")
+        || mod_low.contains("全ての元素耐性")
+        || mod_low.contains("모든 원소 저항")
+        || mod_low.contains("全部元素抗性")
+    if is_all_ele {
+        item.ele_res_total += num_i * 3
+        return
+    }
+    let is_single_ele = mod_low.contains("to fire resistance")
+        || mod_low.contains("to cold resistance")
+        || mod_low.contains("to lightning resistance")
+        || mod_low.contains("feuerwiderstand")
+        || mod_low.contains("kältewiderstand")
+        || mod_low.contains("blitzwiderstand")
+        || mod_low.contains("résistance au feu")
+        || mod_low.contains("résistance au froid")
+        || mod_low.contains("résistance à la foudre")
+        || mod_low.contains("resistencia al fuego")
+        || mod_low.contains("resistencia al frío")
+        || mod_low.contains("resistencia al rayo")
+        || mod_low.contains("resistência a dano de fogo")
+        || mod_low.contains("resistência a dano de frio")
+        || mod_low.contains("resistência a dano de raio")
+        || mod_low.contains("сопротивлению огню")
+        || mod_low.contains("сопротивлению холоду")
+        || mod_low.contains("сопротивлению молнии")
+        || mod_low.contains("火耐性")
+        || mod_low.contains("冷気耐性")
+        || mod_low.contains("雷耐性")
+        || mod_low.contains("화염 저항")
+        || mod_low.contains("냉기 저항")
+        || mod_low.contains("번개 저항")
+        || mod_low.contains("ค่าต้านทาน ไฟ")
+        || mod_low.contains("火焰抗性")
+        || mod_low.contains("冰冷抗性")
+        || mod_low.contains("閃電抗性")
+    if is_single_ele {
+        item.ele_res_total += num_i
+        return
+    }
+    let is_chaos = mod_low.contains("to chaos resistance")
+        || mod_low.contains("chaoswiderstand")
+        || mod_low.contains("résistance au chaos")
+        || mod_low.contains("resistencia al caos")
+        || mod_low.contains("resistência a caos")
+        || mod_low.contains("сопротивлению хаосу")
+        || mod_low.contains("混沌耐性")
+        || mod_low.contains("카오스 저항")
+        || mod_low.contains("混沌抗性")
+    if is_chaos {
+        item.chaos_res_total += num_i
+        return
+    }
+    let is_life = mod_low.contains("to maximum life")
+        || mod_low.contains("maximales leben")
+        || mod_low.contains("maximalem leben")
+        || mod_low.contains("vie maximale")
+        || mod_low.contains("vida máxima")
+        || mod_low.contains("максимуму здоровья")
+        || mod_low.contains("最大ライフ")
+        || mod_low.contains("생명력 최대치")
+        || mod_low.contains("พลังชีวิตสูงสุด")
+        || mod_low.contains("最大生命")
+    if is_life {
+        item.life_total += num_i
+        return
+    }
+    let is_all_attr = mod_low.contains("to all attributes")
+        || mod_low.contains("allen attributen")
+        || mod_low.contains("tous les attributs")
+        || mod_low.contains("todos los atributos")
+        || mod_low.contains("todos os atributos")
+        || mod_low.contains("ко всем характеристикам")
+        || mod_low.contains("全ての能力値")
+        || mod_low.contains("모든 능력치")
+        || mod_low.contains("全部能力值")
+    if is_all_attr {
+        item.attr_total += num_i * 3
+        return
+    }
+    let is_single_attr = mod_low.contains("to strength")
+        || mod_low.contains("to dexterity")
+        || mod_low.contains("to intelligence")
+        || mod_low.contains("zu stärke")
+        || mod_low.contains("zu geschicklichkeit")
+        || mod_low.contains("zu intelligenz")
+        || mod_low.contains("de force")
+        || mod_low.contains("de dextérité")
+        || mod_low.contains("d'intelligence")
+        || mod_low.contains("a la fuerza")
+        || mod_low.contains("a la destreza")
+        || mod_low.contains("a la inteligencia")
+        || mod_low.contains("à força")
+        || mod_low.contains("à destreza")
+        || mod_low.contains("à inteligência")
+        || mod_low.contains("к силе")
+        || mod_low.contains("к ловкости")
+        || mod_low.contains("к интеллекту")
+        || mod_low.contains("筋力")
+        || mod_low.contains("器用さ")
+        || mod_low.contains("知性")
+        || mod_low.contains("힘 +")
+        || mod_low.contains("민첩 +")
+        || mod_low.contains("지능 +")
+        || mod_low.contains("strength +")
+        || mod_low.contains("點力量")
+        || mod_low.contains("點敏捷")
+        || mod_low.contains("點智慧")
+    if is_single_attr {
+        item.attr_total += num_i
+    }
+}
+
+fn classify_mod_header_kind(hlow: str) -> (str, bool) {
+    if hlow.contains("implicit") || hlow.contains("implizit") {
+        return ("IMP", false)
+    }
+    if hlow.contains("prefix") || hlow.contains("präfix") {
+        return ("PRE", false)
+    }
+    if hlow.contains("suffix") {
+        return ("SUF", false)
+    }
+    if hlow.contains("rune") || hlow.contains("soul core") {
+        return ("RUNE", true)
+    }
+    if hlow.contains("fractured") || hlow.contains("frakturiert") {
+        return ("FRAC", false)
+    }
+    if hlow.contains("desecrated") || hlow.contains("entweiht") {
+        return ("DESC", false)
+    }
+    if hlow.contains("enchant") || hlow.contains("verzauber") {
+        return ("ENCH", false)
+    }
+    ("EXP", false)
+}
+
+fn apply_mod_line_suffix_kind(ln: str, base_kind: str, is_rune_sec: bool) -> str {
+    if ln.ends_with("(rune)") || is_rune_sec { return "RUNE" }
+    if ln.ends_with("(implicit)") { return "IMP" }
+    if ln.ends_with("(enchant)") { return "ENCH" }
+    if ln.ends_with("(fractured)") { return "FRAC" }
+    if ln.ends_with("(desecrated)") { return "DESC" }
+    base_kind.clone()
+}

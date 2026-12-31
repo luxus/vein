@@ -2,7 +2,7 @@
 
 This document maps standing `vein` engineering rules to their automated
 enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
-`nix develop path:.` (Blood `v0.0.27`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
+`nix develop path:.` (Blood `v0.0.28`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
 
 | Rule | Enforcer |
 |---|---|
@@ -86,7 +86,7 @@ Error types must name the real cause rather than collapsing distinct failures:
   `".."`.
 - **Web host/renderer parity:** Whenever `blood/vendor/ui/web/js/{host,render}.js`
   changes, keep `site/src/ui-web/{host,render}.js` byte-for-byte aligned (for
-  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.27`).
+  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.28`).
 - **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
   `text_linux.c` / GLES measurement fixes, preserve `int8_t fb_idx = -1`,
   `resolve_fallback_glyph`, `MEASURE_FALLBACK_CAP 16u`, and `ui_measure_resolve_fallback_adv_locked`.
@@ -94,7 +94,7 @@ Error types must name the real cause rather than collapsing distinct failures:
 - **Ambient FX without offscreen card passes:** `ui.Style.rotation != 0` allocates offscreen cards in `pkg/ui`; animate ambient backdrops strictly via low-res textures + `scale`/`anchor_x`/`anchor_y`/`opacity` (~20 FPS only while visible & focused, 0% idle CPU).
 - **Headless render dimensions:** `render_model_to_png` in `blood/vein_app/headless.blood` must set `model.card_w = width` and `model.card_h = height` so stretched backdrops and width-dependent trays render accurately offscreen.
 - **Price-fixer & `Orb of Chance` invariants:** Instant Buyout listings are never flagged as price fixers; wide heterogeneous spreads (`p75 > p35 * 2.5`) suppress fixer flags; `Orb of Chance` guidance applies strictly to `Normal`-rarity bases.
-- **Blood `0.0.27` capability propagation & `priv` dot-methods:** `Dep` grants
+- **Blood `0.0.27+` capability propagation & `priv` dot-methods:** `Dep` grants
   must propagate callee `caps` (`vein_core` is `[.Fs]`; `vein_platform` is
   `[.Clock, .Env, .Fs]`; `vein_app`/`vein_web_ui` keep `.Tty` via
   `std.sys.Host`; `sql.sqlite`/`bsqlite` require `.Random` and `tls.Tls` is

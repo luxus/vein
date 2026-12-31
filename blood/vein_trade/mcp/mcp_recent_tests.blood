@@ -9,14 +9,18 @@ test "mcp_recent_checks_query_db handles empty memory sqlite cleanly" {
     }
 }
 
-test "handle_mcp_request_line queries recent_checks sqlite with filters and missing file safety" {
+test "mcp_get_recent_checks enforces allowlisted roots, filters sqlite, and redacts db_path" {
     provide { std.sys.Host } {
         match (try std.r#test.TempDir.with_prefix("vein-mcp-recent-")) {
             .Ok(dir) => {
                 let missing_db = std.path.join(dir.path(), "missing.sqlite")
-                let missing_req = "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_checks\",\"arguments\":{\"db_path\":${mcp_json_escape(missing_db)}}}}"
-                let missing_reply = handle_mcp_request_line(missing_req)
-                assert missing_reply is .Some(s) && s.contains("\"isError\":false") && s.contains("No stash.sqlite database found yet")
+                let denied_req = "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_checks\",\"arguments\":{\"db_path\":${mcp_json_escape(missing_db)}}}}"
+                let denied_reply = handle_mcp_request_line(denied_req)
+                assert denied_reply is .Some(s) && s.contains("\"isError\":true") && s.contains("outside allowed Vein state directory")
+
+                let roots: [str; 1] = [dir.path()]
+                let missing_res = mcp_get_recent_checks_in_roots("", "", "", 15u64, true, missing_db, .None, roots)
+                assert missing_res is .Ok(s) && s.contains("No stash.sqlite database found yet") && !s.contains(dir.path())
                 assert !mcp_is_file(missing_db)
 
                 let db_path = std.path.join(dir.path(), "stash.sqlite")
@@ -38,12 +42,13 @@ test "handle_mcp_request_line queries recent_checks sqlite with filters and miss
                 }
                 assert seed_res.is_ok()
 
-                let q_req = "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_checks\",\"arguments\":{\"league\":\"standard\",\"rarity\":\"rare\",\"search\":\"spark\",\"limit\":5,\"include_raw_text\":false,\"db_path\":${mcp_json_escape(db_path)}}}}"
-                let q_reply = handle_mcp_request_line(q_req)
-                assert q_reply is .Some(s)
+                let q_res = mcp_get_recent_checks_in_roots("standard", "spark", "rare", 5u64, false, db_path, .None, roots)
+                assert q_res is .Ok(s)
                     && s.contains("Storm Wand")
                     && s.contains("3 div")
                     && s.contains("Sellable (85%)")
+                    && s.contains("\"db_path\":\"stash.sqlite\"")
+                    && !s.contains(dir.path())
                     && !s.contains("Gold Ring")
                     && !s.contains("raw_text")
 

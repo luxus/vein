@@ -387,7 +387,7 @@ priv fn move_window_delta_effect(
     }
 }
 
-priv struct DrainCtx {
+priv struct DrainContext {
     pub hypr_client: Option<vein_platform.HyprlandClient> = .None
     pub my_pid: Option<i64> = .None
     pub win_x: f32 = 0.0
@@ -433,7 +433,7 @@ priv fn dispatch_save_credentials(
     let _ = ch.bg_tx.try_send(.SaveCredentials { creds })
 }
 
-priv fn apply_effect_scroll(eff: Effect, model: Model, mut scene: ui.Scene<Msg>, mut ctx: DrainCtx) {
+priv fn apply_effect_scroll(eff: Effect, model: Model, mut scene: ui.Scene<Msg>, mut ctx: DrainContext) {
     match eff {
         .SetScrollOffset { key, target_y, most } => {
             let cur_y = scene.scroll_of(ui.Id { bits: key })
@@ -458,7 +458,7 @@ priv fn apply_effect_workers(
     ch: LoopChannels,
     mut sh: ui.Window,
     mut scene: ui.Scene<Msg>,
-    mut ctx: DrainCtx,
+    mut ctx: DrainContext,
 ) needs { ui.WindowHost } {
     match move eff {
         .RunPriceSearch { request, league, max_fetch, currency, seq } => { let _ = ch.cmd_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq }) }
@@ -517,7 +517,7 @@ priv fn apply_one_effect(
     mut sh: ui.Window,
     mut scene: ui.Scene<Msg>,
     mut rt: LoopRuntime,
-    mut ctx: DrainCtx,
+    mut ctx: DrainContext,
 ) -> bool needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     match move eff {
         .CloseApp => {
@@ -552,7 +552,7 @@ priv fn drain_effects(
     mut win_y: f32,
 ) -> (bool, bool) needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let effects = std.mem.replace(mut model.pending_effects, [])
-    let ctx = DrainCtx { hypr_client: hypr_client.clone(), my_pid, win_x, win_y }
+    let ctx = DrainContext { hypr_client: hypr_client.clone(), my_pid, win_x, win_y }
     let should_quit = false
     for eff in move effects {
         if apply_one_effect(move eff, mut model, ch, mut sh, mut scene, mut rt, mut ctx) {

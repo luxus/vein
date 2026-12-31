@@ -6,12 +6,10 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "vein_film/**"
   pull_request:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "vein_film/**"
   workflow_dispatch:
 
 permissions:
@@ -22,9 +20,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BLOOD_VERSION: "0.0.27"
-  BLOOD_LINUX_SHA256: "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"
-  BLOOD_WINDOWS_SHA256: "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb"
+  BLOOD_VERSION: "0.0.28"
+  BLOOD_LINUX_SHA256: "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+  BLOOD_WINDOWS_SHA256: "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
   BANDAGE_VERSION: "0.2.1"
   BANDAGE_LINUX_SHA256: "92348da06fc14528dc875fb6c1228c603b8c05235d4ddd63274ee32e7fdd3328"
   LLVM_VERSION: "21.1.8"
@@ -85,10 +83,10 @@ jobs:
 
           binary="false"
           site="false"
-          if printf '%s\n' "$changed" | grep -Eq '^(blood/|scripts/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(blood/|vein_film/|scripts/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
             binary="true"
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(site/|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(site/|blood/vein_web_ui/|blood/vendor/ui/web/|blood/vein_app/data/(trade2_stats|stat_aliases|lower_better_stats)\.json$|\.github/workflows/ci\.yml$)'; then
             site="true"
           fi
 
@@ -384,7 +382,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -412,6 +410,11 @@ jobs:
       - name: Typecheck site
         working-directory: site
         run: npm run typecheck
+
+      - name: Build WASM artifacts and verify data freshness
+        run: |
+          bash site/wasm/build.sh
+          git diff --exit-code site/public/data/
 
       - name: Build site
         working-directory: site

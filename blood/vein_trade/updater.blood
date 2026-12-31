@@ -1,6 +1,6 @@
 namespace vein_trade
 
-pub const UPDATE_ED25519_PUBKEY_HEX: str = ""
+pub const UPDATE_ED25519_PUBKEY_HEX: str = "8f00c179a996f6725bd3ef974fd5445e6f4d7f46cf07adec0b67017b5904df1d"
 pub const GITHUB_REPO: str = "luxus/vein"
 pub const RELEASES_URL: str = "https://github.com/luxus/vein/releases"
 pub const GITHUB_REPO_PATH_PREFIX: str = "/luxus/vein/"
@@ -366,6 +366,11 @@ pub fn fetch_latest_release(current_version: str, is_windows: bool) -> Result<Op
     }))
 }
 
+/// Returns `true` when an Ed25519 signing public key is configured either via caller override or build pin.
+pub fn update_signature_pinning_enabled(pubkey_hex: str) -> bool {
+    !pubkey_hex.trim().is_empty() || !UPDATE_ED25519_PUBKEY_HEX.trim().is_empty()
+}
+
 /// Downloads a release asset, verifies its `.sha256` sidecar, and (when `pubkey_hex` or
 /// `UPDATE_ED25519_PUBKEY_HEX` is non-empty) requires and verifies a detached 64-byte Ed25519
 /// `.sha256.sig` signature over the sidecar bytes. Fails closed with `TradeError.IntegrityFailed`.
@@ -381,17 +386,18 @@ pub fn download_and_verify_release(
     let pinned_key = UPDATE_ED25519_PUBKEY_HEX.trim()
     let caller_key = pubkey_hex.trim()
     let effective_key = if !caller_key.is_empty() { caller_key } else { pinned_key }
-    if !effective_key.is_empty() {
-        let .Some(sig_url) = asset.sig_url else {
-            return .Err(.IntegrityFailed("release is missing required Ed25519 signature sidecar"))
-        }
-        if !is_allowed_release_url(sig_url) {
-            return .Err(.InvalidUrl("signature sidecar URL must target ${GITHUB_REPO}"))
-        }
-        let sig_bytes = fetch_update_bytes(ua, sig_url, MAX_SIG_BYTES)?
-        if !verify_ed25519_checksum(effective_key, checksum_bytes.view_of(), sig_bytes.view_of()) {
-            return .Err(.IntegrityFailed("release checksum failed Ed25519 signature verification"))
-        }
+    if effective_key.is_empty() {
+        return .Err(.IntegrityFailed("Ed25519 release signing key is not configured"))
+    }
+    let .Some(sig_url) = asset.sig_url else {
+        return .Err(.IntegrityFailed("release is missing required Ed25519 signature sidecar"))
+    }
+    if !is_allowed_release_url(sig_url) {
+        return .Err(.InvalidUrl("signature sidecar URL must target ${GITHUB_REPO}"))
+    }
+    let sig_bytes = fetch_update_bytes(ua, sig_url, MAX_SIG_BYTES)?
+    if !verify_ed25519_checksum(effective_key, checksum_bytes.view_of(), sig_bytes.view_of()) {
+        return .Err(.IntegrityFailed("release checksum failed Ed25519 signature verification"))
     }
     let checksum_text = match (try std.text.from_utf8_slice(checksum_bytes)) {
         .Ok(text) => text

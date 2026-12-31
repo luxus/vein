@@ -149,12 +149,18 @@ priv fn apply_mcp_msg(mut model: Model, move msg: Msg) {
             model.settings.mcp_http_enabled = on
             model.mcp_status = if on { "Starting…" } else { "Stopping…" }
             model.mcp_error = ""
-            model.pending_effects.push(.ReconfigureMcp {
-                enabled: on
-                bind: model.settings.mcp_http_bind.clone()
-                port: model.settings.mcp_http_port.to_u16()
-                auth_token: tok_opt
-            })
+            if on && vein_trade.mcp_bind_requires_auth(model.settings.mcp_http_bind) && tok_opt.is_none() {
+                model.show_mcp_token = false
+                model.pending_effects.push(.GenerateMcpAuthToken)
+                model.toast = "Generated MCP Bearer token for network binding"
+            } else {
+                model.pending_effects.push(.ReconfigureMcp {
+                    enabled: on
+                    bind: model.settings.mcp_http_bind.clone()
+                    port: model.settings.mcp_http_port.to_u16()
+                    auth_token: tok_opt
+                })
+            }
             model.pending_effects.push(.SaveSettings)
         }
         .SetMcpHttpBind(raw) => {
@@ -162,12 +168,18 @@ priv fn apply_mcp_msg(mut model: Model, move msg: Msg) {
             model.settings.mcp_http_bind = norm.clone()
             model.mcp_error = ""
             if model.settings.mcp_http_enabled { model.mcp_status = "Restarting…" }
-            model.pending_effects.push(.ReconfigureMcp {
-                enabled: model.settings.mcp_http_enabled
-                bind: norm
-                port: model.settings.mcp_http_port.to_u16()
-                auth_token: tok_opt
-            })
+            if vein_trade.mcp_bind_requires_auth(norm) && tok_opt.is_none() {
+                model.show_mcp_token = false
+                model.pending_effects.push(.GenerateMcpAuthToken)
+                model.toast = "Generated MCP Bearer token for network binding"
+            } else {
+                model.pending_effects.push(.ReconfigureMcp {
+                    enabled: model.settings.mcp_http_enabled
+                    bind: norm
+                    port: model.settings.mcp_http_port.to_u16()
+                    auth_token: tok_opt
+                })
+            }
             model.pending_effects.push(.SaveSettings)
         }
         .SetMcpPortDraft(text) => model.mcp_port_draft = text

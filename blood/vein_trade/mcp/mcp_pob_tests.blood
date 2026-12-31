@@ -194,30 +194,36 @@ test "decode_pob_share_code round-trips zlib and raw deflate with sanitization" 
     assert mcp_character_items_from_code("https://pobb.in/abc123", "", false, true).is_err()
 }
 
-test "handle_mcp_request_line scans TempDir PoB2 builds and filters slots" {
+test "mcp PoB2 scanners enforce allowlisted roots, reject traversal, and redact full paths" {
     provide { std.sys.Host } {
         match (try std.r#test.TempDir.with_prefix("vein-mcp-pob-")) {
             .Ok(dir) => {
                 let build_path = std.path.join(dir.path(), "Player - StormWeaver.xml")
                 assert (try std.sys.write_text(build_path, sample_pob2_xml())).is_ok()
+                let roots: [str; 1] = [dir.path()]
 
-                let list_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"list_characters\",\"arguments\":{\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
-                let list_reply = handle_mcp_request_line(list_req)
-                assert list_reply is .Some(s)
+                // Unallowlisted builds_dir must be rejected over MCP RPC.
+                let denied_req = "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"character\":\"stormweaver\",\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
+                let denied_reply = handle_mcp_request_line(denied_req)
+                assert denied_reply is .Some(s) && s.contains("\"isError\":true") && s.contains("outside allowed roots")
+
+                let list_res = mcp_list_characters_in_roots(dir.path(), roots)
+                assert list_res is .Ok(s)
                     && s.contains("Player - StormWeaver")
                     && s.contains("Stormweaver")
                     && s.contains("3922")
+                    && !s.contains(dir.path())
 
-                let items_req = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"character\":\"stormweaver\",\"slot\":\"weapon\",\"include_skills\":false,\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
-                let items_reply = handle_mcp_request_line(items_req)
-                assert items_reply is .Some(s)
+                let items_res = mcp_get_character_items_in_roots("stormweaver", "", "weapon", false, false, dir.path(), roots)
+                assert items_res is .Ok(s)
                     && s.contains("Beast Pile")
                     && !s.contains("Ventor")
                     && !s.contains("Deliberation")
+                    && !s.contains(dir.path())
 
-                let missing_req = "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"get_character_items\",\"arguments\":{\"character\":\"does-not-exist\",\"builds_dir\":${mcp_json_escape(dir.path())}}}}"
-                let missing_reply = handle_mcp_request_line(missing_req)
-                assert missing_reply is .Some(s) && s.contains("\"isError\":true")
+                // Traversal and outside-root direct XML paths must be denied.
+                assert mcp_get_character_items_in_roots("../escape.xml", "", "", false, false, "${dir.path()}/../other", roots).is_err()
+                assert mcp_get_character_items_in_roots("does-not-exist", "", "", false, false, dir.path(), roots).is_err()
 
                 let xml_bytes = std.bytes.of_str(sample_pob2_xml())
                 let raw_bytes = std.compress.deflate.deflate_zlib(xml_bytes.view_of())

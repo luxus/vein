@@ -93,6 +93,11 @@ priv fn mcp_serve_one_round(
         mcp_emit_status(ev_tx, wake_tok, false, "", "Stopped", "")
         return mcp_wait_next_cmd(mcp_rx, mut cfg)
     }
+    if vein_trade.validate_mcp_server_auth(cfg.bind, cfg.auth_token) is .Err(err) {
+        mcp_emit_status(ev_tx, wake_tok, false, "", "Auth required", err)
+        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server refused to start: $err" })
+        return mcp_wait_next_cmd(mcp_rx, mut cfg)
+    }
     let target = match vein_trade.resolve_mcp_bind_target(cfg.bind, cfg.port) {
         .Ok(t) => t
         .Err(err) => {

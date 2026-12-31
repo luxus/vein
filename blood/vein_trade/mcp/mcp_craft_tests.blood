@@ -33,5 +33,13 @@ test "MCP query_craft_pool and simulate_craft work against live game data" {
         assert multi_rep.contains("\\\"overall_legal\\\":true")
         assert multi_rep.contains("\\\"final_fractured\\\":1")
         assert multi_rep.contains("whittle_target_stat")
+
+        let bad_dir_req = "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"data_dir\":\"/etc\"}}}"
+        let bad_dir_rep = handle_mcp_request_line(bad_dir_req) ?? ""
+        assert bad_dir_rep.contains("\"isError\":true") && bad_dir_rep.contains("outside allowed Vein data directories")
+
+        let trav_req = "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"data_dir\":\"vein_app/data/../../etc\"}}}"
+        let trav_rep = handle_mcp_request_line(trav_req) ?? ""
+        assert trav_rep.contains("\"isError\":true") && trav_rep.contains("outside allowed Vein data directories")
     }
 }

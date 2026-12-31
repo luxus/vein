@@ -1,16 +1,24 @@
 import { connect } from "cloudflare:sockets";
-import { handleAdminTokens, handleAdminUi } from "./auth.ts";
+import { handleAdminPairCode, handleAdminTokens, handleAdminUi } from "./auth.ts";
 import { handleMlLeagues, handleMlPredict, handleMlStatus } from "./ml-proxy.ts";
 import {
   handleMobileManifest,
   handleMobilePage,
+  handleMobileRedeem,
   handleMobileSw,
+  handleMobileUnpair,
   handlePinnedItems,
   handlePresence,
   handlePushSubscribe,
   handleSoldEvents,
   handleVapidPublicKey,
 } from "./push.ts";
+import {
+  claimReportDedupe,
+  completeReportDedupe,
+  consumeRateLimitBucket,
+  releaseReportDedupe,
+} from "./rate-limit.ts";
 
 interface Env {
   ASSETS: Fetcher;
@@ -18,6 +26,8 @@ interface Env {
   STASHSAGE_API_KEY?: string;
   VEIN_API_TOKEN?: string;
   ADMIN_TOKEN?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   DB?: D1Database;
@@ -104,40 +114,46 @@ interface EconomyResponse {
 }
 
 const FALLBACK_RELEASE: ReleaseResponse = {
-  tag: "v0.9.7",
-  name: "Vein v0.9.7",
+  tag: "v0.9.8",
+  name: "Vein v0.9.8",
   publishedAt: "2026-12-29T14:00:00Z",
   htmlUrl: "https://github.com/luxus/vein/releases",
   source: "fallback",
   assets: [
     {
-      name: "vein-0.9.7-x86_64.flatpak",
+      name: "vein-0.9.8-x86_64.flatpak",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
       platform: "linux-flatpak",
     },
     {
-      name: "vein-0.9.7-x86_64-unknown-linux-gnu.tar.gz",
+      name: "vein-0.9.8-x86_64.AppImage",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
+      platform: "linux-appimage",
+    },
+    {
+      name: "vein-0.9.8-x86_64-unknown-linux-gnu.tar.gz",
+      size: 0,
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
       platform: "linux-tarball",
     },
     {
-      name: "vein-0.9.7-windows-x86_64-setup.exe",
+      name: "vein-0.9.8-windows-x86_64-setup.exe",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
       platform: "windows-installer",
     },
     {
-      name: "vein-0.9.7-windows-x86_64.zip",
+      name: "vein-0.9.8-windows-x86_64.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
       platform: "windows-zip",
     },
     {
       name: "vein-chrome-sync.zip",
       size: 0,
-      url: "https://github.com/luxus/vein/releases/tag/v0.9.7",
+      url: "https://github.com/luxus/vein/releases/tag/v0.9.8",
       platform: "chrome-extension",
     },
   ],
@@ -354,7 +370,7 @@ async function handleLatestRelease(): Promise<Response> {
     const { status, bodyText } = await githubApiRequest("/repos/luxus/vein/releases/latest", {
       method: "GET",
       headers: {
-        "User-Agent": "vein-site/0.9.7",
+        "User-Agent": "vein-site/0.9.8",
         Accept: "application/vnd.github+json",
       },
       cacheTtl: 300,
@@ -392,7 +408,7 @@ async function handleEconomy(): Promise<Response> {
     const url = "https://api.poe2scout.com/poe2/Leagues";
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "vein-site/0.9.7 (+https://github.com/luxus/vein)",
+        "User-Agent": "vein-site/0.9.8 (+https://github.com/luxus/vein)",
         Accept: "application/json",
       },
       cf: {
@@ -559,13 +575,53 @@ async function handleReport(
     return jsonResponse({ ok: false, error: "not_configured" }, "no-store", 503);
   }
 
+  const dedupeHash = await sha256Hex(`${rawText}\n${rawBodyMd}`);
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "unknown";
+  const ipHash = await sha256Hex(`vein-report-ip:${ip}`);
+
   const cache = getWorkerCache();
   let dedupeKey: Request | null = null;
   let ipKey: Request | null = null;
   let nextRateState: RateLimitState | null = null;
+  let claimedInD1 = false;
 
-  if (cache) {
-    const dedupeHash = await sha256Hex(`${rawText}\n${rawBodyMd}`);
+  if (env.DB) {
+    const rate = await consumeRateLimitBucket(
+      env.DB,
+      `report:ip:${ipHash}`,
+      RATE_LIMIT_WINDOW_SEC,
+      RATE_LIMIT_MAX,
+    );
+    if (!rate.allowed) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "rate_limited", retryAfterSec: rate.retryAfterSec }),
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Retry-After": String(rate.retryAfterSec),
+          },
+        },
+      );
+    }
+    const claim = await claimReportDedupe(env.DB, dedupeHash, 60);
+    if (claim.status === "created") {
+      return jsonResponse(
+        { ok: true, duplicate: true, number: claim.number, url: claim.url },
+        "no-store",
+        200,
+      );
+    }
+    if (claim.status === "pending") {
+      return jsonResponse({ ok: false, error: "duplicate_in_flight" }, "no-store", 409);
+    }
+    claimedInD1 = true;
+  } else if (cache) {
     dedupeKey = new Request(`https://vein-ratelimit.internal/report/dedupe/${dedupeHash}`);
     const cachedIssueRes = await cache.match(dedupeKey);
     if (cachedIssueRes) {
@@ -583,11 +639,6 @@ async function handleReport(
       }
     }
 
-    const ip =
-      request.headers.get("CF-Connecting-IP") ||
-      request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-      "unknown";
-    const ipHash = await sha256Hex(`vein-report-ip:${ip}`);
     ipKey = new Request(`https://vein-ratelimit.internal/report/ip/${ipHash}`);
     const now = Date.now();
     let currentState: RateLimitState = {
@@ -638,7 +689,7 @@ async function handleReport(
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        "User-Agent": "vein-site/0.9.7",
+        "User-Agent": "vein-site/0.9.8",
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",
@@ -650,11 +701,17 @@ async function handleReport(
       }),
     });
   } catch (err) {
+    if (claimedInD1 && env.DB) {
+      await releaseReportDedupe(env.DB, dedupeHash).catch(() => undefined);
+    }
     console.error("GitHub issue request error:", err instanceof Error ? err.message : String(err));
     return jsonResponse({ ok: false, error: "upstream_failed" }, "no-store", 502);
   }
 
   if (ghRes.status < 200 || ghRes.status >= 300) {
+    if (claimedInD1 && env.DB) {
+      await releaseReportDedupe(env.DB, dedupeHash).catch(() => undefined);
+    }
     console.error("GitHub issue creation failed:", ghRes.status);
     return jsonResponse({ ok: false, error: "upstream_failed" }, "no-store", 502);
   }
@@ -663,14 +720,22 @@ async function handleReport(
   try {
     created = JSON.parse(ghRes.bodyText) as { number?: unknown; html_url?: unknown };
   } catch {
+    if (claimedInD1 && env.DB) {
+      await releaseReportDedupe(env.DB, dedupeHash).catch(() => undefined);
+    }
     return jsonResponse({ ok: false, error: "upstream_failed" }, "no-store", 502);
   }
 
   if (typeof created.number !== "number" || typeof created.html_url !== "string") {
+    if (claimedInD1 && env.DB) {
+      await releaseReportDedupe(env.DB, dedupeHash).catch(() => undefined);
+    }
     return jsonResponse({ ok: false, error: "upstream_failed" }, "no-store", 502);
   }
 
-  if (cache && dedupeKey && ipKey && nextRateState) {
+  if (claimedInD1 && env.DB) {
+    await completeReportDedupe(env.DB, dedupeHash, created.number, created.html_url, DEDUPE_TTL_SEC);
+  } else if (cache && dedupeKey && ipKey && nextRateState) {
     const rateTtlSec = Math.max(1, Math.ceil((nextRateState.resetAt - Date.now()) / 1000));
     const cacheWrites = Promise.all([
       cache.put(
@@ -736,10 +801,16 @@ export default {
       return handleMobilePage();
     }
     if (url.pathname === "/mobile/manifest.webmanifest") {
-      return handleMobileManifest(url);
+      return handleMobileManifest();
     }
     if (url.pathname === "/mobile/sw.js") {
       return handleMobileSw();
+    }
+    if (url.pathname === "/api/mobile/redeem") {
+      return handleMobileRedeem(request, env);
+    }
+    if (url.pathname === "/api/mobile/unpair") {
+      return handleMobileUnpair(request, env, ctx);
     }
     if (url.pathname === "/api/push/vapid-public-key") {
       return handleVapidPublicKey(env);
@@ -757,10 +828,13 @@ export default {
       return handlePinnedItems(request, env, ctx, url);
     }
     if (url.pathname === "/api/admin" || url.pathname === "/api/admin/") {
-      return handleAdminUi(request, env);
+      return await handleAdminUi(request, env);
+    }
+    if (url.pathname === "/api/admin/pair-code") {
+      return await handleAdminPairCode(request, env);
     }
     if (url.pathname === "/api/admin/tokens" || url.pathname.startsWith("/api/admin/tokens/")) {
-      return handleAdminTokens(request, env, url);
+      return await handleAdminTokens(request, env, url);
     }
     if (url.pathname.startsWith("/api/")) {
       return jsonResponse({ ok: false, error: "not_found" }, "no-store", 404);

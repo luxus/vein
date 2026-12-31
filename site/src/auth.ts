@@ -4,6 +4,187 @@ export interface AuthEnv {
   DB?: D1Database;
   ADMIN_TOKEN?: string;
   VEIN_API_TOKEN?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
+}
+
+export interface AdminAuthOptions {
+  fetchImpl?: typeof fetch;
+  nowSec?: number;
+}
+
+interface AccessJwk extends JsonWebKey {
+  kid?: string;
+  kty?: string;
+}
+
+interface CachedJwks {
+  keys: AccessJwk[];
+  fetchedAtMs: number;
+}
+
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const JWKS_MIN_REFETCH_MS = 10 * 1000;
+const accessJwksCache = new Map<string, CachedJwks>();
+
+export function clearAccessJwksCacheForTests(): void {
+  accessJwksCache.clear();
+}
+
+function b64uToUint8(b64u: string): Uint8Array<ArrayBuffer> {
+  const pad = "=".repeat((4 - (b64u.length % 4)) % 4);
+  const raw = atob((b64u + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+function normalizeTeamDomain(raw: string): string | null {
+  let d = raw.trim().toLowerCase();
+  if (!d) return null;
+  if (d.startsWith("https://")) {
+    d = d.slice("https://".length);
+  }
+  while (d.endsWith("/")) {
+    d = d.slice(0, -1);
+  }
+  if (!d.includes(".")) {
+    d = `${d}.cloudflareaccess.com`;
+  }
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.cloudflareaccess\.com$/.test(d)) {
+    return null;
+  }
+  return d;
+}
+
+function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAccessJwks(
+  domain: string,
+  fetchImpl: typeof fetch,
+  forceRefresh: boolean,
+): Promise<AccessJwk[] | null> {
+  const nowMs = Date.now();
+  const cached = accessJwksCache.get(domain);
+  if (cached) {
+    if (!forceRefresh && nowMs - cached.fetchedAtMs < JWKS_CACHE_TTL_MS) {
+      return cached.keys;
+    }
+    if (forceRefresh && nowMs - cached.fetchedAtMs < JWKS_MIN_REFETCH_MS) {
+      return cached.keys;
+    }
+  }
+  try {
+    const res = await fetchImpl(`https://${domain}/cdn-cgi/access/certs`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      return cached?.keys ?? null;
+    }
+    const body: unknown = await res.json();
+    const keys =
+      body && typeof body === "object" && Array.isArray((body as { keys?: unknown }).keys)
+        ? ((body as { keys: AccessJwk[] }).keys)
+        : null;
+    if (!keys) return cached?.keys ?? null;
+    accessJwksCache.set(domain, { keys, fetchedAtMs: nowMs });
+    return keys;
+  } catch {
+    return cached?.keys ?? null;
+  }
+}
+
+function audMatches(payloadAud: unknown, allowedAuds: string[]): boolean {
+  if (typeof payloadAud === "string") {
+    return allowedAuds.includes(payloadAud);
+  }
+  if (Array.isArray(payloadAud)) {
+    return payloadAud.some((v) => typeof v === "string" && allowedAuds.includes(v));
+  }
+  return false;
+}
+
+async function verifyCloudflareAccessJwt(
+  jwt: string,
+  env: AuthEnv,
+  options?: AdminAuthOptions,
+): Promise<boolean> {
+  const domain = normalizeTeamDomain(env.CF_ACCESS_TEAM_DOMAIN ?? "");
+  const allowedAuds = (env.CF_ACCESS_AUD ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (!domain || allowedAuds.length === 0) {
+    return false;
+  }
+  const parts = jwt.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    return false;
+  }
+  let headerBytes: Uint8Array<ArrayBuffer>;
+  let payloadBytes: Uint8Array<ArrayBuffer>;
+  let sigBytes: Uint8Array<ArrayBuffer>;
+  try {
+    headerBytes = b64uToUint8(parts[0]);
+    payloadBytes = b64uToUint8(parts[1]);
+    sigBytes = b64uToUint8(parts[2]);
+  } catch {
+    return false;
+  }
+  const header = parseJsonObject(headerBytes);
+  const payload = parseJsonObject(payloadBytes);
+  if (!header || !payload) return false;
+  if (header.alg !== "RS256") return false;
+  const kid = typeof header.kid === "string" ? header.kid.trim() : "";
+  if (!kid) return false;
+
+  const expectedIss = `https://${domain}`;
+  if (payload.iss !== expectedIss) return false;
+
+  const nowSec = options?.nowSec ?? Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp <= nowSec) {
+    return false;
+  }
+  if (typeof payload.nbf === "number" && (!Number.isFinite(payload.nbf) || payload.nbf > nowSec + 60)) {
+    return false;
+  }
+  if (!audMatches(payload.aud, allowedAuds)) {
+    return false;
+  }
+
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  let keys = await fetchAccessJwks(domain, fetchImpl, false);
+  let jwk = keys?.find((k) => k.kid === kid && k.kty === "RSA") ?? null;
+  if (!jwk) {
+    keys = await fetchAccessJwks(domain, fetchImpl, true);
+    jwk = keys?.find((k) => k.kid === kid && k.kty === "RSA") ?? null;
+  }
+  if (!jwk) return false;
+
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sigBytes, data);
+  } catch {
+    return false;
+  }
 }
 
 export interface AuthorizedCaller {
@@ -74,6 +255,16 @@ function generateId(): string {
   return toBase64Url(bytes);
 }
 
+function generatePairCode(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return `pair_${toBase64Url(bytes)}`;
+}
+
+const PAIR_CODE_TTL_SEC = 600;
+
+export { clampInt, generateApiToken, generateId, isValidIdentifier };
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(value)));
@@ -85,22 +276,27 @@ function isValidIdentifier(raw: string): boolean {
 
 /**
  * Checks whether an incoming request is authorized for `/api/admin/*`.
- * Accepts either a Cloudflare Access identity header (when deployed behind CF Access)
- * or a constant-time `ADMIN_TOKEN` bearer token as defense-in-depth. Fails closed.
+ * Accepts either a constant-time `ADMIN_TOKEN` bearer token or a cryptographically
+ * verified Cloudflare Access `Cf-Access-Jwt-Assertion` JWT (RS256, `iss`, `aud`, `exp`).
+ * Never trusts header presence alone; fails closed.
  */
-export function isAdminAuthorized(request: Request, env: AuthEnv): boolean {
-  const cfJwt = request.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? "";
-  const cfEmail = request.headers.get("Cf-Access-Authenticated-User-Email")?.trim() ?? "";
-  if (cfJwt.length > 0 && cfEmail.length > 0) {
-    return true;
-  }
+export async function isAdminAuthorized(
+  request: Request,
+  env: AuthEnv,
+  options?: AdminAuthOptions,
+): Promise<boolean> {
   const adminToken = env.ADMIN_TOKEN?.trim() ?? "";
-  if (!adminToken) {
+  if (adminToken) {
+    const candidate = extractCallerToken(request);
+    if (candidate && constantTimeEqual(candidate, adminToken)) {
+      return true;
+    }
+  }
+  const cfJwt = request.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? "";
+  if (!cfJwt) {
     return false;
   }
-  const candidate = extractCallerToken(request);
-  if (!candidate) return false;
-  return constantTimeEqual(candidate, adminToken);
+  return verifyCloudflareAccessJwt(cfJwt, env, options);
 }
 
 /**
@@ -205,8 +401,9 @@ export async function handleAdminTokens(
   request: Request,
   env: AuthEnv,
   url: URL,
+  options?: AdminAuthOptions,
 ): Promise<Response> {
-  if (!isAdminAuthorized(request, env)) {
+  if (!(await isAdminAuthorized(request, env, options))) {
     return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
   }
   if (!env.DB) {
@@ -338,11 +535,11 @@ const ADMIN_UI_HTML = `<!doctype html>
       <div id="secret-val"></div>
       <div class="row" style="margin-top:8px">
         <button id="copy-btn" class="sec" type="button">Copy Token</button>
-        <button id="qr-btn" class="sec" type="button">Show QR Code</button>
+        <button id="qr-btn" class="sec" type="button">Pair Mobile (One-Time QR)</button>
       </div>
       <div id="qr-wrap" style="display:none;margin-top:12px;padding:12px;background:#fff;border-radius:8px;width:fit-content;color:#111;text-align:center">
         <div id="qr-svg"></div>
-        <div style="font-size:11px;margin-top:6px;font-family:ui-sans-serif,system-ui,sans-serif">iPhone: Scan → Safari → Share → Add to Home Screen</div>
+        <div style="font-size:11px;margin-top:6px;font-family:ui-sans-serif,system-ui,sans-serif">One-time 10 min code · Scan → Safari → Add to Home Screen</div>
       </div>
     </div>
     <div id="err" class="err"></div>
@@ -503,12 +700,22 @@ function qrSvg(text) {
   for (let r = 0; r < sz; r++) for (let c = 0; c < sz; c++) if (mod[r][c] === 1) paths += 'M' + ((c + pad) * scale) + ' ' + ((r + pad) * scale) + 'h' + scale + 'v' + scale + 'h-' + scale + 'z';
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + dim + '" height="' + dim + '" viewBox="0 0 ' + dim + ' ' + dim + '"><rect width="100%" height="100%" fill="#fff"/><path d="' + paths + '" fill="#000"/></svg>';
 }
-document.getElementById('qr-btn').addEventListener('click', () => {
+document.getElementById('qr-btn').addEventListener('click', async () => {
   const wrap = document.getElementById('qr-wrap');
+  const err = document.getElementById('err');
   const showing = wrap.style.display === 'block';
-  if (showing) { wrap.style.display = 'none'; document.getElementById('qr-btn').textContent = 'Show QR Code'; return; }
-  const tok = document.getElementById('secret-val').textContent.trim();
-  const url = location.origin + '/mobile/#vein_token=' + encodeURIComponent(tok);
+  if (showing) { wrap.style.display = 'none'; document.getElementById('qr-btn').textContent = 'Pair Mobile (One-Time QR)'; return; }
+  err.textContent = '';
+  const body = {
+    user_id: document.getElementById('user_id').value.trim(),
+    label: document.getElementById('label').value.trim() || 'mobile',
+    limit_per_min: Number(document.getElementById('lmin').value),
+    limit_per_day: Number(document.getElementById('lday').value),
+  };
+  const res = await fetch('/api/admin/pair-code', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok || !data.code) { err.textContent = data.error || 'Failed to create pairing code'; return; }
+  const url = location.origin + '/mobile/#pair=' + encodeURIComponent(data.code);
   document.getElementById('qr-svg').innerHTML = qrSvg(url);
   wrap.style.display = 'block';
   document.getElementById('qr-btn').textContent = 'Hide QR Code';
@@ -519,9 +726,64 @@ load();
 </body>
 </html>`;
 
+/**
+ * Handles `POST /api/admin/pair-code` — mints a 10-minute single-use pairing code
+ * for mobile PWA QR onboarding so long-lived `vein_...` tokens are never placed in URLs or QR codes.
+ */
+export async function handleAdminPairCode(
+  request: Request,
+  env: AuthEnv,
+  options?: AdminAuthOptions,
+): Promise<Response> {
+  if (!(await isAdminAuthorized(request, env, options))) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ ok: false, error: "db_not_configured" }, "no-store", 503);
+  }
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, "no-store", 405);
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const raw: unknown = await request.json();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return jsonResponse({ ok: false, error: "invalid_json" }, "no-store", 400);
+    }
+    parsed = raw as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, "no-store", 400);
+  }
+  const userId = typeof parsed.user_id === "string" ? parsed.user_id.trim() : "";
+  if (!isValidIdentifier(userId)) {
+    return jsonResponse({ ok: false, error: "invalid_user_id" }, "no-store", 400);
+  }
+  const label = typeof parsed.label === "string" && parsed.label.trim()
+    ? parsed.label.trim().slice(0, 64)
+    : "mobile";
+  const limitPerMin = clampInt(parsed.limit_per_min, DEFAULT_LIMIT_PER_MIN, 1, MAX_LIMIT_PER_MIN);
+  const limitPerDay = clampInt(parsed.limit_per_day, DEFAULT_LIMIT_PER_DAY, 1, MAX_LIMIT_PER_DAY);
+  const code = generatePairCode();
+  const codeHash = await sha256Hex(code);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiresAt = nowSec + PAIR_CODE_TTL_SEC;
+
+  await env.DB.prepare(
+    "INSERT INTO mobile_pair_codes (code_hash, user_id, label, limit_per_min, limit_per_day, expires_at, consumed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+  )
+    .bind(codeHash, userId, label, limitPerMin, limitPerDay, expiresAt)
+    .run();
+
+  return jsonResponse({ ok: true, code, expires_at: expiresAt, user_id: userId, label }, "no-store", 201);
+}
+
 /** Serves the minimal token management UI behind Cloudflare Access at `/api/admin/`. */
-export function handleAdminUi(request: Request, env: AuthEnv): Response {
-  if (!isAdminAuthorized(request, env)) {
+export async function handleAdminUi(
+  request: Request,
+  env: AuthEnv,
+  options?: AdminAuthOptions,
+): Promise<Response> {
+  if (!(await isAdminAuthorized(request, env, options))) {
     return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
   }
   return new Response(ADMIN_UI_HTML, {

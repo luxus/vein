@@ -256,3 +256,36 @@ test "strip ansi removes escape codes property" (seed: u64, mut random: std.Tape
     let wrapped = "\x1b[31m$body\x1b[0m"
     assert strip_ansi(wrapped) == strip_ansi(body)
 }
+
+test "workflow action pin guard accepts 40-hex SHA and rejects floating tags" {
+    provide { std.sys.MemFs } {
+        write_mem(
+            ".github/workflows/test.yml",
+            "steps:\n  - uses: actions/checkout@$REV_A # v7\n  - uses: ./local-action\n  - uses: actions/setup-node@v4\n",
+        )?
+        let errors = check_workflow_action_pins(".")
+        assert errors.len() == 1
+        assert errors[0].contains("setup-node@v4")
+    }
+}
+
+test "ui web sync guard verifies byte-identical host.js and non-empty render.js.patch" {
+    provide { std.sys.MemFs } {
+        write_mem("blood/vendor/ui/web/js/host.js", "export const ok = 1\n")?
+        write_mem("site/src/ui-web/host.js", "export const ok = 1\n")?
+        write_mem("site/src/ui-web/render.js.patch", "--- a/render.js\n+++ b/render.js\n")?
+        assert check_ui_web_sync(".").len() == 0
+
+        write_mem("site/src/ui-web/host.js", "export const ok = 2\n")?
+        assert check_ui_web_sync(".").len() == 1
+    }
+}
+
+test "vein_film src size guard enforces 800-line limit" {
+    provide { std.sys.MemFs } {
+        let big = std.bytes.Bytes.with_capacity(FILE_SIZE_LIMIT + 1)
+        for _ in 0..(FILE_SIZE_LIMIT + 1) { big.push_byte('\n') }
+        write_mem("vein_film/src/huge.blood", big.to_str()?)?
+        assert check_vein_film_src_sizes(".").len() == 1
+    }
+}

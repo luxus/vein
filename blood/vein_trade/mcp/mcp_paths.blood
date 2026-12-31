@@ -1,0 +1,94 @@
+namespace vein_trade
+
+priv fn mcp_norm_path_for_check(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let bytes: [u8] = trimmed
+    for i in 0..bytes.len() {
+        if bytes[i] == 0u8 {
+            return .None
+        }
+    }
+    let norm = trimmed.replace("\\", "/")
+    let parts = norm.split("/")
+    let out: Vec<str> = []
+    let is_abs = norm.starts_with("/")
+    for i in 0..parts.len() {
+        let seg = parts[i]
+        if seg.is_empty() || seg == "." {
+            continue
+        }
+        if seg == ".." {
+            return .None
+        }
+        out.push(seg.clone())
+    }
+    let joined = std.text.join(out, "/")
+    if is_abs {
+        .Some("/$joined")
+    } else if joined.is_empty() {
+        .None
+    } else {
+        .Some(joined)
+    }
+}
+
+priv fn mcp_path_eq_or_prefix(cand: str, root: str) -> bool {
+    let c = if std.os.target_os() == 2u8 { std.text.ascii_lower_str(cand) } else { cand.clone() }
+    let r = if std.os.target_os() == 2u8 { std.text.ascii_lower_str(root) } else { root.clone() }
+    if c == r {
+        return true
+    }
+    if r == "/" {
+        return c.starts_with("/")
+    }
+    c.starts_with("$r/")
+}
+
+/// Returns `true` when `candidate` contains no NUL/`..` traversal and stays inside one of `roots`.
+pub fn mcp_path_within_roots(candidate: str, roots: [str]) -> bool {
+    let .Some(norm_cand) = mcp_norm_path_for_check(candidate) else {
+        return false
+    }
+    for i in 0..roots.len() {
+        if mcp_norm_path_for_check(roots[i]) is .Some(norm_root) {
+            if mcp_path_eq_or_prefix(norm_cand, norm_root) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Strips a matching allowlisted root prefix from `full_path`, falling back to basename.
+pub fn mcp_redact_path_to_rel(full_path: str, roots: [str]) -> str {
+    let .Some(norm_full) = mcp_norm_path_for_check(full_path) else {
+        return mcp_basename_view(full_path).to_owned()
+    }
+    let full_cmp = if std.os.target_os() == 2u8 { std.text.ascii_lower_str(norm_full) } else { norm_full.clone() }
+    for i in 0..roots.len() {
+        if mcp_norm_path_for_check(roots[i]) is .Some(norm_root) {
+            let root_cmp = if std.os.target_os() == 2u8 { std.text.ascii_lower_str(norm_root) } else { norm_root.clone() }
+            if full_cmp == root_cmp {
+                return mcp_basename_view(norm_full).to_owned()
+            }
+            let prefix = if root_cmp == "/" { "/" } else { "$root_cmp/" }
+            if full_cmp.starts_with(prefix) && norm_full.len() > prefix.len() {
+                let rel: view str = norm_full[prefix.len()..norm_full.len()]
+                return rel.to_owned()
+            }
+        }
+    }
+    mcp_basename_view(norm_full).to_owned()
+}
+
+/// Redacts a list of root directories to basename labels so full host home paths are not leaked.
+pub fn mcp_redact_root_labels(roots: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..roots.len() {
+        out.push(mcp_basename_view(roots[i]).to_owned())
+    }
+    out
+}

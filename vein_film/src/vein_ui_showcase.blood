@@ -33,40 +33,40 @@ pub fn register_vein_images() -> Vec<bloodshot.ImageSpec> {
 // ── Measured Typography & Aspect Ratios ─────────────────────────────────────────────────────────
 
 // Real PNG pixel ratios (w / h) measured directly from staged assets.
-priv const RARE_RATIO: f32 = 1840.0 / 1120.0       // 1.6429
+const RARE_RATIO: f32 = 1840.0 / 1120.0       // 1.6429
 priv const LISTING_RATIO: f32 = 1840.0 / 1120.0    // 1.6429
-priv const UNIQUE_RATIO: f32 = 1880.0 / 1160.0     // 1.6207
+const UNIQUE_RATIO: f32 = 1880.0 / 1160.0     // 1.6207
 priv const CURRENCY_RATIO: f32 = 1040.0 / 550.0    // 1.8909
-priv const SEARCH_RATIO: f32 = 1480.0 / 1160.0     // 1.2759
+const SEARCH_RATIO: f32 = 1480.0 / 1160.0     // 1.2759
 priv const ONBOARD_RATIO: f32 = 1760.0 / 1280.0    // 1.3750
 
 // Exact backing scale for CanvasSpec.hd1080p60() (960x540 pt -> 1920x1080 px).
 priv const PX_SCALE: f32 = 2.0
 
 // Keyframe timing helper (nanoseconds).
-priv fn ns_ms(ms_val: u64) -> u64 { bloodshot.ms(ms_val) }
+fn ns_ms(ms_val: u64) -> u64 { bloodshot.ms(ms_val) }
 
-priv fn c_alpha(c: ui.Color, a: f32) -> ui.Color {
+fn c_alpha(c: ui.Color, a: f32) -> ui.Color {
     bloodshot.with_alpha(c, ui.clamp01(a))
 }
 
-priv fn ease_snap_01(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32 {
+fn ease_snap_01(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32 {
     bloodshot.curve_window(t_ns, start_ns, dur_ns, bloodshot.Ease.snap())
 }
 
-priv fn ease_whip_01(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32 {
+fn ease_whip_01(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32 {
     bloodshot.curve_window(t_ns, start_ns, dur_ns, bloodshot.Ease.whip())
 }
 
-priv fn spring_tactile_01(t_ns: u64, start_ns: u64) -> f32 {
+fn spring_tactile_01(t_ns: u64, start_ns: u64) -> f32 {
     bloodshot.spring01(t_ns, start_ns, bloodshot.spring_tactile())
 }
 
-priv fn lerp_f32(a: f32, b: f32, u: f32) -> f32 {
+fn lerp_f32(a: f32, b: f32, u: f32) -> f32 {
     a + (b - a) * u
 }
 
-priv fn fade_window(t_ns: u64, in_ns: u64, in_dur_ns: u64, out_ns: u64, out_dur_ns: u64) -> f32 {
+fn fade_window(t_ns: u64, in_ns: u64, in_dur_ns: u64, out_ns: u64, out_dur_ns: u64) -> f32 {
     let fi = bloodshot.ramp(t_ns, in_ns, in_dur_ns)
     let fo = 1.0 - bloodshot.ramp(t_ns, out_ns, out_dur_ns)
     ui.clamp01(fi * fo)
@@ -76,11 +76,11 @@ priv fn px_rect(r: ui.Rect) -> ui.Rect {
     ui.Rect.new(r.x * PX_SCALE, r.y * PX_SCALE, r.w * PX_SCALE, r.h * PX_SCALE)
 }
 
-priv fn tracked_width(base_adv: f32, glyph_count: u64, size_pt: f32, tracking_em: f32) -> f32 {
+fn tracked_width(base_adv: f32, glyph_count: u64, size_pt: f32, tracking_em: f32) -> f32 {
     if glyph_count < 2 { base_adv } else { base_adv + (glyph_count - 1).to_f32() * tracking_em * size_pt }
 }
 
-priv fn draw_rule(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, col: ui.Color) {
+fn draw_rule(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, col: ui.Color) {
     if w <= 0.1 || h <= 0.1 || col.a <= 0.004 { return }
     let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec {
         radius: h * 0.5
@@ -88,7 +88,7 @@ priv fn draw_rule(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32
     })
 }
 
-priv fn draw_v_scrim(mut stage: bloodshot.Stage, y_top: f32, y_bot: f32, bot_alpha: f32) {
+fn draw_v_scrim(mut stage: bloodshot.Stage, y_top: f32, y_bot: f32, bot_alpha: f32) {
     let a = ui.clamp01(bot_alpha)
     if a <= 0.004 { return }
     let top_c = ui.Color.srgb(8u8, 5u8, 7u8, 0.0)
@@ -108,7 +108,7 @@ priv fn draw_v_scrim(mut stage: bloodshot.Stage, y_top: f32, y_bot: f32, bot_alp
 }
 
 /// Subtle warm-crimson atmospheric radial halo behind hero screenshot cards (triangle fan, zero banding).
-priv fn draw_radial_glow(mut stage: bloodshot.Stage, cx: f32, cy: f32, rx: f32, ry: f32, col: ui.Color, alpha: f32) {
+fn draw_radial_glow(mut stage: bloodshot.Stage, cx: f32, cy: f32, rx: f32, ry: f32, col: ui.Color, alpha: f32) {
     let a = ui.clamp01(alpha)
     if a <= 0.004 { return }
     let outer = c_alpha(col, 0.0)
@@ -129,7 +129,7 @@ priv fn draw_radial_glow(mut stage: bloodshot.Stage, cx: f32, cy: f32, rx: f32, 
 }
 
 /// Subtle rounded outline highlight (tint fill + crisp border) for UI region callouts.
-priv fn draw_outline_highlight(
+fn draw_outline_highlight(
     mut v: ui.View<bloodshot.PreviewMsg>,
     key: str,
     r: ui.Rect,
@@ -150,7 +150,7 @@ priv fn draw_outline_highlight(
 }
 
 /// Crisp vector arrow cursor (2 sharp triangles + dark border + soft shadow) positioned by tip.
-priv fn draw_mouse_cursor(
+fn draw_mouse_cursor(
     mut stage: bloodshot.Stage,
     tip_x: f32,
     tip_y: f32,
@@ -199,7 +199,7 @@ priv fn draw_mouse_cursor(
 
 /// Draws a screenshot inside a rounded, border-rimmed, soft-shadowed pre-comp layer.
 /// `clip_rect` defines the visible rounded frame; `img_rect` defines where the full PNG maps.
-priv fn draw_framed_shot(
+fn draw_framed_shot(
     mut stage: bloodshot.Stage,
     v: ui.View<bloodshot.PreviewMsg>,
     slot: u32,
@@ -229,7 +229,7 @@ priv fn draw_framed_shot(
 
 /// Draws a single text run with an explicit pre-measured width (avoiding `auto_text` shrinking
 /// registered font/monospace runs down to SF fallback advance estimates).
-priv fn draw_text_exact(
+fn draw_text_exact(
     mut v: ui.View<bloodshot.PreviewMsg>,
     mut stage: bloodshot.Stage,
     key: str,
@@ -299,7 +299,7 @@ priv fn draw_obsidian_pill_inner(
 
 /// Draws a sculpted dark-obsidian badge pill in its own pre-comp layer so `Stage.surface`
 /// ALWAYS sits beneath the border, indicator dot, and crisp label text.
-priv fn draw_obsidian_pill(
+fn draw_obsidian_pill(
     mut v: ui.View<bloodshot.PreviewMsg>,
     mut stage: bloodshot.Stage,
     key: str,
@@ -322,7 +322,7 @@ priv fn draw_obsidian_pill(
 
 /// Draws a smooth masked vertical rise using exact pre-measured font width so Inter Bold never
 /// triggers `TextOverflow` or `pop-in`.
-priv fn draw_rollup_exact(
+fn draw_rollup_exact(
     mut v: ui.View<bloodshot.PreviewMsg>,
     mut stage: bloodshot.Stage,
     key: str,
@@ -353,7 +353,7 @@ priv fn draw_rollup_exact(
 }
 
 /// Draws a tracked uppercase line with per-glyph spacing using exact font measurement offset ratio.
-priv fn draw_tracked_line(
+fn draw_tracked_line(
     mut v: ui.View<bloodshot.PreviewMsg>,
     mut stage: bloodshot.Stage,
     key: str,
@@ -392,7 +392,7 @@ priv fn draw_tracked_line(
 }
 
 /// Draws a crisp tracked line left-aligned via Bloodshot's TypeStyle.
-priv fn draw_tracked_left(
+fn draw_tracked_left(
     mut v: ui.View<bloodshot.PreviewMsg>,
     mut stage: bloodshot.Stage,
     key: str,
@@ -563,868 +563,3 @@ pub fn measure_ui_rig() -> UiRig needs { bloodshot.TextHost } {
     }
 }
 
-// ── Act 1: Transparent Lower-Third Title Overlay (Beats 0..10, 0.0s..5.0s) ───────────────────────
-
-pub fn draw_act1_title_overlay(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-
-    // Keep the opening rock/fissure completely unobstructed until 2.65s.
-    let scrim_a = fade_window(t, ns_ms(2650), ns_ms(450), ns_ms(4580), ns_ms(340))
-    if scrim_a <= 0.004 { return }
-
-    // Soft bottom vignette scrim for guaranteed contrast over the fiery apex reflection.
-    draw_v_scrim(mut stage, 345.0, 540.0, 0.72 * scrim_a)
-
-    // Main title reveal: Beat 6.0 (3.0s) -> fade out cleanly before Beat 10 (5.0s).
-    let title_a = fade_window(t, ns_ms(3000), ns_ms(260), ns_ms(4560), ns_ms(340))
-    let track_u = ease_snap_01(t, ns_ms(3000), ns_ms(760))
-    let rule_u = ease_snap_01(t, ns_ms(3120), ns_ms(620))
-    let sub_a = fade_window(t, ns_ms(3260), ns_ms(280), ns_ms(4560), ns_ms(320))
-    let sub_u = ease_snap_01(t, ns_ms(3260), ns_ms(520))
-
-    if title_a > 0.004 {
-        let track_em = 0.42 + (0.24 - 0.42) * track_u
-        let pulse = cardiac_pulse(t_s)
-        let title_col = bloodshot.mix_color(BONE_PRIMARY, FORGED_GOLD, 0.08 * pulse)
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: title_a })
-        draw_tracked_line(
-            mut v, mut stage, "a1_vein", "VEIN",
-            480.0, 382.0, 48.0, FONT_BOLD, track_em,
-            title_col, rig.vein_48_adv, rig.vein_48_ch, true,
-        )
-        stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
-            radius_px: 10.0
-            spread_px: 0.0
-            dx_px: 0.0
-            dy_px: 2.0
-            tint: ui.Color.srgb(217u8, 30u8, 54u8, 0.42)
-        }))
-        stage.layer_end(v)
-    }
-
-    if title_a > 0.004 && rule_u > 0.01 {
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-        let rw = 232.0 * rule_u
-        draw_rule(mut v, "a1_rule", 480.0 - rw * 0.5, 446.0, rw, 1.5, c_alpha(ARTERIAL_CRIMSON, title_a * 0.95))
-        let tick = ui.Rect.new(478.0, 444.75, 4.0, 4.0)
-        let _ = bloodshot.draw_panel_spec(mut v, "a1_tick", tick, bloodshot.PanelSpec {
-            radius: 1.0
-            fill: c_alpha(FORGED_GOLD, title_a)
-        })
-        stage.layer_end(v)
-    }
-    if sub_a > 0.004 {
-        let sub_y = 461.0 + (1.0 - sub_u) * 7.0
-        let sub_col = bloodshot.mix_color(ROSE_ASH_MUTED, BONE_PRIMARY, 0.34)
-        let sub_st = bloodshot.TypeStyle.new(8.8, FONT_MEDIUM, c_alpha(sub_col, sub_a)).tracking(0.20)
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-        bloodshot.draw_text_styled(
-            mut v, mut stage, "a1_sub", "PATH OF EXILE 2 PRICE CHECKER",
-            480.0 - rig.act1_sub_w * 0.5, sub_y, sub_st, 1.0, 0,
-        )
-        stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
-            radius_px: 12.0, spread_px: 0.0, dx_px: 0.0, dy_px: 1.0,
-            tint: ui.Color.srgb(6u8, 4u8, 6u8, 0.92 * sub_a)
-        }))
-        stage.layer_end(v)
-    }
-}
-
-// ── Act 2: One Hotkey. Instant Price. (Beats 10..20, 5.0s..10.0s) ───────────────────────────────
-
-priv fn draw_step_tracker_row(
-    mut v: ui.View<bloodshot.PreviewMsg>,
-    mut stage: bloodshot.Stage,
-    key: str,
-    x: f32,
-    y: f32,
-    w: f32,
-    num: str,
-    label: str,
-    label_w: f32,
-    active_u: f32,
-    done_u: f32,
-    row_alpha: f32,
-) {
-    let a = ui.clamp01(row_alpha)
-    if a <= 0.004 { return }
-    let r = ui.Rect.new(x, y, w, 28.0)
-
-    // Subtle highlighted backing only for the currently active step.
-    if active_u > 0.01 {
-        let _ = bloodshot.draw_panel_spec(mut v, "${key}_bg", r, bloodshot.PanelSpec {
-            radius: 6.0
-            fill: c_alpha(ARTERIAL_CRIMSON, 0.11 * active_u * a)
-            border: c_alpha(ARTERIAL_CRIMSON, 0.42 * active_u * a)
-            border_w: 0.85
-        })
-        draw_rule(mut v, "${key}_bar", r.x + 1.0, r.y + 6.0, 2.0, r.h - 12.0, c_alpha(FORGED_GOLD, active_u * a))
-    }
-
-    let dot_col = if active_u > 0.3 {
-        HOT_CRIMSON
-    } else if done_u > 0.5 {
-        EMERALD_DELTA
-    } else {
-        c_alpha(ROSE_ASH_MUTED, 0.45)
-    }
-    let dot_r = ui.Rect.new(r.x + 11.0, r.y + 11.5, 5.0, 5.0)
-    let _ = bloodshot.draw_panel_spec(mut v, "${key}_d", dot_r, bloodshot.PanelSpec {
-        radius: 2.5
-        fill: c_alpha(dot_col, a)
-    })
-
-    let num_col = if active_u > 0.25 {
-        FORGED_GOLD
-    } else if done_u > 0.5 {
-        EMERALD_DELTA
-    } else {
-        c_alpha(ROSE_ASH_MUTED, 0.52)
-    }
-    let lh_n = bloodshot.line_height(9.2)
-    draw_text_exact(
-        mut v, mut stage, "${key}_n", num,
-        r.x + 24.0, r.y + (r.h - lh_n) * 0.5, 18.0, 9.2, FONT_MONO, c_alpha(num_col, a), 0,
-    )
-
-    let txt_col = if active_u > 0.25 {
-        BONE_PRIMARY
-    } else if done_u > 0.5 {
-        bloodshot.mix_color(ROSE_ASH_MUTED, BONE_PRIMARY, 0.45)
-    } else {
-        c_alpha(ROSE_ASH_MUTED, 0.50)
-    }
-    let lh_t = bloodshot.line_height(10.6)
-    draw_text_exact(
-        mut v, mut stage, "${key}_t", label,
-        r.x + 48.0, r.y + (r.h - lh_t) * 0.5, label_w, 10.6, FONT_SEMIBOLD, c_alpha(txt_col, a), 0,
-    )
-}
-
-pub fn draw_act2_preselect(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-    let pulse = cardiac_pulse(t_s)
-
-    let w_field = bloodshot.gpu.InkWater.new()
-        .with_ground(OBSIDIAN_VOID)
-        .with_drop(700.0, 220.0)
-        .boosted(1.30, 1.12)
-        .with_pulse(0, bloodshot.gpu.InkPulse.fired(700.0, 220.0, 5.0, t_s, 0.85))
-        .with_pulse(1, bloodshot.gpu.InkPulse.fired(520.0, 280.0, 5.5, t_s, 0.65))
-        .with_pulse(2, bloodshot.gpu.InkPulse.fired(785.0, 195.0, 6.9, t_s, 0.72))
-        .with_pulse(3, bloodshot.gpu.InkPulse.fired(764.0, 248.0, 8.0, t_s, 0.82))
-    stage.ink_water(stage.canvas, w_field, t_s)
-
-    draw_radial_glow(mut stage, 646.0, 270.0, 315.0, 215.0, ARTERIAL_CRIMSON, 0.13 + 0.045 * pulse)
-    draw_radial_glow(mut stage, 760.0, 180.0, 185.0, 125.0, FORGED_GOLD, 0.055)
-
-    // Left editorial column (x = 48..326).
-    let kicker_a = bloodshot.ramp(t, ns_ms(5000), ns_ms(160))
-    if kicker_a > 0.004 {
-        let dot_r = ui.Rect.new(48.0, 114.5, 5.0, 5.0)
-        let _ = bloodshot.draw_panel_spec(mut v, "a2_kd", dot_r, bloodshot.PanelSpec {
-            radius: 2.5
-            fill: c_alpha(ARTERIAL_CRIMSON, kicker_a)
-        })
-        draw_tracked_left(
-            mut v, mut stage, "a2_kicker", "INSTANT PRICE CHECK",
-            60.0, 111.5, 8.2, FONT_SEMIBOLD, 0.16, c_alpha(ROSE_ASH_MUTED, kicker_a),
-        )
-    }
-
-    // Sculpted CTRL + D keycap visibly pressing on Beat 10 (5.00s..5.22s).
-    let keycap_a = bloodshot.ramp(t, ns_ms(5000), ns_ms(90))
-    if keycap_a > 0.004 {
-        let press_down = if t <= ns_ms(5100) {
-            ease_snap_01(t, ns_ms(5000), ns_ms(100))
-        } else {
-            1.0 - ease_snap_01(t, ns_ms(5100), ns_ms(120))
-        }
-        let press_scale = 1.0 - 0.10 * press_down
-        let press_flash = fade_window(t, ns_ms(5000), ns_ms(50), ns_ms(5140), ns_ms(220))
-        let kc_r = ui.Rect.new(48.0, 136.0, rig.ctrl_d_w + 26.0, 28.0)
-        let kc_border = bloodshot.mix_color(
-            bloodshot.mix_color(ARTERIAL_CRIMSON, FORGED_GOLD, 0.35),
-            FORGED_GOLD,
-            0.65 * press_flash,
-        )
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform {
-            anchor_x: kc_r.x + kc_r.w * 0.5
-            anchor_y: kc_r.y + kc_r.h * 0.5
-            sx: press_scale
-            sy: press_scale
-            ty: press_down * 1.5
-            opacity: keycap_a
-        })
-        stage.surface(kc_r, bloodshot.gpu.Surface.sculpted(6.0).lifted(0.9 - 0.45 * press_down).rimmed(1.0), 1.0)
-        let _ = bloodshot.draw_panel_spec(mut v, "a2_kc_rim", kc_r, bloodshot.PanelSpec {
-            radius: 6.0
-            fill: c_alpha(HOT_CRIMSON, 0.18 * press_flash)
-            border: kc_border
-            border_w: 1.0 + 0.65 * press_flash
-        })
-        draw_rule(mut v, "a2_kc_top", kc_r.x + 8.0, kc_r.y + 1.0, kc_r.w - 16.0, 1.0, c_alpha(FORGED_GOLD, 0.55 + 0.40 * press_flash))
-        let lh = bloodshot.line_height(10.5)
-        draw_text_exact(
-            mut v, mut stage, "a2_kc_txt", "CTRL + D",
-            kc_r.x + 13.0, kc_r.y + (kc_r.h - lh) * 0.5 - 0.5, rig.ctrl_d_w, 10.5, FONT_MONO, BONE_PRIMARY, 0,
-        )
-        stage.layer_end(v)
-    }
-
-    // Two-line headline: ONE HOTKEY / INSTANT PRICE.
-    draw_rollup_exact(mut v, mut stage, "a2_h1", "ONE HOTKEY", 48.0, 180.0, rig.h_one_w, 29.0, FONT_BOLD, BONE_PRIMARY, ns_ms(5020), t)
-    draw_rollup_exact(mut v, mut stage, "a2_h2", "INSTANT PRICE", 48.0, 216.0, rig.h_instant_w, 29.0, FONT_BOLD, BONE_PRIMARY, ns_ms(5100), t)
-
-    // Hairline rule.
-    let rule_u = ease_snap_01(t, ns_ms(5160), ns_ms(580))
-    let rule_a = bloodshot.ramp(t, ns_ms(5160), ns_ms(140))
-    if rule_u > 0.01 && rule_a > 0.004 {
-        draw_rule(mut v, "a2_rule", 48.0, 260.0, 148.0 * rule_u, 1.5, c_alpha(ARTERIAL_CRIMSON, rule_a))
-        draw_rule(mut v, "a2_rule_tip", 48.0 + 148.0 * rule_u - 24.0 * rule_u, 260.0, 24.0 * rule_u, 1.5, c_alpha(FORGED_GOLD, rule_a))
-    }
-
-    // Clean 3-step live status tracker synced with right-hand UI highlights.
-    let tracker_a = bloodshot.ramp(t, ns_ms(5180), ns_ms(200))
-    let s1_act = fade_window(t, ns_ms(5200), ns_ms(160), ns_ms(6820), ns_ms(180))
-    let s1_done = bloodshot.ramp(t, ns_ms(6860), ns_ms(160))
-    let s2_act = fade_window(t, ns_ms(6840), ns_ms(160), ns_ms(7840), ns_ms(160))
-    let s2_done = bloodshot.ramp(t, ns_ms(7880), ns_ms(160))
-    let s3_act = bloodshot.ramp(t, ns_ms(7860), ns_ms(160))
-
-    draw_step_tracker_row(mut v, mut stage, "a2_st1", 48.0, 278.0, 274.0, "01", "Smart Preselect", rig.step1_w, s1_act, s1_done, tracker_a)
-    draw_step_tracker_row(mut v, mut stage, "a2_st2", 48.0, 310.0, 274.0, "02", "Live Market Spread", rig.step2_w, s2_act, s2_done, tracker_a)
-    draw_step_tracker_row(mut v, mut stage, "a2_st3", 48.0, 342.0, 274.0, "03", "Hover Mod Diff", rig.step3_w, s3_act, 0.0, tracker_a)
-
-    // Bottom mono chip: 38 ms.
-    let chip_a = bloodshot.ramp(t, ns_ms(5240), ns_ms(200))
-    let chip_s = ease_snap_01(t, ns_ms(5240), ns_ms(340))
-    if chip_a > 0.004 {
-        let cy = 388.0 + (1.0 - chip_s) * 8.0
-        let c1 = ui.Rect.new(48.0, cy, rig.chip_38ms_w + 42.0, 28.0)
-        draw_obsidian_pill(
-            mut v, mut stage, "a2_c1", c1, "38 ms", rig.chip_38ms_w, 10.5, FONT_MONO,
-            FORGED_GOLD, c_alpha(ARTERIAL_CRIMSON, 0.78), HOT_CRIMSON, chip_a,
-        )
-    }
-
-    // Right hero: single clean obsidian-framed window at x = 352, y = 100 (560 x 340.9 pt).
-    let rare_w: f32 = 560.0
-    let rare_h: f32 = rare_w / RARE_RATIO
-    let rare_r = ui.Rect.new(352.0, 100.0, rare_w, rare_h)
-
-    let rare_enter = ease_snap_01(t, ns_ms(5000), ns_ms(360))
-    let rare_alpha_in = bloodshot.ramp(t, ns_ms(5000), ns_ms(120))
-    let listing_a = bloodshot.ramp(t, ns_ms(8000), ns_ms(220))
-
-    let frame_border = bloodshot.mix_color(BORDER, FORGED_GOLD, 0.30 + 0.50 * listing_a)
-    let rare_sx = 0.97 + 0.03 * rare_enter
-    let rare_tx = 18.0 * (1.0 - rare_enter)
-
-    // Base screenshot: rare-item.png (Brood Coat).
-    draw_framed_shot(
-        mut stage, v, IMG_RARE, rare_r, rare_r, 10.0, frame_border, 1.0, 0.78,
-        bloodshot.gpu.LayerTransform {
-            anchor_x: rare_r.x + rare_r.w * 0.5
-            anchor_y: rare_r.y + rare_r.h * 0.5
-            tx: rare_tx
-            ty: 0.0
-            sx: rare_sx
-            sy: rare_sx
-            opacity: rare_alpha_in
-        },
-    )
-
-    // Pixel-for-pixel crossfade at EXACT same Rect to listing-preview.png (Entropy Vest +8 new).
-    if listing_a > 0.004 {
-        draw_framed_shot(
-            mut stage, v, IMG_LISTING, rare_r, rare_r, 10.0,
-            bloodshot.mix_color(FORGED_GOLD, ARTERIAL_CRIMSON, 0.22), 1.3, 0.0,
-            bloodshot.gpu.LayerTransform {
-                anchor_x: rare_r.x + rare_r.w * 0.5
-                anchor_y: rare_r.y + rare_r.h * 0.5
-                tx: 0.0
-                ty: 0.0
-                sx: 1.0
-                sy: 1.0
-                opacity: listing_a
-            },
-        )
-        // Forged-gold glow outline tightly hugging the Entropy Vest tooltip pop-in card
-        // (measured from listing-preview.png 1840x1120: x=236..1075, y=211..908 -> +71.8, +64.2, 255.7x212.4 pt).
-        let tip_glow_a = fade_window(t, ns_ms(8040), ns_ms(180), ns_ms(9650), ns_ms(300))
-        if tip_glow_a > 0.004 {
-            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-            draw_outline_highlight(
-                mut v, "a2_tip_glow",
-                ui.Rect.new(rare_r.x + 71.5, rare_r.y + 64.0, 256.3, 212.8),
-                4.8, FORGED_GOLD, 1.35, 0.025, tip_glow_a * 0.90,
-            )
-            stage.layer_end(v)
-        }
-    }
-
-    // 5.5s..7.9s: Stationary crossfading rounded outline highlights (Modifiers -> Valuation well, on top of screenshot layer).
-    let hl_mods_a = fade_window(t, ns_ms(5480), ns_ms(180), ns_ms(6740), ns_ms(220))
-    let hl_val_a = fade_window(t, ns_ms(6860), ns_ms(220), ns_ms(7780), ns_ms(200))
-    if hl_mods_a > 0.004 || hl_val_a > 0.004 {
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-        if hl_mods_a > 0.004 {
-            draw_outline_highlight(
-                mut v, "a2_hl_mods",
-                ui.Rect.new(rare_r.x + 12.0, rare_r.y + 114.0, 300.0, 166.0),
-                7.0, ARTERIAL_CRIMSON, 1.35, 0.06, hl_mods_a,
-            )
-        }
-        if hl_val_a > 0.004 {
-            draw_outline_highlight(
-                mut v, "a2_hl_val",
-                ui.Rect.new(rare_r.x + 332.0, rare_r.y + 58.0, 212.0, 62.0),
-                7.0, FORGED_GOLD, 1.35, 0.06, hl_val_a,
-            )
-        }
-        stage.layer_end(v)
-    }
-
-    // 7.4s..8.2s: Vector mouse cursor glides onto top seller row (15 ex · Kaelen_PoE2) and clicks at 8.0s.
-    let cur_a = fade_window(t, ns_ms(7380), ns_ms(140), ns_ms(8180), ns_ms(220))
-    if cur_a > 0.004 {
-        let glide_u = ease_whip_01(t, ns_ms(7400), ns_ms(500))
-        let cx = lerp_f32(rare_r.x + 486.0, rare_r.x + 412.0, glide_u)
-        let cy = lerp_f32(rare_r.y + 236.0, rare_r.y + 135.0, glide_u)
-
-        // Subtle click press at 7.90s..8.04s.
-        let click_down = if t >= ns_ms(7900) && t <= ns_ms(7970) {
-            ease_snap_01(t, ns_ms(7900), ns_ms(70))
-        } else if t > ns_ms(7970) && t <= ns_ms(8060) {
-            1.0 - ease_snap_01(t, ns_ms(7970), ns_ms(90))
-        } else {
-            0.0
-        }
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-        let click_ring_u = ease_snap_01(t, ns_ms(7930), ns_ms(260))
-        if t >= ns_ms(7930) && t <= ns_ms(8200) {
-            let ring_r = 6.0 + 18.0 * click_ring_u
-            let ring_a = (1.0 - click_ring_u) * 0.72
-            let _ = bloodshot.draw_panel_spec(mut v, "a2_click", ui.Rect.new(cx - ring_r, cy - ring_r, ring_r * 2.0, ring_r * 2.0), bloodshot.PanelSpec {
-                radius: ring_r
-                fill: ui.Color.clear()
-                border: c_alpha(FORGED_GOLD, ring_a)
-                border_w: 1.4
-            })
-        }
-        draw_mouse_cursor(mut stage, cx, cy, 1.12 - 0.14 * click_down, cur_a)
-        stage.layer_end(v)
-    }
-}
-
-// ── Act 3: Full Feature Parity (Two Clean Sub-Scenes, Beats 20..28, 10.0s..14.0s) ───────────────
-
-pub fn draw_act3_fixers(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-    let pulse = cardiac_pulse(t_s)
-
-    let w_field = bloodshot.gpu.InkWater.new()
-        .with_ground(OBSIDIAN_VOID)
-        .with_drop(340.0, 270.0)
-        .boosted(1.28, 1.08)
-        .with_pulse(0, bloodshot.gpu.InkPulse.fired(310.0, 265.0, 10.0, t_s, 0.85))
-        .with_pulse(1, bloodshot.gpu.InkPulse.fired(480.0, 260.0, 12.0, t_s, 0.85))
-    stage.ink_water(stage.canvas, w_field, t_s)
-
-    // Sub-scene A (10.0s..12.0s): Uniques & Roll Radar.
-    let a3a_a = fade_window(t, ns_ms(10000), ns_ms(140), ns_ms(11820), ns_ms(180))
-    if a3a_a > 0.004 {
-        draw_radial_glow(mut stage, 316.0, 270.0, 300.0, 200.0, ARTERIAL_CRIMSON, (0.12 + 0.04 * pulse) * a3a_a)
-
-        let uq_w: f32 = 544.0
-        let uq_h: f32 = uq_w / UNIQUE_RATIO
-        let uq_r = ui.Rect.new(48.0, 102.0, uq_w, uq_h)
-        let uq_enter = ease_snap_01(t, ns_ms(10000), ns_ms(380))
-        let uq_exit = bloodshot.ramp(t, ns_ms(11820), ns_ms(180))
-
-        draw_framed_shot(
-            mut stage, v, IMG_UNIQUE, uq_r, uq_r, 10.0,
-            bloodshot.mix_color(ARTERIAL_CRIMSON, FORGED_GOLD, 0.25), 1.0, 0.74,
-            bloodshot.gpu.LayerTransform {
-                anchor_x: uq_r.x + uq_r.w * 0.5
-                anchor_y: uq_r.y + uq_r.h * 0.5
-                tx: -20.0 * (1.0 - uq_enter) - 16.0 * uq_exit
-                ty: 0.0
-                sx: 0.96 + 0.04 * uq_enter
-                sy: 0.96 + 0.04 * uq_enter
-                opacity: a3a_a
-            },
-        )
-
-        // Right column (x = 624..912).
-        let dot_r = ui.Rect.new(624.0, 128.5, 5.0, 5.0)
-        let _ = bloodshot.draw_panel_spec(mut v, "a3a_kd", dot_r, bloodshot.PanelSpec {
-            radius: 2.5
-            fill: c_alpha(FORGED_GOLD, a3a_a)
-        })
-        draw_tracked_left(
-            mut v, mut stage, "a3a_kick", "FULL FEATURE PARITY",
-            636.0, 125.5, 8.2, FONT_SEMIBOLD, 0.16, c_alpha(ROSE_ASH_MUTED, a3a_a),
-        )
-
-        draw_rollup_exact(mut v, mut stage, "a3a_h1", "UNIQUES &", 624.0, 150.0, rig.h_uniques_w, 28.0, FONT_BOLD, c_alpha(BONE_PRIMARY, a3a_a), ns_ms(10020), t)
-        draw_rollup_exact(mut v, mut stage, "a3a_h2", "ROLL RADAR", 624.0, 184.0, rig.h_roll_w, 28.0, FONT_BOLD, c_alpha(BONE_PRIMARY, a3a_a), ns_ms(10100), t)
-
-        let rule_u = ease_snap_01(t, ns_ms(10160), ns_ms(520))
-        let rule_a = bloodshot.ramp(t, ns_ms(10160), ns_ms(160)) * a3a_a
-        if rule_u > 0.01 && rule_a > 0.004 {
-            draw_rule(mut v, "a3a_rule", 624.0, 228.0, 148.0 * rule_u, 1.5, c_alpha(FORGED_GOLD, rule_a))
-        }
-
-        let p_starts: [u64; 3] = [ns_ms(10220), ns_ms(10460), ns_ms(10700)]
-        let p_labels: [str; 3] = [
-            "Roll-quality bars & MAX badges",
-            "Corrupted & NOT mod exclusions",
-            "7-day poe2scout sparklines",
-        ]
-        let p_widths: [f32; 3] = [rig.uq_p1_w, rig.uq_p2_w, rig.uq_p3_w]
-        let p_dots: [ui.Color; 3] = [FORGED_GOLD, HOT_CRIMSON, EMERALD_DELTA]
-        let p_borders: [ui.Color; 3] = [ANTIQUE_GOLD, ARTERIAL_CRIMSON, EMERALD_DELTA]
-
-        for i in 0..3 {
-            let pa = bloodshot.ramp(t, p_starts[i], ns_ms(160)) * a3a_a
-            let pu = ease_snap_01(t, p_starts[i], ns_ms(320))
-            if pa > 0.004 {
-                let pr = ui.Rect.new(624.0 + (1.0 - pu) * 16.0, 250.0 + i.to_f32() * 44.0, 288.0, 34.0)
-                draw_obsidian_pill(
-                    mut v, mut stage, "a3a_p$i", pr, p_labels[i], p_widths[i], 9.8, FONT_SEMIBOLD,
-                    BONE_PRIMARY, c_alpha(p_borders[i], 0.70), p_dots[i], pa,
-                )
-            }
-        }
-    }
-
-    // Sub-scene B (12.0s..14.0s): Live Economy Search (single centered hero, zero laser beams!).
-    let a3b_a = bloodshot.ramp(t, ns_ms(11960), ns_ms(180))
-    if a3b_a > 0.004 {
-        draw_radial_glow(mut stage, 480.0, 275.0, 340.0, 230.0, ARTERIAL_CRIMSON, (0.13 + 0.04 * pulse) * a3b_a)
-        draw_radial_glow(mut stage, 480.0, 195.0, 220.0, 90.0, EMERALD_DELTA, 0.045 * a3b_a)
-
-        // Clean top header + offline cache pill.
-        let ep_r = ui.Rect.new(54.0, 28.0, rig.econ_pill_w + 38.0, 28.0)
-        draw_obsidian_pill(
-            mut v, mut stage, "a3b_pill", ep_r, "1,165+ ITEMS · OFFLINE CACHE",
-            rig.econ_pill_w, 9.5, FONT_MONO, BONE_PRIMARY, c_alpha(BORDER, 1.0), EMERALD_DELTA, a3b_a,
-        )
-        draw_tracked_left(
-            mut v, mut stage, "a3b_kick", "LIVE ECONOMY SEARCH",
-            906.0 - rig.econ_kicker_w, 36.0, 9.5, FONT_SEMIBOLD, 0.18, c_alpha(FORGED_GOLD, a3b_a),
-        )
-
-        // Single centered hero: item-search.png (524 x 410.7 pt at y = 86).
-        let s_w: f32 = 524.0
-        let s_h: f32 = s_w / SEARCH_RATIO
-        let s_r = ui.Rect.new(218.0, 86.0, s_w, s_h)
-
-        let enter_u = ease_snap_01(t, ns_ms(11960), ns_ms(380))
-        let scale = 0.965 + 0.035 * enter_u
-        let ty = 12.0 * (1.0 - enter_u)
-
-        draw_framed_shot(
-            mut stage, v, IMG_SEARCH, s_r, s_r, 11.0,
-            bloodshot.mix_color(BORDER, ARTERIAL_CRIMSON, 0.42), 1.0, 0.80,
-            bloodshot.gpu.LayerTransform {
-                anchor_x: 480.0
-                anchor_y: s_r.y + s_r.h * 0.42
-                tx: 0.0
-                ty: ty
-                sx: scale
-                sy: scale
-                opacity: a3b_a
-            },
-        )
-
-        // Real Vein row hover highlight stepping cleanly from Astramentis -> Divine Orb (on top of screenshot layer).
-        let rh_a = fade_window(t, ns_ms(12180), ns_ms(140), ns_ms(13860), ns_ms(140)) * a3b_a
-        if rh_a > 0.004 {
-            let step_u = ease_whip_01(t, ns_ms(12960), ns_ms(260))
-            let row_y = lerp_f32(s_r.y + 82.0, s_r.y + 146.0, step_u)
-            let row_r = ui.Rect.new(s_r.x + 10.0, row_y, s_r.w - 20.0, 32.0)
-            let accent = bloodshot.mix_color(ARTERIAL_CRIMSON, FORGED_GOLD, 0.35 * step_u)
-            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-            let _ = bloodshot.draw_panel_spec(mut v, "a3b_rh", row_r, bloodshot.PanelSpec {
-                radius: 5.0
-                fill: c_alpha(ARTERIAL_CRIMSON, 0.10 * rh_a)
-                border: c_alpha(accent, 0.38 * rh_a)
-                border_w: 0.85
-            })
-            draw_rule(mut v, "a3b_rh_bar", row_r.x + 1.0, row_r.y + 4.0, 1.8, row_r.h - 8.0, c_alpha(HOT_CRIMSON, 0.92 * rh_a))
-            stage.layer_end(v)
-        }
-
-        // Wing callouts: Astramentis (+15% 7D) & Divine Orb (250k ex/h).
-        let l_a = fade_window(t, ns_ms(12200), ns_ms(180), ns_ms(13860), ns_ms(140))
-        let l_u = ease_snap_01(t, ns_ms(12200), ns_ms(320))
-        if l_a > 0.004 {
-            let lx = 192.0
-            bloodshot.draw_text_spec(mut v, mut stage, "a3b_lv", "+15% 7D", bloodshot.TextSpec {
-                x: lx - rig.callout_astra_v_w, y: 186.0 + (1.0 - l_u) * 8.0, size_pt: 15.0, face: FONT_BOLD,
-                ink: c_alpha(EMERALD_DELTA, l_a), loose: 1.0
-            })
-            bloodshot.draw_text_spec(mut v, mut stage, "a3b_ls", "Astramentis", bloodshot.TextSpec {
-                x: lx - rig.callout_astra_s_w, y: 207.0 + (1.0 - l_u) * 8.0, size_pt: 9.5, face: FONT_REGULAR,
-                ink: c_alpha(ROSE_ASH_MUTED, l_a), loose: 1.0
-            })
-            draw_rule(mut v, "a3b_ll", lx - 44.0, 224.0, 44.0 * l_u, 1.0, c_alpha(EMERALD_DELTA, l_a * 0.65))
-        }
-
-        let r_a = fade_window(t, ns_ms(12960), ns_ms(180), ns_ms(13860), ns_ms(140))
-        let r_u = ease_snap_01(t, ns_ms(12960), ns_ms(320))
-        if r_a > 0.004 {
-            let rx = 768.0
-            bloodshot.draw_text_spec(mut v, mut stage, "a3b_rv", "250k ex/h", bloodshot.TextSpec {
-                x: rx, y: 252.0 + (1.0 - r_u) * 8.0, size_pt: 14.0, face: FONT_BOLD,
-                ink: c_alpha(FORGED_GOLD, r_a), loose: 1.0
-            })
-            bloodshot.draw_text_spec(mut v, mut stage, "a3b_rs", "Divine Orb", bloodshot.TextSpec {
-                x: rx, y: 272.0 + (1.0 - r_u) * 8.0, size_pt: 9.5, face: FONT_REGULAR,
-                ink: c_alpha(ROSE_ASH_MUTED, r_a), loose: 1.0
-            })
-            draw_rule(mut v, "a3b_rl", rx, 289.0, 44.0 * r_u, 1.0, c_alpha(FORGED_GOLD, r_a * 0.65))
-        }
-    }
-}
-
-// ── Act 4A: Perfect Linux Support (Beats 28..33, 14.0s..16.5s) ──────────────────────────────────
-
-pub fn draw_act4a_economy(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-    let pulse = cardiac_pulse(t_s)
-
-    let w_field = bloodshot.gpu.InkWater.new()
-        .with_ground(OBSIDIAN_VOID)
-        .with_drop(276.0, 270.0)
-        .boosted(1.30, 1.10)
-        .with_pulse(0, bloodshot.gpu.InkPulse.fired(276.0, 270.0, 14.0, t_s, 0.85))
-        .with_pulse(1, bloodshot.gpu.InkPulse.fired(680.0, 260.0, 14.8, t_s, 0.65))
-    stage.ink_water(stage.canvas, w_field, t_s)
-
-    draw_radial_glow(mut stage, 276.0, 270.0, 265.0, 200.0, ARTERIAL_CRIMSON, 0.14 + 0.045 * pulse)
-    draw_radial_glow(mut stage, 680.0, 250.0, 200.0, 120.0, FORGED_GOLD, 0.045)
-
-    // Left hero: onboarding-behavior.png cropped cleanly to real modal card (bbox 200..1560, 100..1180).
-    let card_w: f32 = 420.0
-    let card_h: f32 = card_w * (1080.0 / 1360.0) // 333.53 pt
-    let card_r = ui.Rect.new(66.0, 104.0, card_w, card_h)
-    let full_w: f32 = card_w * (1760.0 / 1360.0) // 543.53 pt
-    let full_h: f32 = card_h * (1280.0 / 1080.0) // 395.26 pt
-    let img_r = ui.Rect.new(card_r.x - full_w * (200.0 / 1760.0), card_r.y - full_h * (100.0 / 1280.0), full_w, full_h)
-
-    let ob_enter = ease_snap_01(t, ns_ms(14000), ns_ms(400))
-    let ob_alpha = bloodshot.ramp(t, ns_ms(14000), ns_ms(130))
-    draw_framed_shot(
-        mut stage, v, IMG_ONBOARDING, img_r, card_r, 12.0,
-        bloodshot.mix_color(ARTERIAL_CRIMSON, BORDER, 0.35), 1.0, 0.78,
-        bloodshot.gpu.LayerTransform {
-            anchor_x: card_r.x + card_r.w * 0.5
-            anchor_y: card_r.y + card_r.h * 0.5
-            tx: -16.0 * (1.0 - ob_enter)
-            ty: 0.0
-            sx: 0.96 + 0.04 * ob_enter
-            sy: 0.96 + 0.04 * ob_enter
-            opacity: ob_alpha
-        },
-    )
-
-    // Right column (x = 516..880).
-    let kicker_a = bloodshot.ramp(t, ns_ms(14000), ns_ms(160))
-    if kicker_a > 0.004 {
-        let dot_r = ui.Rect.new(516.0, 126.5, 5.0, 5.0)
-        let _ = bloodshot.draw_panel_spec(mut v, "a4a_kd", dot_r, bloodshot.PanelSpec {
-            radius: 2.5
-            fill: c_alpha(FORGED_GOLD, kicker_a)
-        })
-        draw_tracked_left(
-            mut v, mut stage, "a4a_kick", "FIRST-CLASS LINUX & WINDOWS",
-            528.0, 123.5, 8.2, FONT_SEMIBOLD, 0.16, c_alpha(ROSE_ASH_MUTED, kicker_a),
-        )
-    }
-
-    draw_rollup_exact(mut v, mut stage, "a4a_h1", "PERFECT", 516.0, 148.0, rig.h_perfect_w, 31.0, FONT_BOLD, BONE_PRIMARY, ns_ms(14020), t)
-    draw_rollup_exact(mut v, mut stage, "a4a_h2", "LINUX SUPPORT", 516.0, 185.0, rig.h_linux_w, 31.0, FONT_BOLD, BONE_PRIMARY, ns_ms(14100), t)
-
-    let rule_u = ease_snap_01(t, ns_ms(14160), ns_ms(520))
-    let rule_a = bloodshot.ramp(t, ns_ms(14160), ns_ms(140))
-    if rule_u > 0.01 && rule_a > 0.004 {
-        draw_rule(mut v, "a4a_rule", 516.0, 232.0, 168.0 * rule_u, 1.5, c_alpha(ARTERIAL_CRIMSON, rule_a))
-        draw_rule(mut v, "a4a_rule_tip", 516.0 + 168.0 * rule_u - 28.0 * rule_u, 232.0, 28.0 * rule_u, 1.5, c_alpha(FORGED_GOLD, rule_a))
-    }
-
-    let p_starts: [u64; 3] = [ns_ms(14200), ns_ms(14460), ns_ms(14720)]
-    let p_labels: [str; 3] = [
-        "Wayland & Hyprland layer-shell",
-        "Steam Deck & Gamepad ready",
-        "NixOS · Flatpak · Windows .exe",
-    ]
-    let p_widths: [f32; 3] = [rig.lx_p1_w, rig.lx_p2_w, rig.lx_p3_w]
-    let p_dots: [ui.Color; 3] = [HOT_CRIMSON, EMERALD_DELTA, FORGED_GOLD]
-    let p_borders: [ui.Color; 3] = [ARTERIAL_CRIMSON, EMERALD_DELTA, ANTIQUE_GOLD]
-
-    for i in 0..3 {
-        let pa = bloodshot.ramp(t, p_starts[i], ns_ms(160))
-        let pu = ease_snap_01(t, p_starts[i], ns_ms(320))
-        if pa > 0.004 {
-            let pr = ui.Rect.new(516.0 + (1.0 - pu) * 16.0, 256.0 + i.to_f32() * 48.0, 344.0, 36.0)
-            draw_obsidian_pill(
-                mut v, mut stage, "a4a_p$i", pr, p_labels[i], p_widths[i], 10.5, FONT_SEMIBOLD,
-                BONE_PRIMARY, c_alpha(p_borders[i], 0.72), p_dots[i], pa,
-            )
-        }
-    }
-}
-
-// ── Act 4B: Full-Width 4-Pillar Showcase (Beats 33..38, 16.5s..19.0s) ───────────────────────────
-
-priv fn draw_pillar_card(
-    mut v: ui.View<bloodshot.PreviewMsg>,
-    mut stage: bloodshot.Stage,
-    key: str,
-    r: ui.Rect,
-    accent: ui.Color,
-    enter_ns: u64,
-    t: u64,
-    label_top: str,
-    label_sub: str,
-    label_sub_w: f32,
-    val_text: str,
-    val_unit: str,
-    val_w: f32,
-    val_size: f32,
-    unit_w: f32,
-    use_odometer: bool,
-) {
-    let a = bloodshot.ramp(t, enter_ns, ns_ms(140))
-    if a <= 0.004 { return }
-    let s = spring_tactile_01(t, enter_ns)
-    let sc = 0.93 + 0.07 * s
-    let ty = 14.0 * (1.0 - s)
-
-    stage.layer_begin(v, bloodshot.gpu.LayerTransform {
-        anchor_x: r.x + r.w * 0.5
-        anchor_y: r.y + r.h * 0.5
-        tx: 0.0
-        ty: ty
-        sx: sc
-        sy: sc
-        opacity: a
-    })
-    stage.surface(r, bloodshot.gpu.Surface.sculpted(11.0).lifted(0.9).rimmed(0.9), 1.0)
-    let _ = bloodshot.draw_panel_spec(mut v, "${key}_b", r, bloodshot.PanelSpec {
-        radius: 11.0
-        fill: ui.Color.clear()
-        border: c_alpha(accent, 0.42)
-        border_w: 1.0
-    })
-    draw_rule(mut v, "${key}_bar", r.x + 22.0, r.y + 1.0, 56.0, 2.2, accent)
-
-    let vx = r.x + 22.0
-    let vy = r.y + 24.0
-    if use_odometer {
-        draw_rollup_exact(mut v, mut stage, "${key}_val", val_text, vx, vy, val_w, val_size, FONT_BOLD, BONE_PRIMARY, enter_ns, t)
-    } else {
-        draw_text_exact(mut v, mut stage, "${key}_val", val_text, vx, vy + 2.0, val_w, val_size, FONT_BOLD, BONE_PRIMARY, 0)
-    }
-
-    if val_unit.len > 0 {
-        draw_text_exact(mut v, mut stage, "${key}_u", val_unit, vx + val_w + 8.0, vy + 20.0, unit_w, 15.0, FONT_SEMIBOLD, FORGED_GOLD, 0)
-    }
-
-    draw_tracked_left(
-        mut v, mut stage, "${key}_lt", label_top,
-        r.x + 22.0, r.y + 82.0, 9.2, FONT_SEMIBOLD, 0.12, BONE_PRIMARY,
-    )
-    draw_text_exact(mut v, mut stage, "${key}_ls", label_sub, r.x + 22.0, r.y + 104.0, label_sub_w, 8.8, FONT_MONO, ROSE_ASH_MUTED, 0)
-    stage.layer_end(v)
-}
-
-pub fn draw_act4b_architecture(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-    let pulse = cardiac_pulse(t_s)
-
-    let w_field = bloodshot.gpu.InkWater.new()
-        .with_ground(OBSIDIAN_VOID)
-        .with_drop(480.0, 270.0)
-        .boosted(1.32, 1.08)
-        .with_pulse(0, bloodshot.gpu.InkPulse.fired(480.0, 230.0, 16.5, t_s, 0.85))
-        .with_pulse(1, bloodshot.gpu.InkPulse.fired(300.0, 320.0, 17.5, t_s, 0.65))
-        .with_pulse(2, bloodshot.gpu.InkPulse.fired(660.0, 320.0, 18.0, t_s, 0.65))
-    stage.ink_water(stage.canvas, w_field, t_s)
-
-    draw_radial_glow(mut stage, 480.0, 270.0, 420.0, 220.0, ARTERIAL_CRIMSON, 0.11 + 0.04 * pulse)
-    draw_radial_glow(mut stage, 480.0, 150.0, 260.0, 100.0, FORGED_GOLD, 0.04)
-
-    // Centered header (no side screenshot).
-    let hdr_a = bloodshot.ramp(t, ns_ms(16500), ns_ms(160))
-    if hdr_a > 0.004 {
-        draw_tracked_left(
-            mut v, mut stage, "a4b_kick", "BUILT IN BLOOD  ·  ZERO COMPROMISE",
-            480.0 - rig.a4b_kick_w * 0.5, 78.0, 8.6, FONT_SEMIBOLD, 0.20, c_alpha(FORGED_GOLD, hdr_a),
-        )
-        draw_rollup_exact(
-            mut v, mut stage, "a4b_h", "WHY EXILES SWITCH TO VEIN",
-            480.0 - rig.a4b_title_w * 0.5, 101.0, rig.a4b_title_w, 28.0, FONT_BOLD, c_alpha(BONE_PRIMARY, hdr_a),
-            ns_ms(16520), t,
-        )
-        let rule_u = ease_snap_01(t, ns_ms(16600), ns_ms(520))
-        let rule_a = bloodshot.ramp(t, ns_ms(16600), ns_ms(160)) * hdr_a
-        if rule_u > 0.01 && rule_a > 0.004 {
-            let rw = 200.0 * rule_u
-            draw_rule(mut v, "a4b_rule", 480.0 - rw * 0.5, 146.0, rw, 1.5, c_alpha(ARTERIAL_CRIMSON, rule_a * 0.90))
-            draw_rule(mut v, "a4b_rule_c", 480.0 - 20.0 * rule_u, 146.0, 40.0 * rule_u, 1.5, c_alpha(FORGED_GOLD, rule_a))
-        }
-    }
-
-    // Spacious full-width 2x2 grid (x = 96..864, cw = 374, ch = 138, gx = 20, gy = 18, y0 = 170).
-    let cw: f32 = 374.0
-    let ch: f32 = 138.0
-    let gx: f32 = 20.0
-    let gy: f32 = 18.0
-    let x0: f32 = 96.0
-    let y0: f32 = 170.0
-
-    draw_pillar_card(
-        mut v, mut stage, "a4b_s1", ui.Rect.new(x0, y0, cw, ch),
-        ARTERIAL_CRIMSON, ns_ms(16500), t,
-        "NATIVE PERFORMANCE", "0 Electron · 0 WebViews · 38 ms check", rig.p1_sub_w, "6.5", "MiB", rig.stat_65_w, 38.0, rig.stat_mib_w, true,
-    )
-    draw_pillar_card(
-        mut v, mut stage, "a4b_s2", ui.Rect.new(x0 + cw + gx, y0, cw, ch),
-        FORGED_GOLD, ns_ms(17000), t,
-        "PERFECT LINUX SUPPORT", "Wayland · Hyprland · Steam Deck · NixOS · Win", rig.p2_sub_w, "LINUX", "", rig.stat_linux_w, 34.0, 0.0, false,
-    )
-    draw_pillar_card(
-        mut v, mut stage, "a4b_s3", ui.Rect.new(x0, y0 + ch + gy, cw, ch),
-        EMERALD_DELTA, ns_ms(17500), t,
-        "FEATURE PARITY", "EE2 & Sidekick presets · 10 languages · Fixer guard", rig.p3_sub_w, "100%", "", rig.stat_100_w, 36.0, 0.0, false,
-    )
-    draw_pillar_card(
-        mut v, mut stage, "a4b_s4", ui.Rect.new(x0 + cw + gx, y0 + ch + gy, cw, ch),
-        BONE_PRIMARY, ns_ms(18000), t,
-        "ALWAYS FREE · MIT", "Open source forever · Zero paywalls · Zero ads", rig.p4_sub_w, "FREE", "", rig.stat_free_w, 36.0, 0.0, false,
-    )
-}
-
-// ── Act 5: Transparent Hero End Card Overlay (Beats 38..48, 19.0s..24.0s) ───────────────────────
-
-pub fn draw_act5_endcard(
-    rig: UiRig,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage,
-    mut v: ui.View<bloodshot.PreviewMsg>,
-) {
-    let t = sample.t_ns
-    let t_s = bloodshot.secs(t)
-
-    let scrim_a = fade_window(t, ns_ms(19350), ns_ms(480), ns_ms(23480), ns_ms(480))
-    if scrim_a <= 0.004 { return }
-
-    let card_a = fade_window(t, ns_ms(19550), ns_ms(300), ns_ms(23480), ns_ms(480))
-    let lift_u = ease_snap_01(t, ns_ms(19550), ns_ms(480))
-    let rule_u = ease_snap_01(t, ns_ms(19800), ns_ms(880))
-    let rule_a = fade_window(t, ns_ms(19800), ns_ms(180), ns_ms(23480), ns_ms(480))
-    let badges_a = fade_window(t, ns_ms(19980), ns_ms(280), ns_ms(23480), ns_ms(460))
-    let badges_u = ease_snap_01(t, ns_ms(19980), ns_ms(420))
-
-    let cx: f32 = 708.0
-    let lock_y = 196.0 + (1.0 - lift_u) * 10.0
-
-    let logo_sz: f32 = 46.0
-    let gap: f32 = 16.0
-    let vein_w = tracked_width(rig.vein_50_adv, 4u64, 50.0, 0.20)
-    let lock_w = logo_sz + gap + vein_w
-    let lock_x = cx - lock_w * 0.5
-
-    if card_a > 0.004 {
-        let logo_r = ui.Rect.new(lock_x, lock_y + 7.0, logo_sz, logo_sz)
-        draw_framed_shot(
-            mut stage, v, IMG_LOGO, logo_r, logo_r, 10.0,
-            bloodshot.mix_color(ARTERIAL_CRIMSON, FORGED_GOLD, 0.25), 1.0, 0.72,
-            bloodshot.gpu.LayerTransform { opacity: card_a },
-        )
-
-        let pulse = cardiac_pulse(t_s)
-        let title_col = bloodshot.mix_color(BONE_PRIMARY, FORGED_GOLD, 0.06 * pulse)
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: card_a })
-        draw_tracked_line(
-            mut v, mut stage, "a5_vein", "VEIN",
-            lock_x + logo_sz + gap, lock_y, 50.0, FONT_BOLD, 0.20,
-            title_col, rig.vein_50_adv, rig.vein_50_ch, false,
-        )
-        stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
-            radius_px: 10.0, spread_px: 0.0, dx_px: 0.0, dy_px: 2.0,
-            tint: ui.Color.srgb(217u8, 30u8, 54u8, 0.38)
-        }))
-        stage.layer_end(v)
-    }
-
-    if card_a > 0.004 {
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
-        if rule_u > 0.01 && rule_a > 0.004 {
-            let rw = 316.0 * rule_u
-            draw_rule(mut v, "a5_rule", cx - rw * 0.5, 265.0, rw, 1.5, c_alpha(ARTERIAL_CRIMSON, rule_a * 0.92))
-            draw_rule(mut v, "a5_rule_c", cx - 20.0 * rule_u, 265.0, 40.0 * rule_u, 1.5, c_alpha(FORGED_GOLD, rule_a))
-        }
-        let sub_st = bloodshot.TypeStyle.new(8.2, FONT_MEDIUM, c_alpha(ROSE_ASH_MUTED, card_a)).tracking(0.11)
-        bloodshot.draw_text_styled(
-            mut v, mut stage, "a5_sub", "LINUX & WINDOWS  ·  ALWAYS FREE  ·  WRITTEN IN BLOOD",
-            cx - rig.act5_sub_w * 0.5, 281.0 + (1.0 - lift_u) * 6.0, sub_st, 1.0, 0,
-        )
-        stage.layer_end(v)
-    }
-
-    if badges_a > 0.004 {
-        let by = 314.0 + (1.0 - badges_u) * 8.0
-        let b1_w = rig.badge_site_w + 46.0
-        let b2_w = rig.badge_nix_w + 30.0
-        let bgap: f32 = 12.0
-        let total_bw = b1_w + bgap + b2_w
-        let bx0 = cx - total_bw * 0.5
-
-        draw_obsidian_pill(
-            mut v, mut stage, "a5_b1", ui.Rect.new(bx0, by, b1_w, 30.0),
-            "vein.luxus.ai", rig.badge_site_w, 11.0, FONT_SEMIBOLD,
-            BONE_PRIMARY, c_alpha(ARTERIAL_CRIMSON, 0.85), HOT_CRIMSON, badges_a,
-        )
-        draw_obsidian_pill(
-            mut v, mut stage, "a5_b2", ui.Rect.new(bx0 + b1_w + bgap, by, b2_w, 30.0),
-            "nix run github:luxus/vein", rig.badge_nix_w, 9.8, FONT_MONO,
-            FORGED_GOLD, c_alpha(BORDER, 1.0), ui.Color.clear(), badges_a,
-        )
-    }
-}

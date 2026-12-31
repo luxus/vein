@@ -85,8 +85,17 @@ priv fn render_ai_triage_section(model: Model, p: Palette, mut v: ui.View<Msg>) 
 }
 
 priv fn render_mcp_token_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let bind = vein_platform.normalize_mcp_http_bind(model.settings.mcp_http_bind)
+    let auth_req = vein_trade.mcp_bind_requires_auth(bind)
+    let tok_title = if auth_req { "Bearer token (required)" } else { "Bearer token (optional)" }
+    let tok_desc = if auth_req {
+        "Required for Tailscale / All interfaces (mode 0600)."
+    } else {
+        "Optional on localhost; required for Tailscale/All (mode 0600)."
+    }
+    let tok_aria = if auth_req { "Required MCP Bearer token" } else { "Optional MCP Bearer token" }
     v.row("r_mcp_tok", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-        settings_row_copy(mut v, "rmt_c", "Bearer token (optional)", "Stored in credentials.json (mode 0600). Recommended for Tailscale/LAN.", p)
+        settings_row_copy(mut v, "rmt_c", tok_title, tok_desc, p)
         v.row("rmt_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
             if !model.show_mcp_token && !model.creds_mcp_token.is_empty() {
                 let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), hover_bg: .Some(p.key_hover), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
@@ -95,7 +104,7 @@ priv fn render_mcp_token_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     v.text("rmt_mt", mask_secret(model.creds_mcp_token), text_style(mut v, font_mono(), p.text_base))
                 }
             } else {
-                v.field("fld_mcp_tok", "Optional MCP Bearer token", model.creds_mcp_token, ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetCredsMcpToken(move text))
+                v.field("fld_mcp_tok", tok_aria, model.creds_mcp_token, ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetCredsMcpToken(move text))
             }
             if !model.creds_mcp_token.is_empty() {
                 btn_neutral(mut v, "btn_copy_mcp_tok", "Copy", p, .CopyMcpAuthToken)

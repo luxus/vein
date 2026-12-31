@@ -420,8 +420,11 @@ priv fn guide_dedup_key(d: McpGuideDetail) -> str {
     "${d.source}\t${id_or_name}\t${d.author}\t${d.inventory_slots.len()}\t${d.skills.len()}\t${d.passive_count}"
 }
 
-priv fn load_discovered_guides(guides_dir: str) -> (Vec<str>, Vec<McpGuideDetail>) needs { std.sys.Env, std.sys.Fs } {
-    let dirs = guide_default_dirs(guides_dir)
+priv fn load_discovered_guides_in_roots(
+    guides_dir: str,
+    allowed_roots: [str],
+) -> Result<(Vec<str>, Vec<McpGuideDetail>), str> needs { std.sys.Fs } {
+    let dirs = resolve_allowlisted_dirs(guides_dir, allowed_roots)?
     let seen_guides: Set<str> = Set.new()
     let details: Vec<McpGuideDetail> = []
     for di in 0..dirs.len() {
@@ -432,7 +435,8 @@ priv fn load_discovered_guides(guides_dir: str) -> (Vec<str>, Vec<McpGuideDetail
         for fi in 0..files.len() {
             let entry = files[fi]
             if read_guide_file_lossy(entry.path) is .Ok(raw) {
-                if parse_build_guide_json(raw, entry.path, entry.source) is .Ok(detail) {
+                let rel_path = mcp_redact_path_to_rel(entry.path, allowed_roots)
+                if parse_build_guide_json(raw, rel_path, entry.source) is .Ok(detail) {
                     let key = guide_dedup_key(detail)
                     if seen_guides.insert(key) {
                         details.push(detail)
@@ -454,12 +458,16 @@ priv fn load_discovered_guides(guides_dir: str) -> (Vec<str>, Vec<McpGuideDetail
             if au != bu { bu.cmp(au) } else { a.name.cmp(b.name) }
         }
     }
-    (dirs, details)
+    .Ok((mcp_redact_root_labels(dirs.view_of()), details))
 }
 
-/// Lists local PoE 2 `.build` files and cached `OnlineBuildPlans/*.json` guides.
-pub fn mcp_list_build_guides_text(guides_dir: str, source_filter: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let (dirs, details) = load_discovered_guides(guides_dir)
+/// Lists local PoE 2 `.build` files and cached `OnlineBuildPlans/*.json` guides inside `allowed_roots`.
+pub fn mcp_list_build_guides_in_roots(
+    guides_dir: str,
+    source_filter: str,
+    allowed_roots: [str],
+) -> Result<str, str> needs { std.sys.Fs } {
+    let (dirs, details) = load_discovered_guides_in_roots(guides_dir, allowed_roots)?
     let src_lc = std.text.ascii_lower_str(source_filter.trim())
     let summaries: Vec<McpGuideSummary> = []
     for i in 0..details.len() {
@@ -473,12 +481,26 @@ pub fn mcp_list_build_guides_text(guides_dir: str, source_filter: str) -> str ne
     } else {
         .None
     }
-    std.json.encode(McpGuideListResponse {
+    .Ok(std.json.encode(McpGuideListResponse {
         guides_dirs: dirs
         count: summaries.len()
         guides: summaries
         note: note
-    })
+    }))
+}
+
+/// Lists local PoE 2 `.build` files and cached `OnlineBuildPlans/*.json` guides.
+pub fn mcp_list_build_guides_text(guides_dir: str, source_filter: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let allowed = guide_default_dirs("")
+    match mcp_list_build_guides_in_roots(guides_dir, source_filter, allowed.view_of()) {
+        .Ok(json) => json
+        .Err(err) => std.json.encode(McpGuideListResponse {
+            guides_dirs: []
+            count: 0u64
+            guides: []
+            note: .Some(err)
+        })
+    }
 }
 
 priv fn interval_matches_level(min_opt: Option<u64>, max_opt: Option<u64>, level_opt: Option<u64>) -> bool {
@@ -556,23 +578,28 @@ priv fn match_guide_detail(details: [McpGuideDetail], q: str) -> Option<McpGuide
     .None
 }
 
-/// Returns recommended gear slots, affixes, uniques, and skills from a local PoE 2 build guide.
-pub fn mcp_get_build_guide_text(
+/// Returns a build guide strictly inside `allowed_roots`, redacting full host paths.
+pub fn mcp_get_build_guide_in_roots(
     guide_query: str,
     slot_filter: str,
     level_opt: Option<u64>,
     include_passives: bool,
     guides_dir: str,
-) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    allowed_roots: [str],
+) -> Result<str, str> needs { std.sys.Fs } {
     let q = guide_query.trim()
     if !q.is_empty() && mcp_is_file(q) {
+        if !mcp_path_within_roots(q, allowed_roots) {
+            return .Err("build guide path is outside allowed PoE 2 guide directories")
+        }
         let raw = read_guide_file_lossy(q)?
         let low = std.text.ascii_lower_str(q)
         let source = if low.ends_with(".build") { "local_build" } else { "online_cache" }
-        let detail = parse_build_guide_json(raw, q, source)?
+        let rel = mcp_redact_path_to_rel(q, allowed_roots)
+        let detail = parse_build_guide_json(raw, rel, source)?
         return .Ok(filter_and_encode_guide(mut detail, slot_filter, level_opt, include_passives))
     }
-    let (_, details) = load_discovered_guides(guides_dir)
+    let (_, details) = load_discovered_guides_in_roots(guides_dir, allowed_roots)?
     if details.is_empty() {
         return .Err("no local PoE 2 build guides found")
     }
@@ -594,4 +621,23 @@ pub fn mcp_get_build_guide_text(
         return .Err("no build guide matched '$q'; available: ${std.text.join(names, ", ")}")
     }
     .Ok(filter_and_encode_guide(mut found, slot_filter, level_opt, include_passives))
+}
+
+/// Returns recommended gear slots, affixes, uniques, and skills from a local PoE 2 build guide.
+pub fn mcp_get_build_guide_text(
+    guide_query: str,
+    slot_filter: str,
+    level_opt: Option<u64>,
+    include_passives: bool,
+    guides_dir: str,
+) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let allowed = guide_default_dirs("")
+    mcp_get_build_guide_in_roots(
+        guide_query,
+        slot_filter,
+        level_opt,
+        include_passives,
+        guides_dir,
+        allowed.view_of(),
+    )
 }

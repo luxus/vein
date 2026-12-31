@@ -144,8 +144,7 @@ pub fn render_widgets_modal(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
                     divider_h(mut v, "wm_div2", p)
 
                     // Scrollable tab content
-                    let metrics = model.scroll_metrics.clone()
-                    model.scroll_key_widgets = scroll_box(mut v, "widgets_scroll", metrics.view_of(), ui.Box { w: .Fill, h: .Fill }, p) { mut v =>
+                    model.scroll_key_widgets = scroll_box(mut v, "widgets_scroll", model.scroll_metrics.view_of(), ui.Box { w: .Fill, h: .Fill }, p) { mut v =>
                         v.col("wm_body", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
                             match model.widgets.active_tab {
                                 .Stopwatch => render_stopwatch_tab(model, p, mut v)

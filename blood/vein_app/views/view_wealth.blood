@@ -203,8 +203,7 @@ pub fn render_wealth(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
                 v.text("wl_st", vein_overlay.clip_line(model.account_listings_status.clone(), 44), text_style(mut v, font_meta(), p.text_faint))
             }
         }
-        let scroll_metrics = model.scroll_metrics.clone()
-        model.scroll_key_wealth = scroll_box(mut v, "wealth_scroll", scroll_metrics.view_of(), ui.Box { w: .Fill, h: .Fill, gap: 10.0 }, p) { mut v =>
+        model.scroll_key_wealth = scroll_box(mut v, "wealth_scroll", model.scroll_metrics.view_of(), ui.Box { w: .Fill, h: .Fill, gap: 10.0 }, p) { mut v =>
             if has_snap {
                 render_wealth_tabs_card(model, snaps[snaps.len() - 1].tabs.view_of(), p, mut v)
             }

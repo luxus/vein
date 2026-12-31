@@ -288,6 +288,13 @@ priv fn render_updates_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     segment_btn(mut v, "um_off", "Off", cur_mode == "off", p, .SetUpdateMode("off"))
                 }
             }
+            if !model.update_sig_pinned {
+                divider_h(mut v, "d_u2", p)
+                v.row("r_upd_sig", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+                    draw_icon(mut v, "ic_upd_sig", .Warning, 13.0, p.text_faint)
+                    v.text_box("upd_sig_warn", "SHA-256 verification only — no Ed25519 release signing key is pinned in this build.", .Fill, .Hug, text_style(mut v, font_meta(), p.text_faint))
+                }
+            }
         }
     }
 }

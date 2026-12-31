@@ -127,6 +127,7 @@ pub struct Model {
     pub onboarding_progress_anim_start_ms: u64 = 0
     pub onboarding_curl_expanded: bool = false
     pub update_status: vein_overlay.UpdateStatus = .Idle
+    pub update_sig_pinned: bool = false
     pub current_zone: Option<str> = .None
     pub recent_whisper: Option<vein_overlay.WhisperNotice> = .None
     pub recent_whispers: Vec<vein_overlay.WhisperNotice> = []

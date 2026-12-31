@@ -8,7 +8,7 @@ priv const MCP_ROUTE_DELETE_MCP: u32 = 5u32
 priv const MCP_ROUTE_OPTIONS_MCP: u32 = 6u32
 priv const MCP_ROUTE_OPTIONS_ROOT: u32 = 7u32
 
-priv const MCP_HEALTH_JSON: str = "{\"ok\":true,\"service\":\"vein-mcp\",\"protocol\":\"streamable-http\",\"tools\":9}"
+priv const MCP_HEALTH_JSON: str = "{\"ok\":true,\"service\":\"vein-mcp\",\"protocol\":\"streamable-http\",\"tools\":11}"
 priv const MCP_ORIGIN_DENIED_JSON: str = "{\"error\":\"Origin header rejected\"}"
 priv const MCP_UNAUTH_JSON: str = "{\"error\":\"Unauthorized\"}"
 priv const MCP_TOO_LARGE_JSON: str = "{\"error\":\"Payload too large\"}"
@@ -90,13 +90,40 @@ pub fn generate_mcp_auth_token() -> Result<str, str> needs { std.sys.Random } {
     .Ok("vein_mcp_${std.enc.hex_str(raw.view_of())}")
 }
 
-priv fn mcp_check_bearer_auth(auth_header: Option<str>, expected_token: Option<str>) -> bool {
+/// Returns `true` when `bind_mode` exposes MCP beyond loopback and requires a Bearer token.
+pub fn mcp_bind_requires_auth(bind_mode: str) -> bool {
+    let mode = std.text.ascii_lower_str(bind_mode.trim())
+    mode == "tailscale" || mode == "all" || (!mode.is_empty() && mode != "loopback")
+}
+
+/// Fails closed when a non-loopback MCP bind mode is requested without a non-empty Bearer token.
+pub fn validate_mcp_server_auth(bind_mode: str, auth_token: Option<str>) -> Result<(), str> {
+    if !mcp_bind_requires_auth(bind_mode) {
+        return .Ok(())
+    }
+    match auth_token {
+        .Some(tok) => {
+            if tok.trim().is_empty() {
+                .Err("Bearer token required for non-loopback MCP binding")
+            } else {
+                .Ok(())
+            }
+        }
+        .None => .Err("Bearer token required for non-loopback MCP binding")
+    }
+}
+
+priv fn mcp_check_bearer_auth(
+    auth_header: Option<str>,
+    expected_token: Option<str>,
+    require_auth: bool,
+) -> bool {
     let .Some(exp_raw) = expected_token else {
-        return true
+        return !require_auth
     }
     let exp = exp_raw.trim()
     if exp.is_empty() {
-        return true
+        return !require_auth
     }
     let .Some(hdr_raw) = auth_header else {
         return false
@@ -146,6 +173,7 @@ priv fn mcp_http_precheck(
     auth_header: Option<str>,
     body: [u8],
     auth_token: Option<str>,
+    require_auth: bool,
 ) -> Result<str, http.Response> {
     if route_id == MCP_ROUTE_HEALTH {
         return .Err(mcp_json_resp(200u16, MCP_HEALTH_JSON, "Cache-Control: no-store\r\n"))
@@ -167,7 +195,7 @@ priv fn mcp_http_precheck(
     if mcp_has_origin(origin) {
         return .Err(mcp_json_resp(403u16, MCP_ORIGIN_DENIED_JSON, "Cache-Control: no-store\r\n"))
     }
-    if !mcp_check_bearer_auth(auth_header, auth_token) {
+    if !mcp_check_bearer_auth(auth_header, auth_token, require_auth) {
         return .Err(mcp_json_resp(401u16, MCP_UNAUTH_JSON, "WWW-Authenticate: Bearer\r\nCache-Control: no-store\r\n"))
     }
     if route_id == MCP_ROUTE_DELETE_MCP {
@@ -193,8 +221,9 @@ priv fn mcp_http_dispatch_live(
     auth_header: Option<str>,
     body: [u8],
     auth_token: Option<str>,
+    require_auth: bool,
 ) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
-    let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token) {
+    let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token, require_auth) {
         .Ok(s) => s
         .Err(resp) => return resp
     }
@@ -204,7 +233,7 @@ priv fn mcp_http_dispatch_live(
     }
 }
 
-priv layer McpHttpApp(auth_token: Option<str>): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+priv layer McpHttpApp(auth_token: Option<str>, require_auth: bool): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/health", MCP_ROUTE_HEALTH)?
         b.add(.Post, "/mcp", MCP_ROUTE_POST_MCP)?
@@ -219,7 +248,7 @@ priv layer McpHttpApp(auth_token: Option<str>): http.App needs { http.Client, st
         let origin = req.header("Origin")
         let auth_header = req.header("Authorization")
         let body = req.body_bytes()
-        mcp_http_dispatch_live(req.route_id, req.match_status, req.allow, origin, auth_header, body, auth_token)
+        mcp_http_dispatch_live(req.route_id, req.match_status, req.allow, origin, auth_header, body, auth_token, require_auth)
     }
 }
 
@@ -231,12 +260,16 @@ pub fn serve_mcp_http_on(
     tick_ms: u64,
     on_tick: u64 -> http.TickAction,
 ) -> Result<(), str> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+    let require_auth = addr != http.LOOPBACK
+    if require_auth {
+        validate_mcp_server_auth("all", auth_token)?
+    }
     let options = http.ServeOptions {
         addr
         tick_ms: .Some(tick_ms)
         drain_ms: 400u64
     }
-    provide { McpHttpApp(auth_token) } {
+    provide { McpHttpApp(auth_token, require_auth) } {
         try {
             http.serve_on(listener, options, on_tick)?
             .Ok(())

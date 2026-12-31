@@ -3,7 +3,7 @@
 **Vein — PoE 2 Price Checker written in Blood.**
 
 A native GPU overlay for **Linux** (Wayland / Hyprland) and **Windows**,
-written in [Blood](https://github.com/anomalyco/blood) (`v0.0.27`) with the
+written in [Blood](https://github.com/anomalyco/blood) (`v0.0.28`) with the
 `pkg/ui` retained-mode toolkit. No Electron, no WebView, no .NET, no automated
 trading.
 
@@ -13,7 +13,7 @@ Live Blood-WASM demo & downloads: **https://vein.luxus.ai**
 conservative `trade2` query, fetches listings, and shows a compact overlay HUD
 with the price distribution and the cheapest sellers.
 
-## Status (`v0.9.7`)
+## Status (`v0.9.8`)
 
 Vein is a native overlay HUD with:
 
@@ -62,7 +62,7 @@ A portable `vein-<version>-windows-x86_64.zip` archive is also published on ever
 
 ```nix
 # In your NixOS flake inputs:
-vein.url = "github:luxus/vein/v0.9.7";
+vein.url = "github:luxus/vein/v0.9.8";
 
 # In environment.systemPackages or home.packages:
 inputs.vein.packages.${pkgs.system}.default

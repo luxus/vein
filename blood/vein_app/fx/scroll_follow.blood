@@ -160,7 +160,7 @@ pub fn collect_scroll_metrics(w: ui.Scene<Msg>) -> Vec<ScrollMetric> {
     }
     for i in 0..list.len() {
         let sr = list[i]
-        let off = w.scroll_of(ui.Id { bits: sr.key })
+        let off = w.eph.scroll_at(ui.Id { bits: sr.key }, w.now_ns).x
         out.push(ScrollMetric {
             key: sr.key
             offset: off

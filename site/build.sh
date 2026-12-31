@@ -27,6 +27,19 @@ fi
 
 mkdir -p target
 
+# Verify site/src/ui-web matches vendored pkg/ui/web (byte-identical host.js + recorded render.js.patch).
+if [[ -f "$REPO_ROOT/blood/vendor/ui/web/js/host.js" ]]; then
+    if ! cmp -s "$REPO_ROOT/blood/vendor/ui/web/js/host.js" src/ui-web/host.js; then
+        echo "ERROR: site/src/ui-web/host.js drifted from blood/vendor/ui/web/js/host.js" >&2
+        exit 1
+    fi
+    actual_patch="$(diff -u --label a/render.js --label b/render.js "$REPO_ROOT/blood/vendor/ui/web/js/render.js" src/ui-web/render.js || true)"
+    if ! printf '%s\n' "$actual_patch" | diff -u src/ui-web/render.js.patch - >/dev/null; then
+        echo "ERROR: site/src/ui-web/render.js drifted from recorded site/src/ui-web/render.js.patch" >&2
+        exit 1
+    fi
+fi
+
 run_inner() {
     local wasm_cc="$1"
     local host_cc_wrapper="$2"
@@ -63,7 +76,7 @@ run_inner() {
     ./target/site-build dist/assets
 }
 
-if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.27"; then
+if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.28"; then
     if [[ -n "${IN_NIX_SHELL:-}" ]]; then
         UNWRAPPED_CLANG="$(ls -d /nix/store/*-clang-21.*/bin/clang 2>/dev/null | grep -v wrapper | head -n 1 || true)"
         run_inner "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh"

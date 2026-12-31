@@ -1,3 +1,5 @@
+# Template rendered during GitHub Releases (.github/workflows/release.yml) into dist/ai.luxus.vein.yml.
+# Do not use directly without substituting @VERSION@ and @TARBALL_SHA256@.
 id: ai.luxus.vein
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'
@@ -33,8 +35,8 @@ modules:
       - install -Dm644 vein.png /app/share/icons/hicolor/256x256/apps/ai.luxus.vein.png
     sources:
       - type: archive
-        url: https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7-x86_64-unknown-linux-gnu.tar.gz
-        sha256: REPLACE_WITH_RELEASE_TARBALL_SHA256
+        url: https://github.com/luxus/vein/releases/download/v@VERSION@/vein-@VERSION@-x86_64-unknown-linux-gnu.tar.gz
+        sha256: @TARBALL_SHA256@
       - type: file
         path: ai.luxus.vein.desktop
       - type: file

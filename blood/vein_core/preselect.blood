@@ -331,7 +331,7 @@ priv fn is_anoint_enchant_mod(m: ParsedModifier, item: ParsedItem) -> bool {
 }
 
 @derive(Copy)
-priv struct Ee2ModCtx {
+priv struct Ee2ModContext {
     pub cat: ItemCat
     pub is_unique: bool
     pub is_relic: bool
@@ -346,7 +346,7 @@ priv struct Ee2ModCtx {
     pub use_exact: bool
 }
 
-priv fn should_hide_unique_const_mod(m: ModInput, ctx: Ee2ModCtx, ov: Option<ItemOverrideRule>) -> bool {
+priv fn should_hide_unique_const_mod(m: ModInput, ctx: Ee2ModContext, ov: Option<ItemOverrideRule>) -> bool {
     let fixed = !m.has_variable_roll || m.unscalable || !m.has_values
     if !fixed { return false }
     let keep_ov = match ov {
@@ -372,7 +372,7 @@ priv fn should_hide_ee2_mod(
     pm: ParsedModifier,
     lower: str,
     item: ParsedItem,
-    ctx: Ee2ModCtx,
+    ctx: Ee2ModContext,
     rules: view SmartRuleSet,
     ov: Option<ItemOverrideRule>,
 ) -> bool {
@@ -396,7 +396,7 @@ priv fn should_hide_ee2_mod(
     false
 }
 
-priv fn select_ee2_exact_mod(m: ModInput, item: ParsedItem, ctx: Ee2ModCtx, rules: view SmartRuleSet) -> bool {
+priv fn select_ee2_exact_mod(m: ModInput, item: ParsedItem, ctx: Ee2ModContext, rules: view SmartRuleSet) -> bool {
     if ctx.is_tablet { return m.origin != .Implicit }
     if ctx.is_relic || ctx.is_charm { return true }
     if item.flags.fractured && rules.mod_selection.exact_fractured_only_on_fractured {
@@ -411,7 +411,7 @@ priv fn eval_ee2_mod_decision(
     m: ModInput,
     pm: ParsedModifier,
     item: ParsedItem,
-    ctx: Ee2ModCtx,
+    ctx: Ee2ModContext,
     overrides: PreselectOverrides,
     rules: view SmartRuleSet,
     ov: Option<ItemOverrideRule>,
@@ -450,10 +450,10 @@ priv fn item_has_enkindling(item: ParsedItem, is_flask: bool) -> bool {
     false
 }
 
-priv fn build_ee2_mod_ctx(item: ParsedItem, cat: ItemCat, rules: view SmartRuleSet, use_exact: bool, ov: Option<ItemOverrideRule>) -> Ee2ModCtx {
+priv fn build_ee2_mod_ctx(item: ParsedItem, cat: ItemCat, rules: view SmartRuleSet, use_exact: bool, ov: Option<ItemOverrideRule>) -> Ee2ModContext {
     let is_flask = cat == .Flask
     let keep_rune_ov = match ov { .Some(r) => r.keep_runes, .None => false }
-    Ee2ModCtx {
+    Ee2ModContext {
         cat
         is_unique: item.rarity is .Some(.Unique)
         is_relic: cat == .Relic

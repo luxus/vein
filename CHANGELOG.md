@@ -4,6 +4,28 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-31
+
+### Added
+
+- **Pinned Ed25519 Release Signatures:** Embedded `UPDATE_ED25519_PUBKEY_HEX` in `blood/vein_trade/updater.blood`, added `update_signature_pinning_enabled` and fail-closed `.sha256.sig` verification (`economy_tests.blood`), and updated `.github/workflows/release.yml` to sign release checksum sidecars with `VEIN_UPDATE_SIGNING_KEY`.
+- **Cloudflare Workers Rate Limiting, Access JWT & Security Suite:** Added D1-backed atomic rate limiting and report deduplication (`site/migrations/0004_rate_limit_and_dedupe.sql`, `site/src/rate-limit.ts`), CF Access JWT verification (`site/src/auth.ts`), one-time mobile PWA pair-code redemption and unpair revocation (`site/src/push.ts`, `site/src/worker.ts`, `site/src/ml-proxy.ts`), and automated tests (`site/tests/security.test.mjs`).
+- **10-Language WASM Parser Parity:** Split localized parser keys into `site/wasm/parser_locale.blood` and added parity tests (`site/wasm/parser_parity_tests.blood`).
+- **Repository & Packaging Guardrails:** Added `blood/vein_tool/guards_repo.blood` enforcing workflow action 40-hex SHA pins, `site/src/ui-web/{host.js,render.js.patch}` parity, and `vein_film/src/` file-size limits; replaced static `packaging/ai.luxus.vein.yml` with the `packaging/ai.luxus.vein.yml.in` release template and hardened `packaging/build-appimage.sh`.
+- **MCP Path Confinement:** Added `blood/vein_trade/mcp/mcp_paths.blood` and updated MCP crafting, build-guide, PoB, and recent-check modules to confine filesystem paths.
+
+### Changed
+
+- **Blood `v0.0.28` Toolchain Upgrade:** Upgraded `blood/workspace.blood`, all 21 locked packages in `blood/package.lock` (`c3b7430d145ebedb7248e0b92a86780d14c8c211`), `flake.lock` (`grisetio/blood-nix` `06963999`, `v0.9.0` + Linux `perf` in `mkDevShell`), CI/Release/Sync workflows (with official `v0.0.28` archive SHA-256 checksums), `site/` scripts, and docs to Blood `v0.0.28`.
+- **Smooth Discrete Wheel Scrolling & `vendor/ui` Sync:** Synced `blood/vendor/ui` from `v0.0.28` (`#12326` `motion.WheelEase`, `UI_WHEEL_NOTCH`/`UI_WHEEL_PAGE` at 120 pt/notch on Linux, `#12455` Unicode punctuation word boundaries) while preserving local `wl_shm` and `start_hidden` patches. Updated `collect_scroll_metrics` (`blood/vein_app/fx/scroll_follow.blood`) to read `w.eph.scroll_at(..., w.now_ns).x` so custom scrollbar thumbs glide with the active ease.
+- **Zero-Copy & Lexicon Cleanups:** Dropped redundant `scroll_metrics.clone()` in `view_wealth.blood` and `view_widgets.blood` (keeping the local copy in `view_settings.blood` due to a nested `mut model` borrow), renamed four `BannedKnobName` (`#12433`) `*Ctx` structs (`DrainContext`, `Ee2ModContext`, `AntiPatternContext`, `ParseContext`), and modularized `vein_film/src/` under the 800-line cap.
+
+### Fixed
+
+- **Fail-Closed Non-Loopback MCP Bearer Auth:** Added `mcp_bind_requires_auth` and `validate_mcp_server_auth` (`blood/vein_trade/mcp/mcp_http.blood`, `worker_mcp.blood`, `model_apply_ops.blood`) so non-loopback MCP bindings require a Bearer token (auto-generated in Settings when missing) and updated `/health` to report `tools: 11`.
+- **Credentials Backup & Corruption Protection:** Added `.bak` backup writes in `vein_chrome_sync/creds.blood` and refused to overwrite unreadable or corrupt `credentials.json` files in `cli.blood`, `worker_bg.blood`, and `vein_trade/credentials.blood`.
+- **C-Shim Durability Hardening:** Retried `fsync` on `EINTR` and synced parent directories after atomic renames across `unix_ipc.c`, `fs_private.c`, `linux_native.c`, and `linux_x11_clip.c`.
+
 ## [0.9.7] - 2026-12-30
 
 ### Added

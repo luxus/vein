@@ -64,19 +64,32 @@ priv struct McpCraftDataBundle {
     pub knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
 }
 
-priv fn mcp_craft_data_dir(override_dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    if override_dir.trim() != "" { return override_dir.trim().clone() }
-    let candidates: [str; 3] = ["blood/vein_app/data", "vein_app/data", "data"]
-    for i in 0..candidates.len() {
-        if mcp_is_file(std.path.join(candidates[i], "mod_pools.json")) {
-            return candidates[i].clone()
-        }
+priv fn mcp_allowed_craft_data_roots() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = ["blood/vein_app/data", "vein_app/data", "data"]
+    if std.sys.Env.var("VEIN_DATA") is .Some(env_data) && env_data.trim() != "" {
+        out.push(env_data.trim().clone())
     }
     if std.sys.Env.var("HOME") is .Some(home) && home.trim() != "" {
-        let xdg = std.path.join(home.trim(), ".local/share/vein/data")
-        if mcp_is_file(std.path.join(xdg, "mod_pools.json")) { return xdg }
+        out.push(std.path.join(home.trim(), ".local/share/vein/data"))
     }
-    "blood/vein_app/data"
+    out
+}
+
+priv fn mcp_craft_data_dir(override_dir: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let allowed = mcp_allowed_craft_data_roots()
+    let ov = override_dir.trim()
+    if ov != "" {
+        if !mcp_path_within_roots(ov, allowed.view_of()) {
+            return .Err("data_dir is outside allowed Vein data directories")
+        }
+        return .Ok(ov.clone())
+    }
+    for i in 0..allowed.len() {
+        if mcp_is_file(std.path.join(allowed[i], "mod_pools.json")) {
+            return .Ok(allowed[i].clone())
+        }
+    }
+    .Ok("blood/vein_app/data")
 }
 
 priv fn mcp_load_craft_data(dir: str) -> McpCraftDataBundle needs { std.sys.Fs } {
@@ -138,7 +151,7 @@ pub fn mcp_query_craft_pool_text(args_opt: Option<view std.json.Value>) -> Resul
     let search = mcp_opt_str_arg(args_opt, "search", "")
     let include_tools = mcp_opt_bool_arg(args_opt, "include_tools", true)
     let league = mcp_opt_str_arg(args_opt, "league", mcp_default_league())
-    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))
+    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))?
     let bundle = mcp_load_craft_data(dir)
     let .Some(mp) = bundle.mod_pools else {
         return .Err("mod_pools.json not found in $dir")
@@ -233,7 +246,7 @@ priv fn mcp_parse_sim_steps(args_opt: Option<view std.json.Value>) -> Result<Vec
 
 /// Executes the local `simulate_craft` MCP tool.
 pub fn mcp_simulate_craft_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
-    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))
+    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))?
     let bundle = mcp_load_craft_data(dir)
     let item = mcp_parse_sim_item(args_opt, dir, bundle.mod_pools)?
     let steps = mcp_parse_sim_steps(args_opt)?

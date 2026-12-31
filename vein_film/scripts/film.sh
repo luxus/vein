@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Isolated Bloodshot runner for VEIN — Forged in Blood.
-# Never modifies /home/luxus/projects/bloodcheck or /home/luxus/projects/bloodshot
+# Never modifies ../bloodcheck or ../bloodshot
 # (except populating gitignored pkg/ and .toolchain/ via bloodshot setup).
 set -euo pipefail
 

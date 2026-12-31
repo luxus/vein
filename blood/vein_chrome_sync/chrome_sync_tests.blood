@@ -57,3 +57,42 @@ test "resolve_socket_path_for returns Windows named pipe or Unix XDG socket" {
     assert resolve_socket_path_for(false, .Some("   ")) is .None
     assert resolve_socket_path_for(false, .Some("/run/user/1000")) is .Some("/run/user/1000/vein.sock")
 }
+
+test "save_credentials_private writes .bak backup and handle_message_json fails closed on corrupt file" {
+    provide { std.sys.Host, NativeFs, UnixIpc } {
+        match (try std.r#test.TempDir.with_prefix("vein-chrome-creds-")) {
+            .Ok(dir) => {
+                let creds_path = std.path.join(dir.path(), "credentials.json")
+                let bak_path = "${creds_path}.bak"
+                let first = Credentials {
+                    poesessid: .Some("sess_one")
+                    user_agent: "UA1"
+                    vein_api_token: .Some("vein_keep")
+                    typesafe_api_key: .Some("ts_keep")
+                    mcp_auth_token: .Some("mcp_keep")
+                }
+                assert save_credentials_private(dir.path(), creds_path, first).is_ok()
+                let missing_bak: Option<str> = try { std.sys.Fs.read_text(bak_path)? }
+                assert missing_bak.is_none()
+
+                let second = Credentials {
+                    poesessid: .Some("sess_two")
+                    user_agent: "UA2"
+                    vein_api_token: .Some("vein_keep")
+                    typesafe_api_key: .Some("ts_keep")
+                    mcp_auth_token: .Some("mcp_keep")
+                }
+                assert save_credentials_private(dir.path(), creds_path, second).is_ok()
+                let bak_text: Option<str> = try { std.sys.Fs.read_text(bak_path)? }
+                assert (bak_text ?? "").contains("sess_one") && (bak_text ?? "").contains("mcp_keep")
+
+                // Corrupt JSON must fail closed instead of returning empty Credentials.
+                assert (try std.sys.write_text(creds_path, "{corrupt json")).is_ok()
+                assert load_credentials_private(creds_path).is_err()
+
+                (try std.r#test.TempDir.close(move dir)).ok() ?? ()
+            }
+            .Err(_) => assert false
+        }
+    }
+}

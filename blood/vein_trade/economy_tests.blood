@@ -292,6 +292,70 @@ test "updater selects platform assets, validates filenames, verifies signatures,
     assert is_allowed_release_url("https://objects.githubusercontent.com/some/signed/asset")
     assert !is_allowed_release_url("https://github.com/other/repo/releases/download/v0.7.1/vein.AppImage")
     assert !is_allowed_release_url("https://api.github.com/repos/other/repo/releases/latest")
+    assert update_signature_pinning_enabled("")
+    assert update_signature_pinning_enabled("0000000000000000000000000000000000000000000000000000000000000000")
+}
+
+test "download_and_verify_release enforces Ed25519 signature sidecars fail-closed" {
+    let payload = "vein-test-bin"
+    let sha_line = "bdd0e0a36731e44f021d2a10692394847c850daf483849e3e05868cc1fe65fe7  vein-0.9.7.AppImage\n"
+    let asset_no_sig = ReleaseAssetInfo {
+        name: "vein-0.9.7.AppImage"
+        download_url: "https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage"
+        sha256_url: "https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage.sha256"
+        sig_url: .None
+    }
+    let test_pub_hex = "42e46ec3ad253500ba1b9a28b331ad874c5c3f7f8a03482be0f2ed67e2f467d4"
+    let test_sig_hex = "09099c0d8ff209127dd45471e05b3e8fb307213fa1e90a8e136f9e120ffee4a5eb92eda5de4c5e9255765e422d4ed20d70f66509cf014dde7882c68799375404"
+    let sha_path = "/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage.sha256"
+    let sig_path = "/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage.sha256.sig"
+    let bin_path = "/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage"
+
+    // Missing .sig sidecar fails closed with explicit key.
+    let stub_missing_sig = make_stub_client([
+        http.StubRoute.ok(.Get, .Exact { path: sha_path.clone() }, 200, http.ClientHeaders.new(), std.bytes.of_str(sha_line)),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move stub_missing_sig) } {
+        assert download_and_verify_release(asset_no_sig, test_pub_hex) is .Err(.IntegrityFailed(_))
+    }
+
+    // Missing .sig sidecar also fails closed with empty caller key (falls back to pinned release key).
+    let stub_missing_sig_pinned = make_stub_client([
+        http.StubRoute.ok(.Get, .Exact { path: sha_path.clone() }, 200, http.ClientHeaders.new(), std.bytes.of_str(sha_line)),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move stub_missing_sig_pinned) } {
+        assert download_and_verify_release(asset_no_sig, "") is .Err(.IntegrityFailed(_))
+    }
+
+    let bad_sig_bytes: Vec<u8> = Vec.filled(64u64, 0x42u8)
+    let asset_with_sig = ReleaseAssetInfo {
+        name: "vein-0.9.7.AppImage"
+        download_url: "https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage"
+        sha256_url: "https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage.sha256"
+        sig_url: .Some("https://github.com/luxus/vein/releases/download/v0.9.7/vein-0.9.7.AppImage.sha256.sig")
+    }
+    let stub_bad_sig = make_stub_client([
+        http.StubRoute.ok(.Get, .Exact { path: sha_path.clone() }, 200, http.ClientHeaders.new(), std.bytes.of_str(sha_line)),
+        http.StubRoute.ok(.Get, .Exact { path: sig_path.clone() }, 200, http.ClientHeaders.new(), move bad_sig_bytes),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move stub_bad_sig) } {
+        assert download_and_verify_release(asset_with_sig, test_pub_hex) is .Err(.IntegrityFailed(_))
+    }
+
+    // Valid Ed25519 signature over the exact .sha256 sidecar bytes passes and returns verified asset bytes.
+    let valid_sig_arr: [u8; 64] = [0u8; 64]
+    assert (try std.enc.hex_decode(test_sig_hex, mut valid_sig_arr)).ok() is .Some(64u64)
+    let valid_sig_vec: Vec<u8> = Vec.with_capacity(64u64)
+    for i in 0..64 { valid_sig_vec.push(valid_sig_arr[i]) }
+    let stub_valid = make_stub_client([
+        http.StubRoute.ok(.Get, .Exact { path: sha_path }, 200, http.ClientHeaders.new(), std.bytes.of_str(sha_line)),
+        http.StubRoute.ok(.Get, .Exact { path: sig_path }, 200, http.ClientHeaders.new(), move valid_sig_vec),
+        http.StubRoute.ok(.Get, .Exact { path: bin_path }, 200, http.ClientHeaders.new(), std.bytes.of_str(payload)),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move stub_valid) } {
+        let res = download_and_verify_release(asset_with_sig, test_pub_hex)
+        assert res is .Ok(got) && got.len() == payload.len()
+    }
 }
 
 test "economy snapshot index lookup and circuit breaker classification" {

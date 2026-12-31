@@ -1,5 +1,6 @@
-import { type AuthEnv, verifyApiToken } from "./auth.ts";
-import { jsonResponse } from "./worker.ts";
+import { type AuthEnv, generateApiToken, generateId, verifyApiToken } from "./auth.ts";
+import { consumeRateLimitBucket } from "./rate-limit.ts";
+import { jsonResponse, sha256Hex } from "./worker.ts";
 
 export interface PushEnv extends AuthEnv {
   VAPID_PUBLIC_KEY?: string;
@@ -337,26 +338,31 @@ const MOBILE_HTML = `<!doctype html>
 
 <script>
 const KEY = 'vein_api_token';
-const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function getToken() { return localStorage.getItem(KEY) || ''; }
-function syncManifestToken(tok) {
-  const link = document.getElementById('pwa-manifest');
-  if (!link) return;
-  link.href = tok ? ('/mobile/manifest.webmanifest?token=' + encodeURIComponent(tok)) : '/mobile/manifest.webmanifest';
-}
-function absorbHashToken() {
+async function absorbHashPairing() {
   const h = location.hash || '';
-  const m = h.match(/vein_token=([^&]+)/);
-  if (m && m[1]) {
-    const tok = decodeURIComponent(m[1]);
+  const pm = h.match(/pair=([^&]+)/);
+  if (pm && pm[1]) {
+    const code = decodeURIComponent(pm[1]);
+    history.replaceState(null, '', '/mobile/');
+    try {
+      const res = await fetch('/api/mobile/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json();
+      if (res.ok && data.token) {
+        try { localStorage.setItem(KEY, data.token); } catch {}
+      }
+    } catch {}
+    return;
+  }
+  const tm = h.match(/vein_token=([^&]+)/);
+  if (tm && tm[1]) {
+    const tok = decodeURIComponent(tm[1]);
     try { localStorage.setItem(KEY, tok); } catch {}
-    syncManifestToken(tok);
-    if (isStandalone()) {
-      history.replaceState(null, '', '/mobile/');
-    }
-  } else {
-    const saved = getToken();
-    if (saved) syncManifestToken(saved);
+    history.replaceState(null, '', '/mobile/');
   }
 }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -507,22 +513,30 @@ document.getElementById('save-tok-btn').addEventListener('click', () => {
   const val = document.getElementById('tok-input').value.trim();
   if (!val) return;
   localStorage.setItem(KEY, val);
-  syncManifestToken(val);
   loadFeed();
 });
-document.getElementById('unpair-btn').addEventListener('click', () => {
-  if (!confirm('Unpair this device? You will need to scan the QR code or enter your token again.')) return;
+document.getElementById('unpair-btn').addEventListener('click', async () => {
+  if (!confirm('Unpair this device? This revokes its device token on the server.')) return;
+  const tok = getToken();
+  if (tok) {
+    try {
+      await fetch('/api/mobile/unpair', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok },
+      });
+    } catch {}
+  }
   localStorage.removeItem(KEY);
-  syncManifestToken('');
   loadFeed();
 });
 document.getElementById('refresh-btn').addEventListener('click', loadFeed);
 document.getElementById('push-btn').addEventListener('click', enablePush);
-absorbHashToken();
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/mobile/sw.js').then(() => updatePushCardVisibility()).catch(() => {});
-}
-loadFeed();
+absorbHashPairing().finally(() => {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/mobile/sw.js').then(() => updatePushCardVisibility()).catch(() => {});
+  }
+  loadFeed();
+});
 </script>
 </body>
 </html>`;
@@ -538,32 +552,100 @@ export function handleMobilePage(): Response {
   });
 }
 
-export function handleMobileManifest(url?: URL): Response {
-  const rawToken = url?.searchParams.get("token")?.trim() ?? "";
-  const safeToken = /^vein_[A-Za-z0-9_-]{16,128}$/.test(rawToken) ? rawToken : "";
-  const manifest = safeToken
-    ? JSON.stringify(
-        {
-          name: "Vein Trade Alerts",
-          short_name: "Vein",
-          start_url: `/mobile/#vein_token=${safeToken}`,
-          scope: "/mobile/",
-          display: "standalone",
-          background_color: "#0d0e11",
-          theme_color: "#b42336",
-          icons: [{ src: "/favicon.svg", sizes: "any", type: "image/svg+xml" }],
-        },
-        null,
-        2,
-      )
-    : MOBILE_MANIFEST_JSON;
-  return new Response(manifest, {
+export function handleMobileManifest(): Response {
+  return new Response(MOBILE_MANIFEST_JSON, {
     status: 200,
     headers: {
       "Content-Type": "application/manifest+json; charset=utf-8",
-      "Cache-Control": safeToken ? "no-store" : "public, max-age=3600",
+      "Cache-Control": "public, max-age=3600",
     },
   });
+}
+
+interface PairCodeRow {
+  user_id: string;
+  label: string;
+  limit_per_min: number;
+  limit_per_day: number;
+}
+
+/** Exchanges a single-use short-lived pairing code for a dedicated revocable device API token. */
+export async function handleMobileRedeem(request: Request, env: PushEnv): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, "no-store", 405);
+  }
+  if (!env.DB) {
+    return jsonResponse({ ok: false, error: "db_not_configured" }, "no-store", 503);
+  }
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "unknown";
+  const ipHash = await sha256Hex(`vein-pair-ip:${ip}`);
+  const rl = await consumeRateLimitBucket(env.DB, `pair:ip:${ipHash}`, 300, 12);
+  if (!rl.allowed) {
+    return jsonResponse({ ok: false, error: "rate_limited", retryAfterSec: rl.retryAfterSec }, "no-store", 429);
+  }
+  let code = "";
+  try {
+    const body = (await request.json()) as { code?: unknown };
+    if (typeof body?.code === "string") code = body.code.trim();
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, "no-store", 400);
+  }
+  if (!/^pair_[A-Za-z0-9_-]{16,128}$/.test(code)) {
+    return jsonResponse({ ok: false, error: "invalid_pair_code" }, "no-store", 400);
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const codeHash = await sha256Hex(code);
+  const row = await env.DB.prepare(
+    `UPDATE mobile_pair_codes
+     SET consumed_at = ?1
+     WHERE code_hash = ?2 AND consumed_at IS NULL AND expires_at > ?1
+     RETURNING user_id, label, limit_per_min, limit_per_day`,
+  )
+    .bind(nowSec, codeHash)
+    .first<PairCodeRow>();
+  if (!row) {
+    return jsonResponse({ ok: false, error: "pair_code_invalid_or_expired" }, "no-store", 401);
+  }
+  const id = generateId();
+  const rawToken = generateApiToken();
+  const tokenHash = await sha256Hex(rawToken);
+  await env.DB.prepare(
+    "INSERT INTO api_tokens (id, user_id, label, token_hash, limit_per_min, limit_per_day, revoked_at, last_used_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7)",
+  )
+    .bind(id, row.user_id, row.label, tokenHash, row.limit_per_min, row.limit_per_day, nowSec)
+    .run();
+  return jsonResponse({ ok: true, token: rawToken, token_id: id, label: row.label }, "no-store", 200);
+}
+
+/** Revokes the calling device token and deletes its associated Web Push subscriptions. */
+export async function handleMobileUnpair(
+  request: Request,
+  env: PushEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, "no-store", 405);
+  }
+  if (!env.DB) {
+    return jsonResponse({ ok: false, error: "db_not_configured" }, "no-store", 503);
+  }
+  const caller = await verifyApiToken(request, env, ctx);
+  if (!caller) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, "no-store", 401);
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  await Promise.all([
+    env.DB.prepare("UPDATE api_tokens SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL")
+      .bind(nowSec, caller.tokenId)
+      .run(),
+    env.DB.prepare("DELETE FROM push_subscriptions WHERE token_id = ?1")
+      .bind(caller.tokenId)
+      .run(),
+  ]);
+  return jsonResponse({ ok: true }, "no-store", 200);
 }
 
 export function handleMobileSw(): Response {

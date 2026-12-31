@@ -20,3 +20,8 @@ All build artifacts, staged Bloodshot workspace, and rendered media stay inside
 ./scripts/film.sh catalog <query> [flags...]         # Search Bloodshot APIs via tools.catalog
 ./scripts/film.sh example <name> [args...]           # Build & run a built-in Bloodshot example
 ```
+
+## File Size Policy
+
+- All multi-file Bloodshot modules under `vein_film/src/*.blood` obey the repository `<= 800`-line limit (enforced by `vein-tool guards`).
+- Standalone Baku scene scripts under `vein_film/baku/*.blood` (e.g. `vein_wall.blood`, executed directly via `ba run <file>`) are intentionally kept as single-file scripts and exempted from the `<= 800`-line rule.

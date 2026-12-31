@@ -363,7 +363,7 @@ priv fn has_cross_build_glove_mods(present_stats: [str]) -> bool {
         || vein_core.str_slice_contains(present_stats, "explicit.stat_1754445556")
 }
 
-priv struct AntiPatternCtx {
+priv struct AntiPatternContext {
     pub class_low: str
     pub base_type: str
     pub ilvl: u32
@@ -371,7 +371,7 @@ priv struct AntiPatternCtx {
     pub has_ilvl_warning: bool
 }
 
-priv fn is_ilvl_breakpoint_warning(ctx: AntiPatternCtx) -> bool {
+priv fn is_ilvl_breakpoint_warning(ctx: AntiPatternContext) -> bool {
     if ctx.has_ilvl_warning || !ctx.has_matched_recipes {
         return false
     }
@@ -387,7 +387,7 @@ priv fn is_modifiable_rarity(rarity: Option<vein_core.Rarity>) -> bool {
 priv fn anti_pattern_matches(
     ap: vein_core.AntiPatternRule,
     check: ActiveCheck,
-    ctx: AntiPatternCtx,
+    ctx: AntiPatternContext,
     present_stats: [str],
 ) -> bool {
     if ap.item_class != "" && vein_core.ascii_lower_str(ap.item_class) != ctx.class_low {
@@ -429,7 +429,7 @@ priv fn evaluate_anti_patterns(
         .Some(sig) => sig.detail.contains("iLvl")
         .None => false
     }
-    let ctx = AntiPatternCtx {
+    let ctx = AntiPatternContext {
         class_low: vein_core.ascii_lower_str(canon_class)
         base_type: check.item.base_type.clone() ?? ""
         ilvl: check.item.item_level ?? 0u32

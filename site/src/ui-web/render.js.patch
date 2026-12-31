@@ -1,0 +1,56 @@
+--- a/render.js
++++ b/render.js
+@@ -6,13 +6,20 @@
+ const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+ 
+ const FACES = {
+-  [FACE.regular]: '400 {s}px system-ui,sans-serif',
+-  [FACE.medium]: '500 {s}px system-ui,sans-serif',
+-  [FACE.semibold]: '600 {s}px system-ui,sans-serif',
+-  [FACE.bold]: '700 {s}px system-ui,sans-serif',
++  [FACE.regular]: '400 {s}px Inter,system-ui,sans-serif',
++  [FACE.medium]: '500 {s}px Inter,system-ui,sans-serif',
++  [FACE.semibold]: '600 {s}px Inter,system-ui,sans-serif',
++  [FACE.bold]: '700 {s}px Inter,system-ui,sans-serif',
+   [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+-  [FACE.light]: '300 {s}px system-ui,sans-serif',
++  [FACE.light]: '300 {s}px Inter,system-ui,sans-serif',
+   [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
++  16: '400 {s}px Inter,system-ui,sans-serif',
++  17: '500 {s}px Inter,system-ui,sans-serif',
++  18: '600 {s}px Inter,system-ui,sans-serif',
++  19: '700 {s}px Inter,system-ui,sans-serif',
++  20: '300 {s}px Inter,system-ui,sans-serif',
++  21: 'italic 400 {s}px Inter,system-ui,sans-serif',
++  22: 'italic 700 {s}px Inter,system-ui,sans-serif',
+ }
+ 
+ export const load = async path => {
+@@ -1268,7 +1275,7 @@
+       endExceeds(bounds[0], bounds[2], x, w) || endExceeds(bounds[1], bounds[3], y, h)
+     ) {
+       ink.beginPath()
+-      ink.rect(x, y, w, h)
++      ink.rect(x - 0.5, y, w + 1, h)
+       ink.clip()
+     }
+     ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+@@ -1276,12 +1283,16 @@
+     ink.fillStyle = fill
+     const tx = x + (align & 3) * w / 2
+     const cy = Math.round((y + h / 2) * scale) / scale
++    const measured = w > 0 ? ink.measureText(text).width : 0
++    const fitW = measured > w && measured <= w * 1.55 ? w : undefined
+     if (scaleY !== 1) {
+       ink.translate(0, cy)
+       ink.scale(1, scaleY)
+-      ink.fillText(text, tx, 0)
++      if (fitW !== undefined) ink.fillText(text, tx, 0, fitW)
++      else ink.fillText(text, tx, 0)
+     } else {
+-      ink.fillText(text, tx, cy)
++      if (fitW !== undefined) ink.fillText(text, tx, cy, fitW)
++      else ink.fillText(text, tx, cy)
+     }
+   } finally {
+     ink.restore()

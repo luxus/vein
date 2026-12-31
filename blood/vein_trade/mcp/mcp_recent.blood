@@ -136,6 +136,59 @@ pub fn mcp_recent_checks_query_db(
     }))
 }
 
+priv fn mcp_allowed_db_roots() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    if std.sys.Env.var("VEIN_STASH_DB") is .Some(env_db) && !env_db.trim().is_empty() {
+        out.push(env_db.trim().clone())
+    }
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var("APPDATA") is .Some(appdata) && !appdata.trim().is_empty() {
+            out.push(std.path.join(appdata.trim(), "vein"))
+        }
+    } else if mcp_state_dir() is .Some(base) {
+        out.push(base)
+    }
+    out
+}
+
+/// Reads persisted price-check history restricted to `allowed_roots`, redacting full host paths.
+pub fn mcp_get_recent_checks_in_roots(
+    league: str,
+    search: str,
+    rarity: str,
+    limit: u64,
+    include_raw_text: bool,
+    db_path_override: str,
+    default_db_path: Option<str>,
+    allowed_roots: [str],
+) -> Result<str, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let trimmed_override = db_path_override.trim()
+    let path = if !trimmed_override.is_empty() {
+        if !mcp_path_within_roots(trimmed_override, allowed_roots) {
+            return .Err("db_path is outside allowed Vein state directory")
+        }
+        trimmed_override.clone()
+    } else {
+        (default_db_path ?? return .Err("could not resolve stash.sqlite path")).clone()
+    }
+    let display_db = mcp_basename_view(path).to_owned()
+    if !mcp_is_file(path) {
+        return .Ok(empty_recent_response(
+            display_db,
+            "No stash.sqlite database found yet; price-check an item in Vein first.",
+        ))
+    }
+    let query_res: Result<Result<str, str>, sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            mcp_recent_checks_query_db(league, search, rarity, limit, include_raw_text, display_db)
+        }
+    }
+    match query_res {
+        .Ok(inner) => inner
+        .Err(err) => .Err("failed opening stash.sqlite: ${std.text.show(err)}")
+    }
+}
+
 /// Reads persisted price-check history from `stash.sqlite` without creating or modifying the database.
 pub fn mcp_get_recent_checks_text(
     league: str,
@@ -145,25 +198,15 @@ pub fn mcp_get_recent_checks_text(
     include_raw_text: bool,
     db_path_override: str,
 ) -> Result<str, str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
-    let trimmed_override = db_path_override.trim()
-    let path = if !trimmed_override.is_empty() {
-        trimmed_override.clone()
-    } else {
-        mcp_default_stash_db_path() ?? return .Err("could not resolve stash.sqlite path")
-    }
-    if !mcp_is_file(path) {
-        return .Ok(empty_recent_response(
-            path,
-            "No stash.sqlite database found yet; price-check an item in Vein first.",
-        ))
-    }
-    let query_res: Result<Result<str, str>, sql.Error> = try {
-        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
-            mcp_recent_checks_query_db(league, search, rarity, limit, include_raw_text, path)
-        }
-    }
-    match query_res {
-        .Ok(inner) => inner
-        .Err(err) => .Err("failed opening stash.sqlite: ${std.text.show(err)}")
-    }
+    let allowed = mcp_allowed_db_roots()
+    mcp_get_recent_checks_in_roots(
+        league,
+        search,
+        rarity,
+        limit,
+        include_raw_text,
+        db_path_override,
+        mcp_default_stash_db_path(),
+        allowed.view_of(),
+    )
 }

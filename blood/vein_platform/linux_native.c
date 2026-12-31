@@ -629,8 +629,13 @@ int32_t vein_platform_linux_apply_update_and_restart(const char *staged_path, co
         if (!copy_ok) break;
     }
     close(src_fd);
-    if (copy_ok && fsync(dst_fd) != 0) {
-        copy_ok = 0;
+    if (copy_ok) {
+        while (fsync(dst_fd) != 0) {
+            if (errno != EINTR) {
+                copy_ok = 0;
+                break;
+            }
+        }
     }
     if (close(dst_fd) != 0) {
         copy_ok = 0;
@@ -642,6 +647,28 @@ int32_t vein_platform_linux_apply_update_and_restart(const char *staged_path, co
     if (rename(tmp_path, target_path) != 0) {
         (void)unlink(tmp_path);
         return -1;
+    }
+    {
+        char parent_buf[4096];
+        size_t tlen = strlen(target_path);
+        if (tlen > 0 && tlen < sizeof(parent_buf)) {
+            memcpy(parent_buf, target_path, tlen + 1);
+            char *slash = strrchr(parent_buf, '/');
+            if (!slash) {
+                parent_buf[0] = '.';
+                parent_buf[1] = '\0';
+            } else if (slash == parent_buf) {
+                parent_buf[1] = '\0';
+            } else {
+                *slash = '\0';
+            }
+            int dir_fd = open(parent_buf, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (dir_fd >= 0) {
+                while (fsync(dir_fd) != 0 && errno == EINTR) {
+                }
+                close(dir_fd);
+            }
+        }
     }
     (void)unlink(staged_path);
     pid_t pid = fork();

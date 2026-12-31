@@ -1,0 +1,110 @@
+namespace vein_tool
+
+/// Enforces the `<= 800`-line limit on multi-file Bloodshot modules under `vein_film/src/`.
+/// Standalone single-file Baku scripts under `vein_film/baku/` are documented as exempt.
+pub fn check_vein_film_src_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let src_dir = join_path(root, "vein_film/src")
+    if !is_dir(src_dir) {
+        return errors
+    }
+    let blood_ext: [str; 1] = [".blood"]
+    let no_skip: [str; 0] = []
+    let files: Vec<str> = []
+    collect_files_rec_exts(src_dir, blood_ext, no_skip, mut files)
+    for path in files {
+        let text = read_text_opt(path) ?? continue
+        let line_count = count_lines(text)
+        if line_count > FILE_SIZE_LIMIT {
+            let rel = std.path.relative(root, path)
+            errors.push("$rel: $line_count lines exceeds limit $FILE_SIZE_LIMIT")
+        }
+    }
+    errors
+}
+
+/// Verifies `site/src/ui-web/host.js` stays byte-identical to `blood/vendor/ui/web/js/host.js`
+/// and that `site/src/ui-web/render.js.patch` is present and non-empty.
+pub fn check_ui_web_sync(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let vendor_host = join_path(root, "blood/vendor/ui/web/js/host.js")
+    let site_host = join_path(root, "site/src/ui-web/host.js")
+    if is_file(vendor_host) && is_file(site_host) {
+        let v_bytes = read_text_opt(vendor_host) ?? ""
+        let s_bytes = read_text_opt(site_host) ?? ""
+        if v_bytes != s_bytes {
+            errors.push("site/src/ui-web/host.js drifted from blood/vendor/ui/web/js/host.js")
+        }
+        let patch_path = join_path(root, "site/src/ui-web/render.js.patch")
+        if !is_file(patch_path) {
+            errors.push("site/src/ui-web/render.js.patch is missing")
+        } else {
+            let patch_text = read_text_opt(patch_path) ?? ""
+            if patch_text.trim().is_empty() {
+                errors.push("site/src/ui-web/render.js.patch is empty")
+            }
+        }
+    }
+    errors
+}
+
+priv fn extract_uses_action_ref(line: str) -> Option<str> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() || trimmed.starts_with("#") {
+        return .None
+    }
+    let after = if trimmed.starts_with("uses:") {
+        let v: view str = trimmed[5..trimmed.len()]
+        v.trim()
+    } else if trimmed.starts_with("- uses:") {
+        let v: view str = trimmed[7..trimmed.len()]
+        v.trim()
+    } else {
+        return .None
+    }
+    let unquoted = after.replace("\"", "").replace("'", "")
+    let spec = if (try unquoted.find("#")) is .Ok(hp) {
+        let v: view str = unquoted[0..hp]
+        v.trim()
+    } else {
+        unquoted.trim()
+    }
+    if spec.is_empty() || spec.starts_with("./") || spec.starts_with("docker://") {
+        return .None
+    }
+    .Some(spec.clone())
+}
+
+/// Scans `.github/workflows/*.yml` and verifies every external `uses:` action is pinned to a 40-hex commit SHA.
+pub fn check_workflow_action_pins(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let wf_dir = join_path(root, ".github/workflows")
+    if !is_dir(wf_dir) {
+        return errors
+    }
+    let exts: [str; 2] = [".yml", ".yaml"]
+    let no_skip: [str; 0] = []
+    let files: Vec<str> = []
+    collect_files_rec_exts(wf_dir, exts, no_skip, mut files)
+    for path in files {
+        let text = read_text_opt(path) ?? continue
+        let lines = text.lines()
+        let rel = std.path.relative(root, path)
+        for i in 0..lines.len() {
+            let .Some(spec) = extract_uses_action_ref(lines[i]) else { continue }
+            let at_pos = match (try spec.rfind("@")) {
+                .Ok(p) => p
+                .Err(_) => {
+                    errors.push("$rel:${i + 1}: unpinned action '$spec' (missing @<sha>)")
+                    continue
+                }
+            }
+            let ref_part: view str = spec[(at_pos + 1)..spec.len()]
+            let ref_str = ref_part.to_owned()
+            if !is_hex40(ref_str) {
+                errors.push("$rel:${i + 1}: action '$spec' is not pinned to a 40-char lowercase commit SHA")
+            }
+        }
+    }
+    errors
+}

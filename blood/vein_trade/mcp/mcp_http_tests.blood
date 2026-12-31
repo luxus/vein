@@ -23,8 +23,9 @@ priv fn mcp_http_dispatch_core(
     auth_header: Option<str>,
     body: [u8],
     auth_token: Option<str>,
+    require_auth: bool,
 ) -> http.Response needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
-    let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token) {
+    let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token, require_auth) {
         .Ok(s) => s
         .Err(resp) => return resp
     }
@@ -36,27 +37,27 @@ priv fn mcp_http_dispatch_core(
 
 test "mcp_http_dispatch_core handles health, initialize negotiation, ping, tools, and notifications" {
     provide { std.sys.Host } {
-        let health = mcp_http_dispatch_core(MCP_ROUTE_HEALTH, 200u16, "", .None, .None, b"", .None)
+        let health = mcp_http_dispatch_core(MCP_ROUTE_HEALTH, 200u16, "", .None, .None, b"", .None, false)
         assert health.status == 200u16
-        assert health.body is .Text(t) && t.contains("vein-mcp") && t.contains("streamable-http") && t.contains("\"tools\":9")
+        assert health.body is .Text(t) && t.contains("vein-mcp") && t.contains("streamable-http") && t.contains("\"tools\":11")
 
         let init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}"
-        let init_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, init_req, .None)
+        let init_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, init_req, .None, false)
         assert init_resp.status == 200u16
         assert init_resp.body is .Text(t) && t.contains("2025-03-26") && t.contains("vein-mcp")
 
         let notif_req = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
-        let notif_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, notif_req, .None)
+        let notif_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, notif_req, .None, false)
         assert notif_resp.status == 202u16
         assert notif_resp.body is .Empty
 
         let ping_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
-        let ping_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, .None)
+        let ping_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, .None, false)
         assert ping_resp.status == 200u16
         assert ping_resp.body is .Text(t) && t.contains("\"result\":{}")
 
         let list_req = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}"
-        let list_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, list_req, .None)
+        let list_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, list_req, .None, false)
         assert list_resp.status == 200u16
         assert list_resp.body is .Text(t) && t.contains("get_recent_checks") && t.contains("list_build_guides")
     }
@@ -64,29 +65,45 @@ test "mcp_http_dispatch_core handles health, initialize negotiation, ping, tools
 
 test "mcp_http_dispatch_core enforces Origin, Bearer auth, 405, and payload cap" {
     provide { std.sys.Host } {
-        let get_resp = mcp_http_dispatch_core(MCP_ROUTE_GET_MCP, 200u16, "", .None, .None, b"", .None)
+        let get_resp = mcp_http_dispatch_core(MCP_ROUTE_GET_MCP, 200u16, "", .None, .None, b"", .None, false)
         assert get_resp.status == 405u16
         assert get_resp.header("Allow") == .Some("POST, DELETE")
 
         let ping_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
-        let origin_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .Some("https://evil.example"), .None, ping_req, .None)
+        let origin_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .Some("https://evil.example"), .None, ping_req, .None, false)
         assert origin_resp.status == 403u16
 
         let tok: Option<str> = .Some("secret_tok_123")
-        let unauth_missing = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, tok)
+        let unauth_missing = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, tok, false)
         assert unauth_missing.status == 401u16
         assert unauth_missing.header("WWW-Authenticate") == .Some("Bearer")
 
-        let unauth_wrong = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .Some("Bearer wrong"), ping_req, tok)
+        let unauth_non_loopback = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, .None, true)
+        assert unauth_non_loopback.status == 401u16
+        let unauth_blank_tok = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, ping_req, .Some("   "), true)
+        assert unauth_blank_tok.status == 401u16
+
+        let unauth_wrong = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .Some("Bearer wrong"), ping_req, tok, false)
         assert unauth_wrong.status == 401u16
 
-        let authed = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .Some("Bearer secret_tok_123"), ping_req, tok)
+        let authed = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .Some("Bearer secret_tok_123"), ping_req, tok, true)
         assert authed.status == 200u16
 
         let huge = Vec.filled(MCP_MAX_LINE_BYTES + 1u64, 'a')
-        let too_large = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, huge.view_of(), .None)
+        let too_large = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, huge.view_of(), .None, false)
         assert too_large.status == 413u16
     }
+}
+
+test "validate_mcp_server_auth fails closed on non-loopback binds without token" {
+    assert !mcp_bind_requires_auth("loopback")
+    assert mcp_bind_requires_auth("tailscale")
+    assert mcp_bind_requires_auth("all")
+    assert validate_mcp_server_auth("loopback", .None).is_ok()
+    assert validate_mcp_server_auth("tailscale", .None).is_err()
+    assert validate_mcp_server_auth("tailscale", .Some("   ")).is_err()
+    assert validate_mcp_server_auth("all", .None).is_err()
+    assert validate_mcp_server_auth("all", .Some("vein_mcp_valid")).is_ok()
 }
 
 test "generate_mcp_auth_token and format_mcp_opencode_snippet produce valid output" {

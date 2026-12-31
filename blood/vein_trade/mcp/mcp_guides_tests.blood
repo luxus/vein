@@ -44,7 +44,7 @@ test "parse_build_guide_json parses local .build and OnlineBuildPlans formats" {
     assert online_g.skills[0].name == "Frost Bomb"
 }
 
-test "handle_mcp_request_line discovers local and cached PoE 2 build guides and handles lossy UTF-8" {
+test "mcp guide scanners enforce allowlisted roots, handle lossy UTF-8, and redact full paths" {
     provide { std.sys.Host } {
         match (try std.r#test.TempDir.with_prefix("vein-mcp-guides-")) {
             .Ok(dir) => {
@@ -61,22 +61,27 @@ test "handle_mcp_request_line discovers local and cached PoE 2 build guides and 
                 bad_bytes.push_str("\",\"lastUpdate\":\"2026-12-20T10:00:00Z\",\"content\":{\"author\":\"CacheAuthor\",\"ascendancy\":\"Witch1\",\"inventory_slots\":[{\"inventory_id\":\"Helm1\",\"unique_name\":\"Thrillsteel\"}],\"skills\":[],\"passives\":[]}}}")
                 assert (try std.sys.Fs.write(std.path.join(online_dir, "cached.json"), std.bytes.Bytes.into_vec(move bad_bytes))).is_ok()
 
-                let list_req = "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"list_build_guides\",\"arguments\":{\"guides_dir\":${mcp_json_escape(dir.path())}}}}"
-                let list_reply = handle_mcp_request_line(list_req)
-                assert list_reply is .Some(s)
+                let denied_req = "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"tools/call\",\"params\":{\"name\":\"get_build_guide\",\"arguments\":{\"guide\":\"Endgame Spark\",\"guides_dir\":${mcp_json_escape(dir.path())}}}}"
+                let denied_reply = handle_mcp_request_line(denied_req)
+                assert denied_reply is .Some(s) && s.contains("\"isError\":true") && s.contains("outside allowed roots")
+
+                let roots: [str; 1] = [dir.path()]
+                let list_res = mcp_list_build_guides_in_roots(dir.path(), "", roots)
+                assert list_res is .Ok(s)
                     && s.contains("Endgame Spark Guide")
                     && s.contains("local_build")
                     && s.contains("online_cache")
                     && s.contains("TRUNC1")
+                    && !s.contains(dir.path())
 
-                let get_req = "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"get_build_guide\",\"arguments\":{\"guide\":\"Endgame Spark\",\"slot\":\"weapon\",\"level\":77,\"include_passives\":false,\"guides_dir\":${mcp_json_escape(dir.path())}}}}"
-                let get_reply = handle_mcp_request_line(get_req)
-                assert get_reply is .Some(s)
+                let get_res = mcp_get_build_guide_in_roots("Endgame Spark", "weapon", .Some(77u64), false, dir.path(), roots)
+                assert get_res is .Ok(s)
                     && s.contains("Chiming Staff")
                     && !s.contains("Starter Wand")
                     && !s.contains("Gold Ring Unique")
                     && !s.contains("High Level")
                     && !s.contains("node_a")
+                    && !s.contains(dir.path())
 
                 (try std.r#test.TempDir.close(move dir)).ok() ?? ()
             }

@@ -7,10 +7,10 @@ namespace bloodshot.vein_legend
 
 // ── Public Rig Handle ───────────────────────────────────────────────────────────────────────────
 
-priv const ARM_BEAD_COUNT: u64 = 44u64
-priv const ROOT_BEAD_COUNT: u64 = 16u64
-priv const BRANCH_COUNT: u64 = 12u64
-priv const BRANCH_BEAD_COUNT: u64 = 22u64
+const ARM_BEAD_COUNT: u64 = 44u64
+const ROOT_BEAD_COUNT: u64 = 16u64
+const BRANCH_COUNT: u64 = 12u64
+const BRANCH_BEAD_COUNT: u64 = 22u64
 
 @derive(Copy)
 pub struct MonolithRig {
@@ -31,50 +31,50 @@ pub struct MonolithRig {
 
 // ── Math & Easing Helpers ───────────────────────────────────────────────────────────────────────
 
-priv fn mv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+fn mv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 
-priv fn mclamp(x: f32, lo: f32, hi: f32) -> f32 {
+fn mclamp(x: f32, lo: f32, hi: f32) -> f32 {
     if !(x > lo) { lo } else if x > hi { hi } else { x }
 }
 
-priv fn mclamp01(x: f32) -> f32 { mclamp(x, 0.0, 1.0) }
+fn mclamp01(x: f32) -> f32 { mclamp(x, 0.0, 1.0) }
 
 priv fn mabs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
 
 priv fn msmax(a: f32, b: f32, k: f32) -> f32 { bloodshot.sdf_smax_quad(a, b, k) }
 
-priv fn mlerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn mlerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
-priv fn mlerp3(a: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 {
+fn mlerp3(a: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 {
     mv(mlerp(a.x, b.x, t), mlerp(a.y, b.y, t), mlerp(a.z, b.z, t))
 }
 
-priv fn ramp01(t: f32, start: f32, end: f32) -> f32 {
+fn ramp01(t: f32, start: f32, end: f32) -> f32 {
     if end <= start { return if t >= end { 1.0 } else { 0.0 } }
     mclamp01((t - start) / (end - start))
 }
 
-priv fn hermite01(x: f32) -> f32 {
+fn hermite01(x: f32) -> f32 {
     let t = mclamp01(x)
     t * t * (3.0 - 2.0 * t)
 }
 
-priv fn ease_bez(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+fn ease_bez(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     bloodshot.ease_at(bloodshot.Ease.Bezier { x1, y1, x2, y2 }, mclamp01(u))
 }
 
-priv fn ease_expo_out(u: f32) -> f32 {
+fn ease_expo_out(u: f32) -> f32 {
     bloodshot.ease_at(bloodshot.Ease.ExpoOut, mclamp01(u))
 }
 
-priv fn ease_quint_out(u: f32) -> f32 {
+fn ease_quint_out(u: f32) -> f32 {
     bloodshot.ease_at(bloodshot.Ease.QuintOut, mclamp01(u))
 }
 
 // ── Iconic V-Fissure Polylines (ordered TOP s=0.0 -> APEX s=1.0 for downward liquid flow) ───────
 
 // Left V arm ordered from upper-left rim (s = 0.0, y = 2.38) down to V-apex (s = 1.0, y = 0.44).
-priv fn left_arm_pts() -> [bloodshot.CrackPoint; 8] {
+fn left_arm_pts() -> [bloodshot.CrackPoint; 8] {
     [
         bloodshot.CrackPoint { u: -0.76, v: 2.38, width: 0.032 },
         bloodshot.CrackPoint { u: -0.63, v: 2.06, width: 0.058 },
@@ -88,7 +88,7 @@ priv fn left_arm_pts() -> [bloodshot.CrackPoint; 8] {
 }
 
 // Right V arm ordered from upper-right rim (s = 0.0, y = 2.36) down to V-apex (s = 1.0, y = 0.44).
-priv fn right_arm_pts() -> [bloodshot.CrackPoint; 8] {
+fn right_arm_pts() -> [bloodshot.CrackPoint; 8] {
     [
         bloodshot.CrackPoint { u:  0.75, v: 2.36, width: 0.032 },
         bloodshot.CrackPoint { u:  0.62, v: 2.04, width: 0.058 },
@@ -102,7 +102,7 @@ priv fn right_arm_pts() -> [bloodshot.CrackPoint; 8] {
 }
 
 // Root channel ordered from V-apex (y = 0.52) straight down into the obsidian mirror pool (y = 0.04).
-priv fn root_pts() -> [bloodshot.CrackPoint; 4] {
+fn root_pts() -> [bloodshot.CrackPoint; 4] {
     [
         bloodshot.CrackPoint { u:  0.00, v: 0.52, width: 0.088 },
         bloodshot.CrackPoint { u: -0.01, v: 0.34, width: 0.070 },
@@ -113,7 +113,7 @@ priv fn root_pts() -> [bloodshot.CrackPoint; 4] {
 
 // 12 organic branching side veins: 6 primary capillaries (0..5) + 6 tapering secondary
 // and anastomosing veins (6..11) whispering downward into basalt cracks.
-priv fn branch_pts(idx: u64) -> [bloodshot.CrackPoint; 4] {
+fn branch_pts(idx: u64) -> [bloodshot.CrackPoint; 4] {
     match idx {
         0u64 => [
             bloodshot.CrackPoint { u: -0.58, v: 1.92, width: 0.020 },
@@ -194,7 +194,7 @@ priv fn branch_pts(idx: u64) -> [bloodshot.CrackPoint; 4] {
 }
 
 // Staggered branch start times synced to the downward main arm flow (1.60s -> 3.85s).
-priv fn branch_start_time(idx: u64) -> f32 {
+fn branch_start_time(idx: u64) -> f32 {
     match idx {
         0u64 => 1.60
         3u64 => 1.66
@@ -228,10 +228,10 @@ priv fn crack_width_mod(u: f32, v: f32) -> f32 {
 // ── Continuous Wet Dark Obsidian Cliff Wall SDF Field ───────────────────────────────────────────
 
 priv const WALL_FRONT_BASE: f32 = 0.24
-priv const BACK_WALL_FRONT_Z: f32 = 0.14
+const BACK_WALL_FRONT_Z: f32 = 0.14
 
 @derive(Copy)
-priv struct WallShell {
+struct WallShell {
     seed: u32
 }
 
@@ -376,7 +376,7 @@ priv fn sample_polyline_at(pts: [bloodshot.CrackPoint], s_global: f32) -> (f32, 
     (mlerp(a.u, b.u, frac), mlerp(a.v, b.v, frac), mlerp(a.width, b.width, frac))
 }
 
-priv fn sample_channel(
+fn sample_channel(
     shell: WallShell,
     pts: [bloodshot.CrackPoint],
     s_global: f32,
@@ -530,447 +530,3 @@ pub fn build_monolith_geometry(mut g: bloodshot.Geometry3D) -> MonolithRig fails
     }
 }
 
-// ── Shared Materials ────────────────────────────────────────────────────────────────────────────
-
-priv fn obsidian_mat(rig: MonolithRig) -> bloodshot.Material3D {
-    bloodshot.Material3D {
-        albedo: mv(0.58, 0.60, 0.68)
-        albedo_map: rig.stone_albedo
-        normal_map: rig.stone_normal
-        normal_strength: 1.28
-        roughness: 1.0
-        roughness_map: rig.stone_rough
-        base_ior: 1.56
-        clearcoat: 0.62
-        coat_roughness: 0.16
-        coat_ior: 1.52
-    }
-}
-
-// Pure wet glossy dielectric arterial blood (emission = 0 so Bloodshot path-traces full 3D curvature & clearcoat!).
-priv fn blood_mat(glow: f32) -> bloodshot.Material3D {
-    let r = mclamp(0.32 * (0.85 + 0.25 * glow), 0.14, 0.52)
-    bloodshot.Material3D {
-        albedo: mv(r, 0.002, 0.005)
-        roughness: 0.05
-        base_ior: 1.40
-        clearcoat: 1.0
-        coat_roughness: 0.02
-        coat_ior: 1.44
-        emission: mv(0.0, 0.0, 0.0)
-    }
-}
-
-// ── Top-to-Bottom Liquid Flow Timing Helpers ────────────────────────────────────────────────────
-
-// Gravity-accelerating downward head position along left & right V arms (0.15s -> 2.25s).
-priv fn act1_arm_head_s(t_s: f32) -> f32 {
-    if t_s <= 0.15 { return 0.0 }
-    ease_bez(ramp01(t_s, 0.15, 2.25), 0.46, 0.0, 0.24, 1.0)
-}
-
-// Root channel downward flow from V-apex into wet mirror pool (2.15s -> 2.95s).
-priv fn act1_root_head_s(t_s: f32) -> f32 {
-    if t_s <= 2.15 { return 0.0 }
-    ease_bez(ramp01(t_s, 2.15, 2.95), 0.40, 0.0, 0.22, 1.0)
-}
-
-// Smooth deep-crimson arterial sheen rippling downward along the veins (WCAG flash-safe).
-priv fn vein_glow_at(t_s: f32, s: f32, base_glow: f32, act5: bool) -> f32 {
-    if act5 {
-        let wave = cardiac_pulse(t_s - s * 0.22)
-        return base_glow * (0.94 + 0.24 * wave)
-    }
-    let wave = cardiac_pulse(t_s - s * 0.22)
-    let beat8 = ease_expo_out(ramp01(t_s, 3.96, 4.28)) * (1.0 - 0.35 * ramp01(t_s, 4.28, 5.00))
-    base_glow * (0.92 + 0.24 * wave + 0.16 * beat8)
-}
-
-priv fn bead_transform(pos: bloodshot.V3, angle_z: f32, rx: f32, ry: f32, rz: f32) -> bloodshot.Transform3D {
-    bloodshot.Transform3D.at(pos)
-        .rotated_about(mv(0.0, 0.0, 1.0), angle_z)
-        .scaled(rx, ry, rz)
-}
-
-priv fn emit_liquid_stream(
-    rig: MonolithRig,
-    shell: WallShell,
-    mut s: bloodshot.Scene3D,
-    pts: [bloodshot.CrackPoint],
-    count: u64,
-    head_s: f32,
-    t_open: f32,
-    t_close: f32,
-    head_s_close: f32,
-    recess: f32,
-    width_scale: f32,
-    elong: f32,
-    base_glow: f32,
-    act5: bool
-) {
-    if !act5 && head_s <= 0.004 { return }
-
-    // Overlapping elongated glossy blood beads forming a seamless liquid ribbon inside the groove,
-    // with +30% visible radial vessel dilation synced to the unified cardiac `lub` pulse.
-    for i in 0..count {
-        let sf = (i.to_f32() + 0.5) / count.to_f32()
-        let fill = if act5 { 1.0 } else { hermite01((head_s - sf) / 0.12) }
-        if fill <= 0.015 { continue }
-
-        let (pos, w, angle_z) = sample_channel(shell, pts, sf, recess)
-        let rad = w * width_scale * (0.25 + 0.75 * fill)
-        let dilation = 1.0 + 0.30 * cardiac_pulse(t_open - sf * 0.14)
-        let glow = vein_glow_at(t_open, sf, base_glow, act5)
-        // Radial dilation expands X/Z cross-section on `lub` while keeping along-flow elongation continuous.
-        let xf = bead_transform(pos, angle_z, rad * dilation * 0.72, rad * elong, rad * dilation * 0.68)
-        s.instance(rig.blood_bead, xf, blood_mat(glow))
-    }
-
-    // Plumper glossy teardrop meniscus riding smoothly at the advancing liquid tip during Act 1.
-    if !act5 && head_s > 0.01 && head_s < 0.99 {
-        let (p0, w0, a0) = sample_channel(shell, pts, head_s, recess - 0.008)
-        let (p1, w1, a1) = sample_channel(shell, pts, head_s_close, recess - 0.008)
-        let tip_fade = hermite01(head_s / 0.08) * (1.0 - hermite01((head_s - 0.90) / 0.09))
-        let mr0 = w0 * width_scale * 0.78 * tip_fade
-        let mr1 = w1 * width_scale * 0.78 * tip_fade
-        if mr0 > 0.003 {
-            let x0 = bead_transform(p0, a0, mr0, mr0 * 1.48, mr0 * 0.85)
-            let x1 = bead_transform(p1, a1, mr1, mr1 * 1.48, mr1 * 0.85)
-            let mglow = vein_glow_at(t_open, head_s, base_glow * 1.12, false)
-            s.moving_instance(rig.blood_drop, x0, x1, blood_mat(mglow))
-        }
-    }
-}
-
-priv fn falling_drop_pose(t_s: f32, release_t: f32, x_off: f32, z_drop: f32, scale: f32) -> (bloodshot.Transform3D, bool) {
-    let dt = t_s - release_t
-    if dt <= 0.0 { return (bloodshot.Transform3D.at(mv(0.0, -9.0, 0.0)), false) }
-    let y0: f32 = 0.28
-    let g_acc: f32 = 2.65
-    let y = y0 - 0.5 * g_acc * dt * dt
-    if y < -0.02 { return (bloodshot.Transform3D.at(mv(0.0, -9.0, 0.0)), false) }
-    // Vertical stretch grows naturally with falling velocity.
-    let stretch = 1.0 + 1.35 * mclamp01(dt * 1.8)
-    let r = scale * (0.026 + 0.008 * mclamp01(dt * 2.5))
-    (bloodshot.Transform3D.at(mv(x_off, y, z_drop)).scaled(r, r * stretch, r), true)
-}
-
-// ── World Geometry Emitter ──────────────────────────────────────────────────────────────────────
-
-priv fn emit_world_geometry(
-    rig: MonolithRig,
-    mut s: bloodshot.Scene3D,
-    t_open: f32,
-    t_close: f32,
-    act5: bool,
-    base_glow: f32
-) {
-    let shell = WallShell { seed: 42u32 }
-    let mono_m = obsidian_mat(rig)
-
-    // Continuous carved dark obsidian wall from f0 (zero pop-in swap, zero shards, zero confetti!).
-    s.instance(rig.wall, bloodshot.Transform3D {}, mono_m)
-    s.instance(rig.back_wall, bloodshot.Transform3D.at(mv(0.0, 4.30, BACK_WALL_FRONT_Z - 0.30)), mono_m)
-
-    let la = left_arm_pts()
-    let ra = right_arm_pts()
-    let rt = root_pts()
-
-    let arm_h0 = if act5 { 1.0 } else { act1_arm_head_s(t_open) }
-    let arm_h1 = if act5 { 1.0 } else { act1_arm_head_s(t_close) }
-    let root_h0 = if act5 { 1.0 } else { act1_root_head_s(t_open) }
-    let root_h1 = if act5 { 1.0 } else { act1_root_head_s(t_close) }
-
-    // Left & right V-arm liquid blood streams flowing smoothly from TOP (y=2.38) to APEX (y=0.44).
-    emit_liquid_stream(rig, shell, mut s, la, ARM_BEAD_COUNT, arm_h0, t_open, t_close, arm_h1, 0.040, 0.88, 1.75, base_glow, act5)
-    emit_liquid_stream(rig, shell, mut s, ra, ARM_BEAD_COUNT, arm_h0, t_open, t_close, arm_h1, 0.040, 0.88, 1.75, base_glow, act5)
-
-    // Root channel flowing straight down from V-apex into the wet obsidian pool below.
-    emit_liquid_stream(rig, shell, mut s, rt, ROOT_BEAD_COUNT, root_h0, t_open, t_close, root_h1, 0.042, 0.86, 1.75, base_glow * 1.05, act5)
-
-    // 6 capillary side veins filling downward & outward from branch points on the V.
-    for bi in 0..BRANCH_COUNT {
-        let bp = branch_pts(bi)
-        let bs = branch_start_time(bi)
-        let bh0 = if act5 { 1.0 } else { ease_bez(ramp01(t_open, bs, bs + 1.05), 0.38, 0.0, 0.24, 1.0) }
-        let bh1 = if act5 { 1.0 } else { ease_bez(ramp01(t_close, bs, bs + 1.05), 0.38, 0.0, 0.24, 1.0) }
-        emit_liquid_stream(rig, shell, mut s, bp, BRANCH_BEAD_COUNT, bh0, t_open, t_close, bh1, 0.032, 0.84, 2.25, base_glow * 0.82, act5)
-    }
-
-    // 5 staggered glossy blood teardrops falling under gravity into the dark mirror pool below.
-    let z_drop = bloodshot.sdf_project(shell, mv(0.0, 0.28, -0.10), mv(0.0, 0.0, 1.0), 0.15, 0.92, 16u32) - 0.025
-    if !act5 {
-        let rel_t: [f32; 5] = [2.42, 2.94, 3.48, 4.02, 4.52]
-        let x_offs: [f32; 5] = [0.00, -0.018, 0.014, -0.008, 0.010]
-        let sc_mul: [f32; 5] = [1.05, 0.86, 0.98, 1.12, 0.92]
-        for di in 0..5u64 {
-            let (p0, show0) = falling_drop_pose(t_open, rel_t[di], x_offs[di], z_drop, sc_mul[di])
-            if show0 {
-                let (p1, _) = falling_drop_pose(t_close, rel_t[di], x_offs[di], z_drop, sc_mul[di])
-                s.moving_instance(rig.blood_drop, p0, p1, blood_mat(base_glow * 1.15))
-            }
-        }
-    } else {
-        // Repeating slow glistening droplets in Act 5.
-        let period: f32 = 1.15
-        for di in 0..3u64 {
-            let local_t = (t_open - 19.0 + di.to_f32() * 0.38) % period
-            let local_tc = local_t + (t_close - t_open)
-            let xo = (di.to_f32() - 1.0) * 0.014
-            let (p0, show0) = falling_drop_pose(local_t, 0.08, xo, z_drop, 0.95)
-            if show0 {
-                let (p1, _) = falling_drop_pose(local_tc, 0.08, xo, z_drop, 0.95)
-                s.moving_instance(rig.blood_drop, p0, p1, blood_mat(base_glow * 1.15))
-            }
-        }
-    }
-
-    // Wet mirror obsidian floor reflecting the cool slate wall & deep crimson blood below.
-    s.instance(rig.floor, bloodshot.Transform3D.at(mv(0.0, -0.10, 0.0)), bloodshot.Material3D {
-        albedo: mv(0.76, 0.78, 0.86)
-        albedo_map: rig.floor_albedo
-        normal_map: rig.floor_normal
-        normal_strength: 0.24
-        roughness: 1.0
-        roughness_map: rig.floor_rough
-        wetness: 0.98
-        wetness_map: rig.floor_wet
-        base_ior: 1.54
-        clearcoat: 0.86
-        coat_roughness: 0.042
-    })
-}
-
-// ── Cold Obsidian Moonlight Lighting & Deep-Crimson Blood Spill ─────────────────────────────────
-
-priv fn emit_lights(
-    rig: MonolithRig,
-    mut s: bloodshot.Scene3D,
-    controls: FilmControls,
-    t_s: f32,
-    blood_power: f32,
-    rim_scale: f32,
-    act5: bool
-) {
-    let shell = WallShell { seed: 42u32 }
-    let head_s = if act5 { 1.0 } else { act1_arm_head_s(t_s) }
-    let crimson_tint = mv(1.0, 0.008, 0.018)
-
-    // Upper-left raking cool silver-slate key light catching crisp wet specular on stone & curved blood.
-    s.aimed_silk(rig.panel, bloodshot.AimedSilk {
-        position: mv(controls.key_x - 2.3, 3.85, 1.85)
-        target: mv(-0.55, 1.42, 0.20)
-        up: mv(0.0, 1.0, 0.0)
-        width: 2.8
-        height: 3.8
-        flux: mv(0.62, 0.72, 0.94).mul(84.0 * rim_scale)
-    })
-
-    // Restrained cool-slate fill from upper-right (ZERO yellow/gold/orange wash!).
-    s.aimed_silk(rig.panel, bloodshot.AimedSilk {
-        position: mv(3.35, 3.45, 2.05)
-        target: mv(0.45, 1.35, 0.20)
-        up: mv(0.0, 1.0, 0.0)
-        width: 2.6
-        height: 3.2
-        flux: mv(0.32, 0.38, 0.52).mul(38.0 * rim_scale)
-    })
-
-    // Subtle cool overhead rim kicker carving the upper basalt ridges & glossy meniscus highlights.
-    s.aimed_silk(rig.panel, bloodshot.AimedSilk {
-        position: mv(0.0, 4.35, 1.25)
-        target: mv(0.0, 1.85, 0.22)
-        up: mv(0.0, 1.0, 0.0)
-        width: 3.2
-        height: 1.4
-        flux: mv(0.55, 0.64, 0.85).mul(42.0 * rim_scale)
-    })
-
-    // Two moving deep-crimson point lights riding at the advancing left & right liquid blood tips.
-    if !act5 && t_s >= 0.16 && t_s <= 2.65 {
-        let la = left_arm_pts()
-        let ra = right_arm_pts()
-        let (lp, _, _) = sample_channel(shell, la, head_s, -0.18)
-        let (rp, _, _) = sample_channel(shell, ra, head_s, -0.18)
-        let tip_fade = 1.0 - ease_bez(ramp01(t_s, 2.15, 2.65), 0.4, 0.0, 1.0, 1.0)
-        let tip_col = crimson_tint.mul(1.75 * blood_power * tip_fade)
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: lp
-            intensity: tip_col
-            softening2: 0.06
-            specular_scale: 0.95
-        })
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: rp
-            intensity: tip_col
-            softening2: 0.06
-            specular_scale: 0.95
-        })
-    }
-
-    // Restrained steady deep-crimson glow lighting the rounded glossy blood V + dark obsidian cheeks.
-    let fill_on = if act5 { 1.0 } else { hermite01(ramp01(t_s, 1.25, 2.45)) }
-    if fill_on > 0.01 {
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: mv(0.0, 0.62, 0.58)
-            intensity: crimson_tint.mul(2.45 * blood_power * fill_on)
-            softening2: 0.12
-            specular_scale: 0.90
-        })
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: mv(-0.36, 1.48, 0.64)
-            intensity: crimson_tint.mul(1.85 * blood_power * fill_on)
-            softening2: 0.16
-            specular_scale: 0.85
-        })
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: mv(0.36, 1.46, 0.64)
-            intensity: crimson_tint.mul(1.85 * blood_power * fill_on)
-            softening2: 0.16
-            specular_scale: 0.85
-        })
-        s.point_light(rig.panel, bloodshot.PointLight3D {
-            position: mv(0.0, 0.24, 0.96)
-            intensity: crimson_tint.mul(0.55 * blood_power * fill_on)
-            softening2: 0.28
-            specular_scale: 0.45
-        })
-    }
-
-    // Subtle cool slate grazing sheen on the far-right wall in Act 5 behind the VEIN end card.
-    if act5 {
-        s.aimed_silk(rig.panel, bloodshot.AimedSilk {
-            position: mv(5.2, 3.2, 2.1)
-            target: mv(2.6, 1.4, 0.18)
-            up: mv(0.0, 1.0, 0.0)
-            width: 2.8
-            height: 3.2
-            flux: mv(0.36, 0.44, 0.64).mul(14.0 * rim_scale)
-        })
-    }
-}
-
-priv fn monolith_grade(controls: FilmControls, fade_gain: f32) -> bloodshot.gpu.CinemaGrade {
-    bloodshot.gpu.CinemaGrade {
-        log_contrast: 1.08
-        bloom_threshold: 1.55
-        bloom_intensity: controls.bloom * 0.65 * fade_gain
-        bloom_radius_px: 20.0
-        halation_intensity: 0.08 * fade_gain
-        halation_threshold: 0.95
-        star_intensity: 0.0
-        vignette: 0.30
-        grain: 0.011
-        grain_seed: 1337u32
-    }
-}
-
-// ── Act 1 Camera: Start high on upper wall, glide smoothly downward tracking blood ──────────────
-
-priv fn act1_camera(t_s: f32) -> bloodshot.Camera3D {
-    // High closer frame on the upper obsidian wall where liquid blood enters at the top.
-    let top_eye = mv(-0.42, 2.02, 3.85)
-    let top_aim = mv( 0.00, 1.92, 0.24)
-    let top_foc = mv( 0.00, 1.92, 0.30)
-
-    // Smooth downward glide tracking the flowing blood into the iconic wide V-wall hero frame.
-    let track_u = ease_bez(ramp01(t_s, 0.18, 2.85), 0.40, 0.0, 0.18, 1.0)
-    let hero_eye = mv(0.48, 1.32, 5.95)
-    let hero_aim = mv(0.00, 1.02, 0.14)
-    let hero_foc = mv(0.00, 1.08, 0.30)
-
-    // Subtle Beat 8 pressurized recoil settle.
-    let hit_u = ease_expo_out(ramp01(t_s, 3.96, 5.00))
-    let hit_settle = ease_quint_out(ramp01(t_s, 4.00, 4.90))
-    let hit_eye = mv(0.28, 1.28, 5.75)
-    let hit_aim = mv(0.00, 0.96, 0.14)
-
-    let eye = mlerp3(top_eye, hero_eye, track_u)
-    eye = mlerp3(eye, hit_eye, hit_u)
-
-    let aim = mlerp3(top_aim, hero_aim, track_u)
-    aim = mlerp3(aim, hit_aim, hit_u)
-
-    let foc_pt = mlerp3(top_foc, hero_foc, track_u)
-    let fwd = aim.sub(eye).unit()
-    let focus_dist = mclamp(foc_pt.sub(eye).dot(fwd), 0.4, 22.0)
-
-    let focal = mlerp(0.44, 0.36, track_u)
-    let fstop = mlerp(4.0, 5.6, track_u)
-
-    let cam = bloodshot.Camera3D.photograph(eye, aim, focus_dist, 0.24, focal, fstop)
-    let roll_deg = -1.2 * (1.0 - hit_settle) * ramp01(t_s, 3.95, 4.02)
-    bloodshot.Camera3D { roll_deg, ..cam }
-}
-
-// ── Act 5 Camera (19.0s .. 24.0s): V left-center, velvety dark basalt behind VEIN end card ───────
-
-priv fn act5_camera(t_s: f32) -> bloodshot.Camera3D {
-    let u = ramp01(t_s, 19.0, 24.0)
-    let drift = ease_bez(u, 0.28, 0.0, 0.42, 1.0)
-    let eye = mlerp3(mv(-1.05, 1.48, 5.95), mv(-0.78, 1.42, 5.65), drift)
-    let aim = mlerp3(mv( 1.08, 1.02, 0.12), mv( 0.98, 1.00, 0.12), drift)
-    let foc_pt = mv(0.0, 1.12, 0.30)
-    let fwd = aim.sub(eye).unit()
-    let focus_dist = mclamp(foc_pt.sub(eye).dot(fwd), 0.5, 22.0)
-    bloodshot.Camera3D.photograph(eye, aim, focus_dist, 0.24, 0.36, 5.6)
-}
-
-// ── Public Act Entry Points ─────────────────────────────────────────────────────────────────────
-
-pub fn draw_act1_monolith(
-    rig: MonolithRig,
-    controls: FilmControls,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage
-) {
-    let t = bloodshot.secs(sample.t_ns)
-    let t_close = t + stage.shutter_s
-    let base_glow = controls.fissure_glow * 1.0
-    let rim_scale = 0.88 + 0.16 * ramp01(t, 0.2, 2.5)
-
-    let open = act1_camera(t)
-    let close = act1_camera(t_close)
-    stage.scene3d.begin_shutter(open, close, bloodshot.Trace3D {
-        spp: controls.spp
-        bounces: 5u32
-        sample_key: .Some(101u64)
-        denoise_passes: 3u32
-        coverage_filter: 0.62
-        environment: mv(0.010, 0.012, 0.018)
-        exposure: 1.04
-    })
-
-    emit_world_geometry(rig, mut stage.scene3d, t, t_close, false, base_glow)
-    emit_lights(rig, mut stage.scene3d, controls, t, base_glow, rim_scale, false)
-    stage.set_cinema_grade(monolith_grade(controls, 1.0))
-}
-
-pub fn draw_act5_monolith(
-    rig: MonolithRig,
-    controls: FilmControls,
-    sample: bloodshot.Sample,
-    mut stage: bloodshot.Stage
-) {
-    let t = bloodshot.secs(sample.t_ns)
-    let t_close = t + stage.shutter_s
-    let fade_out = 1.0 - ease_bez(ramp01(t, 23.48, 23.96), 0.42, 0.0, 1.0, 1.0)
-    let base_glow = controls.fissure_glow * 1.02 * fade_out
-    let rim_scale = 1.02 * fade_out
-
-    let open = act5_camera(t)
-    let close = act5_camera(t_close)
-    stage.scene3d.begin_shutter(open, close, bloodshot.Trace3D {
-        spp: controls.spp
-        bounces: 5u32
-        sample_key: .Some(505u64)
-        denoise_passes: 3u32
-        coverage_filter: 0.62
-        environment: mv(0.009, 0.011, 0.016).mul(fade_out)
-        exposure: 1.04 * fade_out
-    })
-
-    emit_world_geometry(rig, mut stage.scene3d, t, t_close, true, base_glow)
-    emit_lights(rig, mut stage.scene3d, controls, t, base_glow, rim_scale, true)
-    stage.set_cinema_grade(monolith_grade(controls, fade_out))
-}

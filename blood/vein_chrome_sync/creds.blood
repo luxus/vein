@@ -209,8 +209,26 @@ pub fn load_credentials_private(file_path: str) -> Result<Credentials, str> need
     parse_credentials_json(text)
 }
 
+priv fn backup_existing_credentials_private(dir_path: str, file_path: str) needs { NativeFs } {
+    let prev_buf: Vec<u8> = Vec.filled(MAX_CREDENTIALS_BYTES, 0u8)
+    let rc: i32 = provide { std.mem.Arena } {
+        let cfile = (try std.ffi.CStr.from_str(file_path)).ok() ?? return
+        NativeFs.read_private(cfile, mut prev_buf.items.slice_mut(0, MAX_CREDENTIALS_BYTES))
+    }
+    if rc > 0 {
+        let bak_path = "${file_path}.bak"
+        let slice = prev_buf.view_of()[0..rc.to_u64()]
+        let _: i32 = provide { std.mem.Arena } {
+            let cdir = (try std.ffi.CStr.from_str(dir_path)).ok() ?? return
+            let cbak = (try std.ffi.CStr.from_str(bak_path)).ok() ?? return
+            NativeFs.write_atomic_private(cdir, cbak, slice)
+        }
+    }
+}
+
 pub fn save_credentials_private(dir_path: str, file_path: str, creds: Credentials) -> Result<(), str> needs { NativeFs } {
     validate_credentials(creds)?
+    backup_existing_credentials_private(dir_path, file_path)
     let body = encode_credentials_json(creds)
     let rc: i32 = provide { std.mem.Arena } {
         let cdir = (try std.ffi.CStr.from_str(dir_path)).ok() ?? return .Err("invalid state dir path")

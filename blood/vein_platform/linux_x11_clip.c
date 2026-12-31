@@ -360,7 +360,7 @@ static void send_selection_notify(xcb_connection_t *c, const xcb_selection_reque
     (void)g_xcb.flush(c);
 }
 
-static void serve_clipboard_owner(const char *display, const uint8_t *data, size_t len, int sync_wfd) {
+static void serve_clipboard_owner(const char *display, const uint8_t *data, size_t len, int sync_wfd, int32_t timeout_ms) {
     xcb_connection_t *c = g_xcb.connect(display, NULL);
     if (!c || g_xcb.connection_has_error(c)) {
         uint8_t fail = 0u;
@@ -397,14 +397,18 @@ static void serve_clipboard_owner(const char *display, const uint8_t *data, size
     xcb_atom_t target_list[3] = { targets, utf8, XCB_ATOM_STRING };
     int running = 1;
     while (running) {
-        long el = elapsed_ms(&start);
-        if (el >= 8000L) {
-            break;
+        int wait_ms = -1;
+        if (timeout_ms > 0) {
+            long el = elapsed_ms(&start);
+            if (el >= (long)timeout_ms) {
+                break;
+            }
+            wait_ms = (int)((long)timeout_ms - el);
         }
         struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
         int pr;
         do {
-            pr = poll(&pfd, 1u, (int)(8000L - el));
+            pr = poll(&pfd, 1u, wait_ms);
         } while (pr < 0 && errno == EINTR);
         if (pr <= 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
             break;
@@ -435,7 +439,7 @@ static void serve_clipboard_owner(const char *display, const uint8_t *data, size
     g_xcb.disconnect(c);
 }
 
-int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, size_t len) {
+int32_t vein_platform_x11_clip_write_timed(const char *display, const uint8_t *data, size_t len, int32_t timeout_ms) {
     if (!display || display[0] == '\0' || (len > 0 && !data) || len > XCB_MAX_CLIP_BYTES) {
         return -1;
     }
@@ -468,7 +472,7 @@ int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, s
             close(pfd[1]);
             _exit(0);
         }
-        serve_clipboard_owner(display, data, len, pfd[1]);
+        serve_clipboard_owner(display, data, len, pfd[1], timeout_ms);
         _exit(0);
     }
 
@@ -493,4 +497,8 @@ int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, s
     }
     close(pfd[0]);
     return ok == 1u ? 0 : -1;
+}
+
+int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, size_t len) {
+    return vein_platform_x11_clip_write_timed(display, data, len, 0);
 }

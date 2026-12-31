@@ -32,7 +32,10 @@ priv fn handle_sync(doc: view std.json.Value) -> str needs { std.sys.Env, Native
     } else {
         std.path.join(dir_path, "credentials.json")
     }
-    let existing = load_credentials_private(file_path).ok() ?? Credentials {}
+    let existing = match load_credentials_private(file_path) {
+        .Ok(c) => c
+        .Err(e) => return json_err("refusing to overwrite unreadable/corrupt credentials.json: $e")
+    }
     let merged = merge_credentials(existing, poesessid, cf_clearance, user_agent)
     if save_credentials_private(dir_path, file_path, merged) is .Err(e) {
         return json_err(e)
@@ -52,7 +55,7 @@ pub fn handle_message_json(raw: str) -> str needs { std.sys.Env, NativeFs, UnixI
     match msg_str(doc, "type") {
         .Some("ping") => {
             let alive = if send_daemon_command("ping") { "true" } else { "false" }
-            "{\"ok\":true,\"version\":\"0.9.7\",\"engine\":\"blood\",\"daemon_running\":$alive}"
+            "{\"ok\":true,\"version\":\"0.9.8\",\"engine\":\"blood\",\"daemon_running\":$alive}"
         }
         .Some("sync") => handle_sync(doc)
         _ => json_err("unsupported message type")

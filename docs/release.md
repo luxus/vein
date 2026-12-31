@@ -19,7 +19,7 @@ Update every active version string across:
 - `blood/vendor/ui/linux/gles_prog_cache.h` (`SGPC_APP_VER`)
 - `flake.nix`
 - `justfile` (`flatpak version="X.Y.Z":`)
-- `packaging/ai.luxus.vein.yml`
+- `packaging/ai.luxus.vein.yml.in` (template rendered with release tarball SHA-256 during release)
 - `packaging/build-flatpak.sh`
 - `packaging/build-appimage.sh`
 - `packaging/vein.iss` (`AppVersion`)

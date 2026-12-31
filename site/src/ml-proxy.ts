@@ -3,6 +3,7 @@ import {
   consumeUserQuota,
   verifyApiToken,
 } from "./auth.ts";
+import { consumeRateLimitBucket } from "./rate-limit.ts";
 import {
   getWorkerCache,
   isAllowedReportOrigin,
@@ -28,7 +29,7 @@ const PER_IP_RATE_MAX = 6;
 const GLOBAL_RATE_MAX = 26;
 const DEFAULT_RETRY_AFTER_SEC = 15;
 const MAX_RETRY_AFTER_SEC = 300;
-const USER_AGENT = "vein-site/0.9.7";
+const USER_AGENT = "vein-site/0.9.8";
 
 const LEAGUES_CACHE_KEY = "https://vein-ml-cache.internal/leagues/v1";
 const COOLDOWN_CACHE_KEY = "https://vein-ml-cache.internal/cooldown/v1";
@@ -435,6 +436,12 @@ export async function handleMlPredict(
   let nextIpState: RateWindowState | null = null;
   let nextGlobalState: RateWindowState | null = null;
 
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "unknown";
+  const ipHash = await sha256Hex(`vein-ml-ip:${ip}`);
+
   if (cache) {
     const cooldownRes = await cache.match(cooldownKey);
     if (cooldownRes) {
@@ -449,12 +456,26 @@ export async function handleMlPredict(
         // Ignore malformed cooldown cache entry.
       }
     }
+  }
 
-    const ip =
-      request.headers.get("CF-Connecting-IP") ||
-      request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-      "unknown";
-    const ipHash = await sha256Hex(`vein-ml-ip:${ip}`);
+  if (env.DB) {
+    const [ipRate, globalRate] = await Promise.all([
+      consumeRateLimitBucket(env.DB, `ml:ip:${ipHash}`, RATE_WINDOW_SEC, PER_IP_RATE_MAX),
+      consumeRateLimitBucket(env.DB, "ml:global", RATE_WINDOW_SEC, GLOBAL_RATE_MAX),
+    ]);
+    if (!ipRate.allowed) {
+      return jsonWithRetryAfter(
+        { ok: false, error: "rate_limited", retry_after_secs: ipRate.retryAfterSec },
+        ipRate.retryAfterSec,
+      );
+    }
+    if (!globalRate.allowed) {
+      return jsonWithRetryAfter(
+        { ok: false, error: "rate_limited", retry_after_secs: globalRate.retryAfterSec },
+        globalRate.retryAfterSec,
+      );
+    }
+  } else if (cache) {
     ipRateKey = new Request(`https://vein-ml-cache.internal/rate/ip/${ipHash}`);
 
     const [ipState, globalState] = await Promise.all([

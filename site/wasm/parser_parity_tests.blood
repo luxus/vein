@@ -1,0 +1,111 @@
+namespace vein_web
+
+test "parity: parses rare weapon with pDPS, eDPS, DPS, APS, Crit, and sockets" {
+    let clip = "Item Class: Bows\nRarity: Rare\nTempest Wing\nDualstring Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 50-100 (augmented)\nElemental Damage: 20-40 (fire), 10-30 (lightning)\nCritical Hit Chance: 8.5%\nAttacks per Second: 1.50\n--------\nSockets: S S S\n--------\nItem Level: 82\n--------\n{ Prefix Modifier \"Tyrannical\" (Tier: 1) }\n165% increased Physical Damage"
+    let json = parse_item_json_str(clip)
+    assert(json.contains("\"rarity\":\"Rare\""))
+    assert(json.contains("\"quality\":20"))
+    assert(json.contains("\"sockets\":3"))
+    assert(json.contains("\"pdps\":112.5"))
+    assert(json.contains("\"edps\":75.0"))
+    assert(json.contains("\"dps\":187.5"))
+    assert(json.contains("\"aps\":1.5"))
+    assert(json.contains("\"crit\":8.5"))
+}
+
+test "parity: parses fractured, desecrated, enchant, implicit, rune, and corrupted flags" {
+    let clip = "Item Class: Helmets\nRarity: Rare\nDoom Crown\nKamasa Tiara\n--------\nEnergy Shield: 210 (augmented)\n--------\nItem Level: 84\n--------\n+18% to Fire Resistance (enchant)\n--------\n+15% to Cold Resistance (implicit)\n--------\n+92 to maximum Life (fractured)\n+30% to Lightning Resistance (desecrated)\n+20 to Intelligence (rune)\n--------\nCorrupted"
+    let json = parse_item_json_str(clip)
+    assert(json.contains("\"corrupted\":true"))
+    assert(json.contains("\"energy_shield\":210"))
+    assert(json.contains("\"kind\":\"ENCH\""))
+    assert(json.contains("\"kind\":\"IMP\""))
+    assert(json.contains("\"kind\":\"FRAC\""))
+    assert(json.contains("\"kind\":\"DESC\""))
+    assert(json.contains("\"kind\":\"RUNE\""))
+    assert(json.contains("+63% total Elemental Resistance"))
+    assert(json.contains("\"can_toggle_magic\":true"))
+}
+
+test "parity: 3-affix item with fractured mod is not Magic eligible" {
+    let clip = "Item Class: Amulets\nRarity: Rare\nTest Amulet\nGold Amulet\n--------\nItem Level: 82\n--------\n+85 to maximum Life\n+42% to Fire Resistance (fractured)\n+14 to Dexterity"
+    let json = parse_item_json_str(clip)
+    assert(json.contains("\"can_toggle_magic\":false"))
+}
+
+test "parity: parses negative mods, inverted ranges, and dual Adds # to # averages" {
+    let clip = "Item Class: Gloves\nRarity: Unique\nCaged Mammoth\nTitan Mitts\n--------\nArmour: 248 (augmented)\n--------\nItem Level: 77\n--------\n{ Unique Modifier }\n-15(-20--10)% to Fire Resistance\n{ Unique Modifier }\nAdds 4(1-4) to 70(60-71) Lightning damage to Attacks\n{ Unique Modifier }\nMelee Skills have 65(75-25)% reduced Detonation Time"
+    let json = parse_item_json_str(clip)
+    assert(json.contains("\"value\":\"-15\""))
+    assert(json.contains("\"range\":\"-20--10\""))
+    assert(json.contains("\"positive\":false"))
+    assert(json.contains("\"value\":\"37\""))
+    assert(json.contains("\"armour\":248"))
+}
+
+test "parity: skips Grants Skill line and parses mirrored and unidentified flags" {
+    let mirrored = "Item Class: Body Armours\nRarity: Rare\nMirror Vest\nSlipstrike Vest\n--------\nEvasion Rating: 420\n--------\nItem Level: 82\n--------\nGrants Skill: Parry\n--------\n+100 to maximum Life\n--------\nMirrored"
+    let mj = parse_item_json_str(mirrored)
+    assert(mj.contains("\"mirrored\":true"))
+    assert(mj.contains("\"evasion\":420"))
+    assert(!mj.contains("Grants Skill"))
+
+    let unid = "Item Class: Rings\nRarity: Unique\nRuby Ring\n--------\nUnidentified"
+    let uj = parse_item_json_str(unid)
+    assert(uj.contains("\"unidentified\":true"))
+}
+
+test "parity: parses waystone, tablet uses, currency stack, gem, and normal item" {
+    let ws = "Item Class: Waystones\nRarity: Rare\nBleak Path\nWaystone (Tier 15)\n--------\nWaystone Tier: 15\n--------\nItem Level: 81\n--------\n80% increased Waystone Drop Chance"
+    let wj = parse_item_json_str(ws)
+    assert(wj.contains("\"waystone_tier\":15"))
+    assert(wj.contains("\"ilvl\":81"))
+
+    let tab = "Item Class: Tablet\nRarity: Magic\nBreach Precursor Tablet\n--------\n3 uses remaining\n10% increased Quantity of Items found"
+    let tj = parse_item_json_str(tab)
+    assert(tj.contains("\"uses_remaining\":3"))
+
+    let cur = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 12/20\n--------\nRight click this item then left click a magic, rare or unique item to apply it."
+    let cj = parse_item_json_str(cur)
+    assert(cj.contains("\"rarity\":\"Currency\""))
+    assert(cj.contains("\"stack_size\":\"12/20\""))
+    assert(cj.contains("\"can_toggle_magic\":false"))
+
+    let norm = "Item Class: Belts\nRarity: Normal\nHeavy Belt\n--------\nItem Level: 83"
+    let nj = parse_item_json_str(norm)
+    assert(nj.contains("\"rarity\":\"Normal\""))
+    assert(nj.contains("\"base_type\":\"Heavy Belt\""))
+    assert(nj.contains("\"ilvl\":83"))
+}
+
+test "parity: parses rare ring across all 10 PoE 2 locales" {
+    let items: [str; 10] = [
+        "Item Class: Rings\nRarity: Rare\nDoom Band\nRuby Ring\n--------\nItem Level: 82\n--------\n+28% to Fire Resistance (implicit)\n--------\n+85 to maximum Life\n+32 to Strength\n--------\nCorrupted",
+        "Gegenstandsklasse: Ringe\nSeltenheit: Selten\nVerdammnisband\nRubinring\n--------\nGegenstandsstufe: 82\n--------\n+28% zu Feuerwiderstand (implicit)\n--------\n+85 zu maximalem Leben\n+32 zu Stärke\n--------\nVerderbt",
+        "Classe d'objet: Bagues\nRareté: Rare\nBague du Fléau\nBague de rubis\n--------\nNiveau de l'objet: 82\n--------\n+28% à la Résistance au feu (implicit)\n--------\n+85 de Vie maximale\n+32 de Force\n--------\nCorrompu",
+        "Clase de objeto: Anillos\nRareza: Raro\nBanda Maldita\nAnillo de rubí\n--------\nNivel de objeto: 82\n--------\n+28% a la resistencia al fuego (implicit)\n--------\n+85 a la vida máxima\n+32 a la fuerza\n--------\nCorrupto",
+        "Classe do Item: Anéis\nRaridade: Raro\nAnel da Perdição\nAnel de Rubi\n--------\nNível do Item: 82\n--------\n+28% à resistência a dano de fogo (implicit)\n--------\n+85 de vida máxima\n+32 à Força\n--------\nCorrompido",
+        "Класс предмета: Кольца\nРедкость: Редкий\nКольцо Рока\nКольцо с рубином\n--------\nУровень предмета: 82\n--------\n+28% к сопротивлению огню (implicit)\n--------\n+85 к максимуму здоровья\n+32 к силе\n--------\nОсквернено",
+        "アイテムクラス: 指輪\nレアリティ: レア\nドゥームバンド\nルビーの指輪\n--------\nアイテムレベル: 82\n--------\n火耐性 +28% (implicit)\n--------\n最大ライフ +85\n筋力 +32\n--------\nコラプト状態",
+        "아이템 종류: 반지\n아이템 희귀도: 희귀\n파멸의 고리\n루비 반지\n--------\n아이템 레벨: 82\n--------\n화염 저항 +28% (implicit)\n--------\n생명력 최대치 +85\n힘 +32\n--------\n타락",
+        "ชนิดไอเทม: แหวน\nความหายาก: แรร์\nDoom Band\nRuby Ring\n--------\nเลเวลไอเทม: 82\n--------\nค่าต้านทาน ไฟ +28% (implicit)\n--------\nพลังชีวิตสูงสุด +85\nStrength +32\n--------\nมีมลทิน",
+        "物品種類: 戒指\n稀有度: 稀有\n末日之環\n紅玉戒指\n--------\n物品等級: 82\n--------\n+28%火焰抗性 (implicit)\n--------\n+85最大生命\n+32點力量\n--------\n已汙染",
+    ]
+    for i in 0..items.len() {
+        let json = parse_item_json_str(items[i])
+        assert(json.contains("\"rarity\":\"Rare\""))
+        assert(json.contains("\"ilvl\":82"))
+        assert(json.contains("\"corrupted\":true"))
+        assert(json.contains("+28% total Elemental Resistance"))
+        assert(json.contains("+85 to total maximum Life"))
+        assert(json.contains("+32 to total Attributes"))
+    }
+}
+
+test "parity: German unique with all elemental resistances and CRLF input" {
+    let clip = "Gegenstandsklasse: Helme\r\nSeltenheit: Einzigartig\r\nGoldkranz\r\nLederkappe\r\n--------\r\nGegenstandsstufe: 45\r\n--------\r\n+35% zu allen Elementarwiderständen"
+    let json = parse_item_json_str(clip)
+    assert(json.contains("\"rarity\":\"Unique\""))
+    assert(json.contains("\"ilvl\":45"))
+    assert(json.contains("+105% total Elemental Resistance"))
+}

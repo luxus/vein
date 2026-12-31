@@ -487,20 +487,39 @@ priv fn bg_handle_creds_cmd(move cmd: BgWorkerCmd, mut creds: vein_trade.TradeCr
                 parsed.vein_api_token = creds.vein_api_token.clone()
                 parsed.typesafe_api_key = creds.typesafe_api_key.clone()
                 parsed.mcp_auth_token = creds.mcp_auth_token.clone()
-                let _ = vein_trade.save_default(parsed)
-                creds = parsed.clone()
-                bg_emit_creds_updated(parsed, "Imported from cURL (mode 0600)", "Session imported from cURL", ev_tx, wake_tok)
+                match vein_trade.save_default(parsed) {
+                    .Ok(_) => {
+                        creds = parsed.clone()
+                        bg_emit_creds_updated(parsed, "Imported from cURL (mode 0600)", "Session imported from cURL", ev_tx, wake_tok)
+                    }
+                    .Err(err) => {
+                        let msg = std.text.show(err)
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "cURL import save failed: $msg" })
+                        let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "cURL import failed to save: $msg" })
+                    }
+                }
             }
             .Err(err) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "cURL import failed: ${std.text.show(err)}" }) }
         }
-        .ReloadCredentials => {
-            let next = load_credentials_or_default()
-            if next.source is .Some("chrome_sync") && merge_preserved_keys(mut next, creds) {
-                let _ = vein_trade.save_default(next)
+        .ReloadCredentials => match vein_trade.load_default() {
+            .Ok(.Some(next)) => {
+                if next.source is .Some("chrome_sync") && merge_preserved_keys(mut next, creds) {
+                    if vein_trade.save_default(next) is .Err(save_err) {
+                        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Failed saving merged credentials after reload: ${std.text.show(save_err)}" })
+                    }
+                }
+                creds = next.clone()
+                let has = if next.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
+                bg_emit_creds_updated(next, if has { "Session reloaded (mode 0600)" } else { "No POESESSID stored" }, if has { "Credentials reloaded" } else { "No credentials found" }, ev_tx, wake_tok)
             }
-            creds = next.clone()
-            let has = if next.poesessid is .Some(s) { !s.trim().is_empty() } else { false }
-            bg_emit_creds_updated(next, if has { "Session reloaded (mode 0600)" } else { "No POESESSID stored" }, if has { "Credentials reloaded" } else { "No credentials found" }, ev_tx, wake_tok)
+            .Ok(.None) => {
+                bg_emit_creds_updated(creds, "No credentials file found", "No credentials found", ev_tx, wake_tok)
+            }
+            .Err(err) => {
+                let msg = std.text.show(err)
+                let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Credentials reload failed (keeping current session): $msg" })
+                let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "Credentials reload failed: $msg" })
+            }
         }
         _ => {}
     }
@@ -550,6 +569,9 @@ priv fn bg_handle_updates_cmd(move cmd: BgWorkerCmd, ev_tx: std.sync.Sink<Worker
     match move cmd {
         .CheckUpdates { auto_download } => bg_check_updates(auto_download, ev_tx, wake_tok)
         .DownloadUpdate { version, asset, notes_url } => {
+            if !vein_trade.update_signature_pinning_enabled(resolve_update_pubkey()) {
+                let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "Update Ed25519 signature pinning disabled (no key configured); verifying SHA-256 checksum only." })
+            }
             let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: .Downloading { version: version.clone() } })
             let _ = emit_worker_event(ev_tx, wake_tok, .UpdateChecked { status: run_download_update(version, asset, notes_url) })
         }
