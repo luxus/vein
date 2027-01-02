@@ -1,0 +1,163 @@
+namespace vein_trade
+
+priv const MAX_RENDERED_ITEM_TEXT_BYTES: u64 = 4096
+
+priv fn append_text_sep(mut out: str) {
+    out.push("--------\n")
+}
+
+priv fn append_mod_group(mut out: str, mods: [str], suffix: str) {
+    for i in 0..mods.len() {
+        let line = mods[i].trim()
+        if line.is_empty() {
+            continue
+        }
+        out.push(line)
+        if !suffix.is_empty() {
+            out.push(" ")
+            out.push(suffix)
+        }
+        out.push("\n")
+    }
+}
+
+priv fn append_fetched_properties(mut out: str, raw: std.json.Value) {
+    let .Some(props) = raw.get_view("properties") else { return }
+    if !props.is_array() {
+        return
+    }
+    let wrote_any = false
+    for i in 0..props.len() {
+        let .Some(prop) = props.at_view(i) else { continue }
+        if !prop.is_object() {
+            continue
+        }
+        let name = clean_trade_mod_markup(json_opt_str(prop, "name") ?? "")
+        if name.is_empty() {
+            continue
+        }
+        let val_str = extract_first_property_value(prop)
+        if !wrote_any {
+            append_text_sep(mut out)
+            wrote_any = true
+        }
+        if val_str.is_empty() {
+            out.push(name)
+            out.push("\n")
+        } else {
+            out.push(name)
+            out.push(": ")
+            out.push(val_str)
+            out.push("\n")
+        }
+    }
+}
+
+priv fn extract_first_property_value(prop: std.json.Value) -> str {
+    let .Some(vals) = prop.get_view("values") else { return "" }
+    if !vals.is_array() || vals.len() == 0 {
+        return ""
+    }
+    let .Some(pair) = vals.at_view(0) else { return "" }
+    if !pair.is_array() || pair.len() == 0 {
+        return ""
+    }
+    let .Some(first) = pair.at_view(0) else { return "" }
+    match first.as_str() {
+        .Some(s) => clean_trade_mod_markup(s)
+        .None => ""
+    }
+}
+
+priv fn append_fetched_sockets(mut out: str, raw: std.json.Value) {
+    let .Some(socks) = raw.get_view("sockets") else { return }
+    if !socks.is_array() || socks.len() == 0 {
+        return
+    }
+    let count: u64 = 0
+    for i in 0..socks.len() {
+        if socks.at_view(i) is .Some(el) && el.is_object() {
+            count += 1
+        }
+    }
+    if count == 0 {
+        return
+    }
+    let lim = if count > 12 { 12u64 } else { count }
+    append_text_sep(mut out)
+    out.push("Sockets: ")
+    for i in 0..lim {
+        if i > 0 {
+            out.push(" ")
+        }
+        out.push("S")
+    }
+    out.push("\n")
+}
+
+/// Reconstructs clean PoE 2 clipboard text from a GGG `trade2/fetch` `item` JSON object
+/// (capped at 4096 bytes on a UTF-8 codepoint boundary) for offline ML and craft analysis.
+pub fn render_trade_item_clipboard_text(raw_opt: Option<std.json.Value>) -> str {
+    let .Some(raw) = raw_opt else { return "" }
+    if !raw.is_object() {
+        return ""
+    }
+    let .Some(prev) = preview_from_fetched_item(.Some(raw.clone())) else { return "" }
+    let out = ""
+    let rarity_lbl = if prev.rarity.trim().is_empty() { "Normal" } else { prev.rarity.trim() }
+    out.push("Rarity: ")
+    out.push(rarity_lbl)
+    out.push("\n")
+    if !prev.name.is_empty() && prev.name != prev.base_type {
+        out.push(prev.name)
+        out.push("\n")
+    }
+    if !prev.base_type.is_empty() {
+        out.push(prev.base_type)
+        out.push("\n")
+    }
+    append_fetched_properties(mut out, raw)
+    append_fetched_sockets(mut out, raw)
+    if prev.ilvl > 0 {
+        append_text_sep(mut out)
+        out.push("Item Level: ")
+        out.push_u64(prev.ilvl)
+        out.push("\n")
+    }
+    if !prev.enchant_mods.is_empty() {
+        append_text_sep(mut out)
+        append_mod_group(mut out, prev.enchant_mods.view_of(), "(enchant)")
+    }
+    if !prev.rune_mods.is_empty() {
+        append_text_sep(mut out)
+        append_mod_group(mut out, prev.rune_mods.view_of(), "(rune)")
+    }
+    if !prev.implicit_mods.is_empty() {
+        append_text_sep(mut out)
+        append_mod_group(mut out, prev.implicit_mods.view_of(), "(implicit)")
+    }
+    let has_exp = !prev.fractured_mods.is_empty()
+        || !prev.desecrated_mods.is_empty()
+        || !prev.explicit_mods.is_empty()
+        || !prev.crafted_mods.is_empty()
+    if has_exp {
+        append_text_sep(mut out)
+        append_mod_group(mut out, prev.fractured_mods.view_of(), "(fractured)")
+        append_mod_group(mut out, prev.desecrated_mods.view_of(), "(desecrated)")
+        append_mod_group(mut out, prev.explicit_mods.view_of(), "")
+        append_mod_group(mut out, prev.crafted_mods.view_of(), "(crafted)")
+    }
+    if prev.unidentified {
+        append_text_sep(mut out)
+        out.push("Unidentified\n")
+    }
+    if prev.corrupted {
+        append_text_sep(mut out)
+        out.push("Corrupted\n")
+    }
+    if out.len() <= MAX_RENDERED_ITEM_TEXT_BYTES {
+        out
+    } else {
+        first_chars(out, MAX_RENDERED_ITEM_TEXT_BYTES)
+    }
+}

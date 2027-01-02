@@ -409,6 +409,14 @@ priv fn linux_send_key_kind(
 
 /// Interactive worker loop: handles clipboard price checks, trade searches, hideout travel,
 /// `Ctrl+Alt+F` find-in-stash, `Ctrl+MWheel` arrows, hover wiki/CoE hotkeys, and chat/regex injection.
+priv fn worker_enrich_check(mut check: vein_overlay.ActiveCheck, ws: WorkerState) {
+    check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, ws.crafting_knowledge, ws.mod_pools, ws.item_db, ws.economy)
+    if vein_overlay.evaluate_local_ml_estimate(check, ws.local_ml, ws.economy) is .Some(est) {
+        check.ml_estimate = .Ready { estimate: est }
+        vein_overlay.attach_craft_oracle(mut check, ws.local_ml, ws.mod_pools, ws.economy)
+    }
+}
+
 priv fn emit_copied_active_check(
     out: vein_platform.CopyOutcome,
     settings: vein_platform.AppSettings,
@@ -424,10 +432,7 @@ priv fn emit_copied_active_check(
     let loc_db = resolve_locale_db(out.text, settings.game_language, mut ws.locale_cache)
     match build_active_check_with_locale(out.text, settings, db, ws.item_db, loc_db, ws.anoint_db, ws.smart_rules, effective_worker_filter(ws), ws.economy, out.elapsed_ms) {
         .Ok(check) => {
-            check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, ws.crafting_knowledge, ws.mod_pools, ws.item_db, ws.economy)
-            if vein_overlay.evaluate_local_ml_estimate(check, ws.local_ml, ws.economy) is .Some(est) {
-                check.ml_estimate = .Ready { estimate: est }
-            }
+            worker_enrich_check(mut check, ws)
             let _ = emit_worker_event(ev_tx, wake_tok, .CopiedItemReady { check, seq })
         }
         .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .CopyFailed { detail: msg }) }
@@ -646,10 +651,7 @@ priv fn worker_check_text(mut ws: WorkerState, text: str, settings: vein_platfor
     let eff_filter = effective_worker_filter(ws)
     match build_active_check_with_locale(text, settings, db, ws.item_db, loc_db, ws.anoint_db, ws.smart_rules, eff_filter, ws.economy, 0) {
         .Ok(check) => {
-            check.craft_intel = vein_overlay.evaluate_local_craft_intel(check, ws.crafting_knowledge, ws.mod_pools, ws.item_db, ws.economy)
-            if vein_overlay.evaluate_local_ml_estimate(check, ws.local_ml, ws.economy) is .Some(est) {
-                check.ml_estimate = .Ready { estimate: est }
-            }
+            worker_enrich_check(mut check, ws)
             let _ = emit_worker_event(ev_tx, wake_tok, .ItemChecked { check, seq })
         }
         .Err(msg) => { let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: msg }) }
@@ -669,6 +671,17 @@ priv fn worker_handle_cmd(move cmd: WorkerCmd, mut ws: WorkerState, mut inp: Lin
         .UpdateEconomy { snapshot } => ws.economy = .Some(snapshot)
         .UpdateStatDb { db } => ws.stat_db = .Some(db)
         .UpdateRules { rules } => ws.smart_rules = rules
+        .UpdateDataBundle { bundle } => {
+            if bundle.stat_db is .Some(db) { ws.stat_db = .Some(db) }
+            if bundle.item_db is .Some(db) { ws.item_db = .Some(db) }
+            if bundle.anoint_db is .Some(db) { ws.anoint_db = .Some(db) }
+            ws.smart_rules = bundle.smart_rules
+            if bundle.default_loot_filter is .Some(df) { ws.default_loot_filter = .Some(df) }
+            if bundle.crafting_knowledge is .Some(ck) { ws.crafting_knowledge = .Some(ck) }
+            if bundle.mod_pools is .Some(mp) { ws.mod_pools = .Some(mp) }
+            ws.local_ml = bundle.local_ml
+            ws.locale_cache = Map.new()
+        }
         .CheckText { text, settings, seq } => worker_check_text(mut ws, text, settings, seq, ev_tx, wake_tok)
         .CopyAndCheckItem { settings, held_modifiers, seq } => match do_copy_item(mut inp, held_modifiers.view_of(), settings.restore_clipboard) {
             .Ok(out) => emit_copied_active_check(out, settings, mut ws, ev_tx, wake_tok, seq)

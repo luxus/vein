@@ -113,6 +113,9 @@ priv fn intel_primary_pill_label(intel: vein_overlay.LocalCraftIntel) -> str {
     if !intel.anti_patterns.is_empty() {
         return "Craft Tip"
     }
+    if intel.craft_oracle.is_some() {
+        return "Craft Oracle"
+    }
     "Craft Intel"
 }
 
@@ -167,6 +170,28 @@ priv fn render_advisor_chancing_row(
     }
 }
 
+priv fn render_craft_oracle_row(
+    oracle: vein_overlay.CraftOracleSummary,
+    div_rate: f64,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    if oracle.summary_line.trim().is_empty() {
+        return
+    }
+    v.row("ci_oracle", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        if oracle.net_ev_ex is .Some(ev) {
+            let tone: Tone = if ev > 0.0 { .Success } else { .Warning }
+            let sign = if ev > 0.0 { "+" } else { "" }
+            let mag = if ev >= 0.0 { ev } else { -ev }
+            status_pill(mut v, "co_ev", "EV $sign${vein_overlay.format_ex_or_div(mag, div_rate)}", tone, p)
+        } else {
+            status_pill(mut v, "co_tag", "Oracle", .Accent, p)
+        }
+        v.text_box("co_txt", vein_overlay.clip_line(oracle.summary_line.clone(), 110), .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+    }
+}
+
 priv fn render_advisor_local_only(
     model: Model,
     check: vein_overlay.ActiveCheck,
@@ -179,19 +204,25 @@ priv fn render_advisor_local_only(
         return
     }
     let note = vein_overlay.synthesize_advisor_note(check, .None, model.economy_snapshot)
-    let tone = intel_tone_from_code(intel.headline_tone)
-    let pill_lbl = intel_primary_pill_label(intel)
-    v.row("ci_top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-        draw_icon(mut v, "ci_ic", .Sparkle, 11.5, gold_ink(p))
-        status_pill(mut v, "ci_pill", pill_lbl, tone, p)
-        if !note.is_empty() {
-            v.text_box("adv_note", vein_overlay.clip_line(note, 112), .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
-        } else {
-            v.spacer("ci_sp", .Fill, .Fixed { pt: 1.0 })
+    let show_top = !note.is_empty() || intel.ev_summary.is_some() || intel.craft_oracle.is_none()
+    if show_top {
+        let tone = intel_tone_from_code(intel.headline_tone)
+        let pill_lbl = intel_primary_pill_label(intel)
+        v.row("ci_top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            draw_icon(mut v, "ci_ic", .Sparkle, 11.5, gold_ink(p))
+            status_pill(mut v, "ci_pill", pill_lbl, tone, p)
+            if !note.is_empty() {
+                v.text_box("adv_note", vein_overlay.clip_line(note, 112), .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+            } else {
+                v.spacer("ci_sp", .Fill, .Fixed { pt: 1.0 })
+            }
+            if intel.ev_summary is .Some(ev) {
+                render_ev_pill(model.icons, ev, p, mut v)
+            }
         }
-        if intel.ev_summary is .Some(ev) {
-            render_ev_pill(model.icons, ev, p, mut v)
-        }
+    }
+    if intel.craft_oracle is .Some(oracle) {
+        render_craft_oracle_row(oracle, vein_overlay.econ_div_rate(model.economy_snapshot), p, mut v)
     }
 }
 
@@ -257,6 +288,9 @@ priv fn render_advisor_ready_card(
                 btn_small(mut v, "ai_apply_mods", "Use AI Mods", p, .ApplyAiModPicks)
             }
         }
+    }
+    if check.craft_intel.craft_oracle is .Some(oracle) {
+        render_craft_oracle_row(oracle, vein_overlay.econ_div_rate(model.economy_snapshot), p, mut v)
     }
     let explain = vein_overlay.build_jev_explain_summary(check, triage, model.economy_snapshot)
     render_advisor_explain_row(explain, p, mut v)

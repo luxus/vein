@@ -1,0 +1,39 @@
+namespace vein_app
+
+priv fn bg_run_stash_scan(
+    league: str,
+    listings: [vein_trade.AccountListingSyncItem],
+    rates: vein_trade.ListingCurrencyRates,
+    active_preset: str,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process, vein_platform.LinuxNative } {
+    if listings.is_empty() {
+        let _ = emit_worker_event(ev_tx, wake_tok, .StashScanReady { report: vein_overlay.StashScanReport {} })
+        return
+    }
+    let economy: Option<vein_trade.EconomySnapshot> = vein_trade.economy_cache_load_for_league(league).ok() ?? .None
+    let eff_rates = if rates.divine_to_exalt <= 0.0 && rates.chaos_to_exalt <= 0.0 {
+        match economy {
+            .Some(eco) => eco.listing_currency_rates()
+            .None => rates
+        }
+    } else {
+        rates
+    }
+    let (smart_rules, _) = load_smart_rules_for_preset(active_preset)
+    let ctx = vein_overlay.StashScanContext {
+        stat_db: load_stat_database()
+        item_db: load_item_database()
+        anoint_db: load_anointment_database()
+        smart_rules
+        crafting_knowledge: load_crafting_knowledge()
+        mod_pools: load_mod_pools()
+        local_ml: load_local_ml_bundle()
+        economy
+        league: league.clone()
+        rates: eff_rates
+    }
+    let report = vein_overlay.scan_public_stash_listings(listings, ctx)
+    let _ = emit_worker_event(ev_tx, wake_tok, .StashScanReady { report })
+}

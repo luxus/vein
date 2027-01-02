@@ -86,7 +86,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq '^(blood/|vein_film/|scripts/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
             binary="true"
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(site/|blood/vein_web_ui/|blood/vendor/ui/web/|blood/vein_app/data/(trade2_stats|stat_aliases|lower_better_stats)\.json$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(site/|blood/vein_web_ui/|blood/vendor/ui/web/|blood/vein_app/data/|scripts/build_data_manifest\.py$|\.github/workflows/ci\.yml$)'; then
             site="true"
           fi
 
@@ -418,7 +418,16 @@ jobs:
 
       - name: Build site
         working-directory: site
+        env:
+          VEIN_UPDATE_SIGNING_KEY: ${{ secrets.VEIN_UPDATE_SIGNING_KEY }}
         run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ -n "${VEIN_UPDATE_SIGNING_KEY:-}" ]; then
+            printf '%s\n' "$VEIN_UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/ed25519.pem"
+            chmod 600 "$RUNNER_TEMP/ed25519.pem"
+            trap 'rm -f "$RUNNER_TEMP/ed25519.pem"' EXIT
+            export VEIN_DATA_SIGNING_KEY_FILE="$RUNNER_TEMP/ed25519.pem"
+          fi
           bash build.sh
           npx cf build
 
@@ -432,5 +441,9 @@ jobs:
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
             echo "Cloudflare secrets not configured; skipping deploy."
             exit 0
+          fi
+          if [ ! -s dist/assets/data/manifest.json.sig ]; then
+            echo "error: dist/assets/data/manifest.json.sig missing or empty; refusing to deploy unsigned data manifest." >&2
+            exit 1
           fi
           npx cf deploy

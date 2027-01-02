@@ -6,8 +6,8 @@ priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_positi
     }
     let ml_extra_h: f32 = match check.ml_estimate {
         .Idle => 0.0
-        .Ready { estimate } => if !estimate.knn_note.trim().is_empty() { 132.0 } else { 78.0 }
-        _ => 48.0
+        .Ready { estimate } => if !estimate.impact_summary.trim().is_empty() { 132.0 } else { 78.0 }
+        .Unavailable { .. } => 48.0
     }
     let has_local = check.craft_intel.has_findings()
     let advisor_extra_h: f32 = match check.ai_triage {
@@ -84,7 +84,7 @@ priv fn maybe_dispatch_auto_triage(
     mut check: vein_overlay.ActiveCheck,
     ai_tx: std.sync.Sink<AiWorkerCmd>,
 ) {
-    if !vein_overlay.is_item_triage_eligible(check) {
+    if !vein_overlay.should_auto_triage_item(check) {
         return
     }
     let is_triage_mode = model.settings.auto_search_mode == "triage"
@@ -110,7 +110,7 @@ priv fn maybe_dispatch_auto_triage(
         input: vein_overlay.build_jev_triage_input_with_context(check, model.crafting_knowledge, model.economy_snapshot)
         url: endpoint_url.clone()
         model: model_name.clone()
-        cache_key: "$endpoint_url\n$model_name\n${model.economy_rev}\n${check.league}\n${check.raw_text}"
+        cache_key: "$endpoint_url\n$model_name\n${model.economy_rev}\n${vein_overlay.ml_estimate_cache_tag(check.ml_estimate)}\n${check.league}\n${check.raw_text}"
         seq: model.ai_request_seq
     })
 }
@@ -280,6 +280,37 @@ priv fn apply_search_completed_event(
     }
 }
 
+priv fn refresh_active_check_intel(mut model: Model, economy: Option<vein_trade.EconomySnapshot>) {
+    if model.phase is .Active { check } {
+        let refreshed = check.clone()
+        refreshed.craft_intel = vein_overlay.evaluate_local_craft_intel(refreshed, model.crafting_knowledge, model.mod_pools, model.item_db, economy)
+        if vein_overlay.evaluate_local_ml_estimate(refreshed, model.local_ml, economy) is .Some(est) {
+            refreshed.ml_estimate = .Ready { estimate: est }
+            vein_overlay.attach_craft_oracle(mut refreshed, model.local_ml, model.mod_pools, economy)
+        }
+        model.phase = .Active { check: refreshed }
+    }
+}
+
+priv fn apply_data_bundle_synced_event(
+    mut model: Model,
+    move bundle: ReloadedDataBundle,
+    status: str,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+) {
+    model.data_sync_busy = false
+    model.data_sync_status = status.clone()
+    model.smart_rules_status = bundle.smart_rules_status.clone()
+    model.market_rules = bundle.smart_rules.market_analysis
+    if bundle.item_db is .Some(idb) { model.item_db = .Some(idb.clone()) }
+    if bundle.crafting_knowledge is .Some(ck) { model.crafting_knowledge = .Some(ck.clone()) }
+    if bundle.mod_pools is .Some(mp) { model.mod_pools = .Some(mp.clone()) }
+    if bundle.craft_tools is .Some(ct) { model.craft_tools = .Some(ct.clone()) }
+    model.local_ml = bundle.local_ml.clone()
+    let _ = cmd_tx.try_send(.UpdateDataBundle { bundle })
+    refresh_active_check_intel(mut model, model.economy_snapshot.clone())
+}
+
 priv fn apply_economy_loaded_event(
     mut model: Model,
     move snapshot: vein_trade.EconomySnapshot,
@@ -308,14 +339,7 @@ priv fn apply_economy_loaded_event(
     model.economy_snapshot = .Some(snapshot.clone())
     model.economy_rev += 1
     model.economy_status = status.clone()
-    if model.phase is .Active { check } {
-        let refreshed = check.clone()
-        refreshed.craft_intel = vein_overlay.evaluate_local_craft_intel(refreshed, model.crafting_knowledge, model.mod_pools, model.item_db, .Some(snapshot.clone()))
-        if vein_overlay.evaluate_local_ml_estimate(refreshed, model.local_ml, .Some(snapshot)) is .Some(est) {
-            refreshed.ml_estimate = .Ready { estimate: est }
-        }
-        model.phase = .Active { check: refreshed }
-    }
+    refresh_active_check_intel(mut model, .Some(snapshot))
 }
 
 priv fn apply_log_event(mut model: Model, move event: vein_core.ClientLogEvent) {
@@ -430,6 +454,7 @@ priv fn apply_worker_event_misc(
             }
             if !toast.is_empty() { model.toast = toast }
         }
+        .StashScanReady { report } => model.stash_scan = report
         .WealthLoaded { history, status } => {
             model.wealth_history = history
             if !status.is_empty() { model.diag_log.push(status) }
@@ -552,6 +577,11 @@ priv fn apply_one_worker_event(
             model.market_rules = rules.market_analysis
             let _ = cmd_tx.try_send(.UpdateRules { rules })
         }
+        .DataBundleSynced { bundle, status } => apply_data_bundle_synced_event(mut model, move bundle, status, cmd_tx)
+        .DataSyncStatus { status, busy } => {
+            model.data_sync_status = status
+            model.data_sync_busy = busy
+        }
         .IconDecoded { url, rgba, w, h } => {
             if url.starts_with("sheet:") && url.len() > 6 {
                 let _ = model.widgets.sheet_image_errors.remove(url[6..])
@@ -559,17 +589,6 @@ priv fn apply_one_worker_event(
             upload_decoded_icon(mut model, mut sh, url, rgba.view_of(), w, h)
         }
         .ItemHistoryLoaded { item_name, prices, volumes } => { model.item_history.insert(item_name, (prices, volumes)) }
-        .MlEstimateLoaded { seq, state } => {
-            if seq == model.ml_request_seq {
-                if model.phase is .Active { check } {
-                    let next = check.clone()
-                    next.ml_estimate = state
-                    let hist_next = next.clone()
-                    model.phase = .Active { check: next }
-                    update_active_history(mut model, hist_next)
-                }
-            }
-        }
         .AiTriageLoaded { seq, state } => {
             if seq == model.ai_request_seq {
                 if model.phase is .Active { check } {

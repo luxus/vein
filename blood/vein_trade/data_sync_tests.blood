@@ -1,0 +1,185 @@
+namespace vein_trade
+
+priv fn test_ed25519_seed() -> [u8; 32] {
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0..32 {
+        seed[i] = (i.to_u8() * 7u8) + 3u8
+    }
+    seed
+}
+
+priv fn sign_test_manifest(manifest_json: str) -> (str, Vec<u8>) {
+    let seed = test_ed25519_seed()
+    let pub_key = std.crypto.ed25519_public(seed)
+    let pub_hex = std.enc.hex_32(pub_key)
+    let sig_arr = std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(manifest_json).view_of())
+    let sig: Vec<u8> = Vec.with_capacity(64)
+    for i in 0..64 {
+        sig.push(sig_arr[i])
+    }
+    (pub_hex, sig)
+}
+
+priv fn make_signed_manifest_json(
+    mrwt_version: u32,
+    rules_sha: str,
+    rules_bytes: u64,
+    model_sha: str,
+    model_bytes: u64,
+) -> str {
+    "{\"schema_version\":1,\"mrwt_version\":$mrwt_version,\"published_at\":\"2027-01-02T10:00:00Z\",\"files\":[{\"path\":\"smart_rules.json\",\"sha256\":\"$rules_sha\",\"bytes\":$rules_bytes,\"kind\":\"data\"},{\"path\":\"models/waystone_phase1.mrwt\",\"sha256\":\"$model_sha\",\"bytes\":$model_bytes,\"kind\":\"model\"}]}"
+}
+
+test "data_sync allowlist enforces exact data names, safe models, and traversal rejection" {
+    assert data_sync_max_bytes_for_path("smart_rules.json") is .Some(1_048_576)
+    assert data_sync_max_bytes_for_path("trade2_stats.json") is .Some(16_777_216)
+    assert data_sync_max_bytes_for_path("items.ndjson") is .Some(8_388_608)
+    assert data_sync_max_bytes_for_path("models/waystone_phase1.mrwt") is .Some(4_194_304)
+    assert data_sync_max_bytes_for_path("models/waystone_phase1_vocab.json") is .Some(1_048_576)
+
+    assert data_sync_max_bytes_for_path("../smart_rules.json").is_none()
+    assert data_sync_max_bytes_for_path("models/../smart_rules.json").is_none()
+    assert data_sync_max_bytes_for_path("models/sub/a.mrwt").is_none()
+    assert data_sync_max_bytes_for_path("models/bad.exe").is_none()
+    assert data_sync_max_bytes_for_path("models/bad.json").is_none()
+    assert data_sync_max_bytes_for_path("models/a\\b.mrwt").is_none()
+    assert data_sync_max_bytes_for_path("vein-logo.png").is_none()
+    assert data_sync_max_bytes_for_path("unknown.json").is_none()
+}
+
+test "parse_and_verify_data_manifest verifies Ed25519 signature and rejects tampering" {
+    let sha_a = sha256_hex(std.bytes.of_str("{}").view_of())
+    let sha_b = sha256_hex(std.bytes.of_str("MRWT").view_of())
+    let json = make_signed_manifest_json(1u32, sha_a, 2u64, sha_b, 4u64)
+    let (pub_hex, sig) = sign_test_manifest(json)
+
+    let .Ok(parsed) = parse_and_verify_data_manifest(std.bytes.of_str(json).view_of(), sig.view_of(), pub_hex) else {
+        assert false
+        return
+    }
+    assert parsed.schema_version == 1u32
+    assert parsed.mrwt_version == 1u32
+    assert parsed.files.len() == 2
+
+    // Empty pubkey must fail closed.
+    assert parse_and_verify_data_manifest(std.bytes.of_str(json).view_of(), sig.view_of(), "") is .Err(.IntegrityFailed(_))
+
+    // Tampered manifest body must fail signature verification.
+    let tampered = make_signed_manifest_json(2u32, sha_a, 2u64, sha_b, 4u64)
+    assert parse_and_verify_data_manifest(std.bytes.of_str(tampered).view_of(), sig.view_of(), pub_hex) is .Err(.IntegrityFailed(_))
+
+    // Validly signed manifest with disallowed path must fail closed.
+    let bad_path_json = "{\"schema_version\":1,\"mrwt_version\":1,\"published_at\":\"2027-01-02T10:00:00Z\",\"files\":[{\"path\":\"../evil.json\",\"sha256\":\"$sha_a\",\"bytes\":2,\"kind\":\"data\"}]}"
+    let (bad_pub, bad_sig) = sign_test_manifest(bad_path_json)
+    assert parse_and_verify_data_manifest(std.bytes.of_str(bad_path_json).view_of(), bad_sig.view_of(), bad_pub) is .Err(.IntegrityFailed(_))
+}
+
+test "mock-http: data_sync skips unchanged hashes, downloads changed files, and skips incompatible models" {
+    let rules_body = "{\"version\":1}"
+    let rules_sha = sha256_hex(std.bytes.of_str(rules_body).view_of())
+    let model_body = "MRWT-DATA"
+    let model_sha = sha256_hex(std.bytes.of_str(model_body).view_of())
+
+    let manifest_ok = make_signed_manifest_json(1u32, rules_sha, rules_body.len(), model_sha, model_body.len())
+    let (pub_hex, sig_ok) = sign_test_manifest(manifest_ok)
+
+    let cfg = make_stub_client([
+        http.StubRoute.text(.Get, .Exact { path: "/data/manifest.json" }, 200, manifest_ok),
+        http.StubRoute.ok(.Get, .Exact { path: "/data/manifest.json.sig" }, 200, http.ClientHeaders.new(), move sig_ok),
+        http.StubRoute.text(.Get, .Exact { path: "/data/smart_rules.json" }, 200, rules_body),
+        http.StubRoute.text(.Get, .Exact { path: "/data/models/waystone_phase1.mrwt" }, 200, model_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
+        let client = DataSyncClient {
+            base_url: "http://127.0.0.1:18080/data"
+            pubkey_hex: pub_hex
+            allow_loopback_http: true
+        }
+        let .Ok(manifest) = client.fetch_verified_manifest() else {
+            assert false
+            return
+        }
+        // When smart_rules.json matches meta hash, only the model is downloaded.
+        let meta = DataSyncMeta {}
+        meta.set_hash("smart_rules.json", rules_sha)
+        let .Ok(batch) = client.download_changed_files(manifest, meta) else {
+            assert false
+            return
+        }
+        assert !batch.models_skipped
+        assert batch.files.len() == 1
+        assert batch.files[0].path == "models/waystone_phase1.mrwt"
+    }
+
+    // Incompatible mrwt_version skips models cleanly while downloading data files.
+    let manifest_v2 = make_signed_manifest_json(2u32, rules_sha, rules_body.len(), model_sha, model_body.len())
+    let (pub_v2, sig_v2) = sign_test_manifest(manifest_v2)
+    let cfg_v2 = make_stub_client([
+        http.StubRoute.text(.Get, .Exact { path: "/data/manifest.json" }, 200, manifest_v2),
+        http.StubRoute.ok(.Get, .Exact { path: "/data/manifest.json.sig" }, 200, http.ClientHeaders.new(), move sig_v2),
+        http.StubRoute.text(.Get, .Exact { path: "/data/smart_rules.json" }, 200, rules_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg_v2) } {
+        let client = DataSyncClient {
+            base_url: "http://127.0.0.1:18080/data"
+            pubkey_hex: pub_v2
+            allow_loopback_http: true
+        }
+        let .Ok(manifest) = client.fetch_verified_manifest() else {
+            assert false
+            return
+        }
+        let .Ok(batch) = client.download_changed_files(manifest, DataSyncMeta {}) else {
+            assert false
+            return
+        }
+        assert batch.models_skipped
+        assert batch.files.len() == 1
+        assert batch.files[0].path == "smart_rules.json"
+    }
+}
+
+test "mock-http: data_sync rejects SHA-256 mismatch and atomic cache writes work in MemFs" {
+    let rules_body = "{\"version\":1}"
+    let expected_sha = sha256_hex(std.bytes.of_str("{\"version\":2}").view_of())
+    let model_sha = sha256_hex(std.bytes.of_str("ABCD").view_of())
+    let manifest_json = make_signed_manifest_json(1u32, expected_sha, rules_body.len(), model_sha, 4u64)
+    let (pub_hex, sig) = sign_test_manifest(manifest_json)
+
+    let cfg = make_stub_client([
+        http.StubRoute.text(.Get, .Exact { path: "/data/manifest.json" }, 200, manifest_json),
+        http.StubRoute.ok(.Get, .Exact { path: "/data/manifest.json.sig" }, 200, http.ClientHeaders.new(), move sig),
+        http.StubRoute.text(.Get, .Exact { path: "/data/smart_rules.json" }, 200, rules_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
+        let client = DataSyncClient {
+            base_url: "http://127.0.0.1:18080/data"
+            pubkey_hex: pub_hex
+            allow_loopback_http: true
+        }
+        let .Ok(manifest) = client.fetch_verified_manifest() else {
+            assert false
+            return
+        }
+        assert client.download_changed_files(manifest, DataSyncMeta {}) is .Err(.IntegrityFailed(_))
+    }
+
+    provide { std.sys.MemFs } {
+        let .Ok(()) = data_cache_write_file_atomic("/cache/data", "models/waystone_phase1.mrwt", "MRWT") else {
+            assert false
+            return
+        }
+        assert data_cache_write_file_atomic("/cache/data", "../escape.json", "{}") is .Err(.IntegrityFailed(_))
+        let meta = DataSyncMeta { published_at: "2027-01-02T10:00:00Z", last_checked_unix: 100 }
+        meta.set_hash("models/waystone_phase1.mrwt", model_sha)
+        assert data_sync_meta_save_in_dir("/cache/data", meta).is_ok()
+        let .Ok(loaded) = data_sync_meta_load_in_dir("/cache/data") else {
+            assert false
+            return
+        }
+        assert loaded.published_at == "2027-01-02T10:00:00Z"
+        assert loaded.hash_for("models/waystone_phase1.mrwt") is .Some(h) && h == model_sha
+        assert !data_sync_is_stale(loaded, 100 + 60, DATA_SYNC_TTL_SECS)
+        assert data_sync_is_stale(loaded, 100 + DATA_SYNC_TTL_SECS, DATA_SYNC_TTL_SECS)
+    }
+}

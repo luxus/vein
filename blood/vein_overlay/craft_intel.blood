@@ -62,6 +62,7 @@ pub struct LocalCraftIntel {
     pub mod_insights: Vec<LocalModInsight> = []
     pub ilvl_gate_warning: Option<str> = .None
     pub ev_summary: Option<CraftEvSummary> = .None
+    pub craft_oracle: Option<CraftOracleSummary> = .None
     pub headline: str = ""
     pub headline_tone: u8 = 0u8
     pub extra_sockets: u32 = 0
@@ -80,6 +81,7 @@ pub fn LocalCraftIntel.has_findings(intel: LocalCraftIntel) -> bool {
         || !intel.anti_patterns.is_empty()
         || !intel.pivot_alerts.is_empty()
         || intel.ev_summary.is_some()
+        || intel.craft_oracle.is_some()
         || intel.ilvl_gate_warning.is_some()
         || !intel.headline.is_empty()
 }
@@ -744,4 +746,18 @@ pub fn evaluate_local_craft_intel(
     finalize_craft_headline(mut out)
     build_provenance_tags(check, base_from_knowledge, mod_pools, mut out)
     out
+}
+
+/// Evaluates and attaches counterfactual `CraftOracleSummary` when `check.ml_estimate` is `.Ready`.
+pub fn attach_craft_oracle(
+    mut check: ActiveCheck,
+    bundle: LocalMlBundle,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) {
+    if check.ml_estimate is .Ready { estimate } {
+        check.craft_intel.craft_oracle = evaluate_craft_oracle(check.item, estimate, bundle, mod_pools, economy)
+    } else {
+        check.craft_intel.craft_oracle = .None
+    }
 }

@@ -464,6 +464,15 @@ priv fn render_league_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 btn_neutral(mut v, "btn_force_econ", "Force Reload", p, .RefreshEconomyNow)
             }
 
+            divider_h(mut v, "div_l_data_sync", p)
+
+            // Signed OTA game data & ML model sync row
+            v.row("row_data_sync", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+                settings_row_copy(mut v, "ds_copy", "Game data & ML models", model.data_sync_status, p)
+                let sync_label = if model.data_sync_busy { "Syncing…" } else { "Sync Now" }
+                btn_neutral(mut v, "btn_sync_data", sync_label, p, .SyncDataNow)
+            }
+
             divider_h(mut v, "div_l2", p)
 
             render_language_rows(cur, p, mut v)

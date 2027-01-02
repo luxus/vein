@@ -123,6 +123,13 @@ priv fn apply_search_screen_msg(mut model: Model, move msg: Msg) {
             model.economy_status = "Refreshing economy..."
             model.pending_effects.push(.RefreshEconomy { league: model.settings.league.clone(), force: true })
         }
+        .SyncDataNow => {
+            if !model.data_sync_busy {
+                model.data_sync_busy = true
+                model.data_sync_status = "Checking signed manifest..."
+                model.pending_effects.push(.SyncData { force: true })
+            }
+        }
         .ClickSearchRefresh => apply_search_refresh_click(mut model)
         .OpenUniqueTrade(entry_idx) => {
             if model.economy_snapshot is .Some(snap) && entry_idx < snap.entries.len() {

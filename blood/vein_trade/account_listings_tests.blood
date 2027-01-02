@@ -148,3 +148,20 @@ test "account sync helpers compute exact ilvl filters, price bounds, and step si
     assert std.f64.abs(price_step_above("mirror", 1.0) - 1.1) < 0.001
     assert std.f64.abs(price_step_above("divine", 10.0) - 10.1) < 0.001
 }
+
+test "render_trade_item_clipboard_text reconstructs rarity, properties, sockets, mods, and corrupted" {
+    let raw_json = "{\"rarity\":\"Rare\",\"name\":\"Blight Path\",\"typeLine\":\"Waystone (Tier 15)\",\"ilvl\":79,\"corrupted\":true,\"properties\":[{\"name\":\"Waystone Tier\",\"values\":[[\"15\",0]]}],\"sockets\":[{},{}],\"explicitMods\":[\"75% increased Quantity of Items found in this Area\",\"40% increased Rarity of Items found in this Area\"]}"
+    let .Ok(item_val) = (try std.json.decode<std.json.Value>(raw_json)) else {
+        assert false
+        return
+    }
+    let rendered = render_trade_item_clipboard_text(.Some(item_val))
+    assert rendered.contains("Rarity: Rare\n")
+    assert rendered.contains("Blight Path\nWaystone (Tier 15)\n")
+    assert rendered.contains("Waystone Tier: 15\n")
+    assert rendered.contains("Sockets: S S\n")
+    assert rendered.contains("Item Level: 79\n")
+    assert rendered.contains("75% increased Quantity of Items found in this Area\n")
+    assert rendered.contains("Corrupted\n")
+    assert render_trade_item_clipboard_text(.None) == ""
+}

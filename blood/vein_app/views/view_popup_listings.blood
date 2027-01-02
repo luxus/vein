@@ -311,11 +311,30 @@ priv fn indexed_age_label(raw: Option<str>) -> str {
     }
 }
 
+priv fn render_ml_agreement_pill(
+    ml_state: vein_overlay.MlEstimateState,
+    analysis: vein_overlay.MarketAnalysis,
+    div_rate: f64,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let .Ready { estimate } = ml_state else { return }
+    let .Some(ag) = vein_overlay.evaluate_ml_live_agreement(estimate, analysis, div_rate) else { return }
+    let tone: Tone = match ag.kind {
+        .Match => .Success
+        .Close => .Muted
+        .FixerAlert => .Warning
+        .LiveHigher => .Accent
+    }
+    status_pill(mut v, "ml_agree", ag.badge, tone, p)
+}
+
 priv fn render_dist_well(
     model: Model,
     dist: vein_trade.PriceDistribution,
     total: u64,
     analysis: vein_overlay.MarketAnalysis,
+    ml_state: vein_overlay.MlEstimateState,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
@@ -337,6 +356,7 @@ priv fn render_dist_well(
                 v.row("dist_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
                     currency_amount(mut v, "typical", model.icons, dist.currency, vein_overlay.format_amount(headline_val), 22.0, font_ui(22.0, ui.FACE_SEMIBOLD, .Left), gold_ink(p))
                     render_market_confidence_pill(analysis, p, mut v)
+                    render_ml_agreement_pill(ml_state, analysis, vein_overlay.econ_div_rate(model.economy_snapshot), p, mut v)
                     v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
                     v.text("dist_cnt", "${dist.count} / $total", text_style(mut v, font_meta(), p.text_muted))
                 }
@@ -388,7 +408,7 @@ priv fn render_results_panel(
         false
     }
     if result.distribution is .Some(dist) {
-        render_dist_well(model, dist, result.total, analysis, p, mut v)
+        render_dist_well(model, dist, result.total, analysis, check.ml_estimate, p, mut v)
     }
     v.row("listings_subhdr", ui.Box { w: .Fill, gap: 5.0, align: .Center, pad: ui.Insets { left: 14.0, top: 7.0, right: 10.0, bottom: 5.0 } }) { mut v =>
         v.text("lh_t", "Listings", text_style(mut v, font_ui(11.5, ui.FACE_SEMIBOLD, .Left), p.text_muted))

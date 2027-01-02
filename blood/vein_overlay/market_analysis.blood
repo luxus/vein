@@ -475,3 +475,70 @@ pub fn analyze_market(
         per_listing: eval.per_listing
     }
 }
+
+/// Agreement status between offline `Vein ML` estimate and live Trade 2 market listings.
+@derive(Copy, Eq)
+pub enum MlAgreementKind {
+    Match
+    Close
+    FixerAlert
+    LiveHigher
+}
+
+/// Display badge and detail comparing `Vein ML` against live Trade 2 typical price.
+pub struct MlLiveAgreement {
+    pub kind: MlAgreementKind
+    pub badge: str
+    pub detail: str
+}
+
+/// Compares `LocalML` against `MarketAnalysis` typical price to flag potential price-fixers
+/// when live listings sit sharply below a high/moderate-confidence ML estimate.
+pub fn evaluate_ml_live_agreement(
+    ml: MlEstimate,
+    analysis: MarketAnalysis,
+    div_rate: f64,
+) -> Option<MlLiveAgreement> {
+    if analysis.valid_count < 2 {
+        return .None
+    }
+    let .Some(live_ex) = analysis.normalized_typical_ex else { return .None }
+    if !std.f64.is_finite(live_ex) || live_ex <= 0.0 {
+        return .None
+    }
+    if !std.f64.is_finite(ml.predicted_exalts) || ml.predicted_exalts <= 0.0 {
+        return .None
+    }
+    let ml_ex = ml.predicted_exalts
+    let diff = live_ex - ml_ex
+    let ml_lbl = format_ex_or_div(ml_ex, div_rate)
+    let live_lbl = format_ex_or_div(live_ex, div_rate)
+    if ml.reliability != "Low" && live_ex < ml_ex * 0.55 && (ml_ex - live_ex) >= 10.0 {
+        return .Some(MlLiveAgreement {
+            kind: .FixerAlert
+            badge: "Fixer? ML $ml_lbl"
+            detail: "Live typical $live_lbl sits far below Vein ML ($ml_lbl, ${ml.reliability})."
+        })
+    }
+    let rel_err = std.f64.abs(diff) / ml_ex
+    let in_band = ml.range_high_exalts > 0.0 && live_ex >= ml.range_low_exalts && live_ex <= ml.range_high_exalts
+    if rel_err <= 0.25 || in_band {
+        return .Some(MlLiveAgreement {
+            kind: .Match
+            badge: "ML Match"
+            detail: "Live typical $live_lbl agrees with Vein ML ($ml_lbl)."
+        })
+    }
+    if live_ex > ml_ex * 1.8 && diff >= 15.0 {
+        return .Some(MlLiveAgreement {
+            kind: .LiveHigher
+            badge: "Live > ML"
+            detail: "Live typical $live_lbl is above Vein ML ($ml_lbl)."
+        })
+    }
+    .Some(MlLiveAgreement {
+        kind: .Close
+        badge: "ML Close"
+        detail: "Live typical $live_lbl vs Vein ML ($ml_lbl)."
+    })
+}

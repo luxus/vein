@@ -1,0 +1,109 @@
+namespace vein_app
+
+priv fn stash_alert_tone(kind: vein_overlay.StashAlertKind) -> Tone {
+    match kind {
+        .Underpriced => .Danger
+        .HighValueUnpriced => .Success
+        .CraftCandidate => .Accent
+        .Overpriced => .Warning
+    }
+}
+
+priv fn stash_alert_matches_filter(kind: vein_overlay.StashAlertKind, filter: u8) -> bool {
+    match filter {
+        1u8 => kind is .Underpriced
+        2u8 => kind is .HighValueUnpriced
+        3u8 => kind is .CraftCandidate
+        4u8 => kind is .Overpriced
+        _ => true
+    }
+}
+
+priv fn render_stash_scan_row(
+    idx: u64,
+    entry: vein_overlay.StashScanEntry,
+    model: Model,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let div_rate = vein_overlay.econ_div_rate(model.economy_snapshot)
+    let title = if !entry.item_name.is_empty() { entry.item_name.clone() } else { entry.base_type.clone() }
+    let loc = "${entry.tab_name} · (${entry.stash_x},${entry.stash_y})"
+    let ml_txt = if entry.ml_ex > 0.0 {
+        let amt = vein_overlay.format_ex_or_div(entry.ml_ex, div_rate)
+        if entry.ml_reliability.is_empty() { "ML ~$amt" } else { "ML ~$amt (${entry.ml_reliability})" }
+    } else {
+        ""
+    }
+    let detail = if !entry.craft_oracle_line.is_empty() {
+        entry.craft_oracle_line.clone()
+    } else {
+        entry.craft_headline.clone()
+    }
+    v.col("wscan_$idx", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.row("wsr_top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            status_pill(mut v, "wsr_tag", entry.alert_badge.clone(), stash_alert_tone(entry.alert_kind), p)
+            v.text("wsr_nm", vein_overlay.clip_line(title, 26), text_style(mut v, font_strong(), p.text_base))
+            v.text("wsr_loc", loc, text_style(mut v, font_meta(), p.text_faint))
+            v.spacer("wsr_sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("wsr_lst", entry.listed_label.clone(), text_style(mut v, font_tabular(11.0, .Right), p.text_muted))
+            if !ml_txt.is_empty() {
+                v.text("wsr_ml", ml_txt, text_style(mut v, font_tabular(11.0, .Right), gold_ink(p)))
+            }
+        }
+        v.row("wsr_bot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            if !detail.is_empty() {
+                v.text_box("wsr_det", vein_overlay.clip_line(detail, 86), .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
+            } else {
+                v.spacer("wsr_bsp", .Fill, .Fixed { pt: 1.0 })
+            }
+            if !entry.stash_regex.is_empty() {
+                btn_small(mut v, "wsr_rx", "Regex", p, .CopyStashRegex(entry.stash_regex.clone()))
+            }
+            if !entry.raw_item_text.is_empty() {
+                btn_small(mut v, "wsr_live", "Verify Live", p, .VerifyStashListingLive(entry.raw_item_text.clone()))
+            }
+        }
+    }
+}
+
+/// Renders the local 0-API-call Public Stash Scanner card inside `Screen.Wealth`.
+pub fn render_wealth_scanner_card(model: Model, p: Palette, mut v: ui.View<Msg>) {
+    let report = model.stash_scan
+    if report.scanned_count == 0 && report.alerts.is_empty() {
+        return
+    }
+    let filter = model.stash_scan_filter
+    v.col("wealth_scanner_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style(mut v, p, 12.0, 14.0) }) { mut v =>
+        v.row("wsc_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            draw_icon(mut v, "wsc_ic", .Sparkle, 13.0, gold_ink(p))
+            v.text("wsc_t", "Public Stash Scanner (${report.alerts.len()})", text_style(mut v, font_section(), p.text_base))
+            v.spacer("wsc_sp", .Fill, .Fixed { pt: 1.0 })
+            v.text("wsc_meta", "${report.scanned_count} scanned locally · 0 API calls", text_style(mut v, font_meta(), p.text_faint))
+        }
+        v.row("wsc_filters", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            filter_chip(mut v, "wf_all", "All (${report.alerts.len()})", if filter == 0u8 { .Accent } else { .Neutral }, false, p, .SetStashScanFilter(0u8))
+            filter_chip(mut v, "wf_und", "Underpriced (${report.underpriced_count})", if filter == 1u8 { .Danger } else { .Neutral }, false, p, .SetStashScanFilter(1u8))
+            filter_chip(mut v, "wf_gem", "Dump Gems (${report.gem_count})", if filter == 2u8 { .Success } else { .Neutral }, false, p, .SetStashScanFilter(2u8))
+            filter_chip(mut v, "wf_crf", "Craft (${report.craft_count})", if filter == 3u8 { .Accent } else { .Neutral }, false, p, .SetStashScanFilter(3u8))
+            if report.overpriced_count > 0 {
+                filter_chip(mut v, "wf_ovr", "Overpriced (${report.overpriced_count})", if filter == 4u8 { .Warning } else { .Neutral }, false, p, .SetStashScanFilter(4u8))
+            }
+        }
+        let shown: u64 = 0
+        let total = report.alerts.len()
+        for i in 0..total {
+            if shown >= 20 { break }
+            let entry = report.alerts[i]
+            if !stash_alert_matches_filter(entry.alert_kind, filter) {
+                continue
+            }
+            if shown > 0 { divider_h(mut v, "wsc_d_$shown", p) }
+            render_stash_scan_row(i, entry, model, p, mut v)
+            shown += 1
+        }
+        if shown == 0 {
+            v.text("wsc_empty", "No alerts in this filter.", text_style(mut v, font_desc(), p.text_muted))
+        }
+    }
+}

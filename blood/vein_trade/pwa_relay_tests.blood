@@ -1,15 +1,14 @@
 namespace vein_trade
 
-test "PwaPinnedItemRequest encodes clean JSON fields" {
-    let req = PwaPinnedItemRequest {
-        item_name: "Headhunter"
-        base_type: "Heavy Belt"
-        price_label: "4.0 div"
-        trade_url: "https://www.pathofexile.com/trade2/search/poe2/Standard/abc"
-        note: ""
-    }
-    let encoded = std.json.encode(req)
-    assert encoded.contains("\"item_name\":\"Headhunter\"")
-    assert encoded.contains("\"base_type\":\"Heavy Belt\"")
-    assert encoded.contains("\"price_label\":\"4.0 div\"")
+test "VeinRelayClient host allowlist enforces HTTPS vein.luxus.ai" {
+    let hosts = allowed_relay_hosts()
+    assert validate_url("https://vein.luxus.ai/api/pinned-items", hosts, false) is .Ok(_)
+    assert validate_url("http://vein.luxus.ai/api/pinned-items", hosts, false) is .Err(_)
+    assert validate_url("https://example.com/api/pinned-items", hosts, false) is .Err(_)
+}
+
+test "format_one_decimal rounds positive floats to one decimal place" {
+    assert format_one_decimal(8.24) == "8.2"
+    assert format_one_decimal(142.36) == "142.4"
+    assert format_one_decimal(-1.0) == "0.0"
 }

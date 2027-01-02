@@ -19,6 +19,40 @@ pub fn is_item_triage_eligible(check: ActiveCheck) -> bool {
     }
 }
 
+/// Returns `true` when Vein should automatically dispatch Jev triage after checking an item.
+/// Skips Waystones/Tablets and clearly low-value non-craftable items when local Marrow ML is ready.
+pub fn should_auto_triage_item(check: ActiveCheck) -> bool {
+    if !is_item_triage_eligible(check) {
+        return false
+    }
+    if check.ml_estimate is .Ready { estimate } {
+        if check.item.category is .Some(.Waystone) || check.item.category is .Some(.Tablet) {
+            return false
+        }
+        let is_plain_low_value = estimate.reliability == "High"
+            && estimate.range_high_exalts > 0.0
+            && estimate.range_high_exalts <= 5.0
+            && check.craft_intel.extra_sockets == 0u32
+            && !check.item.flags.fractured
+            && !(check.craft_intel.base_signal is .Some(_))
+        if is_plain_low_value {
+            return false
+        }
+    }
+    true
+}
+
+/// Compact cache-key tag invalidating Jev responses if the local ML estimate changes.
+pub fn ml_estimate_cache_tag(ml: MlEstimateState) -> str {
+    match ml {
+        .Ready { estimate } => {
+            let rounded_ex = std.f64.round(estimate.predicted_exalts).to_u64()
+            "ml:$rounded_ex:${estimate.reliability}"
+        }
+        _ => "ml:none"
+    }
+}
+
 priv fn triage_rarity_label(rarity: Option<vein_core.Rarity>) -> str {
     match rarity {
         .Some(r) => vein_core.rarity_serde_name(r)
@@ -84,8 +118,27 @@ priv const CONTEXT_CURRENCIES: [str; 12] = [
     "Chaos Orb",
 ]
 
-priv fn append_jev_economy_prefix(snap: vein_trade.EconomySnapshot, mut out: std.bytes.Bytes) {
+priv fn jev_league_maturity_summary(league: str, div_rate: f64) -> str {
+    if std.text.ascii_lower_str(league.trim()) == "standard" {
+        return "Standard (Ultra-Saturated — only high-end endgame gear or strong craft bases sell; ordinary rares are vendor trash)"
+    }
+    if div_rate >= 200.0 {
+        return "Mature/Late-League (Saturated — common 3-4 mod mid-tier rares do NOT sell; require strong T1/T2 synergy or >= ${format_amount(std.f64.round(div_rate * 0.08))}ex liquid value)"
+    }
+    if div_rate >= 80.0 {
+        return "Mid-League (Competitive — mediocre rares rarely move; require coherent multi-mod upgrades or real craft bases, >= ${format_amount(std.f64.round(div_rate * 0.06))}ex)"
+    }
+    if div_rate > 0.0 { return "Early League (Fresh Economy — solid life/res/damage rares can still sell)" }
+    ""
+}
+
+priv fn append_jev_economy_prefix(league: str, snap: vein_trade.EconomySnapshot, mut out: std.bytes.Bytes) {
     let div_rate = if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 1.0 { snap.divine_to_exalted } else { 0.0 }
+    let stage = jev_league_maturity_summary(league, div_rate)
+    if !stage.is_empty() {
+        out.push_str("\nMarket Stage: ")
+        out.push_str(stage)
+    }
     if div_rate > 0.0 {
         let cheap_hi = format_ex_or_div(div_rate * 0.15, div_rate)
         let mid_hi = format_ex_or_div(div_rate, div_rate)
@@ -124,7 +177,7 @@ pub fn build_jev_context_prefix(
     out.push_str(if league.trim().is_empty() { "Standard" } else { league.trim() })
     out.push_str(")\nRules: T1 = highest/best tier; desecrated mods are unfracturable; 34-40% catalyst quality scales +3 skill mods to +4; Extra sockets over normal slot cap (e.g. 2-socket Gloves/Boots/Helmet/1H/Shield vs normal 1, 3-socket Body Armour/2H vs normal 2) are rare Vaal/Exceptional outcomes worth far more than base/poe.ninja prices — always sellable, always price-check with socket filter; Orb of Chance ONLY works on Normal (white) items (PoE 2 has NO Orb of Scouring, so Magic/Rare bases like a Magic Heavy Belt can NEVER be chanced); Normal chancing bases (e.g. Normal Heavy Belt -> Headhunter) ignore iLvl and should use chance_orb or sell_as_is, never vendor; Rare crafting iLvl breakpoints: Jewellery 82+, Wand/Staff 81+, Proj Gloves 75+ (min 65 w/ Kolr's Hunt).")
     if economy is .Some(snap) {
-        append_jev_economy_prefix(snap, mut out)
+        append_jev_economy_prefix(league, snap, mut out)
     }
     (try out.to_str()).ok() ?? ""
 }
@@ -167,7 +220,38 @@ priv fn append_craft_intel_lines(ci: LocalCraftIntel, mut lines: Vec<str>) {
     }
 }
 
-/// Formats local Vein signals (pseudos, economy ref, craft intel, anti-patterns, EV) for Jev.
+priv fn format_ml_price_value(ex: f64, div_ex: f64, use_div: bool) -> str {
+    if !std.f64.is_finite(ex) || ex <= 0.0 {
+        return "0"
+    }
+    if use_div && div_ex > 0.0 {
+        vein_trade.format_one_decimal(ex / div_ex)
+    } else {
+        format_amount(std.f64.round(ex))
+    }
+}
+
+priv fn append_local_ml_intel_lines(ml: MlEstimateState, mut lines: Vec<str>) {
+    let .Ready { estimate } = ml else { return }
+    if !std.f64.is_finite(estimate.predicted_exalts) || estimate.predicted_exalts <= 0.0 {
+        return
+    }
+    let div_ex = estimate.divine_to_exalt
+    let use_div = div_ex > 0.0 && estimate.predicted_exalts >= div_ex * 0.8
+    let unit = if use_div { "div" } else { "ex" }
+    let mid_txt = format_ml_price_value(estimate.predicted_exalts, div_ex, use_div)
+    let lo_txt = format_ml_price_value(estimate.range_low_exalts, div_ex, use_div)
+    let hi_txt = format_ml_price_value(estimate.range_high_exalts, div_ex, use_div)
+    let rel = if estimate.reliability.trim().is_empty() { "Unknown" } else { estimate.reliability.trim().clone() }
+    let ver = if estimate.model_version.trim().is_empty() { "marrow-modset" } else { estimate.model_version.trim().clone() }
+    lines.push("LocalML: ~$mid_txt $unit (q20-q80: $lo_txt-$hi_txt $unit, $rel confidence, $ver)")
+    let drivers = estimate.impact_summary.trim()
+    if !drivers.is_empty() {
+        lines.push("LocalMLDrivers: $drivers")
+    }
+}
+
+/// Formats local Vein signals (pseudos, economy ref, local ML, craft intel, anti-patterns, EV) for Jev.
 pub fn format_local_intel_for_jev(check: ActiveCheck) -> str {
     let lines: Vec<str> = []
     let pseudo_parts = ""
@@ -187,6 +271,10 @@ pub fn format_local_intel_for_jev(check: ActiveCheck) -> str {
         } else {
             lines.push("EconomyRef: ${ec.name} ≈ ${format_amount(ec.exalted_value)}ex")
         }
+    }
+    append_local_ml_intel_lines(check.ml_estimate, mut lines)
+    if check.craft_intel.craft_oracle is .Some(oracle) && !oracle.summary_line.is_empty() {
+        lines.push("CraftOracle: ${oracle.summary_line}")
     }
     append_craft_intel_lines(check.craft_intel, mut lines)
     let out = ""
@@ -281,8 +369,7 @@ priv fn append_jev_guardrail_note(mut res: vein_trade.JevTriageResult, note: str
     }
 }
 
-priv fn apply_extra_socket_jev_floor(extra: u32, mut res: vein_trade.JevTriageResult) {
-    if extra == 0u32 { return }
+priv fn apply_jev_value_floor(mut res: vein_trade.JevTriageResult, note: str) {
     if res.sellable_prob < 0.78 { res.sellable_prob = 0.78 }
     if res.value_score < 1.6 {
         res.value_score = 1.6
@@ -291,15 +378,93 @@ priv fn apply_extra_socket_jev_floor(extra: u32, mut res: vein_trade.JevTriageRe
     if res.craft_action == "vendor" || res.craft_action == "" {
         res.craft_action = "sell_as_is"
     }
-    append_jev_guardrail_note(mut res, "extra socket (+$extra over cap) — check trade price")
+    append_jev_guardrail_note(mut res, note)
 }
 
-/// Reconciles probabilistic Jev triage verdicts with deterministic local Craft Intel signals.
+priv fn apply_extra_socket_jev_floor(extra: u32, mut res: vein_trade.JevTriageResult) {
+    if extra == 0u32 { return }
+    apply_jev_value_floor(mut res, "extra socket (+$extra over cap) — check trade price")
+}
+
+priv fn apply_local_ml_jev_floor(ml: MlEstimateState, mut res: vein_trade.JevTriageResult) {
+    let .Ready { estimate } = ml else { return }
+    if estimate.reliability != "High" || estimate.range_low_exalts <= 0.0 {
+        return
+    }
+    let valuable_floor = if estimate.divine_to_exalt > 0.0 {
+        estimate.range_low_exalts >= estimate.divine_to_exalt * 0.5
+    } else {
+        estimate.range_low_exalts >= 100.0
+    }
+    if !valuable_floor { return }
+    apply_jev_value_floor(mut res, "local ML high-conf floor")
+}
+
+priv fn has_protected_local_signal(ci: LocalCraftIntel) -> bool {
+    ci.extra_sockets > 0u32 || !ci.matched_recipes.is_empty() || !ci.pivot_alerts.is_empty() || (ci.base_signal is .Some(sig) && sig.kind is .ChancingTarget)
+}
+
+priv fn has_verified_positive_oracle(ci: LocalCraftIntel) -> bool {
+    ci.craft_oracle is .Some(or) && or.weights_verified && or.net_ev_ex is .Some(ev) && ev > 0.0
+}
+
+priv fn apply_local_ml_jev_cap(check: ActiveCheck, mut res: vein_trade.JevTriageResult) {
+    if has_protected_local_signal(check.craft_intel) || has_verified_positive_oracle(check.craft_intel) { return }
+    let .Ready { estimate } = check.ml_estimate else { return }
+    if (estimate.reliability != "High" && estimate.reliability != "Moderate") || estimate.range_high_exalts <= 0.0 { return }
+    let low_cap = if estimate.divine_to_exalt > 0.0 && estimate.divine_to_exalt * 0.06 > 15.0 { estimate.divine_to_exalt * 0.06 } else { 15.0 }
+    if estimate.range_high_exalts > low_cap { return }
+    if res.sellable_prob > 0.34 { res.sellable_prob = 0.34 }
+    if res.value_score > 1.2 {
+        res.value_score = 1.2
+        res.value_label = vein_trade.jev_value_tier_label(res.value_score)
+    }
+    if res.worth_crafting_prob > 0.30 { res.worth_crafting_prob = 0.30 }
+    if res.craft_action != "vendor" && res.craft_action != "sell_as_is" {
+        res.craft_action = "vendor"
+        res.craft_target = "none"
+    }
+    append_jev_guardrail_note(mut res, "local ML low-value cap")
+}
+
+priv fn clamp_expensive_craft(mut res: vein_trade.JevTriageResult, sell_floor: f64, cap: f64, note: str) {
+    if res.worth_crafting_prob > cap { res.worth_crafting_prob = cap }
+    if vein_trade.is_expensive_craft_action(res.craft_action) {
+        res.craft_action = if res.sellable_prob >= sell_floor { "sell_as_is" } else { "vendor" }
+        res.craft_target = "none"
+    }
+    append_jev_guardrail_note(mut res, note)
+}
+
+priv fn apply_craft_economics_jev_cap(check: ActiveCheck, mut res: vein_trade.JevTriageResult) {
+    if !(check.item.rarity is .Some(.Magic) | .Some(.Rare)) { return }
+    if has_protected_local_signal(check.craft_intel) || has_verified_positive_oracle(check.craft_intel) { return }
+    let exp = vein_trade.is_expensive_craft_action(res.craft_action)
+    if check.craft_intel.ilvl_gate_warning.is_some() && (res.worth_crafting_prob > 0.35 || exp) {
+        clamp_expensive_craft(mut res, 0.50, 0.35, "iLvl-gated craft cap")
+        return
+    }
+    if check.craft_intel.craft_oracle is .Some(or) && or.weights_verified && or.net_ev_ex is .Some(ev) && ev < 0.0 && res.craft_action == "exalt_slam" && res.worth_crafting_prob > 0.35 {
+        res.worth_crafting_prob = 0.35
+        res.craft_action = if res.sellable_prob >= 0.50 { "sell_as_is" } else { "vendor" }
+        res.craft_target = "none"
+        append_jev_guardrail_note(mut res, "negative verified oracle EV cap")
+        return
+    }
+    if (res.value_score > 0.0 || res.sellable_prob < 0.55) && res.value_score < 1.3 && res.synergy_score < 1.5 && res.sellable_prob < 0.75 && (res.worth_crafting_prob > 0.35 || exp) {
+        clamp_expensive_craft(mut res, 0.55, 0.30, "craft cost exceeds low-tier rare upside")
+    }
+}
+
+/// Reconciles probabilistic Jev triage verdicts with deterministic local Craft Intel and LocalML signals.
 pub fn reconcile_jev_triage_with_local_intel(
     check: ActiveCheck,
     move res: vein_trade.JevTriageResult,
 ) -> vein_trade.JevTriageResult {
     apply_extra_socket_jev_floor(check.craft_intel.extra_sockets, mut res)
+    apply_local_ml_jev_floor(check.ml_estimate, mut res)
+    apply_local_ml_jev_cap(check, mut res)
+    apply_craft_economics_jev_cap(check, mut res)
     let .Some(sig) = check.craft_intel.base_signal else { return res }
     let modifiable = !check.item.flags.corrupted && !check.item.flags.mirrored && !check.item.flags.unmodifiable
     match sig.kind {

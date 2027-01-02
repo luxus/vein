@@ -1,0 +1,222 @@
+namespace vein_overlay
+
+priv const STASH_SCAN_MAX_ALERTS: u64 = 60u64
+
+/// Classification of one actionable finding from scanning the user's public/dump stash tabs.
+@derive(Copy, Eq)
+pub enum StashAlertKind {
+    Underpriced
+    HighValueUnpriced
+    CraftCandidate
+    Overpriced
+}
+
+/// One scored and classified item entry produced by `scan_public_stash_listings`.
+pub struct StashScanEntry {
+    pub listing_id: str = ""
+    pub item_name: str = ""
+    pub base_type: str = ""
+    pub tab_name: str = ""
+    pub stash_x: u64 = 0
+    pub stash_y: u64 = 0
+    pub listed_ex: f64 = 0.0
+    pub listed_label: str = "Unpriced"
+    pub ml_ex: f64 = 0.0
+    pub ml_reliability: str = ""
+    pub deviation_pct: f64 = 0.0
+    pub craft_headline: str = ""
+    pub craft_oracle_line: str = ""
+    pub alert_kind: StashAlertKind = .CraftCandidate
+    pub alert_badge: str = ""
+    pub priority_score: f64 = 0.0
+    pub stash_regex: str = ""
+    pub raw_item_text: str = ""
+}
+
+/// Aggregate result of scanning the user's synced public Trade 2 listings locally.
+pub struct StashScanReport {
+    pub scanned_count: u64 = 0
+    pub alerts: Vec<StashScanEntry> = []
+    pub underpriced_count: u64 = 0
+    pub gem_count: u64 = 0
+    pub craft_count: u64 = 0
+    pub overpriced_count: u64 = 0
+}
+
+/// Local databases required for 0-API-call public stash scanning.
+pub struct StashScanContext {
+    pub stat_db: Option<vein_core.StatDatabase> = .None
+    pub item_db: Option<vein_core.ItemDatabase> = .None
+    pub anoint_db: Option<vein_core.AnointmentDb> = .None
+    pub smart_rules: vein_core.SmartRuleSet = vein_core.SmartRuleSet.default_rules()
+    pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
+    pub mod_pools: Option<vein_core.ModPoolDb> = .None
+    pub local_ml: LocalMlBundle = LocalMlBundle {}
+    pub economy: Option<vein_trade.EconomySnapshot> = .None
+    pub league: str = "Standard"
+    pub rates: vein_trade.ListingCurrencyRates = vein_trade.ListingCurrencyRates {}
+}
+
+/// Builds a compact, safe PoE 2 stash-search query string for highlighting an item in-game.
+pub fn build_stash_search_regex(item_name: str, base_type: str) -> str {
+    let raw = if !item_name.trim().is_empty() {
+        item_name.trim()
+    } else {
+        base_type.trim()
+    }
+    let clean = raw.replace("\"", "").replace("\r", "").replace("\n", "").replace("\0", "")
+    let trimmed = clean.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let clipped = clip_line(trimmed.clone(), 46)
+    "\"$clipped\""
+}
+
+priv fn format_listed_price_label(it: vein_trade.AccountListingSyncItem) -> str {
+    if !std.f64.is_finite(it.amount) || it.amount <= 0.0 {
+        return "Unpriced"
+    }
+    let cur = short_currency(it.currency)
+    "${format_amount(it.amount)} $cur"
+}
+
+priv fn oracle_has_strong_hit(oracle_opt: Option<CraftOracleSummary>) -> (bool, f64) {
+    let .Some(or) = oracle_opt else { return (false, 30.0) }
+    let ev_pos = or.net_ev_ex is .Some(ev) && ev > 0.0
+    let big_hit = !or.top_hits.is_empty()
+        && or.top_hits[0].delta_ex >= 20.0
+        && or.top_hits[0].delta_pct >= 35.0
+    let boost = if !or.top_hits.is_empty() { or.top_hits[0].delta_ex } else { 25.0 }
+    (ev_pos || big_hit, boost)
+}
+
+priv fn classify_stash_alert(
+    listed_ex: f64,
+    ml_ex: f64,
+    craft: LocalCraftIntel,
+) -> Option<(StashAlertKind, str, f64, f64)> {
+    let has_ml = std.f64.is_finite(ml_ex) && ml_ex > 0.0
+    let is_priced = std.f64.is_finite(listed_ex) && listed_ex > 0.0
+    let dev_pct = if has_ml && is_priced { ((listed_ex - ml_ex) / ml_ex) * 100.0 } else { 0.0 }
+    if has_ml && is_priced && ml_ex >= 15.0 && listed_ex < ml_ex * 0.65 && (ml_ex - listed_ex) >= 10.0 {
+        return .Some((.Underpriced, "Underpriced", dev_pct, (ml_ex - listed_ex) * 2.0))
+    }
+    let is_chancing = craft.base_signal is .Some(sig) && sig.kind is .ChancingTarget
+    if !is_priced && ((has_ml && ml_ex >= 20.0) || craft.extra_sockets > 0u32 || is_chancing) {
+        return .Some((.HighValueUnpriced, "Dump Gem", 0.0, if has_ml { ml_ex * 1.5 } else { 80.0 }))
+    }
+    let (oracle_hit, oracle_boost) = oracle_has_strong_hit(craft.craft_oracle)
+    let strong_craft = oracle_hit || craft.extra_sockets > 0u32 || is_chancing || !craft.pivot_alerts.is_empty() || !craft.matched_recipes.is_empty()
+    if strong_craft {
+        return .Some((.CraftCandidate, "Craft", dev_pct, oracle_boost))
+    }
+    if has_ml && is_priced && listed_ex > ml_ex * 2.2 && (listed_ex - ml_ex) >= 25.0 {
+        return .Some((.Overpriced, "Overpriced", dev_pct, (listed_ex - ml_ex) * 0.5))
+    }
+    .None
+}
+
+priv fn bump_alert_counts(kind: StashAlertKind, mut report: StashScanReport) {
+    match kind {
+        .Underpriced => report.underpriced_count += 1
+        .HighValueUnpriced => report.gem_count += 1
+        .CraftCandidate => report.craft_count += 1
+        .Overpriced => report.overpriced_count += 1
+    }
+}
+
+/// Scans synced public Trade 2 listings locally using `LocalML`, `LocalCraftIntel`, and
+/// `CraftOracle` with zero additional GGG API calls.
+pub fn scan_public_stash_listings(
+    listings: [vein_trade.AccountListingSyncItem],
+    ctx: StashScanContext,
+) -> StashScanReport {
+    let report = StashScanReport {}
+    let .Some(stat_db) = ctx.stat_db else { return report }
+    for i in 0..listings.len() {
+        let it = listings[i]
+        let raw_text = it.raw_item_text.trim()
+        if raw_text.is_empty() {
+            continue
+        }
+        let .Ok(parsed) = vein_core.parse_item_with_locale(raw_text, stat_db, ctx.item_db, .None, "en") else {
+            continue
+        }
+        report.scanned_count += 1
+        let check = ActiveCheck.new_with_layers(
+            parsed,
+            ctx.smart_rules,
+            .None,
+            .None,
+            raw_text,
+            CheckSettings {
+                league: ctx.league.clone()
+                copy_ms: 0
+                tolerance: 0.85
+                listing_status: "securable"
+                primary_currency: "exalted"
+                mode: .Smart
+                overrides: vein_core.PreselectOverrides {}
+            },
+            .None,
+            ctx.anoint_db,
+        )
+        check.craft_intel = evaluate_local_craft_intel(check, ctx.crafting_knowledge, ctx.mod_pools, ctx.item_db, ctx.economy)
+        if evaluate_local_ml_estimate(check, ctx.local_ml, ctx.economy) is .Some(est) {
+            check.ml_estimate = .Ready { estimate: est }
+            attach_craft_oracle(mut check, ctx.local_ml, ctx.mod_pools, ctx.economy)
+        }
+        let (_, listed_ex, _, valued) = vein_trade.convert_listing_price_triple(it.amount, it.currency, ctx.rates)
+        let eff_listed = if valued { listed_ex } else { 0.0 }
+        let (ml_ex, ml_rel): (f64, str) = match check.ml_estimate {
+            .Ready { estimate } => (estimate.predicted_exalts, estimate.reliability.clone())
+            _ => (0.0, "")
+        }
+        let .Some((kind, badge, dev_pct, score)) = classify_stash_alert(eff_listed, ml_ex, check.craft_intel) else {
+            continue
+        }
+        bump_alert_counts(kind, mut report)
+        let oracle_line = match check.craft_intel.craft_oracle {
+            .Some(or) => or.summary_line.clone()
+            .None => ""
+        }
+        let base_s = it.base_type.clone() ?? ""
+        report.alerts.push(StashScanEntry {
+            listing_id: it.id.clone()
+            item_name: it.name.clone()
+            base_type: base_s.clone()
+            tab_name: if it.tab_name.trim().is_empty() { "Public" } else { it.tab_name.trim().clone() }
+            stash_x: it.stash_x
+            stash_y: it.stash_y
+            listed_ex: eff_listed
+            listed_label: format_listed_price_label(it)
+            ml_ex
+            ml_reliability: ml_rel
+            deviation_pct: dev_pct
+            craft_headline: check.craft_intel.headline.clone()
+            craft_oracle_line: oracle_line
+            alert_kind: kind
+            alert_badge: badge
+            priority_score: score
+            stash_regex: build_stash_search_regex(it.name, base_s)
+            raw_item_text: raw_text.clone()
+        })
+    }
+    report.alerts.sort_by { a, b =>
+        let af = std.f64.is_finite(a.priority_score)
+        let bf = std.f64.is_finite(b.priority_score)
+        if af && bf { b.priority_score.cmp(a.priority_score) }
+        else if af { .Less }
+        else if bf { .Greater }
+        else { .Equal }
+    }
+    if report.alerts.len() > STASH_SCAN_MAX_ALERTS {
+        let trimmed: Vec<StashScanEntry> = Vec.with_capacity(STASH_SCAN_MAX_ALERTS)
+        for i in 0..STASH_SCAN_MAX_ALERTS {
+            trimmed.push(report.alerts[i].clone())
+        }
+        report.alerts = trimmed
+    }
+    report
+}

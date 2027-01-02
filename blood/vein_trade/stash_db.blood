@@ -40,9 +40,10 @@ pub fn stash_db_default_path() -> Result<str, TradeError> needs { std.sys.Env } 
 /// Creates the `listings`, `sold_events`, `ml_estimates`, and `recent_checks` tables if absent.
 pub fn stash_db_init() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec(
-        "CREATE TABLE IF NOT EXISTS listings (id TEXT PRIMARY KEY, league TEXT NOT NULL, tab_name TEXT NOT NULL, stash_x INTEGER NOT NULL, stash_y INTEGER NOT NULL, name TEXT NOT NULL, base_type TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, chaos_value REAL NOT NULL, divine_value REAL NOT NULL, exalted_value REAL NOT NULL, ilvl INTEGER NOT NULL, indexed TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS listings (id TEXT PRIMARY KEY, league TEXT NOT NULL, tab_name TEXT NOT NULL, stash_x INTEGER NOT NULL, stash_y INTEGER NOT NULL, name TEXT NOT NULL, base_type TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, chaos_value REAL NOT NULL, divine_value REAL NOT NULL, exalted_value REAL NOT NULL, ilvl INTEGER NOT NULL, indexed TEXT NOT NULL, raw_item_text TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)",
         [],
     )?
+    stash_db_ensure_listings_raw_col()?
     let _ = sql.exec(
         "CREATE TABLE IF NOT EXISTS sold_events (id INTEGER PRIMARY KEY AUTOINCREMENT, league TEXT NOT NULL, tab_name TEXT NOT NULL, item_name TEXT NOT NULL, chaos_value REAL NOT NULL, exalted_value REAL NOT NULL, divine_value REAL NOT NULL, detected_at INTEGER NOT NULL)",
         [],
@@ -80,7 +81,7 @@ pub fn stash_db_upsert_listings(
             .None => ""
         }
         let _ = sql.exec(
-            "INSERT OR REPLACE INTO listings (id, league, tab_name, stash_x, stash_y, name, base_type, amount, currency, chaos_value, divine_value, exalted_value, ilvl, indexed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO listings (id, league, tab_name, stash_x, stash_y, name, base_type, amount, currency, chaos_value, divine_value, exalted_value, ilvl, indexed, raw_item_text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 .Text(it.id.clone()),
                 .Text(league.clone()),
@@ -96,6 +97,7 @@ pub fn stash_db_upsert_listings(
                 .Real(u_ex),
                 .Int(it.ilvl.to_i64()),
                 .Text(idx_s),
+                .Text(it.raw_item_text.clone()),
                 .Int(updated_at_unix.to_i64()),
             ],
         )?
@@ -257,6 +259,7 @@ priv struct StashDbListingRow {
     pub tab_name: str
     pub stash_x: i64
     pub stash_y: i64
+    pub raw_item_text: str
 }
 
 @derive(sql.Row)
@@ -264,39 +267,105 @@ priv struct StashDbTableCheckRow {
     pub name: str
 }
 
-/// Loads previously persisted listings for `league` from an open `sql.Db` connection,
-/// keyed by listing `id`, so unchanged Trade 2 IDs can be reused without re-fetching.
-pub fn stash_db_query_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { sql.Db } fails { sql.Error } {
-    let out: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
+@derive(sql.Row)
+priv struct StashDbSqlRow {
+    pub sql: str
+}
+
+priv fn stash_db_has_raw_item_col() -> bool needs { sql.Db } fails { sql.Error } {
+    let rows = sql.query_as<StashDbSqlRow>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'listings'",
+        [],
+    )?
+    if rows.is_empty() {
+        return false
+    }
+    std.text.ascii_lower_str(rows[0].sql).contains("raw_item_text")
+}
+
+priv fn stash_db_ensure_listings_raw_col() needs { sql.Db } fails { sql.Error } {
+    if !stash_db_has_raw_item_col()? {
+        let _ = sql.exec("ALTER TABLE listings ADD COLUMN raw_item_text TEXT NOT NULL DEFAULT ''", [])?
+    }
+}
+
+priv fn listing_from_db_row(r: StashDbListingRow) -> AccountListingSyncItem {
+    let base_opt: Option<str> = if r.base_type.trim().is_empty() { .None } else { .Some(r.base_type.clone()) }
+    let idx_opt: Option<str> = if r.indexed.trim().is_empty() { .None } else { .Some(r.indexed.clone()) }
+    AccountListingSyncItem {
+        id: r.id.clone()
+        name: r.name.clone()
+        base_type: base_opt
+        amount: finite_pos_or_zero(r.amount)
+        currency: r.currency.clone()
+        indexed: idx_opt
+        ilvl: if r.ilvl > 0 { r.ilvl.to_u64() } else { 0u64 }
+        tab_name: r.tab_name.clone()
+        stash_x: if r.stash_x > 0 { r.stash_x.to_u64() } else { 0u64 }
+        stash_y: if r.stash_y > 0 { r.stash_y.to_u64() } else { 0u64 }
+        raw_item_text: r.raw_item_text.clone()
+    }
+}
+
+priv fn stash_db_query_listings_rows(league: str) -> Vec<StashDbListingRow> needs { sql.Db } fails { sql.Error } {
     let tables = sql.query_as<StashDbTableCheckRow>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'listings'",
         [],
     )?
     if tables.is_empty() {
-        return out
+        return []
     }
-    let rows = sql.query_as<StashDbListingRow>(
-        "SELECT id, name, base_type, amount, currency, indexed, ilvl, tab_name, stash_x, stash_y FROM listings WHERE league = ?",
-        [.Text(league.clone())],
-    )?
+    if stash_db_has_raw_item_col()? {
+        sql.query_as<StashDbListingRow>(
+            "SELECT id, name, base_type, amount, currency, indexed, ilvl, tab_name, stash_x, stash_y, raw_item_text FROM listings WHERE league = ?",
+            [.Text(league.clone())],
+        )?
+    } else {
+        sql.query_as<StashDbListingRow>(
+            "SELECT id, name, base_type, amount, currency, indexed, ilvl, tab_name, stash_x, stash_y, '' AS raw_item_text FROM listings WHERE league = ?",
+            [.Text(league.clone())],
+        )?
+    }
+}
+
+/// Loads previously persisted listings for `league` from an open `sql.Db` connection,
+/// keyed by listing `id`, so unchanged Trade 2 IDs can be reused without re-fetching.
+pub fn stash_db_query_listings_map(league: str) -> Map<str, AccountListingSyncItem> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
+    let rows = stash_db_query_listings_rows(league)?
     for i in 0..rows.len() {
-        let r = rows[i]
-        let base_opt: Option<str> = if r.base_type.trim().is_empty() { .None } else { .Some(r.base_type.clone()) }
-        let idx_opt: Option<str> = if r.indexed.trim().is_empty() { .None } else { .Some(r.indexed.clone()) }
-        out.insert(r.id.clone(), AccountListingSyncItem {
-            id: r.id.clone()
-            name: r.name.clone()
-            base_type: base_opt
-            amount: finite_pos_or_zero(r.amount)
-            currency: r.currency.clone()
-            indexed: idx_opt
-            ilvl: if r.ilvl > 0 { r.ilvl.to_u64() } else { 0u64 }
-            tab_name: r.tab_name.clone()
-            stash_x: if r.stash_x > 0 { r.stash_x.to_u64() } else { 0u64 }
-            stash_y: if r.stash_y > 0 { r.stash_y.to_u64() } else { 0u64 }
-        })
+        let item = listing_from_db_row(rows[i])
+        out.insert(item.id.clone(), move item)
     }
     out
+}
+
+/// Loads previously persisted listings for `league` as a flat vector for offline stash scanning.
+pub fn stash_db_load_listings_vec(league: str) -> Vec<AccountListingSyncItem> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Ok(path) = stash_db_default_path() else {
+        return []
+    }
+    let exists = match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => st.kind is .File
+        .Err(_) => false
+    }
+    if !exists {
+        return []
+    }
+    let res: Result<Vec<AccountListingSyncItem>, sql.Error> = try {
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            let rows = stash_db_query_listings_rows(league)?
+            let out: Vec<AccountListingSyncItem> = Vec.with_capacity(rows.len())
+            for i in 0..rows.len() {
+                out.push(listing_from_db_row(rows[i]))
+            }
+            out
+        }
+    }
+    match res {
+        .Ok(v) => v
+        .Err(_) => []
+    }
 }
 
 /// Loads cached listings for `league` from `~/.local/state/vein/stash.sqlite` without creating it.

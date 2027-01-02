@@ -1,0 +1,374 @@
+namespace vein_trade
+
+pub const DATA_SYNC_BASE_URL: str = "https://vein.luxus.ai/data"
+pub const DATA_SYNC_SCHEMA_VERSION: u32 = 1u32
+pub const DATA_SYNC_MRWT_VERSION: u32 = 1u32
+pub const DATA_SYNC_TTL_SECS: u64 = 43_200
+priv const DATA_SYNC_MAX_MANIFEST_BYTES: u64 = 256 * 1024
+priv const DATA_SYNC_MAX_SIG_BYTES: u64 = 256
+priv const DATA_SYNC_MAX_FILES: u64 = 64
+priv const DATA_SYNC_REQUEST_TIMEOUT_MS: u64 = 20_000
+priv const DATA_SYNC_META_FILE: str = "manifest_meta.json"
+priv const DATA_SYNC_MAX_META_BYTES: u64 = 64 * 1024
+
+/// Single file entry inside a signed OTA data/model `manifest.json`.
+@derive(std.Json, Eq)
+pub struct DataManifestFile {
+    pub path: str
+    pub sha256: str
+    pub bytes: u64
+    pub kind: str
+}
+
+/// Signed OTA manifest describing Vein game data JSONs and Marrow `MRWT` models.
+@derive(std.Json, Eq)
+pub struct DataManifest {
+    pub schema_version: u32
+    pub mrwt_version: u32
+    pub published_at: str = ""
+    pub files: Vec<DataManifestFile> = []
+}
+
+/// One persisted `(rel_path, sha256)` entry inside `manifest_meta.json`.
+@derive(std.Json, Eq)
+pub struct DataSyncHashEntry {
+    pub path: str
+    pub sha256: str
+}
+
+/// Local sync state tracking the last verified manifest timestamp and committed file hashes.
+@derive(std.Json, Eq)
+pub struct DataSyncMeta {
+    pub published_at: str = ""
+    pub last_checked_unix: u64 = 0
+    pub file_hashes: Vec<DataSyncHashEntry> = []
+}
+
+/// Returns the stored SHA-256 hex for `rel_path` if previously committed.
+pub fn DataSyncMeta.hash_for(meta: DataSyncMeta, rel_path: str) -> Option<str> {
+    for i in 0..meta.file_hashes.len() {
+        if meta.file_hashes[i].path == rel_path {
+            return .Some(meta.file_hashes[i].sha256.clone())
+        }
+    }
+    .None
+}
+
+/// Inserts or updates the committed SHA-256 hex for `rel_path`.
+pub fn DataSyncMeta.set_hash(mut meta: DataSyncMeta, rel_path: str, sha256: str) {
+    let lower = std.text.ascii_lower_str(sha256.trim())
+    for i in 0..meta.file_hashes.len() {
+        if meta.file_hashes[i].path == rel_path {
+            meta.file_hashes[i].sha256 = lower
+            return
+        }
+    }
+    meta.file_hashes.push(DataSyncHashEntry {
+        path: rel_path.clone()
+        sha256: lower
+    })
+}
+
+/// Verified downloaded file payload ready for domain validation and atomic cache commit.
+pub struct DownloadedDataFile {
+    pub path: str
+    pub kind: str
+    pub sha256: str
+    pub bytes: Vec<u8>
+}
+
+/// Result batch from `DataSyncClient.download_changed_files`.
+pub struct DataSyncBatch {
+    pub files: Vec<DownloadedDataFile>
+    pub models_skipped: bool
+}
+
+/// HTTPS client fetching Ed25519-signed data and ML bundles from `vein.luxus.ai/data/`.
+pub struct DataSyncClient {
+    pub base_url: str
+    pub pubkey_hex: str
+    pub allow_loopback_http: bool
+}
+
+/// Constructs a production `DataSyncClient` pinned to `UPDATE_ED25519_PUBKEY_HEX`.
+pub fn DataSyncClient.new() -> DataSyncClient {
+    DataSyncClient {
+        base_url: DATA_SYNC_BASE_URL
+        pubkey_hex: UPDATE_ED25519_PUBKEY_HEX
+        allow_loopback_http: false
+    }
+}
+
+priv fn is_safe_model_stem_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+priv fn is_safe_model_stem(stem: str) -> bool {
+    if stem.is_empty() || stem.len() > 80 {
+        return false
+    }
+    let bytes: [u8] = stem
+    for i in 0..bytes.len() {
+        if !is_safe_model_stem_byte(bytes[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn data_file_cap(rel_path: str) -> Option<u64> {
+    match rel_path {
+        "anointments.json" => .Some(1 * 1024 * 1024)
+        "craft_tools.json" => .Some(2 * 1024 * 1024)
+        "crafting_knowledge.json" => .Some(2 * 1024 * 1024)
+        "ee2_parity.json" => .Some(1 * 1024 * 1024)
+        "items.ndjson" => .Some(8 * 1024 * 1024)
+        "lower_better_stats.json" => .Some(512 * 1024)
+        "mod_pools.json" => .Some(4 * 1024 * 1024)
+        "neversink_bases.json" => .Some(1 * 1024 * 1024)
+        "smart_rules.json" => .Some(1 * 1024 * 1024)
+        "stat_aliases.json" => .Some(4 * 1024 * 1024)
+        "trade2_stats.json" => .Some(16 * 1024 * 1024)
+        "weights_overrides.json" => .Some(512 * 1024)
+        _ => .None
+    }
+}
+
+/// Returns the hard byte cap for an allowlisted OTA path, rejecting traversal or unknown files.
+pub fn data_sync_max_bytes_for_path(rel_path: str) -> Option<u64> {
+    if rel_path.is_empty() || rel_path.contains("..") || rel_path.contains("\\") {
+        return .None
+    }
+    if data_file_cap(rel_path) is .Some(cap) {
+        return .Some(cap)
+    }
+    if !rel_path.starts_with("models/") {
+        return .None
+    }
+    let leaf = rel_path[7..].clone()
+    if leaf.contains("/") {
+        return .None
+    }
+    if leaf.ends_with(".mrwt") && leaf.len() > 5 {
+        let stem = leaf[0..(leaf.len() - 5)].clone()
+        return if is_safe_model_stem(stem) { .Some(4 * 1024 * 1024) } else { .None }
+    }
+    if leaf.ends_with("_vocab.json") && leaf.len() > 11 {
+        let stem = leaf[0..(leaf.len() - 11)].clone()
+        return if is_safe_model_stem(stem) { .Some(1 * 1024 * 1024) } else { .None }
+    }
+    .None
+}
+
+/// Returns the local OTA data cache directory (`$XDG_CACHE_HOME/vein/data` or `%LOCALAPPDATA%\vein\cache\data`).
+pub fn default_data_cache_dir() -> Option<str> needs { std.sys.Env } {
+    let .Some(base) = default_cache_dir() else { return .None }
+    .Some(std.path.join(base, "data"))
+}
+
+/// Returns `true` when the last check timestamp is missing or older than `ttl_secs`.
+pub fn data_sync_is_stale(meta: DataSyncMeta, now_unix: u64, ttl_secs: u64) -> bool {
+    if meta.last_checked_unix == 0 || now_unix < meta.last_checked_unix {
+        return true
+    }
+    (now_unix - meta.last_checked_unix) >= ttl_secs
+}
+
+/// Loads `manifest_meta.json` from `dir`, returning empty defaults when missing or corrupt.
+pub fn data_sync_meta_load_in_dir(dir: str) -> Result<DataSyncMeta, TradeError> needs { std.sys.Fs } {
+    let path = std.path.join(dir, DATA_SYNC_META_FILE)
+    let .Some((raw, _)) = read_text_bounded(path, DATA_SYNC_MAX_META_BYTES, "data sync meta")? else {
+        return .Ok(DataSyncMeta {})
+    }
+    let meta = (try std.json.decode<DataSyncMeta>(raw)).ok() ?? DataSyncMeta {}
+    .Ok(meta)
+}
+
+/// Atomically persists `manifest_meta.json` under `dir` with mode `0600`.
+pub fn data_sync_meta_save_in_dir(dir: str, meta: DataSyncMeta) -> Result<(), TradeError> needs { std.sys.Fs } {
+    ensure_private_dir_fs(dir)?
+    let target = std.path.join(dir, DATA_SYNC_META_FILE)
+    let encoded = std.json.encode(meta)
+    write_atomic_with_mode(target, std.bytes.of_str(encoded).view_of(), 0o600u32, "data sync meta")
+}
+
+/// Loads `manifest_meta.json` from the default cache directory.
+pub fn data_sync_meta_load() -> Result<DataSyncMeta, TradeError> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = default_data_cache_dir() else {
+        return .Err(.CacheIo(cache_dir_missing_error()))
+    }
+    data_sync_meta_load_in_dir(dir)
+}
+
+/// Atomically writes one verified allowlisted OTA file into `<dir>/<rel_path>` with mode `0600`.
+pub fn data_cache_write_file_atomic(
+    dir: str,
+    rel_path: str,
+    bytes: [u8],
+) -> Result<(), TradeError> needs { std.sys.Fs } {
+    let .Some(cap) = data_sync_max_bytes_for_path(rel_path) else {
+        return .Err(.IntegrityFailed("refused disallowed OTA path: $rel_path"))
+    }
+    if bytes.is_empty() || bytes.len() > cap {
+        return .Err(.IntegrityFailed("OTA file size out of bounds for $rel_path"))
+    }
+    ensure_private_dir_fs(dir)?
+    if rel_path.starts_with("models/") {
+        ensure_private_dir_fs(std.path.join(dir, "models"))?
+    }
+    let target = std.path.join(dir, rel_path)
+    write_atomic_with_mode(target, bytes, 0o600u32, "OTA data file")
+}
+
+priv fn validate_manifest_entry(entry: DataManifestFile, seen: [str]) -> Result<DataManifestFile, TradeError> {
+    let .Some(cap) = data_sync_max_bytes_for_path(entry.path) else {
+        return .Err(.IntegrityFailed("manifest contains disallowed path: ${entry.path}"))
+    }
+    for i in 0..seen.len() {
+        if seen[i] == entry.path {
+            return .Err(.IntegrityFailed("manifest contains duplicate path: ${entry.path}"))
+        }
+    }
+    let expected_kind = if entry.path.starts_with("models/") { "model" } else { "data" }
+    if entry.kind != expected_kind {
+        return .Err(.IntegrityFailed("manifest kind mismatch for ${entry.path}"))
+    }
+    if entry.bytes == 0 || entry.bytes > cap {
+        return .Err(.IntegrityFailed("manifest size out of bounds for ${entry.path}"))
+    }
+    let sha_lower = std.text.ascii_lower_str(entry.sha256.trim())
+    if sha_lower.len() != 64 || !std.enc.is_lower_hex(sha_lower) {
+        return .Err(.IntegrityFailed("manifest contains invalid SHA-256 for ${entry.path}"))
+    }
+    .Ok(DataManifestFile {
+        path: entry.path.clone()
+        sha256: sha_lower
+        bytes: entry.bytes
+        kind: entry.kind.clone()
+    })
+}
+
+/// Verifies the detached Ed25519 signature over `manifest_bytes` before parsing and validating entries.
+pub fn parse_and_verify_data_manifest(
+    manifest_bytes: [u8],
+    sig_bytes: [u8],
+    pubkey_hex: str,
+) -> Result<DataManifest, TradeError> {
+    let key = pubkey_hex.trim()
+    if key.is_empty() {
+        return .Err(.IntegrityFailed("Ed25519 data signing key is not configured"))
+    }
+    if !verify_ed25519_checksum(key, manifest_bytes, sig_bytes) {
+        return .Err(.IntegrityFailed("data manifest failed Ed25519 signature verification"))
+    }
+    let manifest_text = match (try std.text.from_utf8_slice(manifest_bytes)) {
+        .Ok(text) => text
+        .Err(_) => return .Err(.IntegrityFailed("data manifest is not valid UTF-8"))
+    }
+    let parsed = match (try std.json.decode<DataManifest>(manifest_text)) {
+        .Ok(m) => m
+        .Err(_) => return .Err(.IntegrityFailed("data manifest JSON is invalid"))
+    }
+    if parsed.schema_version != DATA_SYNC_SCHEMA_VERSION {
+        return .Err(.IntegrityFailed("unsupported data manifest schema_version ${parsed.schema_version}"))
+    }
+    if parsed.files.is_empty() || parsed.files.len() > DATA_SYNC_MAX_FILES {
+        return .Err(.IntegrityFailed("data manifest file count out of bounds"))
+    }
+    let clean_files: Vec<DataManifestFile> = Vec.with_capacity(parsed.files.len())
+    let seen: Vec<str> = Vec.with_capacity(parsed.files.len())
+    for i in 0..parsed.files.len() {
+        let valid = validate_manifest_entry(parsed.files[i], seen.view_of())?
+        seen.push(valid.path.clone())
+        clean_files.push(valid)
+    }
+    .Ok(DataManifest {
+        schema_version: parsed.schema_version
+        mrwt_version: parsed.mrwt_version
+        published_at: parsed.published_at.trim().clone()
+        files: clean_files
+    })
+}
+
+priv fn fetch_data_bytes(
+    client: DataSyncClient,
+    rel_path: str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, TradeError> needs { http.Client } {
+    let base = trim_trailing_slash(client.base_url)
+    let hosts = allowed_relay_hosts()
+    let url = validate_url("$base/$rel_path", hosts, client.allow_loopback_http)?
+    let resp = send(Request {
+        method: "GET"
+        url: url
+        headers: [("User-Agent", VEIN_USER_AGENT)]
+        connect_ms: 8_000
+        total_ms: DATA_SYNC_REQUEST_TIMEOUT_MS
+        max_bytes: max_bytes
+        max_redirects: 0
+        allowed_hosts: hosts
+        allow_loopback_http: client.allow_loopback_http
+    })?
+    if resp.is_redirection() {
+        return .Err(.InvalidUrl("refused HTTP redirect (${resp.status}) from data sync"))
+    }
+    if !resp.is_success() {
+        return .Err(.ApiError {
+            status: resp.status
+            code: .None
+            message: "HTTP ${resp.status} fetching $rel_path"
+        })
+    }
+    .Ok(resp.body)
+}
+
+/// Fetches `manifest.json` and `manifest.json.sig` and verifies the Ed25519 signature fail-closed.
+pub fn DataSyncClient.fetch_verified_manifest(
+    client: DataSyncClient,
+) -> Result<DataManifest, TradeError> needs { http.Client } {
+    let manifest_bytes = fetch_data_bytes(client, "manifest.json", DATA_SYNC_MAX_MANIFEST_BYTES)?
+    let sig_bytes = fetch_data_bytes(client, "manifest.json.sig", DATA_SYNC_MAX_SIG_BYTES)?
+    parse_and_verify_data_manifest(manifest_bytes.view_of(), sig_bytes.view_of(), client.pubkey_hex)
+}
+
+/// Downloads only files whose SHA-256 differs from `meta`, verifying byte length and SHA-256.
+/// Skips `kind == "model"` files when `manifest.mrwt_version` does not match `DATA_SYNC_MRWT_VERSION`.
+pub fn DataSyncClient.download_changed_files(
+    client: DataSyncClient,
+    manifest: DataManifest,
+    meta: DataSyncMeta,
+) -> Result<DataSyncBatch, TradeError> needs { http.Client } {
+    let skip_models = manifest.mrwt_version != DATA_SYNC_MRWT_VERSION
+    let models_skipped = false
+    let out: Vec<DownloadedDataFile> = []
+    for i in 0..manifest.files.len() {
+        let entry = manifest.files[i]
+        if entry.kind == "model" && skip_models {
+            models_skipped = true
+            continue
+        }
+        let expected_sha = std.text.ascii_lower_str(entry.sha256.trim())
+        if meta.hash_for(entry.path) is .Some(prev_sha) {
+            if std.text.ascii_lower_str(prev_sha.trim()) == expected_sha {
+                continue
+            }
+        }
+        let .Some(cap) = data_sync_max_bytes_for_path(entry.path) else {
+            return .Err(.IntegrityFailed("disallowed path in manifest: ${entry.path}"))
+        }
+        let body = fetch_data_bytes(client, entry.path, cap)?
+        if body.len() != entry.bytes {
+            return .Err(.IntegrityFailed("size mismatch for ${entry.path}: got ${body.len()}, expected ${entry.bytes}"))
+        }
+        if !verify_sha256(body.view_of(), expected_sha) {
+            return .Err(.IntegrityFailed("SHA-256 mismatch for ${entry.path}"))
+        }
+        out.push(DownloadedDataFile {
+            path: entry.path.clone()
+            kind: entry.kind.clone()
+            sha256: expected_sha
+            bytes: body
+        })
+    }
+    .Ok(DataSyncBatch { files: out, models_skipped })
+}

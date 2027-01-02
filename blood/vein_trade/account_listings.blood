@@ -69,6 +69,7 @@ pub struct AccountListingSyncItem {
     pub tab_name: str = ""
     pub stash_x: u64 = 0
     pub stash_y: u64 = 0
+    @std.Json(omit_empty: true) pub raw_item_text: str = ""
 }
 
 @derive(std.Json)
@@ -222,6 +223,7 @@ pub fn account_listing_from_entry(entry: TradeFetchEntry) -> AccountListingSyncI
         tab_name: tab_name
         stash_x: stash_x
         stash_y: stash_y
+        raw_item_text: render_trade_item_clipboard_text(entry.item)
     }
 }
 
@@ -294,7 +296,7 @@ priv fn fetch_account_search_page(
         if cur.seen_ids.contains(lid) {
             continue
         }
-        if cached_by_id.lookup(lid) is .Some(cached) {
+        if cached_by_id.lookup(lid) is .Some(cached) && !cached.raw_item_text.is_empty() {
             record_sync_item(mut cur, cached.clone())
         } else {
             unseen_ids.push(lid.clone())

@@ -1,0 +1,364 @@
+namespace vein_overlay
+
+priv const CRAFT_ORACLE_MAX_CANDIDATES: u64 = 48u64
+priv const CRAFT_ORACLE_MAX_HITS: u64 = 3u64
+priv const CRAFT_ORACLE_MIN_HIT_DELTA_EX: f64 = 3.0
+priv const CRAFT_ORACLE_EXALT_COST_EX: f64 = 1.0
+
+/// One counterfactual "+1 mod" slam simulation result from `LocalML`.
+pub struct CraftOracleHit {
+    pub label: str = ""
+    pub side: str = ""
+    pub delta_ex: f64 = 0.0
+    pub delta_pct: f64 = 0.0
+    pub hit_prob_pct: Option<f64> = .None
+}
+
+/// Summary of counterfactual slam simulations and (when spawn weights are verified) expected value.
+pub struct CraftOracleSummary {
+    pub open_side: str = ""
+    pub top_hits: Vec<CraftOracleHit> = []
+    pub expected_delta_ex: Option<f64> = .None
+    pub net_ev_ex: Option<f64> = .None
+    pub weights_verified: bool = false
+    pub summary_line: str = ""
+}
+
+priv struct OracleCandidate {
+    pub vid: u32
+    pub side: str
+    pub label: str
+    pub weight: u64
+    pub verified: bool
+}
+
+priv struct OpenAffixSides {
+    pub prefix: bool
+    pub suffix: bool
+    pub label: str
+}
+
+priv fn open_affix_flags(item: vein_core.ParsedItem) -> Option<OpenAffixSides> {
+    if item.flags.corrupted || item.flags.unidentified {
+        return .None
+    }
+    let is_craft_rarity = match item.rarity {
+        .Some(.Magic) | .Some(.Rare) => true
+        _ => false
+    }
+    if !is_craft_rarity {
+        return .None
+    }
+    if vein_core.item_affix_summary(item) is .Some(aff) {
+        let open_p = aff.empty_prefixes > 0u32
+        let open_s = aff.empty_suffixes > 0u32
+        if !open_p && !open_s {
+            return .None
+        }
+        let side = if open_p && open_s { "prefix/suffix" } else if open_p { "prefix" } else { "suffix" }
+        return .Some(OpenAffixSides { prefix: open_p, suffix: open_s, label: side })
+    }
+    let exp_count: u64 = 0u64
+    for i in 0..item.modifiers.len() {
+        if is_explicit_ml_origin(item.modifiers[i].origin) {
+            exp_count += 1u64
+        }
+    }
+    let max_exp: u64 = if item.rarity is .Some(.Magic) { 2u64 } else { 6u64 }
+    if exp_count < max_exp {
+        .Some(OpenAffixSides { prefix: true, suffix: true, label: "open slot" })
+    } else {
+        .None
+    }
+}
+
+priv fn vocab_label_for(local: LocalMlModel, vid: u32) -> str {
+    let idx = vid.to_u64()
+    let raw = if idx < local.short_labels.len() && !local.short_labels[idx].trim().is_empty() {
+        local.short_labels[idx].trim().clone()
+    } else if idx < local.stat_ids.len() {
+        local.stat_ids[idx].clone()
+    } else {
+        return "Mod #$vid"
+    }
+    clip_line(raw, 26)
+}
+
+priv fn candidate_roll_value(local: LocalMlModel, vid: u32) -> f32 {
+    let idx = vid.to_u64()
+    let lo = if idx < local.min_vals.len() { local.min_vals[idx] } else { 0.0f32 }
+    let hi = if idx < local.max_vals.len() { local.max_vals[idx] } else { lo }
+    if hi > lo && std.f32.is_finite(lo) && std.f32.is_finite(hi) {
+        lo + (hi - lo) * 0.75f32
+    } else if std.f32.is_finite(lo) {
+        lo
+    } else {
+        0.0f32
+    }
+}
+
+priv fn has_vid(ids: [u32], target: u32) -> bool {
+    for i in 0..ids.len() {
+        if ids[i] == target { return true }
+    }
+    false
+}
+
+priv fn collect_pool_side_candidates(
+    local: LocalMlModel,
+    groups: [vein_core.ModGroupPool],
+    ilvl: u32,
+    side: str,
+    existing_ids: [u32],
+    mut out: Vec<OracleCandidate>,
+    mut seen_vids: Vec<u32>,
+) -> (u64, u64) {
+    let total_w: u64 = 0u64
+    let verified_w: u64 = 0u64
+    for gi in 0..groups.len() {
+        let g = groups[gi]
+        let best_w: u64 = 0u64
+        for ti in 0..g.tiers.len() {
+            if g.tiers[ti].min_ilvl <= ilvl {
+                best_w += g.tiers[ti].weight.to_u64()
+            }
+        }
+        if best_w == 0u64 { continue }
+        total_w += best_w
+        if g.weight_verified { verified_w += best_w }
+        for si in 0..g.stat_ids.len() {
+            let vid = lookup_mod_vocab_id(local, g.stat_ids[si])
+            if vid == 0u32 || has_vid(existing_ids, vid) || has_vid(seen_vids.view_of(), vid) {
+                continue
+            }
+            seen_vids.push(vid)
+            out.push(OracleCandidate {
+                vid
+                side: side.clone()
+                label: vocab_label_for(local, vid)
+                weight: best_w
+                verified: g.weight_verified
+            })
+            break
+        }
+    }
+    (total_w, verified_w)
+}
+
+priv fn gather_oracle_candidates(
+    item: vein_core.ParsedItem,
+    local: LocalMlModel,
+    open: OpenAffixSides,
+    existing_ids: [u32],
+    mod_pools: Option<vein_core.ModPoolDb>,
+) -> (Vec<OracleCandidate>, u64, u64) {
+    let out: Vec<OracleCandidate> = []
+    let seen: Vec<u32> = []
+    let total_w: u64 = 0u64
+    let verified_w: u64 = 0u64
+    let canon_class = canonical_craft_class(item)
+    let ilvl = item.item_level ?? 0u32
+    if mod_pools is .Some(mp) {
+        if mp.classes.lookup(canon_class) is .Some(cp) {
+            if open.prefix {
+                let (tw, vw) = collect_pool_side_candidates(local, cp.prefixes.view_of(), ilvl, "prefix", existing_ids, mut out, mut seen)
+                total_w += tw
+                verified_w += vw
+            }
+            if open.suffix {
+                let (tw, vw) = collect_pool_side_candidates(local, cp.suffixes.view_of(), ilvl, "suffix", existing_ids, mut out, mut seen)
+                total_w += tw
+                verified_w += vw
+            }
+        }
+    }
+    if !out.is_empty() {
+        return (out, total_w, verified_w)
+    }
+    // Fallback for Waystones/Tablets or classes without mod_pool mapping: probe vocab mods (no EV claim).
+    let lim = if local.stat_ids.len() > CRAFT_ORACLE_MAX_CANDIDATES + 1u64 {
+        CRAFT_ORACLE_MAX_CANDIDATES + 1u64
+    } else {
+        local.stat_ids.len()
+    }
+    for i in 1u64..lim {
+        let vid = i.to_u32()
+        let sid = local.stat_ids[i]
+        if sid.starts_with("implicit.") || has_vid(existing_ids, vid) {
+            continue
+        }
+        out.push(OracleCandidate {
+            vid
+            side: "open"
+            label: vocab_label_for(local, vid)
+            weight: 0u64
+            verified: false
+        })
+    }
+    (out, 0u64, 0u64)
+}
+
+priv fn insert_top_oracle_hit(mut hits: Vec<CraftOracleHit>, move cand: CraftOracleHit) {
+    if hits.len() < CRAFT_ORACLE_MAX_HITS {
+        hits.push(move cand)
+    } else {
+        let min_idx: u64 = 0u64
+        for i in 1..hits.len() {
+            if hits[i].delta_ex < hits[min_idx].delta_ex {
+                min_idx = i
+            }
+        }
+        if cand.delta_ex > hits[min_idx].delta_ex {
+            hits[min_idx] = move cand
+        }
+    }
+    hits.sort_by { a, b =>
+        if std.f64.is_finite(a.delta_ex) && std.f64.is_finite(b.delta_ex) {
+            b.delta_ex.cmp(a.delta_ex)
+        } else {
+            .Equal
+        }
+    }
+}
+
+priv fn format_oracle_summary_line(
+    hits: [CraftOracleHit],
+    net_ev_ex: Option<f64>,
+    div_rate: f64,
+) -> str {
+    let parts = ""
+    if net_ev_ex is .Some(ev) {
+        let sign = if ev >= 0.0 { "+" } else { "" }
+        parts.push("Slam EV $sign${format_ex_or_div(if ev >= 0.0 { ev } else { -ev }, div_rate)}")
+    }
+    let lim = if hits.len() > 2 { 2u64 } else { hits.len() }
+    for i in 0..lim {
+        let h = hits[i]
+        let pct_i = std.f64.round(h.delta_pct).to_i64()
+        let entry = "+${format_ex_or_div(h.delta_ex, div_rate)} ${h.label} (+$pct_i%)"
+        if parts.is_empty() {
+            parts.push("Top Slam: ")
+            parts.push(entry)
+        } else {
+            parts.push(" · ")
+            parts.push(entry)
+        }
+    }
+    parts
+}
+
+priv fn oracle_record_candidate_hit(
+    cand: OracleCandidate,
+    delta_ex: f64,
+    base_ex: f64,
+    weights_ok: bool,
+    total_w: u64,
+    mut top_hits: Vec<CraftOracleHit>,
+) {
+    if delta_ex < CRAFT_ORACLE_MIN_HIT_DELTA_EX {
+        return
+    }
+    let delta_pct = (delta_ex / base_ex) * 100.0
+    let prob_opt: Option<f64> = if weights_ok && cand.verified && cand.weight > 0u64 && total_w > 0u64 {
+        .Some((cand.weight.to_f64() / total_w.to_f64()) * 100.0)
+    } else {
+        .None
+    }
+    insert_top_oracle_hit(mut top_hits, CraftOracleHit {
+        label: cand.label.clone()
+        side: cand.side.clone()
+        delta_ex
+        delta_pct
+        hit_prob_pct: prob_opt
+    })
+}
+
+priv fn simulate_oracle_candidates(
+    local: LocalMlModel,
+    cands: [OracleCandidate],
+    sim_num: [f32],
+    mut sim_ids: Vec<u32>,
+    mut sim_vals: Vec<f32>,
+    last_id_idx: u64,
+    last_val_base: u64,
+    base_ex: f64,
+    unit_scale: f64,
+    weights_ok: bool,
+    total_w: u64,
+) -> (Vec<CraftOracleHit>, f64, f64) {
+    let weighted_delta_sum: f64 = 0.0
+    let weighted_total: f64 = 0.0
+    let top_hits: Vec<CraftOracleHit> = []
+    let limit = if cands.len() > CRAFT_ORACLE_MAX_CANDIDATES { CRAFT_ORACLE_MAX_CANDIDATES } else { cands.len() }
+    for ci in 0..limit {
+        let c = cands[ci]
+        sim_ids[last_id_idx] = c.vid
+        sim_vals[last_val_base] = encode_mod_val_scalar(local, candidate_roll_value(local, c.vid).to_f64())
+        let .Ok(pred) = local.model.predict(sim_num, sim_ids.view_of(), sim_vals.view_of()) else { continue }
+        let delta_ex = std.f64.exp(pred.q_mid.to_f64()) * unit_scale - base_ex
+        if weights_ok && c.verified && c.weight > 0u64 {
+            weighted_delta_sum += delta_ex * c.weight.to_f64()
+            weighted_total += c.weight.to_f64()
+        }
+        oracle_record_candidate_hit(c, delta_ex, base_ex, weights_ok, total_w, mut top_hits)
+    }
+    (top_hits, weighted_delta_sum, weighted_total)
+}
+
+/// Evaluates counterfactual "+1 mod" slams using local `MRWT` inference and (when weights
+/// are verified) computes exact weighted crafting EV (`caps: []`, zero network calls).
+pub fn evaluate_craft_oracle(
+    item: vein_core.ParsedItem,
+    base_ml: MlEstimate,
+    bundle: LocalMlBundle,
+    mod_pools: Option<vein_core.ModPoolDb>,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> Option<CraftOracleSummary> {
+    if !std.f64.is_finite(base_ml.predicted_exalts) || base_ml.predicted_exalts <= 0.0 {
+        return .None
+    }
+    let .Some(open) = open_affix_flags(item) else { return .None }
+    let .Some((local, base_num, base_ids, base_vals, exp_idx)) = extract_local_ml_features(item, bundle) else {
+        return .None
+    }
+    if base_ids.len() >= local.model.shape.max_mods {
+        return .None
+    }
+    let (cands, total_w, verified_w) = gather_oracle_candidates(item, local, open, base_ids.view_of(), mod_pools)
+    if cands.is_empty() {
+        return .None
+    }
+    let unit_scale = local_ml_unit_scale(local, economy)
+    let weights_ok = total_w > 0u64 && verified_w * 2u64 >= total_w
+    let sim_num = base_num.clone()
+    if exp_idx < sim_num.len() {
+        sim_num[exp_idx] = sim_num[exp_idx] + 1.0f32
+    }
+    let sim_ids = base_ids.clone()
+    let sim_vals = base_vals.clone()
+    let last_id_idx = sim_ids.len()
+    let last_val_base = sim_vals.len()
+    push_mod_features(local, 0u32, 0.0, 0.75, .Explicit, mut sim_ids, mut sim_vals)
+    let (top_hits, weighted_delta_sum, weighted_total) = simulate_oracle_candidates(
+        local, cands.view_of(), sim_num.view_of(), mut sim_ids, mut sim_vals,
+        last_id_idx, last_val_base, base_ml.predicted_exalts, unit_scale, weights_ok, total_w,
+    )
+    let has_verified_ev = weights_ok && weighted_total > 0.0
+    let exp_delta: Option<f64> = if has_verified_ev { .Some(weighted_delta_sum / weighted_total) } else { .None }
+    let net_ev: Option<f64> = match exp_delta {
+        .Some(ed) => .Some(ed - CRAFT_ORACLE_EXALT_COST_EX)
+        .None => .None
+    }
+    if top_hits.is_empty() && net_ev.is_none() {
+        return .None
+    }
+    let summary_line = format_oracle_summary_line(top_hits.view_of(), net_ev, base_ml.divine_to_exalt)
+    .Some(CraftOracleSummary {
+        open_side: open.label
+        top_hits
+        expected_delta_ex: exp_delta
+        net_ev_ex: net_ev
+        weights_verified: has_verified_ev
+        summary_line
+    })
+}

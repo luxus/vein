@@ -18,6 +18,7 @@ priv struct MrwtVocabJson {
 /// Loaded local `MRWT` model paired with its `stat_id` vocabulary and roll-range bounds.
 pub struct LocalMlModel {
     pub model: MrwtModel
+    pub stat_ids: Vec<str> = []
     pub stat_to_id: Map<str, u32>
     pub suffix_to_id: Map<str, u32>
     pub short_labels: Vec<str>
@@ -73,6 +74,7 @@ pub fn load_local_ml_model(mrwt_bytes: [u8], vocab_bytes: [u8]) -> Result<LocalM
     }
     .Ok(LocalMlModel {
         model
+        stat_ids: vocab.stat_ids
         stat_to_id
         suffix_to_id
         short_labels: vocab.short_labels
@@ -157,6 +159,16 @@ priv fn compute_mod_val_pair(local: LocalMlModel, vocab_id: u32, m: vein_core.Pa
     (raw_val, clamped)
 }
 
+priv fn encode_mod_val_scalar(local: LocalMlModel, raw_val: f64) -> f32 {
+    if local.model.shape.mod_val_dim == 6u64 {
+        let sign: f64 = if raw_val < 0.0 { -1.0 } else { 1.0 }
+        let abs_v = if raw_val < 0.0 { -raw_val } else { raw_val }
+        (sign * std.f64.ln(1.0 + abs_v) / 5.0).to_f32()
+    } else {
+        (raw_val / 100.0).to_f32()
+    }
+}
+
 priv fn push_mod_features(
     local: LocalMlModel,
     vocab_id: u32,
@@ -167,19 +179,13 @@ priv fn push_mod_features(
     mut mod_vals: Vec<f32>,
 ) {
     mod_ids.push(vocab_id)
+    mod_vals.push(encode_mod_val_scalar(local, raw_val))
+    mod_vals.push(roll_pct.to_f32())
     if local.model.shape.mod_val_dim == 6u64 {
-        let sign: f64 = if raw_val < 0.0 { -1.0 } else { 1.0 }
-        let abs_v = if raw_val < 0.0 { -raw_val } else { raw_val }
-        let slog = (sign * std.f64.ln(1.0 + abs_v) / 5.0).to_f32()
-        mod_vals.push(slog)
-        mod_vals.push(roll_pct.to_f32())
         mod_vals.push(if origin is .Implicit { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Fractured { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Desecrated { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Crafted { 1.0f32 } else { 0.0f32 })
-    } else {
-        mod_vals.push((raw_val / 100.0).to_f32())
-        mod_vals.push(roll_pct.to_f32())
     }
 }
 
@@ -368,48 +374,66 @@ priv fn extract_fx_rates(economy: Option<vein_trade.EconomySnapshot>) -> (f64, f
     (div_ex, ch_ex)
 }
 
-/// Evaluates the local Marrow `MRWT` model for supported Waystone and Tablet checks (`caps: []`).
-pub fn evaluate_local_ml_estimate(
-    check: ActiveCheck,
-    bundle: LocalMlBundle,
-    economy: Option<vein_trade.EconomySnapshot>,
-) -> Option<vein_trade.MlEstimate> {
-    let allowed_rarity = match check.item.rarity {
-        .Some(.Normal) | .Some(.Magic) | .Some(.Rare) => true
-        _ => false
-    }
-    if !allowed_rarity { return .None }
-    let is_waystone = match check.item.category {
-        .Some(.Waystone) => true
-        .Some(.Tablet) => false
-        _ => return .None
-    }
-    let .Some(local) = (if is_waystone { bundle.waystone } else { bundle.tablet }) else { return .None }
-    let (num_x, mod_ids, mod_vals) = if is_waystone {
-        extract_waystone_features(check.item, local)
-    } else {
-        extract_tablet_features(check.item, local)
-    }
-    let (pred, impacts) = (local.model.predict_with_loo(num_x, mod_ids, mod_vals)).ok()?
-    let (div_ex, ch_ex) = extract_fx_rates(economy)
-    let unit_scale: f64 = if local.target_unit == "divine" {
+/// Returns the exalted-per-model-unit scale factor for `local` under `economy`.
+pub fn local_ml_unit_scale(local: LocalMlModel, economy: Option<vein_trade.EconomySnapshot>) -> f64 {
+    let (div_ex, _) = extract_fx_rates(economy)
+    if local.target_unit == "divine" {
         if div_ex > 0.0 { div_ex }
         else if local.train_divine_to_exalted > 0.0 { local.train_divine_to_exalted }
         else { 1.0 }
     } else {
         1.0
     }
+}
+
+/// Extracts `(model, num_x, mod_ids, mod_vals, exp_count_idx)` for supported items (`caps: []`).
+pub fn extract_local_ml_features(
+    item: vein_core.ParsedItem,
+    bundle: LocalMlBundle,
+) -> Option<(LocalMlModel, Vec<f32>, Vec<u32>, Vec<f32>, u64)> {
+    let allowed_rarity = match item.rarity {
+        .Some(.Normal) | .Some(.Magic) | .Some(.Rare) => true
+        _ => false
+    }
+    if !allowed_rarity { return .None }
+    let is_waystone = match item.category {
+        .Some(.Waystone) => true
+        .Some(.Tablet) => false
+        _ => return .None
+    }
+    let .Some(local) = (if is_waystone { bundle.waystone } else { bundle.tablet }) else { return .None }
+    if is_waystone {
+        let (num_x, mod_ids, mod_vals) = extract_waystone_features(item, local)
+        .Some((local.clone(), move num_x, move mod_ids, move mod_vals, 12u64))
+    } else {
+        let (num_x, mod_ids, mod_vals) = extract_tablet_features(item, local)
+        .Some((local.clone(), move num_x, move mod_ids, move mod_vals, 5u64))
+    }
+}
+
+/// Evaluates the local Marrow `MRWT` model for supported Waystone and Tablet checks (`caps: []`).
+pub fn evaluate_local_ml_estimate(
+    check: ActiveCheck,
+    bundle: LocalMlBundle,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> Option<MlEstimate> {
+    let .Some((local, num_x, mod_ids, mod_vals, _)) = extract_local_ml_features(check.item, bundle) else {
+        return .None
+    }
+    let (pred, impacts) = (local.model.predict_with_loo(num_x, mod_ids, mod_vals)).ok()?
+    let (div_ex, ch_ex) = extract_fx_rates(economy)
+    let unit_scale = local_ml_unit_scale(local, economy)
     let model_ver = if local.model.shape.use_film || local.model.shape.use_cls_skip { "marrow-modset-v2" } else { "marrow-modset-v1" }
-    .Some(vein_trade.MlEstimate {
+    .Some(MlEstimate {
         league_label: check.league.clone()
         predicted_exalts: std.f64.exp(pred.q_mid.to_f64()) * unit_scale
-        bucket: reliability_bucket_label(pred.reliability)
-        bucket_low_exalts: .Some(std.f64.exp(pred.q_lo.to_f64()) * unit_scale)
-        bucket_high_exalts: .Some(std.f64.exp(pred.q_hi.to_f64()) * unit_scale)
+        reliability: reliability_bucket_label(pred.reliability)
+        range_low_exalts: std.f64.exp(pred.q_lo.to_f64()) * unit_scale
+        range_high_exalts: std.f64.exp(pred.q_hi.to_f64()) * unit_scale
         divine_to_exalt: div_ex
         chaos_to_exalt: ch_ex
-        knn_note: format_loo_summary(local, impacts)
-        training_data_as_of: local.trained_at.clone()
+        impact_summary: format_loo_summary(local, impacts)
+        trained_at: local.trained_at.clone()
         model_version: model_ver
         source_label: "Vein ML"
     })

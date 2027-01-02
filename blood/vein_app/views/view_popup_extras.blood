@@ -304,7 +304,7 @@ priv fn ml_format_chaos(exalts: f64, chaos_rate: f64) -> str {
 }
 
 priv fn render_ml_brand_badge(source_label: str, p: Palette, mut v: ui.View<Msg>) {
-    let badge = if source_label.trim().is_empty() { "StashSage ML" } else { source_label.trim().clone() }
+    let badge = if source_label.trim().is_empty() { "Vein ML" } else { source_label.trim().clone() }
     v.row("ml_brand", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
         draw_icon(mut v, "ml_ic", .Sparkle, 11.5, gold_ink(p))
         status_pill(mut v, "ml_tag", badge, .Accent, p)
@@ -313,12 +313,12 @@ priv fn render_ml_brand_badge(source_label: str, p: Palette, mut v: ui.View<Msg>
 
 priv fn render_ml_price_row(
     icons: IconGpuStore,
-    estimate: vein_trade.MlEstimate,
+    estimate: vein_overlay.MlEstimate,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
-    let bucket_txt = if estimate.bucket.trim().is_empty() { "Est" } else { estimate.bucket.clone() }
-    let fresh = ml_freshness_date(estimate.training_data_as_of)
+    let bucket_txt = if estimate.reliability.trim().is_empty() { "Est" } else { estimate.reliability.clone() }
+    let fresh = ml_freshness_date(estimate.trained_at)
     let is_div_primary = estimate.divine_to_exalt > 0.0 && estimate.predicted_exalts >= estimate.divine_to_exalt * 0.8
     v.row("ml_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
         if is_div_primary {
@@ -346,9 +346,6 @@ priv fn render_ml_price_row(
         }
         status_pill(mut v, "ml_bucket", bucket_txt, ml_bucket_tone(bucket_txt), p)
         v.spacer("ml_sp", .Fill, .Fixed { pt: 1.0 })
-        if estimate.cached {
-            status_pill(mut v, "ml_cached", "Cached", .Muted, p)
-        }
         if !fresh.is_empty() {
             v.text("ml_date", fresh, text_style(mut v, font_meta(), p.text_faint))
         }
@@ -357,7 +354,7 @@ priv fn render_ml_price_row(
 
 priv fn render_ml_range_meta(
     icons: IconGpuStore,
-    estimate: vein_trade.MlEstimate,
+    estimate: vein_overlay.MlEstimate,
     lo: f64,
     hi: f64,
     p: Palette,
@@ -379,36 +376,14 @@ priv fn render_ml_range_meta(
 
 priv fn render_ml_meta_row(
     icons: IconGpuStore,
-    estimate: vein_trade.MlEstimate,
+    estimate: vein_overlay.MlEstimate,
     show_brand: bool,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
-    let is_local_range = estimate.source_label == "Vein ML" || (estimate.knn_count == 0 && estimate.bucket_low_exalts.is_some() && estimate.bucket_high_exalts.is_some())
     v.row("ml_meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-        if is_local_range && estimate.bucket_low_exalts is .Some(lo) && estimate.bucket_high_exalts is .Some(hi) {
-            render_ml_range_meta(icons, estimate, lo, hi, p, mut v)
-        } else {
-            v.text("ml_comps", "${estimate.knn_count} comps", text_style(mut v, font_meta(), p.text_muted))
-            if estimate.knn_median_exalts is .Some(med) && med > 0.0 {
-                v.text("ml_mdot", "·", text_style(mut v, font_meta(), p.text_faint))
-                v.text("ml_mlbl", "med", text_style(mut v, font_meta(), p.text_faint))
-                if estimate.divine_to_exalt > 0.0 && med >= estimate.divine_to_exalt * 0.8 {
-                    currency_amount(mut v, "ml_med_d", icons, "divine", ml_format_div(med, estimate.divine_to_exalt), 14.0, font_meta(), p.text_base)
-                    v.text("ml_msep", "/", text_style(mut v, font_meta(), p.text_faint))
-                    if estimate.chaos_to_exalt > 0.0 {
-                        currency_amount(mut v, "ml_med_c", icons, "chaos", ml_format_chaos(med, estimate.chaos_to_exalt), 14.0, font_meta(), p.text_muted)
-                        v.text("ml_msep2", "/", text_style(mut v, font_meta(), p.text_faint))
-                    }
-                    currency_amount(mut v, "ml_med_e", icons, "exalted", ml_format_whole_ex(med), 14.0, font_meta(), p.text_muted)
-                } else {
-                    currency_amount(mut v, "ml_med_e", icons, "exalted", ml_format_whole_ex(med), 14.0, font_meta(), p.text_base)
-                    if estimate.chaos_to_exalt > 0.0 {
-                        v.text("ml_msep", "/", text_style(mut v, font_meta(), p.text_faint))
-                        currency_amount(mut v, "ml_med_c", icons, "chaos", ml_format_chaos(med, estimate.chaos_to_exalt), 14.0, font_meta(), p.text_muted)
-                    }
-                }
-            }
+        if estimate.range_high_exalts > 0.0 {
+            render_ml_range_meta(icons, estimate, estimate.range_low_exalts, estimate.range_high_exalts, p, mut v)
         }
         v.spacer("ml_msp", .Fill, .Fixed { pt: 1.0 })
         if show_brand {
@@ -417,7 +392,7 @@ priv fn render_ml_meta_row(
     }
 }
 
-/// StashSage ML valuation card displayed below the header when requested on demand.
+/// Local offline Vein ML (Marrow) valuation card displayed below the header.
 pub fn render_ml_estimate_strip(
     icons: IconGpuStore,
     state: vein_overlay.MlEstimateState,
@@ -438,15 +413,8 @@ pub fn render_ml_estimate_strip(
     })
     match state {
         .Idle => {}
-        .Loading => {
-            v.row("ml_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
-                draw_icon(mut v, "ml_ic", .Sparkle, 13.0, gold_ink(p))
-                status_pill(mut v, "ml_tag", "StashSage ML", .Neutral, p)
-                v.text_box("ml_msg", "Requesting ML estimate…", .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
-            }
-        }
         .Ready { estimate } => {
-            let note_txt = estimate.knn_note.trim().clone()
+            let note_txt = estimate.impact_summary.trim().clone()
             let has_note = !note_txt.is_empty()
             v.col("ml_strip", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: st }) { mut v =>
                 render_ml_price_row(icons, estimate, p, mut v)
@@ -461,22 +429,9 @@ pub fn render_ml_estimate_strip(
             }
         }
         .Unavailable { message } => {
-            let note = if message.trim().is_empty() { "ML estimate unavailable" } else { message.trim().clone() }
+            let note = if message.trim().is_empty() { "Local ML model unavailable" } else { message.trim().clone() }
             v.row("ml_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start, style: st }) { mut v =>
-                status_pill(mut v, "ml_tag", "StashSage ML", .Muted, p)
-                v.text_box("ml_msg", note, .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
-            }
-        }
-        .RateLimited { retry_after_secs } => {
-            v.row("ml_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
-                status_pill(mut v, "ml_tag", "StashSage ML", .Warning, p)
-                v.text_box("ml_msg", "ML rate limited — retry in ${retry_after_secs}s", .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
-            }
-        }
-        .Failed { message } => {
-            let note = if message.trim().is_empty() { "ML request failed" } else { message.trim().clone() }
-            v.row("ml_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start, style: st }) { mut v =>
-                status_pill(mut v, "ml_tag", "StashSage ML", .Danger, p)
+                status_pill(mut v, "ml_tag", "Vein ML", .Muted, p)
                 v.text_box("ml_msg", note, .Fill, .Hug, text_style(mut v, font_meta(), p.text_muted))
             }
         }

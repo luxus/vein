@@ -27,14 +27,26 @@ pub struct WhisperNotice {
     pub message: str = ""
 }
 
-/// Status of an on-demand StashSage ML price estimate.
+/// Local offline Marrow ML price estimate with calibrated CQR-r interval and LOO drivers.
+pub struct MlEstimate {
+    pub league_label: str = ""
+    pub predicted_exalts: f64 = 0.0
+    pub reliability: str = ""
+    pub range_low_exalts: f64 = 0.0
+    pub range_high_exalts: f64 = 0.0
+    pub divine_to_exalt: f64 = 0.0
+    pub chaos_to_exalt: f64 = 0.0
+    pub impact_summary: str = ""
+    pub trained_at: str = ""
+    pub model_version: str = ""
+    pub source_label: str = "Vein ML"
+}
+
+/// Status of the local offline Vein ML (Marrow) price estimate.
 pub enum MlEstimateState {
     Idle
-    Loading
-    Ready { estimate: vein_trade.MlEstimate }
+    Ready { estimate: MlEstimate }
     Unavailable { message: str }
-    RateLimited { retry_after_secs: u64 }
-    Failed { message: str }
 }
 
 /// Status of an instant TypeSafe AI Jev sellability and crafting triage call.

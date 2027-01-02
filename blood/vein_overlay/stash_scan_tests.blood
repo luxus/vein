@@ -1,0 +1,57 @@
+namespace vein_overlay
+
+test "build_stash_search_regex sanitizes quotes and control characters" {
+    assert build_stash_search_regex("Blight Path", "Waystone (Tier 15)") == "\"Blight Path\""
+    assert build_stash_search_regex("", "Heavy Belt") == "\"Heavy Belt\""
+    assert build_stash_search_regex("Evil \"Quote\"\r\nName", "") == "\"Evil QuoteName\""
+    assert build_stash_search_regex("   ", "") == ""
+}
+
+test "evaluate_ml_live_agreement classifies Match, FixerAlert, LiveHigher, and Close" {
+    let ml = MlEstimate {
+        predicted_exalts: 100.0
+        reliability: "High"
+        range_low_exalts: 80.0
+        range_high_exalts: 125.0
+    }
+    let m_match = MarketAnalysis { valid_count: 5, normalized_typical_ex: .Some(110.0) }
+    assert evaluate_ml_live_agreement(ml, m_match, 300.0) is .Some(a) && a.kind is .Match
+
+    let m_fixer = MarketAnalysis { valid_count: 4, normalized_typical_ex: .Some(40.0) }
+    assert evaluate_ml_live_agreement(ml, m_fixer, 300.0) is .Some(f) && f.kind is .FixerAlert && f.badge.contains("Fixer?")
+
+    let ml_low = MlEstimate { predicted_exalts: 100.0, reliability: "Low", range_low_exalts: 40.0, range_high_exalts: 200.0 }
+    assert !(evaluate_ml_live_agreement(ml_low, m_fixer, 300.0) is .Some(l) && l.kind is .FixerAlert)
+
+    let m_hi = MarketAnalysis { valid_count: 4, normalized_typical_ex: .Some(240.0) }
+    assert evaluate_ml_live_agreement(ml, m_hi, 300.0) is .Some(h) && h.kind is .LiveHigher
+
+    let m_close = MarketAnalysis { valid_count: 4, normalized_typical_ex: .Some(145.0) }
+    assert evaluate_ml_live_agreement(ml, m_close, 300.0) is .Some(c) && c.kind is .Close
+
+    let m_thin = MarketAnalysis { valid_count: 1, normalized_typical_ex: .Some(40.0) }
+    assert evaluate_ml_live_agreement(ml, m_thin, 300.0).is_none()
+}
+
+test "classify_stash_alert prioritizes underpriced, dump gems, craft candidates, and overpriced" {
+    let empty_craft = LocalCraftIntel {}
+    assert classify_stash_alert(10.0, 80.0, empty_craft) is .Some((.Underpriced, _, _, _))
+    assert classify_stash_alert(0.0, 45.0, empty_craft) is .Some((.HighValueUnpriced, "Dump Gem", _, _))
+    assert classify_stash_alert(220.0, 60.0, empty_craft) is .Some((.Overpriced, _, _, _))
+    assert classify_stash_alert(50.0, 55.0, empty_craft).is_none()
+
+    let sock_craft = LocalCraftIntel { extra_sockets: 1u32, normal_sockets: 2u32, headline: "Corrupted +1 socket" }
+    assert classify_stash_alert(0.0, 0.0, sock_craft) is .Some((.HighValueUnpriced, "Dump Gem", _, _))
+    assert classify_stash_alert(30.0, 32.0, sock_craft) is .Some((.CraftCandidate, "Craft", _, _))
+
+    let oracle_craft = LocalCraftIntel {
+        craft_oracle: .Some(CraftOracleSummary {
+            open_side: "prefix"
+            top_hits: [CraftOracleHit { label: "Quant", side: "prefix", delta_ex: 35.0, delta_pct: 90.0 }]
+            net_ev_ex: .Some(12.0)
+            weights_verified: true
+            summary_line: "Slam EV +12ex"
+        })
+    }
+    assert classify_stash_alert(35.0, 38.0, oracle_craft) is .Some((.CraftCandidate, "Craft", _, _))
+}

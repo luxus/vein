@@ -1,0 +1,300 @@
+namespace vein_app
+
+/// Builds the initial human-readable OTA data/ML sync label from local `manifest_meta.json`.
+pub fn initial_data_sync_status() -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Ok(meta) = vein_trade.data_sync_meta_load() else {
+        return "Using bundled data"
+    }
+    if !meta.published_at.trim().is_empty() {
+        return "Synced (${meta.published_at})"
+    }
+    "Using bundled data"
+}
+
+priv fn format_data_sync_status(
+    meta: vein_trade.DataSyncMeta,
+    updated_count: u64,
+    models_skipped: bool,
+) -> str {
+    if models_skipped {
+        if updated_count > 0 {
+            return "Synced ($updated_count data; models need app update)"
+        }
+        return "Data up to date (models need app update)"
+    }
+    if updated_count > 0 {
+        if !meta.published_at.is_empty() {
+            return "Updated $updated_count files (${meta.published_at})"
+        }
+        return "Updated $updated_count files"
+    }
+    if !meta.published_at.is_empty() {
+        return "Up to date (${meta.published_at})"
+    }
+    "Up to date"
+}
+
+priv fn bytes_to_vec(b: std.bytes.Bytes) -> Vec<u8> {
+    let view = b.view_of()
+    let out: Vec<u8> = Vec.with_capacity(view.len())
+    for i in 0..view.len() {
+        out.push(view[i])
+    }
+    out
+}
+
+priv fn find_batch_or_local_file(
+    files: [vein_trade.DownloadedDataFile],
+    rel_path: str,
+    max_bytes: u64,
+) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    for i in 0..files.len() {
+        if files[i].path == rel_path {
+            return .Some(files[i].bytes.clone())
+        }
+    }
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        let full = std.path.join(roots[i], rel_path)
+        if (try std.sys.Fs.read_regular_bounded(full, max_bytes)) is .Ok(b) {
+            return .Some(bytes_to_vec(b))
+        }
+    }
+    .None
+}
+
+priv fn validate_stat_bundle(
+    files: [vein_trade.DownloadedDataFile],
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(stats) = find_batch_or_local_file(files, "trade2_stats.json", 16 * 1024 * 1024) else {
+        return .Err("missing trade2_stats.json for stat DB validation")
+    }
+    let .Some(aliases) = find_batch_or_local_file(files, "stat_aliases.json", 4 * 1024 * 1024) else {
+        return .Err("missing stat_aliases.json for stat DB validation")
+    }
+    let lb = find_batch_or_local_file(files, "lower_better_stats.json", 512 * 1024) ?? []
+    let .Some(db) = vein_core.load_stat_database_with_polarity(stats.view_of(), aliases.view_of(), lb.view_of()) else {
+        return .Err("stat database failed validation")
+    }
+    if vein_core.stats_template_count(db) < 500 {
+        return .Err("stat database template count too low")
+    }
+    .Ok(())
+}
+
+priv fn validate_weight_overrides_file(
+    files: [vein_trade.DownloadedDataFile],
+    bytes: [u8],
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(mp_bytes) = find_batch_or_local_file(files, "mod_pools.json", 4 * 1024 * 1024) else {
+        return .Err("missing mod_pools.json for weight overrides validation")
+    }
+    let .Ok(db) = vein_core.load_mod_pools_json(mp_bytes.view_of()) else {
+        return .Err("mod_pools.json failed validation")
+    }
+    if vein_core.apply_weight_overrides_json(mut db, bytes).is_err() {
+        return .Err("weights_overrides.json failed validation")
+    }
+    .Ok(())
+}
+
+priv fn validate_single_data_file(
+    files: [vein_trade.DownloadedDataFile],
+    rel_path: str,
+    bytes: [u8],
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match rel_path {
+        "anointments.json" => if vein_core.load_anointment_db(bytes).is_some() { .Ok(()) } else { .Err("invalid anointments.json") }
+        "craft_tools.json" => if vein_core.load_craft_tools_json(bytes).is_ok() { .Ok(()) } else { .Err("invalid craft_tools.json") }
+        "crafting_knowledge.json" => if vein_core.load_crafting_knowledge_json(bytes).is_ok() { .Ok(()) } else { .Err("invalid crafting_knowledge.json") }
+        "ee2_parity.json" | "smart_rules.json" => if vein_core.load_smart_rules_json(bytes).is_ok() { .Ok(()) } else { .Err("invalid $rel_path") }
+        "items.ndjson" => if vein_core.load_item_database(bytes).is_some() { .Ok(()) } else { .Err("invalid items.ndjson") }
+        "mod_pools.json" => if vein_core.load_mod_pools_json(bytes).is_ok() { .Ok(()) } else { .Err("invalid mod_pools.json") }
+        "neversink_bases.json" => if vein_core.load_neversink_bases_json(bytes).is_ok() { .Ok(()) } else { .Err("invalid neversink_bases.json") }
+        "weights_overrides.json" => validate_weight_overrides_file(files, bytes)
+        "trade2_stats.json" | "stat_aliases.json" | "lower_better_stats.json" => .Ok(())
+        _ => .Err("unexpected data path: $rel_path")
+    }
+}
+
+priv fn model_stem_from_path(rel_path: str) -> Option<str> {
+    if !rel_path.starts_with("models/") {
+        return .None
+    }
+    let leaf = rel_path[7..].clone()
+    if leaf.ends_with(".mrwt") && leaf.len() > 5 {
+        return .Some(leaf[0..(leaf.len() - 5)].clone())
+    }
+    if leaf.ends_with("_vocab.json") && leaf.len() > 11 {
+        return .Some(leaf[0..(leaf.len() - 11)].clone())
+    }
+    .None
+}
+
+priv fn validate_downloaded_batch(
+    files: [vein_trade.DownloadedDataFile],
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let touches_stats = false
+    let model_stems: Vec<str> = []
+    for i in 0..files.len() {
+        let f = files[i]
+        if f.kind == "model" {
+            let .Some(stem) = model_stem_from_path(f.path) else {
+                return .Err("invalid model filename: ${f.path}")
+            }
+            if !model_stems.contains(stem) {
+                model_stems.push(stem)
+            }
+            continue
+        }
+        if f.path == "trade2_stats.json" || f.path == "stat_aliases.json" || f.path == "lower_better_stats.json" {
+            touches_stats = true
+        }
+        validate_single_data_file(files, f.path, f.bytes.view_of())?
+    }
+    if touches_stats {
+        validate_stat_bundle(files)?
+    }
+    for i in 0..model_stems.len() {
+        let stem = model_stems[i]
+        let .Some(mrwt) = find_batch_or_local_file(files, "models/$stem.mrwt", 4 * 1024 * 1024) else {
+            return .Err("missing paired model file models/$stem.mrwt")
+        }
+        let .Some(vocab) = find_batch_or_local_file(files, "models/${stem}_vocab.json", 1 * 1024 * 1024) else {
+            return .Err("missing paired vocab file models/${stem}_vocab.json")
+        }
+        if vein_overlay.load_local_ml_model(mrwt.view_of(), vocab.view_of()).is_err() {
+            return .Err("model pair $stem failed validation")
+        }
+    }
+    .Ok(())
+}
+
+priv fn commit_downloaded_batch(
+    cache_dir: str,
+    files: [vein_trade.DownloadedDataFile],
+    mut meta: vein_trade.DataSyncMeta,
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    for i in 0..files.len() {
+        let f = files[i]
+        if vein_trade.data_cache_write_file_atomic(cache_dir, f.path, f.bytes.view_of()) is .Err(err) {
+            return .Err(std.text.show(err))
+        }
+        if f.path == "trade2_stats.json" {
+            if (try std.text.from_utf8_slice(f.bytes.view_of())) is .Ok(raw_json) {
+                let _ = vein_trade.stats_cache_save(raw_json)
+            }
+        }
+        meta.set_hash(f.path, f.sha256)
+    }
+    .Ok(())
+}
+
+priv fn reload_data_bundle(active_preset: str) -> ReloadedDataBundle needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let (smart_rules, smart_rules_status) = load_smart_rules_for_preset(active_preset)
+    ReloadedDataBundle {
+        stat_db: load_stat_database()
+        item_db: load_item_database()
+        anoint_db: load_anointment_database()
+        smart_rules
+        smart_rules_status
+        default_loot_filter: load_default_neversink_filter()
+        crafting_knowledge: load_crafting_knowledge()
+        mod_pools: load_mod_pools()
+        craft_tools: load_craft_tools()
+        local_ml: load_local_ml_bundle()
+    }
+}
+
+priv fn emit_data_sync_error(
+    force: bool,
+    log_line: str,
+    ui_status: str,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { vein_platform.LinuxNative } {
+    let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: log_line.clone() })
+    if force {
+        let _ = emit_worker_event(ev_tx, wake_tok, .DataSyncStatus { status: ui_status.clone(), busy: false })
+    }
+}
+
+priv fn prune_missing_cache_hashes(
+    cache_dir: str,
+    mut meta: vein_trade.DataSyncMeta,
+) needs { std.sys.Fs } {
+    let kept: Vec<vein_trade.DataSyncHashEntry> = []
+    for i in 0..meta.file_hashes.len() {
+        let entry = meta.file_hashes[i]
+        let full = std.path.join(cache_dir, entry.path)
+        let present = try {
+            std.sys.Fs.exists(full)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if present {
+            kept.push(entry.clone())
+        }
+    }
+    meta.file_hashes = kept
+}
+
+priv fn bg_sync_data(
+    force: bool,
+    active_preset: str,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    wake_tok: u64,
+) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, vein_platform.LinuxNative } {
+    let .Some(cache_dir) = vein_trade.default_data_cache_dir() else {
+        if force {
+            let _ = emit_worker_event(ev_tx, wake_tok, .DataSyncStatus { status: "Cache directory unavailable", busy: false })
+        }
+        return
+    }
+    let now = vein_trade.now_unix_secs()
+    let meta = vein_trade.data_sync_meta_load_in_dir(cache_dir).ok() ?? vein_trade.DataSyncMeta {}
+    if !force && !vein_trade.data_sync_is_stale(meta, now, vein_trade.DATA_SYNC_TTL_SECS) {
+        return
+    }
+    if force {
+        let _ = emit_worker_event(ev_tx, wake_tok, .DataSyncStatus { status: "Checking signed manifest...", busy: true })
+    }
+    let client = vein_trade.DataSyncClient.new()
+    let manifest = match client.fetch_verified_manifest() {
+        .Ok(m) => m
+        .Err(err) => {
+            let msg = std.text.show(err)
+            emit_data_sync_error(force, "Data sync manifest failed: $msg", "Sync failed: $msg", ev_tx, wake_tok)
+            return
+        }
+    }
+    prune_missing_cache_hashes(cache_dir, mut meta)
+    let batch = match client.download_changed_files(manifest, meta) {
+        .Ok(b) => b
+        .Err(err) => {
+            let msg = std.text.show(err)
+            emit_data_sync_error(force, "Data sync download failed: $msg", "Sync failed: $msg", ev_tx, wake_tok)
+            return
+        }
+    }
+    if !batch.files.is_empty() {
+        if validate_downloaded_batch(batch.files.view_of()) is .Err(reason) {
+            emit_data_sync_error(force, "Data sync rejected invalid bundle: $reason", "Rejected invalid data: $reason", ev_tx, wake_tok)
+            return
+        }
+        if commit_downloaded_batch(cache_dir, batch.files.view_of(), mut meta) is .Err(reason) {
+            emit_data_sync_error(force, "Data sync commit failed: $reason", "Cache write failed: $reason", ev_tx, wake_tok)
+            return
+        }
+    }
+    meta.published_at = manifest.published_at.clone()
+    meta.last_checked_unix = now
+    let _ = vein_trade.data_sync_meta_save_in_dir(cache_dir, meta)
+    let status = format_data_sync_status(meta, batch.files.len(), batch.models_skipped)
+    if !batch.files.is_empty() {
+        let bundle = reload_data_bundle(active_preset)
+        let _ = emit_worker_event(ev_tx, wake_tok, .DataBundleSynced { bundle, status })
+    } else {
+        let _ = emit_worker_event(ev_tx, wake_tok, .DataSyncStatus { status, busy: false })
+    }
+}

@@ -1,6 +1,5 @@
 import { connect } from "cloudflare:sockets";
 import { handleAdminPairCode, handleAdminTokens, handleAdminUi } from "./auth.ts";
-import { handleMlLeagues, handleMlPredict, handleMlStatus } from "./ml-proxy.ts";
 import {
   handleMobileManifest,
   handleMobilePage,
@@ -23,7 +22,6 @@ import {
 interface Env {
   ASSETS: Fetcher;
   GITHUB_ISSUES_TOKEN?: string;
-  STASHSAGE_API_KEY?: string;
   VEIN_API_TOKEN?: string;
   ADMIN_TOKEN?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
@@ -787,15 +785,6 @@ export default {
     }
     if (url.pathname === "/api/report") {
       return handleReport(request, env, ctx, url);
-    }
-    if (url.pathname === "/api/ml/status") {
-      return handleMlStatus(env);
-    }
-    if (url.pathname === "/api/ml/leagues") {
-      return handleMlLeagues(request, env, ctx, url);
-    }
-    if (url.pathname === "/api/ml/predict") {
-      return handleMlPredict(request, env, ctx, url);
     }
     if (url.pathname === "/mobile" || url.pathname === "/mobile/") {
       return handleMobilePage();

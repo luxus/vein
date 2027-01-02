@@ -5,7 +5,7 @@ test "stash_db persists listings, tab rollups, sold events, and ml estimates in 
         provide { sql.sqlite.Memory } {
             stash_db_init()?
             let items: Vec<AccountListingSyncItem> = [
-                AccountListingSyncItem { id: "l1", name: "Attuned Wand", amount: 4.0, currency: "divine", tab_name: "1", stash_x: 9, stash_y: 4, ilvl: 80 },
+                AccountListingSyncItem { id: "l1", name: "Attuned Wand", amount: 4.0, currency: "divine", tab_name: "1", stash_x: 9, stash_y: 4, ilvl: 80, raw_item_text: "Rarity: Rare\nAttuned Wand" },
                 AccountListingSyncItem { id: "l2", name: "Ruby Ring", amount: 1.0, currency: "chaos", tab_name: "1", stash_x: 1, stash_y: 3, ilvl: 81 },
                 AccountListingSyncItem { id: "l3", name: "Entropy Veil", amount: 30.0, currency: "exalted", tab_name: "2", stash_x: 0, stash_y: 0, ilvl: 77 },
                 AccountListingSyncItem { id: "l4", name: "Quad Wand", amount: 95.0, currency: "vaal", tab_name: "~price 95 vaal", stash_x: 2, stash_y: 2, ilvl: 82 },
@@ -14,6 +14,7 @@ test "stash_db persists listings, tab rollups, sold events, and ml estimates in 
             stash_db_upsert_listings("Conquerors of Wraeclast", items.view_of(), rates, 1700000000)?
             let cached = stash_db_query_listings_map("Conquerors of Wraeclast")?
             assert cached.len() == 4
+            assert cached.lookup("l1") is .Some(l1) && l1.raw_item_text == "Rarity: Rare\nAttuned Wand"
             assert cached.lookup("l4") is .Some(q) && q.tab_name == "~price 95 vaal" && q.currency == "vaal"
 
             // Full sync pruning drops older rows for the same league
@@ -165,6 +166,38 @@ test "stash_db rolls back writes atomically when sql.tx_write fails" {
             assert tx_res.is_err()
             let after = stash_db_query_listings_map("Standard")?
             assert after.is_empty()
+        }
+    }
+}
+
+test "stash_db_init migrates legacy listings table lacking raw_item_text" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Random.Fixed } {
+        provide { sql.sqlite.Memory } {
+            let _ = sql.exec(
+                "CREATE TABLE listings (id TEXT PRIMARY KEY, league TEXT NOT NULL, tab_name TEXT NOT NULL, stash_x INTEGER NOT NULL, stash_y INTEGER NOT NULL, name TEXT NOT NULL, base_type TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, chaos_value REAL NOT NULL, divine_value REAL NOT NULL, exalted_value REAL NOT NULL, ilvl INTEGER NOT NULL, indexed TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+                [],
+            )?
+            let _ = sql.exec(
+                "INSERT INTO listings (id, league, tab_name, stash_x, stash_y, name, base_type, amount, currency, chaos_value, divine_value, exalted_value, ilvl, indexed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    .Text("legacy1"), .Text("Standard"), .Text("Dump"), .Int(1), .Int(2),
+                    .Text("Old Ring"), .Text("Gold Ring"), .Real(5.0), .Text("exalted"),
+                    .Real(0.25), .Real(0.01), .Real(5.0), .Int(75), .Text(""), .Int(1700000000),
+                ],
+            )?
+            stash_db_init()?
+            stash_db_init()?
+            let migrated = stash_db_query_listings_map("Standard")?
+            assert migrated.len() == 1
+            assert migrated.lookup("legacy1") is .Some(leg) && leg.raw_item_text == ""
+            let rates = ListingCurrencyRates { divine_to_exalt: 300.0, chaos_to_exalt: 15.0, vaal_to_exalt: 15.0, mirror_to_exalt: 0.0 }
+            let fresh: Vec<AccountListingSyncItem> = [
+                AccountListingSyncItem { id: "new1", name: "New Wand", base_type: .Some("Attuned Wand"), amount: 2.0, currency: "divine", tab_name: "1", stash_x: 0, stash_y: 0, ilvl: 81, raw_item_text: "Rarity: Rare\nNew Wand\nAttuned Wand" },
+            ]
+            stash_db_upsert_listings("Standard", fresh.view_of(), rates, 1700000100)?
+            let after = stash_db_query_listings_map("Standard")?
+            assert after.len() == 2
+            assert after.lookup("new1") is .Some(nw) && nw.raw_item_text == "Rarity: Rare\nNew Wand\nAttuned Wand"
         }
     }
 }

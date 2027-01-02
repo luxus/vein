@@ -121,3 +121,7 @@ else
         ./target/site-build dist/assets
     ' _ "$SCRIPT_DIR" "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh" "$BLOOD_DB"
 fi
+
+python3 "$REPO_ROOT/scripts/build_data_manifest.py" \
+    --src "$REPO_ROOT/blood/vein_app/data" \
+    --out "$SCRIPT_DIR/dist/assets/data"

@@ -14,6 +14,7 @@ pub enum WorkerCmd {
     UpdateEconomy { snapshot: vein_trade.EconomySnapshot }
     UpdateStatDb { db: vein_core.StatDatabase }
     UpdateRules { rules: vein_core.SmartRuleSet }
+    UpdateDataBundle { bundle: ReloadedDataBundle }
     Shutdown
 }
 
@@ -38,9 +39,10 @@ pub enum WorkerEvent {
     EconomyStatus { status: str }
     StatDbUpdated { db: vein_core.StatDatabase }
     RulesUpdated { rules: vein_core.SmartRuleSet }
+    DataBundleSynced { bundle: ReloadedDataBundle, status: str }
+    DataSyncStatus { status: str, busy: bool }
     IconDecoded { url: str, rgba: Vec<u8>, w: u64, h: u64 }
     ItemHistoryLoaded { item_name: str, prices: Vec<f64>, volumes: Vec<f64> }
-    MlEstimateLoaded { seq: u64, state: vein_overlay.MlEstimateState }
     AiTriageLoaded { seq: u64, state: vein_overlay.AiTriageState }
     CredentialsUpdated { has_poesessid: bool, from_chrome_sync: bool, poesessid: str, cf: str, ua: str, vein_token: str, typesafe_key: str, mcp_token: str, status: str, toast: str }
     McpStatusUpdated { running: bool, url: str, status: str, error: str }
@@ -50,6 +52,7 @@ pub enum WorkerEvent {
     ChromeHostUpdated { registered: bool, status: str, toast: str }
     AccountSynced { state: vein_trade.AccountState, meta: AccountSyncMeta, status: str, toast: str }
     AccountListingsSynced { status: str, toast: str, sold_events: Vec<vein_trade.SoldListingEvent> }
+    StashScanReady { report: vein_overlay.StashScanReport }
     WealthLoaded { history: vein_trade.WealthHistory, status: str }
     NotesLoaded { text: str, status: str }
     NotesSaved { ok: bool, status: str }
@@ -61,8 +64,22 @@ pub enum WorkerEvent {
     Toast { text: str }
 }
 
-/// Returns ordered data search roots (env override, exe-relative, XDG_DATA_DIRS, dev checkout, XDG_DATA_HOME).
-pub fn data_search_roots() -> Vec<str> needs { std.sys.Env, std.sys.Process } {
+/// Hot-reloaded data and ML bundle emitted after a verified OTA sync commits to cache.
+pub struct ReloadedDataBundle {
+    pub stat_db: Option<vein_core.StatDatabase> = .None
+    pub item_db: Option<vein_core.ItemDatabase> = .None
+    pub anoint_db: Option<vein_core.AnointmentDb> = .None
+    pub smart_rules: vein_core.SmartRuleSet = vein_core.SmartRuleSet.default_rules()
+    pub smart_rules_status: str = "Built-in rules"
+    pub default_loot_filter: Option<vein_core.LootFilterProfile> = .None
+    pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
+    pub mod_pools: Option<vein_core.ModPoolDb> = .None
+    pub craft_tools: Option<vein_core.CraftToolsDb> = .None
+    pub local_ml: vein_overlay.LocalMlBundle = vein_overlay.LocalMlBundle {}
+}
+
+/// Returns ordered bundled data search roots (env override, exe-relative, dev checkout, XDG_DATA_HOME, XDG_DATA_DIRS).
+pub fn bundled_data_search_roots() -> Vec<str> needs { std.sys.Env, std.sys.Process } {
     let out: Vec<str> = []
     if std.sys.Env.var("VEIN_DATA") is .Some(d) && !d.trim().is_empty() {
         out.push(d.trim().clone())
@@ -97,6 +114,19 @@ pub fn data_search_roots() -> Vec<str> needs { std.sys.Env, std.sys.Process } {
                 out.push(std.path.join(p, "vein/data"))
             }
         }
+    }
+    out
+}
+
+/// Returns ordered data search roots with the verified OTA cache (`~/.cache/vein/data`) checked first.
+pub fn data_search_roots() -> Vec<str> needs { std.sys.Env, std.sys.Process } {
+    let out: Vec<str> = []
+    if vein_trade.default_data_cache_dir() is .Some(ota_dir) {
+        out.push(ota_dir)
+    }
+    let bundled = bundled_data_search_roots()
+    for i in 0..bundled.len() {
+        out.push(bundled[i].clone())
     }
     out
 }
@@ -207,13 +237,11 @@ priv fn merge_user_item_overrides(move rules: vein_core.SmartRuleSet, status: st
     (rules, status.clone())
 }
 
-/// Loads bundled Layer 2 ruleset JSON without reading user config overrides (for deterministic eval).
-pub fn load_bundled_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn load_smart_rules_from_roots(preset: str, roots: [str]) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs } {
     let norm = vein_platform.normalize_rules_preset(preset)
     let is_ee2 = norm == "ee2"
     let fname = if is_ee2 { "ee2_parity.json" } else { "smart_rules.json" }
     let fallback = if is_ee2 { vein_core.SmartRuleSet.ee2_parity_rules() } else { vein_core.SmartRuleSet.default_rules() }
-    let roots = data_search_roots()
     for i in 0..roots.len() {
         let bytes = try {
             std.sys.Fs.read_regular_bounded("${roots[i]}/$fname", 1024 * 1024)?
@@ -227,8 +255,13 @@ pub fn load_bundled_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleS
     (fallback, if is_ee2 { "Built-in EE2 parity" } else { "Built-in smart rules" })
 }
 
+/// Loads bundled Layer 2 ruleset JSON without reading OTA cache or user overrides (for deterministic eval).
+pub fn load_bundled_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    load_smart_rules_from_roots(preset, bundled_data_search_roots().view_of())
+}
+
 /// Loads Layer 2 ruleset JSON for the selected preset (`"ee2"` -> `ee2_parity.json`, `"smart"` -> `smart_rules.json`),
-/// merging additive user overrides from `~/.config/vein/item_overrides.json` when present.
+/// preferring `~/.config/vein/<fname>`, then OTA cache, then bundled data, merging additive user overrides.
 pub fn load_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let norm = vein_platform.normalize_rules_preset(preset)
     let is_ee2 = norm == "ee2"
@@ -243,7 +276,7 @@ pub fn load_smart_rules_for_preset(preset: str) -> (vein_core.SmartRuleSet, str)
             return merge_user_item_overrides(move fallback, "Invalid custom $fname (using default)")
         }
     }
-    let (rules, status) = load_bundled_smart_rules_for_preset(preset)
+    let (rules, status) = load_smart_rules_from_roots(preset, data_search_roots().view_of())
     merge_user_item_overrides(move rules, status)
 }
 

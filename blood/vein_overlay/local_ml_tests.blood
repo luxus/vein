@@ -86,9 +86,19 @@ test "local_ml evaluates bundled waystone and tablet models with LOO attribution
     }
     assert ws_est.source_label == "Vein ML"
     assert ws_est.predicted_exalts > 0.0
-    assert (ws_est.bucket_low_exalts ?? 0.0) <= ws_est.predicted_exalts
-    assert ws_est.predicted_exalts <= (ws_est.bucket_high_exalts ?? 0.0)
-    assert ws_est.bucket == "High" || ws_est.bucket == "Moderate" || ws_est.bucket == "Low"
+    assert ws_est.range_low_exalts <= ws_est.predicted_exalts
+    assert ws_est.predicted_exalts <= ws_est.range_high_exalts
+    assert ws_est.reliability == "High" || ws_est.reliability == "Moderate" || ws_est.reliability == "Low"
+    if evaluate_craft_oracle(ws_item, ws_est, bundle, .None, .Some(econ.clone())) is .Some(oracle) {
+        for oi in 0..oracle.top_hits.len() {
+            assert std.f64.is_finite(oracle.top_hits[oi].delta_ex)
+            assert oracle.top_hits[oi].delta_ex > 0.0
+        }
+        assert !oracle.summary_line.is_empty()
+    }
+    let corrupt_ws = ws_item.clone()
+    corrupt_ws.flags.corrupted = true
+    assert evaluate_craft_oracle(corrupt_ws, ws_est, bundle, .None, .Some(econ.clone())) is .None
 
     let tab_item = vein_core.ParsedItem {
         item_class: "Tablets"
@@ -123,9 +133,9 @@ test "local_ml evaluates bundled waystone and tablet models with LOO attribution
     }
     assert tab_est.source_label == "Vein ML"
     assert tab_est.predicted_exalts > 0.0
-    assert (tab_est.bucket_low_exalts ?? 0.0) <= tab_est.predicted_exalts
-    assert tab_est.predicted_exalts <= (tab_est.bucket_high_exalts ?? 0.0)
-    assert !tab_est.knn_note.is_empty()
+    assert tab_est.range_low_exalts <= tab_est.predicted_exalts
+    assert tab_est.predicted_exalts <= tab_est.range_high_exalts
+    assert !tab_est.impact_summary.is_empty()
 }
 
 test "mrwt_f16_to_f32 decodes normal, subnormal, signed, and zero IEEE-754 half values" {

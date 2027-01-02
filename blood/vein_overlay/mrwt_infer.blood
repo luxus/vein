@@ -545,13 +545,22 @@ priv fn mrwt_pack_loo_batch(hdr_toks: u64, d: u64, n_mods: u64, tokens: [f32]) -
     sub_batch
 }
 
-/// Runs FP32 inference and batched leave-one-out modifier attribution on an item (`caps: []`).
-pub fn MrwtModel.predict_with_loo(
+priv struct MrwtPreparedInput {
+    pub n_mods: u64
+    pub d: u64
+    pub use_skip: bool
+    pub hdr_toks: u64
+    pub tin: u64
+    pub tokens: Vec<f32>
+    pub hdr_vec: Vec<f32>
+}
+
+priv fn mrwt_prepare_input(
     model: MrwtModel,
     num_x: [f32],
     mod_ids: [u32],
     mod_vals: [f32],
-) -> Result<(MrwtPrediction, Vec<MrwtModImpact>), MrwtError> {
+) -> Result<MrwtPreparedInput, MrwtError> {
     let n_mods = mod_ids.len()
     if num_x.len() != model.shape.n_num_features { return .Err(.InvalidShape) }
     if n_mods > model.shape.max_mods { return .Err(.InvalidShape) }
@@ -562,23 +571,48 @@ pub fn MrwtModel.predict_with_loo(
     let hdr_toks: u64 = if use_skip { 2u64 } else { 1u64 }
     let tin: u64 = if use_skip { 2u64 * d } else { d }
     let (tokens, hdr_vec) = mrwt_encode_tokens(model, num_x, mod_ids, mod_vals)
+    .Ok(MrwtPreparedInput { n_mods, d, use_skip, hdr_toks, tin, tokens, hdr_vec })
+}
 
-    let all_tabm_in = Vec.filled((1u64 + n_mods) * tin, 0.0f32)
-    let cls_full = mrwt_run_attn_batch_cls(model, 1u64, hdr_toks + n_mods, tokens)
-    mrwt_write_tabm_in_row(use_skip, d, cls_full, 0u64, hdr_vec, 0u64, mut all_tabm_in)
+/// Runs single-item FP32 inference without leave-one-out attribution (`caps: []`).
+pub fn MrwtModel.predict(
+    model: MrwtModel,
+    num_x: [f32],
+    mod_ids: [u32],
+    mod_vals: [f32],
+) -> Result<MrwtPrediction, MrwtError> {
+    let prep = mrwt_prepare_input(model, num_x, mod_ids, mod_vals)?
+    let tabm_in = Vec.filled(prep.tin, 0.0f32)
+    let cls_full = mrwt_run_attn_batch_cls(model, 1u64, prep.hdr_toks + prep.n_mods, prep.tokens)
+    mrwt_write_tabm_in_row(prep.use_skip, prep.d, cls_full, 0u64, prep.hdr_vec, 0u64, mut tabm_in)
+    let preds = mrwt_tabm_predict_batch(model, 1u64, tabm_in)
+    .Ok(preds[0u64])
+}
 
-    if n_mods > 0u64 {
-        let sub_batch = mrwt_pack_loo_batch(hdr_toks, d, n_mods, tokens)
-        let cls_subs = mrwt_run_attn_batch_cls(model, n_mods, hdr_toks + n_mods - 1u64, sub_batch)
-        for omit in 0u64..n_mods {
-            mrwt_write_tabm_in_row(use_skip, d, cls_subs, omit * d, hdr_vec, 1u64 + omit, mut all_tabm_in)
+/// Runs FP32 inference and batched leave-one-out modifier attribution on an item (`caps: []`).
+pub fn MrwtModel.predict_with_loo(
+    model: MrwtModel,
+    num_x: [f32],
+    mod_ids: [u32],
+    mod_vals: [f32],
+) -> Result<(MrwtPrediction, Vec<MrwtModImpact>), MrwtError> {
+    let prep = mrwt_prepare_input(model, num_x, mod_ids, mod_vals)?
+    let all_tabm_in = Vec.filled((1u64 + prep.n_mods) * prep.tin, 0.0f32)
+    let cls_full = mrwt_run_attn_batch_cls(model, 1u64, prep.hdr_toks + prep.n_mods, prep.tokens)
+    mrwt_write_tabm_in_row(prep.use_skip, prep.d, cls_full, 0u64, prep.hdr_vec, 0u64, mut all_tabm_in)
+
+    if prep.n_mods > 0u64 {
+        let sub_batch = mrwt_pack_loo_batch(prep.hdr_toks, prep.d, prep.n_mods, prep.tokens)
+        let cls_subs = mrwt_run_attn_batch_cls(model, prep.n_mods, prep.hdr_toks + prep.n_mods - 1u64, sub_batch)
+        for omit in 0u64..prep.n_mods {
+            mrwt_write_tabm_in_row(prep.use_skip, prep.d, cls_subs, omit * prep.d, prep.hdr_vec, 1u64 + omit, mut all_tabm_in)
         }
     }
 
-    let preds = mrwt_tabm_predict_batch(model, 1u64 + n_mods, all_tabm_in)
+    let preds = mrwt_tabm_predict_batch(model, 1u64 + prep.n_mods, all_tabm_in)
     let base_pred = preds[0u64]
-    let impacts: Vec<MrwtModImpact> = Vec.with_capacity(n_mods)
-    for omit in 0u64..n_mods {
+    let impacts: Vec<MrwtModImpact> = Vec.with_capacity(prep.n_mods)
+    for omit in 0u64..prep.n_mods {
         let delta = base_pred.q_mid - preds[1u64 + omit].q_mid
         impacts.push(MrwtModImpact {
             mod_index: omit

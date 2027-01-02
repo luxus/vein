@@ -499,6 +499,14 @@ pub fn apply_settings_msg(mut model: Model, move msg: Msg) {
                 rates: rates
             })
         }
+        .SetStashScanFilter(f) => model.stash_scan_filter = f
+        .CopyStashRegex(rx) => model.pending_effects.push(.CopyText { text: rx.clone(), toast: "Copied stash search: $rx" })
+        .VerifyStashListingLive(raw) => {
+            if !raw.trim().is_empty() {
+                model.screen = .Popup
+                model.pending_effects.push(.VerifyItemText { text: raw })
+            }
+        }
         .LogActiveWealthItem => apply_log_active_wealth_item(mut model)
         .SaveWealthSnapshot => apply_save_wealth_snapshot(mut model)
         .CopyDiagnostics => model.pending_effects.push(.CopyText { text: model.diag_log.format_text(), toast: "Copied diagnostics" })

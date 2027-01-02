@@ -264,6 +264,7 @@ priv fn run_app() -> u8 needs {
         if cached_economy.clone() is .Some(snap) { alias_economy_currency_icons(mut model.icons, snap) }
     }
     let startup_dbs = load_initial_startup_dbs(read_initial_item_text(start_hidden, screen, mut sh), settings, cached_economy, mut model)
+    model.data_sync_status = initial_data_sync_status()
     let (init_w, init_h) = finalize_startup_model(mut model, screen, use_canvas, mut canvas_w, mut canvas_h, win_x, win_y, mut sh)
     if !use_canvas && std.os.target() is .Windows {
         position_windows_panel_for_screen(screen, mut sh, init_w, init_h, mut win_x, mut win_y)

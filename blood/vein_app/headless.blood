@@ -307,6 +307,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             let chk = vein_overlay.sample_demo_waystone("Conquerors of Wraeclast", db)
             if vein_overlay.evaluate_local_ml_estimate(chk, model.local_ml, econ) is .Some(est) {
                 chk.ml_estimate = .Ready { estimate: est }
+                vein_overlay.attach_craft_oracle(mut chk, model.local_ml, model.mod_pools, econ)
             }
             model.phase = .Active { check: chk }
         }
@@ -488,6 +489,73 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             model.settings_tab = .Appearance
             model.theme_selector.open = true
         }
+        "wealth" => {
+            model.screen = .Wealth
+            model.stash_scan = vein_overlay.StashScanReport {
+                scanned_count: 142u64
+                underpriced_count: 1u64
+                gem_count: 1u64
+                craft_count: 1u64
+                overpriced_count: 0u64
+                alerts: [
+                    vein_overlay.StashScanEntry {
+                        listing_id: "demo_1"
+                        item_name: "Blight Path"
+                        base_type: "Waystone (Tier 15)"
+                        tab_name: "5ex dump"
+                        stash_x: 3u64
+                        stash_y: 7u64
+                        listed_ex: 5.0
+                        listed_label: "5 ex"
+                        ml_ex: 48.0
+                        ml_reliability: "High"
+                        deviation_pct: -89.6
+                        craft_oracle_line: "Top Slam: +26ex Quant (+54%) · +18ex Rarity (+37%)"
+                        alert_kind: .Underpriced
+                        alert_badge: "Underpriced"
+                        priority_score: 86.0
+                        stash_regex: "\"Blight Path\""
+                        raw_item_text: "Item Class: Waystones\nRarity: Rare\nBlight Path\nWaystone (Tier 15)"
+                    },
+                    vein_overlay.StashScanEntry {
+                        listing_id: "demo_2"
+                        item_name: "Storm Coil"
+                        base_type: "Ritual Tablet"
+                        tab_name: "Dump 2"
+                        stash_x: 11u64
+                        stash_y: 2u64
+                        listed_ex: 0.0
+                        listed_label: "Unpriced"
+                        ml_ex: 64.0
+                        ml_reliability: "Moderate"
+                        craft_headline: "High Tribute + Omens roll"
+                        alert_kind: .HighValueUnpriced
+                        alert_badge: "Dump Gem"
+                        priority_score: 64.0
+                        stash_regex: "\"Storm Coil\""
+                        raw_item_text: "Item Class: Tablets\nRarity: Rare\nStorm Coil\nRitual Tablet"
+                    },
+                    vein_overlay.StashScanEntry {
+                        listing_id: "demo_3"
+                        item_name: "Entropy Veil"
+                        base_type: "Heavy Belt"
+                        tab_name: "Craft"
+                        stash_x: 1u64
+                        stash_y: 1u64
+                        listed_ex: 20.0
+                        listed_label: "20 ex"
+                        ml_ex: 22.0
+                        ml_reliability: "High"
+                        craft_oracle_line: "Slam EV +14ex · Top: +45ex Life (+205%)"
+                        alert_kind: .CraftCandidate
+                        alert_badge: "Craft"
+                        priority_score: 45.0
+                        stash_regex: "\"Entropy Veil\""
+                        raw_item_text: "Item Class: Belts\nRarity: Rare\nEntropy Veil\nHeavy Belt"
+                    },
+                ]
+            }
+        }
         other => {
             if other.starts_with("settings-theme:") {
                 model.settings.theme = vein_platform.normalize_theme(other[15..])
@@ -638,6 +706,7 @@ pub fn render_item_file_to_png(item_path: str, out_path: str, size_opt: Option<(
     chk.craft_intel = vein_overlay.evaluate_local_craft_intel(chk, model.crafting_knowledge, model.mod_pools, model.item_db, econ)
     if vein_overlay.evaluate_local_ml_estimate(chk, model.local_ml, econ) is .Some(est) {
         chk.ml_estimate = .Ready { estimate: est }
+        vein_overlay.attach_craft_oracle(mut chk, model.local_ml, model.mod_pools, econ)
     }
     model.popup_show_details = !settings.compact_popup_default
     model.phase = .Active { check: chk }

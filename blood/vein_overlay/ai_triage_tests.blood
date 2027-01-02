@@ -305,3 +305,205 @@ test "apply_ai_mod_picks swaps off covering pseudo for Key mod while preserving 
     assert !check.is_covered_by_active_pseudo(check.mods[2])
     assert !check.has_unapplied_ai_picks()
 }
+
+test "format_local_intel_for_jev injects LocalML range and drivers in exalted and divine modes" {
+    let base_item = vein_core.ParsedItem {
+        item_class: "Waystones"
+        category: .Some(.Waystone)
+        rarity: .Some(.Rare)
+        item_level: .Some(82u32)
+    }
+    let check_ex = ActiveCheck {
+        item: base_item
+        raw_text: "Item Class: Waystones\nRarity: Rare\nWaystone (Tier 15)"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        ml_estimate: .Ready {
+            estimate: MlEstimate {
+                predicted_exalts: 35.0
+                reliability: "Moderate"
+                range_low_exalts: 18.0
+                range_high_exalts: 62.0
+                divine_to_exalt: 340.0
+                impact_summary: "Impact: 1.45x Pack Size"
+                model_version: "marrow-modset-v2"
+            }
+        }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let intel_ex = format_local_intel_for_jev(check_ex)
+    assert intel_ex.contains("LocalML: ~35 ex (q20-q80: 18-62 ex, Moderate confidence, marrow-modset-v2)")
+    assert intel_ex.contains("LocalMLDrivers: Impact: 1.45x Pack Size")
+
+    let check_div = check_ex.clone()
+    check_div.ml_estimate = .Ready {
+        estimate: MlEstimate {
+            predicted_exalts: 612.0
+            reliability: "High"
+            range_low_exalts: 374.0
+            range_high_exalts: 986.0
+            divine_to_exalt: 340.0
+            impact_summary: "Impact: 1.80x Quant"
+            model_version: "marrow-modset-v2"
+        }
+    }
+    let intel_div = format_local_intel_for_jev(check_div)
+    assert intel_div.contains("LocalML: ~1.8 div (q20-q80: 1.1-2.9 div, High confidence, marrow-modset-v2)")
+    assert intel_div.contains("LocalMLDrivers: Impact: 1.80x Quant")
+}
+
+priv fn make_local_ml_ring_check(rel: str) -> ActiveCheck {
+    ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Rings"
+            category: .Some(.Ring)
+            rarity: .Some(.Rare)
+            item_level: .Some(82u32)
+        }
+        raw_text: "Item Class: Rings\nRarity: Rare\nTest Ring"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        ml_estimate: .Ready {
+            estimate: MlEstimate {
+                predicted_exalts: 400.0
+                reliability: rel.clone()
+                range_low_exalts: 220.0
+                range_high_exalts: 700.0
+                divine_to_exalt: 340.0
+            }
+        }
+        outcome: .ManualReady { browser_url: "" }
+    }
+}
+
+test "reconcile_jev_triage_with_local_intel enforces high-confidence LocalML floor only" {
+    let low_verdict = vein_trade.JevTriageResult {
+        sellable_prob: 0.40
+        value_score: 0.8
+        value_label: "Cheap"
+        craft_action: "vendor"
+    }
+    let hi_res = reconcile_jev_triage_with_local_intel(make_local_ml_ring_check("High"), low_verdict.clone())
+    assert hi_res.sellable_prob >= 0.78
+    assert hi_res.value_score >= 1.6
+    assert hi_res.craft_action == "sell_as_is"
+    assert hi_res.guardrail_note.contains("local ML high-conf floor")
+
+    let mod_res = reconcile_jev_triage_with_local_intel(make_local_ml_ring_check("Moderate"), low_verdict.clone())
+    assert mod_res.sellable_prob == 0.40
+    assert mod_res.craft_action == "vendor"
+
+    let lo_res = reconcile_jev_triage_with_local_intel(make_local_ml_ring_check("Low"), low_verdict)
+    assert lo_res.sellable_prob == 0.40
+    assert lo_res.craft_action == "vendor"
+}
+
+test "should_auto_triage_item skips ready waystones/tablets and plain low-value high-conf items" {
+    let ws = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Waystones"
+            category: .Some(.Waystone)
+            rarity: .Some(.Rare)
+        }
+        raw_text: "Item Class: Waystones\nRarity: Rare\nWaystone (Tier 15)"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        ml_estimate: .Ready { estimate: MlEstimate { predicted_exalts: 10.0, reliability: "Moderate", range_low_exalts: 5.0, range_high_exalts: 20.0 } }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert is_item_triage_eligible(ws)
+    assert !should_auto_triage_item(ws)
+
+    let junk_ring = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Rings"
+            category: .Some(.Ring)
+            rarity: .Some(.Rare)
+        }
+        raw_text: "Item Class: Rings\nRarity: Rare\nPlain Ring"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        ml_estimate: .Ready { estimate: MlEstimate { predicted_exalts: 2.0, reliability: "High", range_low_exalts: 1.0, range_high_exalts: 4.5 } }
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert !should_auto_triage_item(junk_ring)
+
+    let frac_ring = junk_ring.clone()
+    frac_ring.item.flags.fractured = true
+    assert should_auto_triage_item(frac_ring)
+
+    let good_ring = junk_ring.clone()
+    good_ring.ml_estimate = .Ready { estimate: MlEstimate { predicted_exalts: 40.0, reliability: "High", range_low_exalts: 20.0, range_high_exalts: 75.0 } }
+    assert should_auto_triage_item(good_ring)
+}
+
+test "build_jev_context_prefix emits Market Stage by league and divine rate" {
+    let econ = sample_econ_snapshot()
+    let late = build_jev_context_prefix("Conquerors of Wraeclast", .None, .Some(econ.clone()))
+    assert late.contains("Market Stage: Mature/Late-League")
+    let std_ctx = build_jev_context_prefix("Standard", .None, .Some(econ.clone()))
+    assert std_ctx.contains("Market Stage: Standard (Ultra-Saturated")
+    let mid_econ = econ.clone()
+    mid_econ.divine_to_exalted = 120.0
+    assert build_jev_context_prefix("Conquerors", .None, .Some(mid_econ)).contains("Market Stage: Mid-League")
+    let early_econ = econ.clone()
+    early_econ.divine_to_exalted = 40.0
+    assert build_jev_context_prefix("Conquerors", .None, .Some(early_econ)).contains("Market Stage: Early League")
+}
+
+test "reconcile_jev_triage_with_local_intel applies low-value ML and craft-economics caps" {
+    let inflated = vein_trade.JevTriageResult {
+        sellable_prob: 0.68
+        value_score: 1.8
+        value_label: "Mid"
+        synergy_score: 1.2
+        worth_crafting_prob: 0.72
+        craft_action: "omen_prefix"
+        craft_target: "life_es_def"
+    }
+    let cheap_ring = make_local_ml_ring_check("Moderate")
+    cheap_ring.ml_estimate = .Ready { estimate: MlEstimate { predicted_exalts: 8.0, reliability: "Moderate", range_low_exalts: 4.0, range_high_exalts: 18.0, divine_to_exalt: 340.0 } }
+    let capped_ml = reconcile_jev_triage_with_local_intel(cheap_ring, inflated.clone())
+    assert capped_ml.sellable_prob <= 0.34
+    assert capped_ml.value_score <= 1.2
+    assert capped_ml.worth_crafting_prob <= 0.30
+    assert capped_ml.craft_action == "vendor"
+    assert capped_ml.guardrail_note.contains("local ML low-value cap")
+
+    let protected_ring = make_local_ml_ring_check("High")
+    protected_ring.ml_estimate = .Ready { estimate: MlEstimate { predicted_exalts: 8.0, reliability: "High", range_low_exalts: 4.0, range_high_exalts: 18.0, divine_to_exalt: 340.0 } }
+    protected_ring.craft_intel.extra_sockets = 1u32
+    let kept = reconcile_jev_triage_with_local_intel(protected_ring, inflated.clone())
+    assert kept.sellable_prob >= 0.78
+    assert !kept.guardrail_note.contains("local ML low-value cap")
+
+    let gated = make_test_triage_check()
+    gated.craft_intel.ilvl_gate_warning = .Some("Below iLvl 82")
+    let gated_res = reconcile_jev_triage_with_local_intel(gated, inflated.clone())
+    assert gated_res.worth_crafting_prob <= 0.35
+    assert gated_res.craft_action == "sell_as_is"
+    assert gated_res.guardrail_note.contains("iLvl-gated craft cap")
+
+    let neg_ev = make_test_triage_check()
+    neg_ev.craft_intel.craft_oracle = .Some(CraftOracleSummary { weights_verified: true, net_ev_ex: .Some(-4.5) })
+    let exalt_v = inflated.clone()
+    exalt_v.craft_action = "exalt_slam"
+    let ev_res = reconcile_jev_triage_with_local_intel(neg_ev, exalt_v)
+    assert ev_res.worth_crafting_prob <= 0.35
+    assert ev_res.craft_action == "sell_as_is"
+    assert ev_res.guardrail_note.contains("negative verified oracle EV cap")
+
+    let weak_rare = make_test_triage_check()
+    let weak_v = inflated.clone()
+    weak_v.sellable_prob = 0.50
+    weak_v.value_score = 1.0
+    weak_v.synergy_score = 1.0
+    let weak_res = reconcile_jev_triage_with_local_intel(weak_rare, weak_v)
+    assert weak_res.worth_crafting_prob <= 0.30
+    assert weak_res.craft_action == "vendor"
+    assert weak_res.guardrail_note.contains("craft cost exceeds low-tier rare upside")
+}

@@ -530,6 +530,10 @@ priv fn apply_effect_workers(
     mut ctx: DrainContext,
 ) needs { ui.WindowHost } {
     match move eff {
+        .VerifyItemText { text } => {
+            model.active_request_seq += 1
+            let _ = ch.cmd_tx.try_send(.CheckText { text, settings: model.settings.clone(), seq: model.active_request_seq })
+        }
         .RunPriceSearch { request, league, max_fetch, currency, seq } => { let _ = ch.trade_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq }) }
         .TravelHideout { listing_id, token, referer } => { let _ = ch.trade_tx.try_send(.TravelHideout { listing_id, token, referer }) }
         .OpenUrl { url } => { let _ = ch.bg_tx.try_send(.OpenUrl { url }) }
@@ -540,9 +544,9 @@ priv fn apply_effect_workers(
         .SaveSettings => { let _ = ch.bg_tx.try_send(.SaveSettings { settings: model.settings.clone() }) }
         .FetchLeagues => { let _ = ch.bg_tx.try_send(.FetchLeagues) }
         .RefreshEconomy { league, force } => { let _ = ch.bg_tx.try_send(.RefreshEconomy { league, force }) }
+        .SyncData { force } => { let _ = ch.bg_tx.try_send(.SyncData { force }) }
         .FetchIcons { urls } => { let _ = ch.bg_tx.try_send(.FetchIcons { urls }) }
         .FetchItemHistory { item_id, item_name, league, currency } => { let _ = ch.bg_tx.try_send(.FetchItemHistory { item_id, item_name, league, currency }) }
-        .RequestMlEstimate { raw_text, league, seq } => { let _ = ch.bg_tx.try_send(.RequestMlEstimate { raw_text, league, seq }) }
         .RequestAiTriage { input, url, model: model_name, cache_key, seq } => { let _ = ch.ai_tx.try_send(.TriageItem { input, url, model: model_name, cache_key, seq }) }
         .ReconfigureMcp { enabled, bind, port, auth_token } => { let _ = ch.mcp_tx.try_send(.Reconfigure { enabled, bind, port, auth_token }) }
         .GenerateMcpAuthToken => { let _ = ch.bg_tx.try_send(.GenerateMcpAuthToken) }

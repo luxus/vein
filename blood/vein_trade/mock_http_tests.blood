@@ -583,8 +583,8 @@ test "mock-http: sync_account_listings reuses cached listing IDs with zero fetch
             return
         }
         let cached: Map<str, AccountListingSyncItem> = Map.new<str, AccountListingSyncItem>()
-        cached.insert("l_ex", AccountListingSyncItem { id: "l_ex", name: "Ring One", base_type: .Some("Gold Ring"), amount: 10.0, currency: "exalted", ilvl: 75, tab_name: "1" })
-        cached.insert("l_vaal", AccountListingSyncItem { id: "l_vaal", name: "Wand Vaal", base_type: .Some("Attuned Wand"), amount: 95.0, currency: "vaal", ilvl: 81, tab_name: "~price 95 vaal" })
+        cached.insert("l_ex", AccountListingSyncItem { id: "l_ex", name: "Ring One", base_type: .Some("Gold Ring"), amount: 10.0, currency: "exalted", ilvl: 75, tab_name: "1", raw_item_text: "Rarity: Rare\nRing One\nGold Ring" })
+        cached.insert("l_vaal", AccountListingSyncItem { id: "l_vaal", name: "Wand Vaal", base_type: .Some("Attuned Wand"), amount: 95.0, currency: "vaal", ilvl: 81, tab_name: "~price 95 vaal", raw_item_text: "Rarity: Rare\nWand Vaal\nAttuned Wand" })
         let .Ok(res) = sync_account_listings(mut client, "Standard", "Exile#1", 100, cached) else {
             assert false
             return
@@ -594,5 +594,29 @@ test "mock-http: sync_account_listings reuses cached listing IDs with zero fetch
         let reqs = http.ClientStubCtrl.requests()
         assert reqs.len() == 1
         assert reqs[0].url.contains("/api/trade2/search/")
+    }
+}
+
+test "mock-http: fetch_listings_raw omits query param and preserves gone and null slots" {
+    let fetch_body = "{\"result\":[{\"id\":\"l1\",\"gone\":true,\"listing\":{\"indexed\":\"2027-01-02T02:00:00Z\",\"account\":{\"name\":\"A#1\"},\"price\":{\"type\":\"~b/o\",\"amount\":5,\"currency\":\"exalted\"}},\"item\":{\"verified\":false}},null]}"
+    let cfg = make_stub_client([
+        http.StubRoute.text(.Get, .Prefix { prefix: "/api/trade2/fetch/" }, 200, fetch_body),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move cfg) } {
+        let .Ok(client) = make_loopback_trade_client(false) else {
+            assert false
+            return
+        }
+        let .Ok(rows) = client.fetch_listings_raw("Standard", ["l1", "l2"]) else {
+            assert false
+            return
+        }
+        assert rows.len() == 2
+        assert rows[0] is .Some(e) && e.id == "l1" && e.gone
+        assert rows[1] is .None
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert reqs[0].url.contains("/api/trade2/fetch/l1,l2?realm=poe2")
+        assert !reqs[0].url.contains("query=")
     }
 }

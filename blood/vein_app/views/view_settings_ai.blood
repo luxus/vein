@@ -175,14 +175,14 @@ priv fn render_mcp_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn render_vein_ml_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_vein_relay_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
     v.col("sec_vein_token", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        settings_section_header(mut v, "ml_hdr", .Key, "StashSage ML Estimates", "Optional · mode 0600", p)
+        settings_section_header(mut v, "ml_hdr", .Key, "Vein Mobile Relay Token", "Optional · mode 0600", p)
         v.col("ml_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             let tok_spec = SecretFieldSpec {
                 row_id: "r_vein_tok"
                 title: "Vein API Token"
-                desc: "Personal vein_... token from vein.luxus.ai/api/admin/ for ML estimates (mode 0600)."
+                desc: "Personal vein_... token from vein.luxus.ai/api/admin/ for Mobile Companion & sold-item push alerts (mode 0600)."
                 fld_id: "fld_vein_tok"
                 aria: "Vein API token"
                 value: model.creds_vein_token.clone()
@@ -194,11 +194,11 @@ priv fn render_vein_ml_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
     }
 }
 
-/// Renders the `AI & MCP` settings tab grouping Jev AI Triage, Streamable HTTP MCP, and Vein ML token.
+/// Renders the `AI & MCP` settings tab grouping Jev AI Triage, Streamable HTTP MCP, and Vein Mobile Relay token.
 pub fn render_ai_mcp_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     v.col("tab_ai_mcp", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
         render_ai_triage_section(model, p, mut v)
         render_mcp_section(model, p, mut v)
-        render_vein_ml_section(model, p, mut v)
+        render_vein_relay_section(model, p, mut v)
     }
 }

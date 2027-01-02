@@ -21,6 +21,7 @@ pub enum Screen {
 /// Side-effect intents emitted by `apply()` and drained by the main loop (never executed inside UI callbacks).
 pub enum Effect {
     RefreshClipboard
+    VerifyItemText { text: str }
     RunPriceSearch { request: vein_trade.TradeSearchRequest, league: str, max_fetch: u64, currency: str, seq: u64 }
     TravelHideout { listing_id: str, token: str, referer: Option<str> }
     OpenUrl { url: str }
@@ -28,9 +29,9 @@ pub enum Effect {
     SaveSettings
     FetchLeagues
     RefreshEconomy { league: str, force: bool }
+    SyncData { force: bool }
     FetchIcons { urls: Vec<str> }
     FetchItemHistory { item_id: u64, item_name: str, league: str, currency: str }
-    RequestMlEstimate { raw_text: str, league: str, seq: u64 }
     RequestAiTriage { input: vein_trade.JevTriageInput, url: str, model: str, cache_key: str, seq: u64 }
     ReconfigureMcp { enabled: bool, bind: str, port: u16, auth_token: Option<str> }
     GenerateMcpAuthToken
@@ -102,6 +103,8 @@ pub struct Model {
     pub item_search: vein_overlay.ItemSearchState = vein_overlay.ItemSearchState {}
     pub economy_snapshot: Option<vein_trade.EconomySnapshot> = .None
     pub economy_status: str = "Not loaded yet"
+    pub data_sync_status: str = "Using bundled data"
+    pub data_sync_busy: bool = false
     pub leagues: Vec<str> = []
     pub loading_leagues: bool = false
     pub has_poesessid: bool = false
@@ -159,7 +162,6 @@ pub struct Model {
     pub toast: str = ""
     pub toast_until_ms: u64 = 0
     pub active_request_seq: u64 = 0
-    pub ml_request_seq: u64 = 0
     pub ai_request_seq: u64 = 0
     pub popup_focus_pane: u8 = 0
     pub popup_mod_cursor: u64 = 0
@@ -209,6 +211,8 @@ pub struct Model {
     pub account_listings_syncing: bool = false
     pub account_listings_status: str = ""
     pub sold_events: Vec<vein_trade.SoldListingEvent> = []
+    pub stash_scan: vein_overlay.StashScanReport = vein_overlay.StashScanReport {}
+    pub stash_scan_filter: u8 = 0u8
     pub widgets_open: bool = false
     pub widgets: WidgetsState = WidgetsState {}
     pub wealth_history: vein_trade.WealthHistory = vein_trade.WealthHistory { league: "Standard" }
@@ -331,6 +335,7 @@ pub enum Msg {
     ToggleSearchFavoritesOnly
     ClearSearchQuery
     RefreshEconomyNow
+    SyncDataNow
     ClickSearchRefresh
     OpenUniqueTrade(u64)
     OpenItemWiki(u64)
@@ -461,6 +466,9 @@ pub enum Msg {
     SyncAccountData
     SetTradeAccountName(str)
     SyncAccountListings
+    SetStashScanFilter(u8)
+    CopyStashRegex(str)
+    VerifyStashListingLive(str)
     LogActiveWealthItem
     SaveWealthSnapshot
     CopyDiagnostics
