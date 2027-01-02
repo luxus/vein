@@ -21,7 +21,7 @@ import struct
 
 EXPECTED_SCENES: list[tuple[str, tuple[int, int]]] = [
     ("popup", (2000, 1200)),
-    ("search", (1480, 1160)),
+    ("search", (1760, 1160)),
     ("settings", (1760, 1280)),
     ("startup-splash", (600, 680)),
 ]

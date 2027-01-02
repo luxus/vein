@@ -174,6 +174,10 @@ priv fn find_mod_pool_entry(
 
 priv fn group_already_present(mods: [SimMod], group_name: str, stat_id: str) -> bool {
     for i in 0..mods.len() {
+        if group_name != "" && mods[i].group != "" {
+            if mods[i].group == group_name { return true }
+            continue
+        }
         if mods[i].stat_id == stat_id && stat_id != "" { return true }
         if group_name != "" && mods[i].group == group_name { return true }
     }
@@ -337,12 +341,12 @@ priv fn sim_step_fracture(mut state: SimItemState, mut rep: SimStepReport) {
     }
 }
 
-priv fn sim_step_exalt(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
-    if ascii_lower_str(state.rarity) != "rare" {
-        rep.legal = false
-        rep.reason = "Exalted Orb requires a Rare item"
-        return
-    }
+priv fn choose_open_affix_side(
+    env: SimEnv,
+    state: SimItemState,
+    step: SimStep,
+    mut rep: SimStepReport,
+) -> Option<str> {
     let side = side_from_step(step, "")
     let open_p = env.max_prefixes > count_side_mods(state.mods.view_of(), "prefix")
     let open_s = env.max_suffixes > count_side_mods(state.mods.view_of(), "suffix")
@@ -351,8 +355,18 @@ priv fn sim_step_exalt(env: SimEnv, mut state: SimItemState, step: SimStep, mut 
         rep.legal = false
         let slot_lbl = if eff_side != "" { eff_side } else { "affix" }
         rep.reason = "No open $slot_lbl slot (max ${env.max_prefixes}P/${env.max_suffixes}S)"
+        return .None
+    }
+    .Some(eff_side)
+}
+
+priv fn sim_step_exalt(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    if ascii_lower_str(state.rarity) != "rare" {
+        rep.legal = false
+        rep.reason = "Exalted Orb requires a Rare item"
         return
     }
+    let .Some(eff_side) = choose_open_affix_side(env, state, step, mut rep) else { return }
     if list_contains_ci(step.omens.view_of(), "catalysing") && state.catalyst_quality == 0u32 {
         rep.warnings.push("Omen of Catalysing Exaltation has no effect without catalyst quality")
     }
@@ -366,7 +380,46 @@ priv fn sim_step_exalt(env: SimEnv, mut state: SimItemState, step: SimStep, mut 
     if rep.reason == "" { rep.reason = "Open $eff_side slot filled" }
 }
 
+priv fn sim_step_magic_to_rare(
+    env: SimEnv,
+    mut state: SimItemState,
+    step: SimStep,
+    is_essence: bool,
+    mut rep: SimStepReport,
+) {
+    if ascii_lower_str(state.rarity) != "magic" {
+        rep.legal = false
+        rep.reason = "Regal / Magic Essence requires a Magic item"
+        return
+    }
+    let .Some(eff_side) = choose_open_affix_side(env, state, step, mut rep) else { return }
+    let resolved = sim_resolve_target_mod(env, state, step, eff_side, mut rep)
+    if !rep.legal { return }
+    let had_target = resolved.is_some()
+    let (sid, grp, min_lv) = resolved ?? (step.target_stat_id.clone(), "", 1u32)
+    state.mods.push(SimMod { stat_id: sid, group: grp, side: eff_side.clone(), tier: 1u32, min_ilvl: min_lv })
+    state.rarity = "Rare"
+    rep.deterministic = is_essence
+    if is_essence {
+        if had_target {
+            rep.hit_prob = .Some(1.0)
+            rep.weights_verified = true
+        }
+        rep.reason = "Upgraded Magic item to Rare with guaranteed $eff_side modifier"
+    } else {
+        rep.reason = "Upgraded Magic item to Rare adding $eff_side modifier"
+    }
+}
+
 priv fn sim_step_essence(env: SimEnv, mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
+    let cur_low = ascii_lower_str(step.currency)
+    if ascii_lower_str(state.rarity) == "magic"
+        && !cur_low.contains("perfect")
+        && !cur_low.contains("breach")
+        && !cur_low.contains("abyss") {
+        sim_step_magic_to_rare(env, mut state, step, true, mut rep)
+        return
+    }
     if ascii_lower_str(state.rarity) != "rare" {
         rep.legal = false
         rep.reason = "Corrupted/Perfect Essence requires a Rare item"
@@ -379,7 +432,6 @@ priv fn sim_step_essence(env: SimEnv, mut state: SimItemState, step: SimStep, mu
         rep.reason = "No removable non-fractured modifier on constrained side"
         return
     }
-    let cur_low = ascii_lower_str(step.currency)
     let is_abyss = cur_low.contains("abyss")
     let add_side = if step.target_side != "" { ascii_lower_str(step.target_side) } else if cur_low.contains("breach") { "prefix" } else { "suffix" }
     let resolved = sim_resolve_target_mod(env, state, step, add_side, mut rep)
@@ -515,7 +567,7 @@ priv fn sim_step_catalyst(mut state: SimItemState, step: SimStep, mut rep: SimSt
     state.catalyst_type = step.currency.clone()
     if state.catalyst_quality < 20u32 { state.catalyst_quality = 20u32 }
     rep.deterministic = true
-    rep.reason = "Applied ${step.currency} quality"
+    rep.reason = "Applied ${step.currency} quality to 20% (~10x on Rare, ~4x on Magic)"
 }
 
 priv fn sim_step_socket(mut state: SimItemState, step: SimStep, mut rep: SimStepReport) {
@@ -544,6 +596,8 @@ priv fn run_single_sim_step(env: SimEnv, mut state: SimItemState, step: SimStep,
     }
     match act {
         "chance" => sim_step_chance(mut state, mut rep)
+        "regal" => sim_step_magic_to_rare(env, mut state, step, false, mut rep)
+        "greater_essence" => sim_step_magic_to_rare(env, mut state, step, true, mut rep)
         "fracture" => sim_step_fracture(mut state, mut rep)
         "exalt" => sim_step_exalt(env, mut state, step, mut rep)
         "essence" | "alloy" => sim_step_essence(env, mut state, step, mut rep)

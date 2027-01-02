@@ -93,6 +93,7 @@ pub fn render_onboarding_content(model: Model, p: Palette, mut v: ui.View<Msg>) 
                 })
                 v.row("ob_close_x", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: close_st }) { mut v =>
                     v.on_click(.CloseOnboarding)
+                    v.cursor(.Pointer)
                     draw_icon(mut v, "ob_x_ic", .Close, 12.0, ob_col(.RoseAsh, 1.0))
                 }
             }
@@ -167,16 +168,18 @@ priv fn render_awakening_view(icons: IconGpuStore, elapsed_ms: u64, reduced_moti
             render_heart_in_stone_emblem(
                 mut v,
                 "aw_emblem",
-                112.0,
-                icons.get("brand:vein"),
-                icons.get("brand:vein_glow"),
-                icons.get("brand:vein_glow_core"),
-                icons.get("brand:vein_glow_mid"),
-                icons.get("brand:vein_glow_outer"),
-                elapsed_ms,
-                env,
-                entry_scale,
-                reduced_motion,
+                EmblemSpec {
+                    size: 112.0
+                    logo: icons.get("brand:vein")
+                    logo_glow: icons.get("brand:vein_glow")
+                    logo_glow_core: icons.get("brand:vein_glow_core")
+                    logo_glow_mid: icons.get("brand:vein_glow_mid")
+                    logo_glow_outer: icons.get("brand:vein_glow_outer")
+                    elapsed_ms
+                    env
+                    entry_scale
+                    reduced_motion
+                },
                 p,
             )
         }
@@ -327,6 +330,7 @@ priv fn render_stage_session(model: Model, pulse: f32, reduced_motion: bool, p: 
     v.col("s1_curl_box", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: curl_st }) { mut v =>
         v.row("s1_curl_hdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             v.on_click(.ToggleOnboardingCurl)
+            v.cursor(.Pointer)
             draw_icon(mut v, "s1_cc", if model.onboarding_curl_expanded { .ChevronDown } else { .ChevronRight }, 13.0, ob_col(.RoseAsh, 1.0))
             v.text("ct", "Manual cURL fallback", text_style(mut v, font_row_title(), ob_col(.BoneText, 0.92)))
             v.text("cs", "For Firefox or manual setup", text_style(mut v, font_meta(), p.text_faint))

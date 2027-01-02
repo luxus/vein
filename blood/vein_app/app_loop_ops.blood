@@ -1,5 +1,15 @@
 namespace vein_app
 
+/// Max duration a `copy_in_flight` guard may suppress new `Ctrl+D` triggers before auto-clearing.
+pub const COPY_IN_FLIGHT_STALE_MS: u64 = 2500
+
+/// Returns whether an in-flight copy check is still actively suppressing duplicate triggers.
+pub fn copy_in_flight_is_active(copy_in_flight: bool, since_ms: u64, now_ms: u64) -> bool {
+    if !copy_in_flight { return false }
+    if since_ms == 0 || now_ms < since_ms { return true }
+    now_ms < since_ms + COPY_IN_FLIGHT_STALE_MS
+}
+
 @derive(Copy)
 priv struct LoopRuntime {
     pub is_resident: bool
@@ -7,6 +17,7 @@ priv struct LoopRuntime {
     pub pending_deadline_ms: Option<u64> = .None
     pub mini_toast_deadline_ms: Option<u64> = .None
     pub copy_in_flight: bool = false
+    pub copy_in_flight_since_ms: u64 = 0
     pub remap_monitor_requested: bool = false
 }
 
@@ -31,21 +42,32 @@ priv fn show_screen_trigger(mut model: Model, mut rt: LoopRuntime, screen: Scree
     }
 }
 
-priv fn resolve_trigger_held(held_override: Vec<vein_platform.ModifierKey>, spec: Option<str>) -> Vec<vein_platform.ModifierKey> {
-    if !held_override.is_empty() { held_override } else { held_modifiers_for_spec(spec) }
+priv fn resolve_trigger_held(held_override: Vec<vein_platform.ModifierKey>, spec: Option<str>) -> Vec<vein_platform.ModifierKey> needs { vein_platform.LinuxNative } {
+    if !held_override.is_empty() { return held_override.clone() }
+    if std.os.target() is .Linux {
+        if vein_platform.linux_held_modifiers() is .Some(actual) {
+            return actual
+        }
+    }
+    held_modifiers_for_spec(spec)
 }
 
 priv fn dispatch_price_check_trigger(
     command: vein_platform.TriggerCommand,
     held_override: Vec<vein_platform.ModifierKey>,
+    hypr_client: Option<vein_platform.HyprlandClient>,
     mut model: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
     mut sh: ui.Window,
     mut rt: LoopRuntime,
-) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+) -> bool needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     rt.mini_toast_deadline_ms = .None
     if rt.is_visible && model.screen is .Popup {
         return hide_or_quit(mut rt, mut sh)
+    }
+    let now_ms = std.sys.Clock.now() / 1_000_000
+    if copy_in_flight_is_active(rt.copy_in_flight, rt.copy_in_flight_since_ms, now_ms) {
+        return false
     }
     let is_hotkey = !held_override.is_empty() || command is .PriceCheckHold || command is .PriceCheckLocked
     if std.os.target() is .Windows && is_hotkey && rt.is_visible && !vein_platform.win_is_poe2_foreground() {
@@ -53,13 +75,24 @@ priv fn dispatch_price_check_trigger(
     }
     let spec = if command is .PriceCheckHold { model.settings.hotkey_hold.clone() } else { model.settings.hotkey_locked.clone() }
     let held = resolve_trigger_held(held_override, spec)
+    model.pending_anchor_from_trigger = true
+    model.pending_trigger_cursor = match hypr_client {
+        .Some(client) => client.cursor_pos().ok()
+        .None => .None
+    }
     model.active_request_seq += 1
-    rt.copy_in_flight = true
-    let _ = cmd_tx.try_send(.CopyAndCheckItem {
+    let sent = cmd_tx.try_send(.CopyAndCheckItem {
         settings: model.settings.clone()
         held_modifiers: held
         seq: model.active_request_seq
-    })
+    }) is .Ok(())
+    if sent {
+        rt.copy_in_flight = true
+        rt.copy_in_flight_since_ms = now_ms
+    } else {
+        rt.copy_in_flight = false
+        rt.copy_in_flight_since_ms = 0
+    }
     false
 }
 
@@ -97,15 +130,16 @@ priv fn dispatch_regex_hotkey_trigger(mut model: Model, id: str, cmd_tx: std.syn
 priv fn dispatch_trigger_command(
     command: vein_platform.TriggerCommand,
     held_override: Vec<vein_platform.ModifierKey>,
+    hypr_client: Option<vein_platform.HyprlandClient>,
     mut model: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
     mut sh: ui.Window,
     mut rt: LoopRuntime,
-) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+) -> bool needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     match command {
         .PriceCheck | .PriceCheckLocked | .PriceCheckHold => {
-            return dispatch_price_check_trigger(command, held_override, mut model, cmd_tx, mut sh, mut rt)
+            return dispatch_price_check_trigger(command, held_override, hypr_client, mut model, cmd_tx, mut sh, mut rt)
         }
         .PriceCheckHoldRelease | .Ping => {}
         .FindItem => {
@@ -136,6 +170,24 @@ priv fn dispatch_trigger_command(
             rt.is_visible = !rt.is_visible
             if !rt.is_visible {
                 sh.set_visible(false)
+            }
+        }
+        .Dismiss => {
+            model = apply(move model, .DismissPopup)
+        }
+        .PopupAction(act) => {
+            if rt.is_visible && model.screen is .Popup && !model.typing_field && model.recording_hotkey is .None && !model.widgets_open {
+                let msg_opt: Option<Msg> = match act {
+                    "search" => .Some(.TriggerSearch)
+                    "browser" => .Some(.OpenBrowser)
+                    "forecast" => .Some(.RequestMlEstimate)
+                    "triage" => .Some(.RequestAiTriage)
+                    "details" => .Some(.TogglePopupDetails)
+                    _ => .None
+                }
+                if msg_opt is .Some(msg) {
+                    model = apply(move model, move msg)
+                }
             }
         }
         .ItemSearch => {
@@ -193,41 +245,49 @@ priv fn dispatch_gamepad_action(
     action: vein_platform.GamepadAction,
     mut model: Model,
     cmd_tx: std.sync.Sink<WorkerCmd>,
-    mut is_visible: bool,
-    mut copy_in_flight: bool,
+    mut rt: LoopRuntime,
+    now_ms: u64,
 ) -> bool {
     match action {
         .PriceCheckChord => {
+            if copy_in_flight_is_active(rt.copy_in_flight, rt.copy_in_flight_since_ms, now_ms) {
+                return false
+            }
             model.active_request_seq += 1
-            copy_in_flight = true
-            let _ = cmd_tx.try_send(.CopyAndCheckItemWithFallback {
+            if cmd_tx.try_send(.CopyAndCheckItemWithFallback {
                 settings: model.settings.clone()
                 held_modifiers: []
                 seq: model.active_request_seq
-            })
+            }) is .Ok(()) {
+                rt.copy_in_flight = true
+                rt.copy_in_flight_since_ms = now_ms
+            } else {
+                rt.copy_in_flight = false
+                rt.copy_in_flight_since_ms = 0
+            }
             return true
         }
         .OpenSearch => {
             model.screen = .Search
             model.focus_search_field = true
-            if !is_visible {
-                is_visible = true
+            if !rt.is_visible {
+                rt.is_visible = true
             }
             return true
         }
         .Start => {
-            if !is_visible { return false }
+            if !rt.is_visible { return false }
             model = apply(move model, .Go(.Settings))
             return true
         }
         .Back => {
-            if !is_visible { return false }
+            if !rt.is_visible { return false }
             model = apply(move model, .Go(.Wealth))
             return true
         }
         _ => {}
     }
-    if !is_visible { return false }
+    if !rt.is_visible { return false }
     if gamepad_action_to_msg(action, model.screen) is .Some(msg) {
         model = apply(move model, move msg)
         return true
@@ -235,10 +295,15 @@ priv fn dispatch_gamepad_action(
     false
 }
 
+@derive(Copy)
+priv struct GamepadGrabFlags {
+    enabled: bool
+    is_visible: bool
+}
+
 priv fn sync_linux_gamepad_grab(
     mut h: LoopHostHandles,
-    enabled: bool,
-    is_visible: bool,
+    gf: GamepadGrabFlags,
     now_ms: u64,
     mut pending_since_ms: u64,
     mut gamepad_held: bool,
@@ -248,7 +313,7 @@ priv fn sync_linux_gamepad_grab(
         pending_since_ms = 0
         return
     }
-    let want_grab = enabled && is_visible && gp.device_count() > 0
+    let want_grab = gf.enabled && gf.is_visible && gp.device_count() > 0
     if !want_grab {
         pending_since_ms = 0
         if gp.is_grabbed() {
@@ -275,7 +340,7 @@ priv fn sync_linux_gamepad_grab(
 
 priv fn detect_headless_gamescope_wayland() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Linux) { return .None }
-    let .Some(gs) = vein_platform.find_running_gamescope_poe2() else { return .None }
+    let .Some(gs) = vein_platform.find_running_gamescope_poe2_in() else { return .None }
     if !gs.headless { return .None }
     let .Some(wl) = gs.wayland_display else { return .None }
     let .Some(sock_path) = vein_platform.resolve_runtime_socket_path(wl) else { return .None }
@@ -336,6 +401,7 @@ priv fn rebind_overlay_window(
     sh = move new_sh
     ts.active_gs_wayland = actual_wl
     ts.use_canvas = sh.uses_layer_shell()
+    let _ = sh.set_ui_scale(vein_platform.normalize_ui_scale_pct(cur.settings.ui_scale_pct).to_u64() * 10u64)
     ts.shown_monitor = .None
     rearm_all_fd_wakes(sh, mut handles, mut worker_wake, worker_wake_tok)
     cur.icons = IconGpuStore.new()
@@ -352,7 +418,10 @@ priv fn check_clipboard_item_effect(
 ) needs { ui.WindowHost } {
     let clip = sh.clipboard_read() ?? ""
     if vein_platform.looks_like_poe2_item(clip) {
-        if open_popup { model.screen = .Popup }
+        if open_popup {
+            clear_item_anchor(mut model)
+            model.screen = .Popup
+        }
         model.active_request_seq += 1
         let _ = cmd_tx.try_send(.CheckText {
             text: clip
@@ -423,7 +492,7 @@ priv fn dispatch_save_credentials(
     let creds = vein_trade.TradeCredentials {
         poesessid: vein_platform.opt_non_empty(raw.poesessid ?? "")
         cf_clearance: vein_platform.opt_non_empty(raw.cf_clearance ?? "")
-        user_agent: if raw.user_agent.trim().is_empty() { vein_trade.DEFAULT_USER_AGENT } else { raw.user_agent.trim().clone() }
+        user_agent: if raw.user_agent.trim().is_empty() { vein_trade.VEIN_USER_AGENT } else { raw.user_agent.trim().clone() }
         source: .Some("manual")
         vein_api_token: vein_platform.opt_non_empty(raw.vein_api_token ?? "")
         typesafe_api_key: ts_opt.clone()
@@ -461,8 +530,8 @@ priv fn apply_effect_workers(
     mut ctx: DrainContext,
 ) needs { ui.WindowHost } {
     match move eff {
-        .RunPriceSearch { request, league, max_fetch, currency, seq } => { let _ = ch.cmd_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq }) }
-        .TravelHideout { listing_id, token, referer } => { let _ = ch.cmd_tx.try_send(.TravelHideout { listing_id, token, referer }) }
+        .RunPriceSearch { request, league, max_fetch, currency, seq } => { let _ = ch.trade_tx.try_send(.PriceSearch { request, league, max_fetch, currency, seq }) }
+        .TravelHideout { listing_id, token, referer } => { let _ = ch.trade_tx.try_send(.TravelHideout { listing_id, token, referer }) }
         .OpenUrl { url } => { let _ = ch.bg_tx.try_send(.OpenUrl { url }) }
         .CopyText { text, toast } => {
             let _ = sh.clipboard_write(text)
@@ -518,7 +587,7 @@ priv fn apply_one_effect(
     mut scene: ui.Scene<Msg>,
     mut rt: LoopRuntime,
     mut ctx: DrainContext,
-) -> bool needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+) -> bool needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     match move eff {
         .CloseApp => {
             rt.mini_toast_deadline_ms = .None
@@ -529,12 +598,15 @@ priv fn apply_one_effect(
         }
         .DispatchHotkey(id) => {
             if hotkey_id_to_trigger(id, model.settings) is .Some(cmd) {
-                return dispatch_trigger_command(cmd, [], mut model, ch.cmd_tx, ch.bg_tx, mut sh, mut rt)
+                return dispatch_trigger_command(cmd, [], ctx.hypr_client, mut model, ch.cmd_tx, ch.bg_tx, mut sh, mut rt)
             }
         }
         .RefreshClipboard => check_clipboard_item_effect(mut model, ch.cmd_tx, mut sh, false)
         .PasteClipboardItem => check_clipboard_item_effect(mut model, ch.cmd_tx, mut sh, true)
         .MoveWindowDelta { dx, dy } => move_window_delta_effect(dx, dy, mut sh, ctx.hypr_client, ctx.my_pid, mut ctx.win_x, mut ctx.win_y)
+        .ApplyUiScale { pct } => {
+            let _ = sh.set_ui_scale(vein_platform.normalize_ui_scale_pct(pct).to_u64() * 10u64)
+        }
         other => apply_effect_workers(move other, mut model, ch, mut sh, mut scene, mut ctx)
     }
     false
@@ -550,7 +622,7 @@ priv fn drain_effects(
     my_pid: Option<i64>,
     mut win_x: f32,
     mut win_y: f32,
-) -> (bool, bool) needs { ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+) -> (bool, bool) needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let effects = std.mem.replace(mut model.pending_effects, [])
     let ctx = DrainContext { hypr_client: hypr_client.clone(), my_pid, win_x, win_y }
     let should_quit = false

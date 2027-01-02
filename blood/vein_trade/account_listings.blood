@@ -1,6 +1,6 @@
 namespace vein_trade
 
-pub const DEFAULT_ACCOUNT_SYNC_MAX_ITEMS: u64 = 1000
+pub const ACCOUNT_SYNC_MAX_ITEMS: u64 = 1000
 pub const MAX_ACCOUNT_SYNC_ITEMS: u64 = 2000
 pub const MAX_ACCOUNT_SYNC_PAGES: u64 = 24
 pub const MAX_ACCOUNT_NAME_LEN: u64 = 64
@@ -231,7 +231,7 @@ priv struct AccountSyncCursor {
     pub price_by_id: Map<str, f64> = Map.new<str, f64>()
     pub seen_currencies: Vec<str> = []
     pub pages: u64 = 0
-    pub cap: u64 = DEFAULT_ACCOUNT_SYNC_MAX_ITEMS
+    pub cap: u64 = ACCOUNT_SYNC_MAX_ITEMS
     pub total_reported: u64 = 0
 }
 
@@ -507,7 +507,7 @@ pub fn sync_account_listings(
         return .Err(.ApiError { status: 400, code: .None, message: "account name is empty" })
     }
     let cap = if max_items == 0 {
-        DEFAULT_ACCOUNT_SYNC_MAX_ITEMS
+        ACCOUNT_SYNC_MAX_ITEMS
     } else if max_items > MAX_ACCOUNT_SYNC_ITEMS {
         MAX_ACCOUNT_SYNC_ITEMS
     } else {

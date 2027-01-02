@@ -8,6 +8,7 @@ pub struct ModFilterRow {
     pub affix_slot: Option<vein_core.AffixSlot> = .None
     pub tier: Option<u32> = .None
     pub danger_tag: Option<(str, vein_core.WaystoneDanger)> = .None
+    pub good_tag: Option<str> = .None
     pub anoint_summary: Option<str> = .None
     pub text: str = ""
     pub mode: ModFilterMode = .Off
@@ -31,6 +32,7 @@ pub struct ModFilterRow {
     pub pseudo_group_active_chip: str = "Any×3"
     pub pseudo_group_ids: Vec<str> = []
     pub use_pseudo_group: bool = false
+    pub covering_pseudo_id: Option<str> = .None
     pub ai_rating: Option<vein_trade.JevModVerdict> = .None
 }
 
@@ -118,13 +120,20 @@ pub struct ModFilterBuildOptions {
     pub tolerance: f64 = 0.9
 }
 
+@derive(Copy)
+priv struct RowBoundFlags {
+    fixed_roll: bool
+    lower_is_better: bool
+}
+
 priv fn compute_row_bounds(
     modifier: vein_core.ParsedModifier,
     eff_opt: Option<vein_core.ModValue>,
     options: ModFilterBuildOptions,
-    fixed_roll: bool,
-    lower_is_better: bool,
+    rf: RowBoundFlags,
 ) -> (ModFilterMode, str, str) {
+    let fixed_roll = rf.fixed_roll
+    let lower_is_better = rf.lower_is_better
     let mode: ModFilterMode = if options.initial_selected && modifier.stat_id is .Some(_) {
         .Include
     } else {
@@ -192,7 +201,7 @@ pub fn ModFilterRow.from_parsed_with_groups(
         .Some(ev) => modifier.lower_is_better || vein_core.is_negative_better_mod(modifier.text, ev.value)
         .None => modifier.lower_is_better
     }
-    let (mode, min_text, max_text) = compute_row_bounds(modifier, eff_opt, options, fixed_roll, lower_is_better)
+    let (mode, min_text, max_text) = compute_row_bounds(modifier, eff_opt, options, RowBoundFlags { fixed_roll, lower_is_better })
     let (pseudo_group_label, pseudo_group_chip, pseudo_group_active_chip, pseudo_group_ids): (Option<str>, str, str, Vec<str>) = match modifier.stat_id {
         .Some(sid) => match match_count_group_for_stat(sid, modifier.text, count_groups) {
             .Some(m) => (.Some(m.label), m.chip_label, m.active_label, m.stat_ids)

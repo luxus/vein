@@ -40,15 +40,18 @@ pub fn default_preview_size(view: str) -> (f32, f32) {
         | "settings-shortcuts" | "settings-chat" | "settings-regex" | "settings-ai"
         | "settings-account" | "settings-account-manual" => (880.0, 640.0)
         "popup-item-search" | "search" | "search-refresh" => (vein_overlay.ITEM_SEARCH_WIDTH, vein_overlay.ITEM_SEARCH_HEIGHT)
-        "popup-currency" => (560.0, 285.0)
+        "popup-currency" => (560.0, 320.0)
         "popup-unique" => (1020.0, 620.0)
         "popup-empty" => (540.0, 330.0)
         "popup-chancing" => (620.0, 580.0)
         "popup-advisor" => (1000.0, 680.0)
         "popup-dev" => (1000.0, 710.0)
-        "popup-collapsed" | "popup-compact" | "popup-waystone" | "popup-base" | "popup-filter" => (620.0, 580.0)
+        "popup-collapsed" | "popup-compact" | "popup-base" | "popup-filter" => (620.0, 580.0)
+        "popup-waystone" => (620.0, 680.0)
+        "popup-anchor" | "popup-anchor-grow" => (1160.0, 680.0)
         "popup-left" | "popup-searching" => (1000.0, 600.0)
         "popup-bottom" => (680.0, 800.0)
+        "popup-narrow" => (480.0, 740.0)
         "toast" => (216.0, 38.0)
         "startup-splash" | "startup-splash-1" | "startup-splash-2" | "startup-splash-3" => (STARTUP_SPLASH_W, STARTUP_SPLASH_H)
         other => {
@@ -71,6 +74,7 @@ priv fn apply_preview_craft_dbs(mut model: Model) needs { std.sys.Fs, std.sys.En
     model.mod_pools = load_mod_pools()
     model.craft_tools = load_craft_tools()
     model.item_db = load_item_database()
+    model.local_ml = load_local_ml_bundle()
 }
 
 priv fn fallback_chancing_economy(league: str, now: u64) -> vein_trade.EconomySnapshot {
@@ -168,6 +172,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-advisor" => {
             apply_preview_advisor(mut model, db, now)
+            model.trade_rate_limit = .Some(vein_core.RateLimitSnapshot { used: 3u32, max: 5u32, window_secs: 10u64, wait_ms: 0u64 })
         }
         "popup-dev" => {
             apply_preview_advisor(mut model, db, now)
@@ -205,6 +210,13 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             model.settings.results_position = "bottom"
             model.phase = .Active { check: vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now) }
         }
+        "popup-narrow" => {
+            model.screen = .Popup
+            model.popup_show_details = true
+            model.settings.results_position = "narrow"
+            model.trade_rate_limit = .Some(vein_core.RateLimitSnapshot { used: 4u32, max: 5u32, window_secs: 10u64, wait_ms: 0u64 })
+            model.phase = .Active { check: vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now) }
+        }
         "popup-listing-preview" => {
             model.screen = .Popup
             model.popup_focus_pane = 1u8
@@ -225,6 +237,32 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             }
             model.phase = .Active { check: c }
             model.anim_now_ms = 3200
+        }
+        "popup-anchor" | "popup-anchor-grow" => {
+            model.screen = .Popup
+            model.canvas_overlay = true
+            model.canvas_w = 1160.0
+            model.canvas_h = 680.0
+            model.card_w = 620.0
+            model.card_h = 580.0
+            let ax: f32 = 190.0
+            let ay: f32 = 210.0
+            let (cx, cy) = popup_card_origin_beside_anchor(ax, ay, model.card_w, model.card_h, model.canvas_w, model.canvas_h)
+            model.card_x = cx
+            model.card_y = cy
+            model.item_anchor_pos = .Some((ax, ay))
+            model.item_anchor_seed = 7u32
+            if view == "popup-anchor-grow" {
+                model.item_anchor_anim_start_ms = 1000
+                model.anim_now_ms = 1280
+            } else {
+                model.item_anchor_anim_start_ms = 0
+                model.anim_now_ms = 2000
+            }
+            let c = vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now)
+            c.outcome = .ManualReady { browser_url: c.browser_url() }
+            c.search_ms = .None
+            model.phase = .Active { check: c }
         }
         "popup-currency" => {
             model.screen = .Popup
@@ -261,7 +299,16 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-waystone" => {
             model.screen = .Popup
-            model.phase = .Active { check: vein_overlay.sample_demo_waystone("Conquerors of Wraeclast", db) }
+            model.popup_show_details = true
+            model.settings.waystone_regex = "!reflect|recovery"
+            model.local_ml = load_local_ml_bundle()
+            let econ: Option<vein_trade.EconomySnapshot> = vein_trade.economy_cache_load_for_league("Conquerors of Wraeclast").ok() ?? .None
+            model.economy_snapshot = econ.clone()
+            let chk = vein_overlay.sample_demo_waystone("Conquerors of Wraeclast", db)
+            if vein_overlay.evaluate_local_ml_estimate(chk, model.local_ml, econ) is .Some(est) {
+                chk.ml_estimate = .Ready { estimate: est }
+            }
+            model.phase = .Active { check: chk }
         }
         "popup-fractured" => {
             model.screen = .Popup
@@ -277,6 +324,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
         }
         "popup-item-search" | "search" => {
             model.screen = .Search
+            model.settings.search_favorites = ["Divine Orb", "Headhunter"]
             model.item_search = vein_overlay.ItemSearchState {
                 league: "Conquerors of Wraeclast"
                 primary_currency: "exalted"
@@ -518,8 +566,13 @@ priv fn collect_preview_icon_urls(model: Model) -> Vec<str> {
 }
 
 priv fn render_model_to_png(move model: Model, path: str, width: f32, height: f32) -> u8 needs { std.sys.Host, ui.WindowHost } {
-    model.card_w = width
-    model.card_h = height
+    if model.canvas_overlay {
+        model.canvas_w = width
+        model.canvas_h = height
+    } else {
+        model.card_w = width
+        model.card_h = height
+    }
     let sh = ui.Window.open(width, height, "vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
     if !sh.is_open() { return 2u8 }
     fonts_install(mut sh)
@@ -583,6 +636,9 @@ pub fn render_item_file_to_png(item_path: str, out_path: str, size_opt: Option<(
     }
     chk.outcome = .ManualReady { browser_url: chk.browser_url() }
     chk.craft_intel = vein_overlay.evaluate_local_craft_intel(chk, model.crafting_knowledge, model.mod_pools, model.item_db, econ)
+    if vein_overlay.evaluate_local_ml_estimate(chk, model.local_ml, econ) is .Some(est) {
+        chk.ml_estimate = .Ready { estimate: est }
+    }
     model.popup_show_details = !settings.compact_popup_default
     model.phase = .Active { check: chk }
     let (w, h) = size_opt ?? desired_window_size(model)

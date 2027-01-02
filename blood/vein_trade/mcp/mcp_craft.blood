@@ -121,13 +121,16 @@ priv fn mcp_lookup_econ_price(econ: Option<EconomySnapshot>, name: str) -> Optio
     }
 }
 
-priv fn mcp_step_cost_exalted(step: vein_core.SimStep, econ: Option<EconomySnapshot>) -> Option<f64> {
+priv fn mcp_step_cost_exalted(step: vein_core.SimStep, econ: Option<EconomySnapshot>, item_rarity: str) -> Option<f64> {
     if econ.is_none() { return .None }
     let sum = 0.0
     let found = false
+    let act = std.text.ascii_lower_str(step.action.trim())
+    let is_catalyst = act == "catalyst"
+    let cat_mult = if item_rarity == "magic" { 4.0 } else { 10.0 }
     if step.currency.trim() != "" {
         if mcp_lookup_econ_price(econ, step.currency) is .Some(v) {
-            sum += v
+            sum += if is_catalyst { v * cat_mult } else { v }
             found = true
         }
     }
@@ -141,7 +144,7 @@ priv fn mcp_step_cost_exalted(step: vein_core.SimStep, econ: Option<EconomySnaps
 }
 
 /// Executes the local `query_craft_pool` MCP tool.
-pub fn mcp_query_craft_pool_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+priv fn mcp_query_craft_pool_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
     let item_class = mcp_opt_str_arg(args_opt, "item_class", "")
     if item_class.trim() == "" {
         return .Err("missing required argument: item_class")
@@ -245,7 +248,7 @@ priv fn mcp_parse_sim_steps(args_opt: Option<view std.json.Value>) -> Result<Vec
 }
 
 /// Executes the local `simulate_craft` MCP tool.
-pub fn mcp_simulate_craft_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+priv fn mcp_simulate_craft_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
     let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))?
     let bundle = mcp_load_craft_data(dir)
     let item = mcp_parse_sim_item(args_opt, dir, bundle.mod_pools)?
@@ -255,10 +258,14 @@ pub fn mcp_simulate_craft_text(args_opt: Option<view std.json.Value>) -> Result<
     let rep = vein_core.simulate_craft_plan(item, steps.view_of(), bundle.mod_pools, bundle.tools)
     let steps_out: Vec<McpStepCostOut> = []
     let total_cost = 0.0
+    let cur_rarity = std.text.ascii_lower_str(item.rarity)
     for i in 0..rep.steps.len() {
         let sr = rep.steps[i]
-        let cost: Option<f64> = if i < steps.len() { mcp_step_cost_exalted(steps[i], econ) } else { .None }
+        let cost: Option<f64> = if i < steps.len() { mcp_step_cost_exalted(steps[i], econ, cur_rarity) } else { .None }
         if cost is .Some(c) { total_cost += c }
+        if sr.legal && (sr.action == "regal" || sr.action == "greater_essence" || (sr.action == "essence" && cur_rarity == "magic")) {
+            cur_rarity = "rare"
+        }
         steps_out.push(McpStepCostOut {
             order: sr.order
             action: sr.action.clone()

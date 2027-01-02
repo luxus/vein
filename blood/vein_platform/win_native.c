@@ -170,6 +170,7 @@ int32_t vein_platform_ei_emit(int64_t handle, int32_t keycode, int32_t pressed) 
 void vein_platform_ei_close(int64_t handle) { (void)handle; }
 int32_t vein_platform_set_wayland_display_override(const char *name) { (void)name; return 0; }
 int vein_platform_evdev_count_keyboards(void) { return 0; }
+int32_t vein_platform_evdev_held_modifiers(void) { return -1; }
 int vein_platform_evdev_open_all(int32_t *fds_out, size_t cap) { (void)fds_out; (void)cap; return 0; }
 int vein_platform_evdev_poll(const int32_t *fds, size_t count, int32_t *out_code, int32_t *out_value) {
     (void)fds; (void)count; (void)out_code; (void)out_value;

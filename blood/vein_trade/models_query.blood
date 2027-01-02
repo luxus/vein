@@ -163,6 +163,9 @@ pub fn group_listings(entries: [TradeFetchEntry]) -> Vec<TradeListing> {
                 && std.f64.abs(out[j].amount - price.amount) < std.f64.EPSILON
             {
                 out[j].listed_times += 1
+                if out[j].fee is .None && entry.listing.fee is .Some(f) {
+                    out[j].fee = .Some(f)
+                }
                 break true
             }
         } else {
@@ -182,6 +185,7 @@ pub fn group_listings(entries: [TradeFetchEntry]) -> Vec<TradeListing> {
             indexed: entry.listing.indexed.clone()
             listed_times: 1
             hideout_token: entry.listing.hideout_token.clone()
+            fee: entry.listing.fee
             has_buyout
             item: preview_from_fetched_item(entry.item)
         })

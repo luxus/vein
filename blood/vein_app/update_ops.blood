@@ -96,7 +96,7 @@ pub fn run_download_update(
 }
 
 /// Applies a verified staged update over the running executable and launches the new process.
-pub fn run_apply_update(
+priv fn run_apply_update(
     staged_path: str,
     asset_name: str,
 ) -> Result<(), str> needs { std.sys.Env, vein_platform.LinuxNative, vein_platform.WindowsNative } {

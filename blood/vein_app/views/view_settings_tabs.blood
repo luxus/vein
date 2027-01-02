@@ -72,12 +72,15 @@ pub fn render_shortcuts_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
             v.row("r_gp", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "gp_c", "Gamepad support", if model.gamepad_connected { "Controller detected — chord triggers price check, LT+B opens search." } else { "Auto-detects Linux evdev & Windows XInput controllers." }, p)
                 v.row("gp_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.field(
+                    ui.kit.number_field(
+                        mut v,
                         "fld_gp_dz",
-                        "0.28",
-                        "${s.gamepad_deadzone}",
-                        ui.FieldSpec { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) },
-                        |move text| .SetGamepadDeadzone(move text),
+                        "Gamepad deadzone (0.05–0.80, ↑/↓ step)",
+                        model.num_inputs.gamepad_deadzone,
+                        s.gamepad_deadzone.to_f64(),
+                        gamepad_deadzone_spec(),
+                        ui.FieldSpec { w: .Fixed { pt: 56.0 }, h: .Fixed { pt: 26.0 }, style: bound_field_style(mut v, p) },
+                        |move ev| .GamepadDeadzoneInput(move ev),
                     )
                     let chord = vein_platform.normalize_gamepad_chord(s.gamepad_chord.clone())
                     v.row("seg_gp_chord", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_style(mut v, p) }) { mut v =>
@@ -480,6 +483,7 @@ pub fn render_secret_input_row(
                 let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), hover_bg: .Some(p.key_hover), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
                 v.row("${spec.row_id}_mask", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
                     v.on_click(toggle_msg.clone())
+                    v.cursor(.Pointer)
                     v.text("${spec.row_id}_mt", mask_secret(spec.value), text_style(mut v, font_mono(), p.text_base))
                 }
             } else {
@@ -517,6 +521,7 @@ priv fn render_manual_session_section(model: Model, p: Palette, mut v: ui.View<M
         let hdr_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.hover), pad: ui.Insets.xy(14.0, 11.0), transition: detent_spring() })
         v.row("sess_toggle", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_st }) { mut v =>
             v.on_click(.ToggleManualSession)
+            v.cursor(.Pointer)
             draw_icon(mut v, "ic_chev", if manual_open { .ChevronDown } else { .ChevronRight }, 13.0, p.text_muted)
             if manual_connected { draw_icon(mut v, "ic_ok_m", .Check, 14.0, p.success) } else { draw_icon(mut v, "ic_key", .Key, 13.5, p.text_muted) }
             settings_row_copy(mut v, "st_c", "Manual Session", desc, p)

@@ -1,22 +1,28 @@
 namespace vein_app
 
-/// Command sent from the UI loop to the interactive worker task (clipboard, search, hideout, hotkeys, injection).
+/// Command sent from the UI loop to the interactive input worker task (clipboard, hotkeys, injection).
 pub enum WorkerCmd {
     CheckText { text: str, settings: vein_platform.AppSettings, seq: u64 }
     CopyAndCheckItem { settings: vein_platform.AppSettings, held_modifiers: Vec<vein_platform.ModifierKey>, seq: u64 }
     CopyAndCheckItemWithFallback { settings: vein_platform.AppSettings, held_modifiers: Vec<vein_platform.ModifierKey>, seq: u64 }
-    PriceSearch { request: vein_trade.TradeSearchRequest, league: str, max_fetch: u64, currency: str, seq: u64 }
-    TravelHideout { listing_id: str, token: str, referer: Option<str> }
     FindAndSearchItem { settings: vein_platform.AppSettings, held_modifiers: Vec<vein_platform.ModifierKey> }
     StashScroll { go_left: bool }
     HoverOpenExternal { kind: u8, held_modifiers: Vec<vein_platform.ModifierKey>, restore_clipboard: bool }
     InjectChat { text: str, label: str, submit: bool }
     InjectPaste { text: str, label: str }
     ReloadLootFilter { path: Option<str> }
-    UpdateCreds { creds: vein_trade.TradeCredentials }
     UpdateEconomy { snapshot: vein_trade.EconomySnapshot }
     UpdateStatDb { db: vein_core.StatDatabase }
     UpdateRules { rules: vein_core.SmartRuleSet }
+    Shutdown
+}
+
+/// Command sent from the UI loop to the dedicated GGG `trade2` HTTP worker task so slow
+/// searches or hideout requests never block interactive `Ctrl+D` item copies or macros.
+pub enum TradeWorkerCmd {
+    PriceSearch { request: vein_trade.TradeSearchRequest, league: str, max_fetch: u64, currency: str, seq: u64 }
+    TravelHideout { listing_id: str, token: str, referer: Option<str> }
+    UpdateCreds { creds: vein_trade.TradeCredentials }
     Shutdown
 }
 
@@ -25,7 +31,7 @@ pub enum WorkerEvent {
     ItemChecked { check: vein_overlay.ActiveCheck, seq: u64 }
     CopiedItemReady { check: vein_overlay.ActiveCheck, seq: u64 }
     CopyFailed { detail: str }
-    SearchCompleted { seq: u64, outcome: vein_overlay.SearchOutcome, search_ms: u64 }
+    SearchCompleted { seq: u64, outcome: vein_overlay.SearchOutcome, search_ms: u64, rate_limit: Option<vein_core.RateLimitSnapshot> }
     TravelUpdated { status: vein_overlay.TravelStatus, toast: str }
     LeaguesLoaded { leagues: Vec<str>, error: str }
     EconomyLoaded { snapshot: vein_trade.EconomySnapshot, status: str }
@@ -127,7 +133,7 @@ pub fn refresh_stats_cache_if_stale(
 ) -> Option<vein_core.StatDatabase> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
     if !force {
         if vein_trade.stats_cache_load_default() is .Ok(.Some((_, updated_at))) {
-            if !vein_trade.stats_cache_is_stale(updated_at, now_unix, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
+            if !vein_trade.stats_cache_is_stale(updated_at, now_unix, vein_trade.ECONOMY_TTL_SECS) {
                 return .None
             }
         }
@@ -293,6 +299,45 @@ pub fn load_mod_pools() -> Option<vein_core.ModPoolDb> needs { std.sys.Fs, std.s
     .None
 }
 
+priv fn load_one_local_ml_model(
+    model_dirs: [str],
+    mrwt_name: str,
+    vocab_name: str,
+) -> Option<vein_overlay.LocalMlModel> needs { std.sys.Fs } {
+    for i in 0..model_dirs.len() {
+        let dir = model_dirs[i]
+        let mrwt_path = std.path.join(dir, mrwt_name)
+        let vocab_path = std.path.join(dir, vocab_name)
+        let mrwt_bytes = match (try std.sys.Fs.read_regular_bounded(mrwt_path, 2 * 1024 * 1024)) {
+            .Ok(b) => b
+            .Err(_) => continue
+        }
+        let vocab_bytes = match (try std.sys.Fs.read_regular_bounded(vocab_path, 512 * 1024)) {
+            .Ok(b) => b
+            .Err(_) => continue
+        }
+        if vein_overlay.load_local_ml_model(mrwt_bytes.view_of(), vocab_bytes.view_of()) is .Ok(m) {
+            return .Some(m)
+        }
+    }
+    .None
+}
+
+/// Loads local Phase 1 `MRWT` price-estimation models from cache (`~/.cache/vein/models`) or bundled data roots.
+pub fn load_local_ml_bundle() -> vein_overlay.LocalMlBundle needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let model_dirs: Vec<str> = []
+    if vein_trade.default_cache_dir() is .Some(cache_dir) {
+        model_dirs.push(std.path.join(cache_dir, "models"))
+    }
+    let roots = data_search_roots()
+    for i in 0..roots.len() {
+        model_dirs.push(std.path.join(roots[i], "models"))
+    }
+    let waystone = load_one_local_ml_model(model_dirs.view_of(), "waystone_phase1.mrwt", "waystone_phase1_vocab.json")
+    let tablet = load_one_local_ml_model(model_dirs.view_of(), "tablet_phase1.mrwt", "tablet_phase1_vocab.json")
+    vein_overlay.LocalMlBundle { waystone, tablet }
+}
+
 /// Loads official RePoE `craft_tools.json` (tool tooltips + base slot overrides) off the UI thread.
 pub fn load_craft_tools() -> Option<vein_core.CraftToolsDb> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let roots = data_search_roots()
@@ -377,7 +422,7 @@ pub fn overrides_from_settings(settings: vein_platform.AppSettings) -> vein_core
 pub fn preselect_mode_from_settings(settings: vein_platform.AppSettings) -> vein_core.PreselectMode {
     match settings.preselect_mode.clone() {
         "all" => .All
-        "none" => .None
+        "none" => .Off
         _ => .Smart
     }
 }
@@ -418,7 +463,7 @@ pub fn resolve_locale_db(
 }
 
 /// Builds an `ActiveCheck` with full multilingual PoE 2 parsing via `LocaleDb`.
-pub fn build_active_check_with_locale(
+priv fn build_active_check_with_locale(
     text: str,
     settings: vein_platform.AppSettings,
     db: vein_core.StatDatabase,
@@ -512,24 +557,25 @@ priv fn request_has_enabled_stats(groups: [vein_trade.TradeStatGroup]) -> bool {
     false
 }
 
-/// Executes one `trade2` search + fetch using real credentials and rate limiter.
-pub fn execute_trade_search(
-    creds: vein_trade.TradeCredentials,
+priv fn prefer_rate_limit(
+    next: Option<vein_core.RateLimitSnapshot>,
+    fallback: Option<vein_core.RateLimitSnapshot>,
+) -> Option<vein_core.RateLimitSnapshot> {
+    if next is .Some(s) { .Some(s) } else { fallback }
+}
+
+priv fn run_search_with_client(
+    mut client: vein_trade.TradeClient,
     league: str,
     request: vein_trade.TradeSearchRequest,
     max_fetch: u64,
     preferred_currency: str,
-) -> (vein_overlay.SearchOutcome, u64) needs { http.Client, std.sys.Clock } {
-    let browser_url = vein_trade.trade2_browser_url_with_query(league, .None, .Some(request.clone()))
-    let start_ms = std.sys.Clock.now() / 1_000_000
-    let client = match vein_trade.TradeClient.new(creds.clone()) {
-        .Ok(c) => c
-        .Err(err) => {
-            let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
-            return (trade_error_to_outcome(err, browser_url), elapsed)
-        }
-    }
+    start_ms: u64,
+    browser_url: str,
+) -> (vein_overlay.SearchOutcome, u64, Option<vein_core.RateLimitSnapshot>) needs { http.Client, std.sys.Clock } {
     let result = client.search_and_fetch_with_currency(league, request, max_fetch, .Some(preferred_currency.clone()))
+    let now_ms = std.sys.Clock.now() / 1_000_000
+    let snap = client.rate_limit_snapshot("search", now_ms)
     match result {
         .Ok(res) => {
             if res.total == 0
@@ -541,13 +587,14 @@ pub fn execute_trade_search(
                 retry_req.query.status.option = "available"
                 if client.search_and_fetch_with_currency(league, retry_req, max_fetch, .Some(preferred_currency.clone())) is .Ok(retry_res) {
                     if retry_res.total > 0 {
-                        let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
-                        return (.Results { result: retry_res }, elapsed)
+                        let done_ms = std.sys.Clock.now() / 1_000_000
+                        return (.Results { result: retry_res }, done_ms - start_ms, client.rate_limit_snapshot("search", done_ms))
                     }
                 }
             }
-            let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
-            (.Results { result: res }, elapsed)
+            let done_ms = std.sys.Clock.now() / 1_000_000
+            let done_snap = prefer_rate_limit(client.rate_limit_snapshot("search", done_ms), snap)
+            (.Results { result: res }, done_ms - start_ms, done_snap)
         }
         .Err(err) => {
             if is_base_type_api_error(err) && request.query.item_type is .Some(_) && request_has_category(request) {
@@ -555,16 +602,58 @@ pub fn execute_trade_search(
                 retry_req.query.item_type = .None
                 let retry_url = vein_trade.trade2_browser_url_with_query(league, .None, .Some(retry_req.clone()))
                 let retry_res = client.search_and_fetch_with_currency(league, retry_req, max_fetch, .Some(preferred_currency.clone()))
-                let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
+                let done_ms = std.sys.Clock.now() / 1_000_000
+                let done_snap = prefer_rate_limit(client.rate_limit_snapshot("search", done_ms), snap)
                 return match retry_res {
-                    .Ok(res) => (.Results { result: res }, elapsed)
-                    .Err(retry_err) => (trade_error_to_outcome(retry_err, retry_url), elapsed)
+                    .Ok(res) => (.Results { result: res }, done_ms - start_ms, done_snap)
+                    .Err(retry_err) => (trade_error_to_outcome(retry_err, retry_url), done_ms - start_ms, done_snap)
                 }
             }
-            let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
-            (trade_error_to_outcome(err, browser_url), elapsed)
+            let done_ms = std.sys.Clock.now() / 1_000_000
+            let done_snap = prefer_rate_limit(client.rate_limit_snapshot("search", done_ms), snap)
+            (trade_error_to_outcome(err, browser_url), done_ms - start_ms, done_snap)
         }
     }
+}
+
+/// Executes one `trade2` search + fetch reusing a persistent `TradeClient` slot so
+/// server rate-limit budgets persist across consecutive checks.
+pub fn execute_trade_search_with_client(
+    mut client_slot: Option<vein_trade.TradeClient>,
+    creds: vein_trade.TradeCredentials,
+    league: str,
+    request: vein_trade.TradeSearchRequest,
+    max_fetch: u64,
+    preferred_currency: str,
+) -> (vein_overlay.SearchOutcome, u64, Option<vein_core.RateLimitSnapshot>) needs { http.Client, std.sys.Clock } {
+    let browser_url = vein_trade.trade2_browser_url_with_query(league, .None, .Some(request.clone()))
+    let start_ms = std.sys.Clock.now() / 1_000_000
+    let client = match std.mem.replace(mut client_slot, .None) {
+        .Some(existing) => existing
+        .None => match vein_trade.TradeClient.new(creds.clone()) {
+            .Ok(c) => c
+            .Err(err) => {
+                let elapsed = (std.sys.Clock.now() / 1_000_000) - start_ms
+                return (trade_error_to_outcome(err, browser_url), elapsed, .None)
+            }
+        }
+    }
+    let (outcome, elapsed, snap) = run_search_with_client(mut client, league, request, max_fetch, preferred_currency, start_ms, browser_url)
+    client_slot = .Some(client)
+    (outcome, elapsed, snap)
+}
+
+/// Executes one `trade2` search + fetch using real credentials and rate limiter.
+pub fn execute_trade_search(
+    creds: vein_trade.TradeCredentials,
+    league: str,
+    request: vein_trade.TradeSearchRequest,
+    max_fetch: u64,
+    preferred_currency: str,
+) -> (vein_overlay.SearchOutcome, u64) needs { http.Client, std.sys.Clock } {
+    let slot: Option<vein_trade.TradeClient> = .None
+    let (outcome, elapsed, _) = execute_trade_search_with_client(mut slot, creds, league, request, max_fetch, preferred_currency)
+    (outcome, elapsed)
 }
 
 priv const STORE_CHROME_EXTENSION_ID: str = "lcnekehdhkmfnioohbhekggfigppkkej"

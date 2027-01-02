@@ -1,7 +1,9 @@
 namespace vein_app
 
+priv const SEARCH_COL_STAR_W: f32 = 20.0
 priv const SEARCH_COL_PRICE_W: f32 = 86.0
-priv const SEARCH_COL_VOL_W: f32 = 82.0
+priv const SEARCH_COL_POPULAR_W: f32 = 122.0
+priv const SEARCH_COL_VOL_W: f32 = 100.0
 priv const SEARCH_COL_TREND_W: f32 = 104.0
 priv const SEARCH_COL_TRADE_W: f32 = 52.0
 priv const SEARCH_COL_WIKI_W: f32 = 38.0
@@ -9,21 +11,26 @@ priv const SEARCH_COL_DB_W: f32 = 28.0
 
 /// Renders the quick Economy Search overlay matching `popup-item-search.png`.
 pub fn render_item_search(mut model: Model, p: Palette, mut v: ui.View<Msg>) {
-    let matched: Vec<u64> = match model.economy_snapshot {
-        .Some(snap) => model.search_cache.get_or_search(
+    let has_snap = model.economy_snapshot.is_some()
+    if model.economy_snapshot is .Some(snap) {
+        model.search_cache.ensure_filtered(
             snap,
             model.economy_rev,
             model.item_search.query,
             model.item_search.category_index,
+            model.item_search.sort_col,
+            model.item_search.sort_dir,
+            model.settings.search_favorites.view_of(),
+            model.item_search.favorites_only,
+            model.favorites_rev,
         )
-        .None => []
     }
-    let matched_count = matched.len()
+    let matched_count = if has_snap { model.search_cache.indices_view().len() } else { 0u64 }
 
     v.col("item_search_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         render_search_top_bar(model, p, mut v)
-        render_search_categories(model.item_search.category_index, p, mut v)
-        render_search_results_card(mut model, matched, p, mut v)
+        render_search_categories(model.item_search.category_index, model.item_search.favorites_only, model.settings.search_favorites.len(), p, mut v)
+        render_search_results_card(mut model, has_snap, p, mut v)
         render_search_footer(model, matched_count, p, mut v)
     }
 }
@@ -83,6 +90,7 @@ priv fn render_search_top_bar(model: Model, p: Palette, mut v: ui.View<Msg>) {
                     })
                     v.row("search_clear", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: clear_st }) { mut v =>
                         v.on_click(.ClearSearchQuery)
+                        v.cursor(.Pointer)
                         draw_icon(mut v, "clear_ic", .Close, 12.0, p.text_muted)
                     }
                 }
@@ -94,42 +102,51 @@ priv fn render_search_top_bar(model: Model, p: Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn render_search_categories(active_idx: u64, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_search_cat_range(
+    start_idx: u64,
+    end_idx: u64,
+    active_idx: u64,
+    favorites_only: bool,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    for i in start_idx..end_idx {
+        let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
+        let is_active = !favorites_only && i == active_idx
+        filter_chip(
+            mut v,
+            "cat_${i}",
+            label,
+            if is_active { Tone.Accent } else { Tone.Neutral },
+            false,
+            p,
+            .SetSearchCategory(i),
+        )
+    }
+}
+
+priv fn render_search_categories(active_idx: u64, favorites_only: bool, fav_count: u64, p: Palette, mut v: ui.View<Msg>) {
     let total = vein_overlay.ITEM_SEARCH_CATEGORIES.len()
     let split: u64 = (total + 1) / 2
     v.col("search_cats", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         v.row("search_cats_r0", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-            for i in 0..split {
-                let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
-                let is_active = i == active_idx
-                filter_chip(
-                    mut v,
-                    "cat_${i}",
-                    label,
-                    if is_active { Tone.Accent } else { Tone.Neutral },
-                    false,
-                    p,
-                    .SetSearchCategory(i),
-                )
-            }
+            let fav_lbl = if fav_count > 0 { "★ Favorites ($fav_count)" } else { "★ Favorites" }
+            filter_chip(
+                mut v,
+                "cat_fav",
+                fav_lbl,
+                if favorites_only { Tone.Warning } else { Tone.Neutral },
+                !favorites_only && fav_count == 0,
+                p,
+                .ToggleSearchFavoritesOnly,
+            )
+            render_search_cat_range(0, split, active_idx, favorites_only, p, mut v)
             v.row("cats_drag_0", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }) { mut v =>
                 attach_window_drag(mut v)
             }
         }
         v.row("search_cats_r1", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-            for i in split..total {
-                let label = vein_overlay.ITEM_SEARCH_CATEGORIES[i]
-                let is_active = i == active_idx
-                filter_chip(
-                    mut v,
-                    "cat_${i}",
-                    label,
-                    if is_active { Tone.Accent } else { Tone.Neutral },
-                    false,
-                    p,
-                    .SetSearchCategory(i),
-                )
-            }
+            render_search_cat_range(split, total, active_idx, favorites_only, p, mut v)
             v.row("cats_drag_1", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }) { mut v =>
                 attach_window_drag(mut v)
             }
@@ -137,28 +154,56 @@ priv fn render_search_categories(active_idx: u64, p: Palette, mut v: ui.View<Msg
     }
 }
 
+priv fn render_sort_header(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    col: vein_overlay.SearchSortColumn,
+    width: f32,
+    justify: ui.Justify,
+    item_search: vein_overlay.ItemSearchState,
+    p: Palette,
+) {
+    let active = item_search.sort_col == col
+    let text = if active {
+        if item_search.sort_dir is .Desc { "$label ↓" } else { "$label ↑" }
+    } else {
+        label.clone()
+    }
+    let st = v.style(ui.Style {
+        font: font_ui(11.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if justify is .Center { .Center } else { .Right })
+        color: .Some(if active { p.text_accent } else { p.text_faint })
+        hover_color: .Some(if active { p.text_accent } else { p.text_base })
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, justify, align: .Center }) { mut v =>
+        v.on_click(.ToggleSearchSort(col))
+        v.cursor(.Pointer)
+        v.text("lbl", text, st)
+    }
+}
+
 priv fn render_search_results_card(
     mut model: Model,
-    matched: Vec<u64>,
+    has_snap: bool,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let empty_idx: [u64; 0] = []
+    let matched: [u64] = if has_snap { model.search_cache.indices_view() } else { empty_idx[0..0] }
     let card_st = card_style(mut v, p, 0.0, 0.0)
     v.col("search_results_card", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: card_st }) { mut v =>
         glint_bar(mut v, "sr_glint", p.crimson_edge())
         // Column header row
         v.row("col_headers", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            v.spacer("h_star", .Fixed { pt: SEARCH_COL_STAR_W }, .Fixed { pt: 1.0 })
             v.text("h_item", "Item", text_style(mut v, font_meta(), p.text_faint))
             v.spacer("h_grow", .Fill, .Fixed { pt: 1.0 })
-            v.row("h_price_box", ui.Box { w: .Fixed { pt: SEARCH_COL_PRICE_W }, justify: .End, align: .Center }) { mut v =>
-                v.text("h_price", "Price", text_style(mut v, font_meta(), p.text_faint))
+            render_sort_header(mut v, "h_price_box", "Price", .Price, SEARCH_COL_PRICE_W, .End, model.item_search, p)
+            v.row("h_pop_box", ui.Box { w: .Fixed { pt: SEARCH_COL_POPULAR_W }, justify: .End, align: .Center }) { mut v =>
+                v.text("h_pop", "Most Popular", text_style(mut v, font_meta(), p.text_faint))
             }
-            v.row("h_vol_box", ui.Box { w: .Fixed { pt: SEARCH_COL_VOL_W }, justify: .End, align: .Center }) { mut v =>
-                v.text("h_vol", "Volume", text_style(mut v, font_meta(), p.text_faint))
-            }
-            v.row("h_trend_box", ui.Box { w: .Fixed { pt: SEARCH_COL_TREND_W }, justify: .Center, align: .Center }) { mut v =>
-                v.text("h_trend", "7d Trend", text_style(mut v, font_meta(), p.text_faint))
-            }
+            render_sort_header(mut v, "h_vol_box", "Volume", .Volume, SEARCH_COL_VOL_W, .End, model.item_search, p)
+            render_sort_header(mut v, "h_trend_box", "7d Trend", .Change, SEARCH_COL_TREND_W, .Center, model.item_search, p)
             v.spacer("h_trade", .Fixed { pt: SEARCH_COL_TRADE_W }, .Fixed { pt: 1.0 })
             v.spacer("h_wiki", .Fixed { pt: SEARCH_COL_WIKI_W }, .Fixed { pt: 1.0 })
             v.spacer("h_db", .Fixed { pt: SEARCH_COL_DB_W }, .Fixed { pt: 1.0 })
@@ -178,7 +223,7 @@ priv fn render_search_results_card(
                         }
                     }
                     .Some(snap) => {
-                        if matched.is_empty() {
+                        if matched.len() == 0 {
                             v.col("empty_res", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.all(28.0) }) { mut v =>
                                 draw_icon(mut v, "empty_ic", .Search, 18.0, p.text_faint)
                                 v.text("empty_t", "No matching items", text_style(mut v, font_row_title(), p.text_muted))
@@ -208,6 +253,50 @@ priv fn render_search_results_card(
     }
 }
 
+priv fn render_popular_trade_cell(
+    entry: vein_trade.EconomyEntry,
+    icons: IconGpuStore,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    v.col("pop_col", ui.Box { w: .Fixed { pt: SEARCH_COL_POPULAR_W }, align: .End, gap: 1.0 }) { mut v =>
+        match vein_overlay.format_popular_trade(entry) {
+            .Some(pop) => {
+                if pop.ratio_text.is_empty() {
+                    currency_amount(mut v, "pop_amt", icons, pop.currency, vein_overlay.short_currency(pop.currency), 14.0, font_tabular(11.5, .Right), p.text_base)
+                } else {
+                    currency_amount(mut v, "pop_amt", icons, pop.currency, pop.ratio_text, 14.0, font_tabular(11.5, .Right), p.text_base)
+                }
+                v.text("pop_vs", pop.vs_label, text_style(mut v, font_meta(), p.text_faint))
+            }
+            .None => {
+                v.text("pop_none", "—", text_style(mut v, font_meta(), p.text_faint))
+            }
+        }
+    }
+}
+
+priv fn render_volume_cell(
+    entry: vein_trade.EconomyEntry,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+    primary_currency: str,
+    icons: IconGpuStore,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let vol_disp = vein_overlay.format_trade_volume(entry, snapshot, primary_currency)
+    v.col("vol_col", ui.Box { w: .Fixed { pt: SEARCH_COL_VOL_W }, align: .End, gap: 1.0 }) { mut v =>
+        if vol_disp.currency is .Some(vcur) {
+            currency_amount(mut v, "vol_amt", icons, vcur, vol_disp.amount_text, 14.0, font_tabular(11.5, .Right), p.text_muted)
+        } else {
+            v.text("vol_n", vol_disp.amount_text, text_style(mut v, font_tabular(11.5, .Right), p.text_muted))
+        }
+        if !vol_disp.sub_label.is_empty() {
+            v.text("vol_s", vol_disp.sub_label, text_style(mut v, font_meta(), p.text_faint))
+        }
+    }
+}
+
 priv fn render_economy_row(
     entry_idx: u64,
     entry: vein_trade.EconomyEntry,
@@ -216,8 +305,7 @@ priv fn render_economy_row(
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
-    let is_unique = entry.source is .Poe2Scout
-        || vein_core.ascii_lower_str(entry.category).starts_with("unique")
+    let is_unique = vein_overlay.is_unique_economy_entry(entry)
     let (price_val, price_cur) = resolve_display_price(entry, model.item_search.primary_currency)
     let price_str = vein_overlay.format_amount(price_val)
     let icon_opt: Option<(ui.ImageId, str)> = match entry.icon_url {
@@ -230,7 +318,13 @@ priv fn render_economy_row(
     let row_st = interactive_row_style_padded(mut v, p, focused, ui.Insets.xy(12.0, 7.0))
 
     // Exact 46pt height (+ 1pt divider = 47pt stride) preserved for scroll_follow.blood.
+    let is_fav = vein_overlay.is_search_favorite(model.settings.search_favorites.view_of(), entry.name)
     v.row("erow", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+        v.row("fav_slot", ui.Box { w: .Fixed { pt: SEARCH_COL_STAR_W }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.on_click(.ToggleSearchFavorite(entry.name.clone()))
+            v.cursor(.Pointer)
+            v.text("star", if is_fav { "★" } else { "☆" }, text_style(mut v, font_ui(13.0, ui.FACE_REGULAR, .Center), if is_fav { gold_ink(p) } else { p.text_faint }))
+        }
         // Icon (contain-fitted inside 24x24)
         if icon_opt is .Some((img_id, icon_key)) {
             let ic_sz = model.icons.fit_size(icon_key, 24.0, 24.0)
@@ -265,10 +359,10 @@ priv fn render_economy_row(
 
         // Name + Subtitle (2 lines, clipped so text never overlaps adjacent columns)
         v.col("name_col", ui.Box { w: .Fill, min_w: 0.0, h: .Hug, gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let clipped = vein_overlay.clip_line(entry.name.clone(), 34)
+            let clipped = vein_overlay.clip_line(entry.name.clone(), 30)
             v.text("name", clipped, text_style(mut v, font_row_title(), p.text_base))
             let subtitle = entry.base_type.clone() ?? vein_overlay.economy_category_label(entry.category)
-            v.text("sub", vein_overlay.clip_line(subtitle, 34), text_style(mut v, font_meta(), p.text_faint))
+            v.text("sub", vein_overlay.clip_line(subtitle, 30), text_style(mut v, font_meta(), p.text_faint))
         }
 
         // Price + currency orb (right-aligned)
@@ -285,25 +379,11 @@ priv fn render_economy_row(
             )
         }
 
+        // Most Popular trade pair
+        render_popular_trade_cell(entry, model.icons, p, mut v)
+
         // Volume / Listed cell
-        v.col("vol_col", ui.Box { w: .Fixed { pt: SEARCH_COL_VOL_W }, align: .End, gap: 1.0 }) { mut v =>
-            let vol_text = match entry.volume {
-                .Some(vol) => {
-                    let num = vein_overlay.format_compact_count(vol)
-                    match entry.volume_currency {
-                        .Some(vc) => {
-                            let short = vein_overlay.short_currency(vc)
-                            if short.is_empty() { num } else { "$num $short" }
-                        }
-                        .None => num
-                    }
-                }
-                .None => "—"
-            }
-            let vol_sub = if entry.source is .Poe2Scout { "listed" } else { "traded/h" }
-            v.text("vol_n", vol_text, text_style(mut v, font_tabular(11.0, .Right), p.text_muted))
-            v.text("vol_s", vol_sub, text_style(mut v, font_meta(), p.text_faint))
-        }
+        render_volume_cell(entry, model.economy_snapshot, model.item_search.primary_currency, model.icons, p, mut v)
 
         // Sparkline + % change pill + days
         v.row("trend_col", ui.Box { w: .Fixed { pt: SEARCH_COL_TREND_W }, gap: 6.0, align: .Center, justify: .Start }) { mut v =>
@@ -328,10 +408,12 @@ priv fn render_economy_row(
             }
         }
 
-        // Trade button (only for Poe2Scout / Uniques, fixed spacer otherwise for column alignment)
+        // Trade button for Uniques, Ninja link for exchange items
         v.row("trade_slot", ui.Box { w: .Fixed { pt: SEARCH_COL_TRADE_W }, justify: .Center, align: .Center }) { mut v =>
             if is_unique {
                 btn_small(mut v, "trade_btn", "Trade", p, .OpenUniqueTrade(entry_idx))
+            } else if entry.details_url is .Some(nurl) {
+                btn_ghost(mut v, "ninja_btn", "Ninja", p, .OpenNinja(nurl.clone()))
             }
         }
 

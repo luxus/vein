@@ -1,0 +1,396 @@
+namespace vein_overlay
+
+priv const MRWT_MAGIC: [u8; 4] = [77u8, 82u8, 87u8, 84u8]
+priv const MRWT_VERSION: u32 = 1u32
+priv const MRWT_KIND_MODSET: u8 = 2u8
+priv const MRWT_KIND_MODSET_Q8: u8 = 3u8
+priv const MRWT_STORAGE_FP32: u8 = 0u8
+priv const MRWT_STORAGE_F16: u8 = 1u8
+priv const MRWT_STORAGE_Q8: u8 = 2u8
+priv const MRWT_Q8_BLOCK: u64 = 32u64
+
+@derive(Copy)
+priv struct ByteReader {
+    pub limit: u64
+    pub offset: u64
+}
+
+/// Computes a deterministic 64-bit FNV-1a hash over raw bytes.
+@overflow(wrap)
+pub fn fnv1a_64_bytes(data: [u8]) -> u64 {
+    let hash: u64 = 14695981039346656037u64
+    let prime: u64 = 1099511628211u64
+    for i in 0u64..data.len() {
+        hash = (hash ^ data[i].to_u64()) * prime
+    }
+    hash
+}
+
+priv fn mrwt_f16_to_f32(h: u16) -> f32 {
+    let bits = h.to_u32()
+    let sign = (bits & 0x8000u32) << 16u32
+    let exp = (bits >> 10u32) & 0x1Fu32
+    let mant = bits & 0x03FFu32
+    if exp == 0u32 {
+        if mant == 0u32 {
+            return std.f32.from_bits(sign)
+        }
+        let m = mant
+        let e: u32 = 113u32
+        while (m & 0x0400u32) == 0u32 {
+            m = m << 1u32
+            e -= 1u32
+        }
+        m = m & 0x03FFu32
+        return std.f32.from_bits(sign | (e << 23u32) | (m << 13u32))
+    }
+    if exp == 31u32 {
+        return std.f32.from_bits(sign | 0x7F800000u32 | (mant << 13u32))
+    }
+    let f_exp = exp + 112u32
+    std.f32.from_bits(sign | (f_exp << 23u32) | (mant << 13u32))
+}
+
+priv fn read_u8(data: [u8], mut rd: ByteReader) -> Result<u8, MrwtError> {
+    if rd.offset + 1u64 > rd.limit { return .Err(.Truncated) }
+    let val = data[rd.offset]
+    rd.offset += 1u64
+    .Ok(val)
+}
+
+priv fn read_u16_le(data: [u8], mut rd: ByteReader) -> Result<u16, MrwtError> {
+    if rd.offset + 2u64 > rd.limit { return .Err(.Truncated) }
+    let o = rd.offset
+    let val: u16 = data[o].to_u16() | (data[o + 1u64].to_u16() << 8u16)
+    rd.offset += 2u64
+    .Ok(val)
+}
+
+priv fn read_u32_le(data: [u8], mut rd: ByteReader) -> Result<u32, MrwtError> {
+    if rd.offset + 4u64 > rd.limit { return .Err(.Truncated) }
+    let o = rd.offset
+    let val: u32 = data[o].to_u32()
+        | (data[o + 1u64].to_u32() << 8u32)
+        | (data[o + 2u64].to_u32() << 16u32)
+        | (data[o + 3u64].to_u32() << 24u32)
+    rd.offset += 4u64
+    .Ok(val)
+}
+
+priv fn read_u64_le(data: [u8], mut rd: ByteReader) -> Result<u64, MrwtError> {
+    if rd.offset + 8u64 > rd.limit { return .Err(.Truncated) }
+    let o = rd.offset
+    let val: u64 = data[o].to_u64()
+        | (data[o + 1u64].to_u64() << 8u64)
+        | (data[o + 2u64].to_u64() << 16u64)
+        | (data[o + 3u64].to_u64() << 24u64)
+        | (data[o + 4u64].to_u64() << 32u64)
+        | (data[o + 5u64].to_u64() << 40u64)
+        | (data[o + 6u64].to_u64() << 48u64)
+        | (data[o + 7u64].to_u64() << 56u64)
+    rd.offset += 8u64
+    .Ok(val)
+}
+
+priv fn read_f32(data: [u8], mut rd: ByteReader) -> Result<f32, MrwtError> {
+    let bits = read_u32_le(data, mut rd)?
+    .Ok(std.f32.from_bits(bits))
+}
+
+priv fn read_f32_vec(data: [u8], mut rd: ByteReader) -> Result<Vec<f32>, MrwtError> {
+    let count = read_u64_le(data, mut rd)?
+    if count > (rd.limit - rd.offset) / 4u64 { return .Err(.Truncated) }
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for _ in 0u64..count { out.push(read_f32(data, mut rd)?) }
+    .Ok(move out)
+}
+
+priv fn read_f32_vec_exact(data: [u8], mut rd: ByteReader, expected: u64) -> Result<Vec<f32>, MrwtError> {
+    let out = read_f32_vec(data, mut rd)?
+    if out.len() != expected { return .Err(.Truncated) }
+    .Ok(move out)
+}
+
+priv fn read_f16_as_f32_exact(data: [u8], mut rd: ByteReader, expected: u64) -> Result<Vec<f32>, MrwtError> {
+    let count = read_u64_le(data, mut rd)?
+    if count != expected || count > (rd.limit - rd.offset) / 2u64 { return .Err(.Truncated) }
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for _ in 0u64..count { out.push(mrwt_f16_to_f32(read_u16_le(data, mut rd)?)) }
+    .Ok(move out)
+}
+
+priv fn read_q8_as_f32_exact(data: [u8], mut rd: ByteReader, expected: u64) -> Result<Vec<f32>, MrwtError> {
+    let num_blocks = (expected + MRWT_Q8_BLOCK - 1u64) / MRWT_Q8_BLOCK
+    let scales = read_f32_vec_exact(data, mut rd, num_blocks)?
+    let q_count = read_u64_le(data, mut rd)?
+    let q_need = num_blocks * MRWT_Q8_BLOCK
+    if q_count != q_need || q_count > (rd.limit - rd.offset) { return .Err(.Truncated) }
+    let out: Vec<f32> = Vec.with_capacity(expected)
+    for i in 0u64..expected {
+        let qv = data[rd.offset + i].to_i8().to_i32().to_f64().to_f32()
+        out.push(qv * scales[i / MRWT_Q8_BLOCK])
+    }
+    rd.offset += q_count
+    .Ok(move out)
+}
+
+priv fn read_u64_vec(data: [u8], mut rd: ByteReader) -> Result<Vec<u64>, MrwtError> {
+    let count = read_u64_le(data, mut rd)?
+    if count > (rd.limit - rd.offset) / 8u64 { return .Err(.Truncated) }
+    let out: Vec<u64> = Vec.with_capacity(count)
+    for _ in 0u64..count { out.push(read_u64_le(data, mut rd)?) }
+    .Ok(move out)
+}
+
+priv fn read_ple(data: [u8], mut rd: ByteReader) -> Result<MrwtPleEncoder, MrwtError> {
+    let n_features = read_u64_le(data, mut rd)?
+    let total_bins = read_u64_le(data, mut rd)?
+    let bin_offsets = read_u64_vec(data, mut rd)?
+    let edges = read_f32_vec(data, mut rd)?
+    let edge_offsets = read_u64_vec(data, mut rd)?
+    if bin_offsets.len() != n_features + 1u64 || edge_offsets.len() != n_features + 1u64 {
+        return .Err(.Truncated)
+    }
+    .Ok(MrwtPleEncoder { n_features, total_bins, bin_offsets, edges, edge_offsets })
+}
+
+priv fn empty_linear() -> MrwtLinear {
+    MrwtLinear { in_features: 0u64, out_features: 0u64, weight: [], bias: [] }
+}
+
+priv fn read_fp32_linear(data: [u8], mut rd: ByteReader, in_features: u64, out_features: u64) -> Result<MrwtLinear, MrwtError> {
+    let weight = read_f32_vec_exact(data, mut rd, out_features * in_features)?
+    let bias = read_f32_vec_exact(data, mut rd, out_features)?
+    .Ok(MrwtLinear { in_features, out_features, weight, bias })
+}
+
+priv fn read_compact_linear(data: [u8], mut rd: ByteReader, exp_in: u64, exp_out: u64) -> Result<MrwtLinear, MrwtError> {
+    let in_features = read_u64_le(data, mut rd)?
+    let out_features = read_u64_le(data, mut rd)?
+    if in_features != exp_in || out_features != exp_out { return .Err(.InvalidShape) }
+    let has_bias = read_u8(data, mut rd)? != 0u8
+    let storage = read_u8(data, mut rd)?
+    let total = out_features * in_features
+    let weight = if storage == MRWT_STORAGE_Q8 {
+        if in_features % MRWT_Q8_BLOCK != 0u64 { return .Err(.InvalidShape) }
+        read_q8_as_f32_exact(data, mut rd, total)?
+    } else if storage == MRWT_STORAGE_F16 {
+        read_f16_as_f32_exact(data, mut rd, total)?
+    } else if storage == MRWT_STORAGE_FP32 {
+        read_f32_vec_exact(data, mut rd, total)?
+    } else {
+        return .Err(.InvalidShape)
+    }
+    let bias_len = if has_bias { out_features } else { 0u64 }
+    let bias = read_f32_vec_exact(data, mut rd, bias_len)?
+    .Ok(MrwtLinear { in_features, out_features, weight, bias })
+}
+
+priv fn read_tabm_linear(
+    data: [u8],
+    mut rd: ByteReader,
+    exp_in: u64,
+    exp_out: u64,
+    k_heads: u64,
+    is_compact: bool,
+) -> Result<MrwtTabMLinear, MrwtError> {
+    let linear = if is_compact {
+        read_compact_linear(data, mut rd, exp_in, exp_out)?
+    } else {
+        read_fp32_linear(data, mut rd, exp_in, exp_out)?
+    }
+    let rank_r = read_f32_vec_exact(data, mut rd, k_heads * linear.in_features)?
+    let rank_s = read_f32_vec_exact(data, mut rd, k_heads * linear.out_features)?
+    let head_b = read_f32_vec_exact(data, mut rd, k_heads * linear.out_features)?
+    .Ok(MrwtTabMLinear { linear, rank_r, rank_s, head_b, k_heads })
+}
+
+priv fn read_attn_block(data: [u8], mut rd: ByteReader, d: u64, ff: u64, is_compact: bool) -> Result<MrwtAttnBlock, MrwtError> {
+    let norm1_gamma = read_f32_vec_exact(data, mut rd, d)?
+    if is_compact {
+        let wq = read_compact_linear(data, mut rd, d, d)?.weight
+        let wk = read_compact_linear(data, mut rd, d, d)?.weight
+        let wv = read_compact_linear(data, mut rd, d, d)?.weight
+        let wo = read_compact_linear(data, mut rd, d, d)?.weight
+        let norm2_gamma = read_f32_vec_exact(data, mut rd, d)?
+        let w_gate = read_compact_linear(data, mut rd, d, ff)?.weight
+        let w_up = read_compact_linear(data, mut rd, d, ff)?.weight
+        let w_down = read_compact_linear(data, mut rd, ff, d)?.weight
+        return .Ok(MrwtAttnBlock { norm1_gamma, wq, wk, wv, wo, norm2_gamma, w_gate, w_up, w_down })
+    }
+    let dd = d * d
+    let ffd = ff * d
+    let wq = read_f32_vec_exact(data, mut rd, dd)?
+    let wk = read_f32_vec_exact(data, mut rd, dd)?
+    let wv = read_f32_vec_exact(data, mut rd, dd)?
+    let wo = read_f32_vec_exact(data, mut rd, dd)?
+    let norm2_gamma = read_f32_vec_exact(data, mut rd, d)?
+    let w_gate = read_f32_vec_exact(data, mut rd, ffd)?
+    let w_up = read_f32_vec_exact(data, mut rd, ffd)?
+    let w_down = read_f32_vec_exact(data, mut rd, ffd)?
+    .Ok(MrwtAttnBlock { norm1_gamma, wq, wk, wv, wo, norm2_gamma, w_gate, w_up, w_down })
+}
+
+priv fn read_modset_shape(data: [u8], mut rd: ByteReader) -> Result<MrwtShape, MrwtError> {
+    let n_num_features = read_u64_le(data, mut rd)?
+    let num_ple_bins = read_u64_le(data, mut rd)?
+    let mod_vocab_size = read_u64_le(data, mut rd)?
+    let mod_val_dim = read_u64_le(data, mut rd)?
+    let max_mods = read_u64_le(data, mut rd)?
+    let d_model = read_u64_le(data, mut rd)?
+    let n_heads = read_u64_le(data, mut rd)?
+    let d_ff = read_u64_le(data, mut rd)?
+    let n_attn_layers = read_u64_le(data, mut rd)?
+    let k_ensemble = read_u64_le(data, mut rd)?
+    let n_tabm_blocks = read_u64_le(data, mut rd)?
+    let dropout_p = read_f32(data, mut rd)?
+    let tau_lo = read_f32(data, mut rd)?
+    let tau_mid = read_f32(data, mut rd)?
+    let tau_hi = read_f32(data, mut rd)?
+    let flags = read_u8(data, mut rd)?
+    let shape = MrwtShape {
+        n_num_features, num_ple_bins, mod_vocab_size, mod_val_dim, max_mods,
+        d_model, n_heads, d_ff, n_attn_layers, k_ensemble, n_tabm_blocks,
+        dropout_p, tau_lo, tau_mid, tau_hi,
+        use_film: (flags & 1u8) != 0u8,
+        use_cls_skip: (flags & 2u8) != 0u8,
+        rademacher_init: (flags & 4u8) != 0u8,
+    }
+    if shape.n_num_features == 0u64 || shape.d_model == 0u64 || shape.n_heads == 0u64
+        || shape.d_model % shape.n_heads != 0u64 || shape.d_ff == 0u64
+        || shape.k_ensemble == 0u64 || shape.mod_val_dim == 0u64 || shape.mod_vocab_size == 0u64
+    {
+        return .Err(.InvalidShape)
+    }
+    .Ok(shape)
+}
+
+priv fn read_cal_and_thresholds(data: [u8], mut rd: ByteReader) -> Result<(MrwtCalibrator, MrwtThresholds), MrwtError> {
+    let alpha = read_f32(data, mut rd)?
+    let q_hat = read_f32(data, mut rd)?
+    let sample_count = read_u64_le(data, mut rd)?
+    let scaled = read_u8(data, mut rd)? != 0u8
+    let min_spread = read_f32(data, mut rd)?
+    let thresholds = MrwtThresholds {
+        high_max_spread: read_f32(data, mut rd)?
+        moderate_max_spread: read_f32(data, mut rd)?
+        high_max_epistemic: read_f32(data, mut rd)?
+        moderate_max_epistemic: read_f32(data, mut rd)?
+    }
+    .Ok((MrwtCalibrator { alpha, q_hat, sample_count, scaled, min_spread }, thresholds))
+}
+
+priv fn read_tabm_section(
+    data: [u8],
+    mut rd: ByteReader,
+    is_compact: bool,
+    shape: MrwtShape,
+) -> Result<(MrwtTabMLinear, Vec<MrwtTabMBlock>, Vec<f32>, MrwtTabMLinear, MrwtCalibrator, MrwtThresholds), MrwtError> {
+    let exp_in: u64 = if shape.use_cls_skip { 2u64 * shape.d_model } else { shape.d_model }
+    let d_hidden = shape.d_model
+    let n_blocks = shape.n_tabm_blocks
+    let k_heads = shape.k_ensemble
+    if !is_compact {
+        let d_in = read_u64_le(data, mut rd)?
+        let dh = read_u64_le(data, mut rd)?
+        let nb = read_u64_le(data, mut rd)?
+        let kh = read_u64_le(data, mut rd)?
+        let _dropout = read_f32(data, mut rd)?
+        let _max_batch = read_u64_le(data, mut rd)?
+        let _tlo = read_f32(data, mut rd)?
+        let _tmid = read_f32(data, mut rd)?
+        let _thi = read_f32(data, mut rd)?
+        let _rad = read_u8(data, mut rd)?
+        if d_in != exp_in || dh != d_hidden || nb != n_blocks || kh != k_heads {
+            return .Err(.InvalidShape)
+        }
+        let _has_ple = read_u8(data, mut rd)?
+        let _unused_ple = read_ple(data, mut rd)?
+    }
+    let (calibrator, thresholds) = read_cal_and_thresholds(data, mut rd)?
+    let tabm_in = read_tabm_linear(data, mut rd, exp_in, d_hidden, k_heads, is_compact)?
+    let blocks: Vec<MrwtTabMBlock> = Vec.with_capacity(n_blocks)
+    for _ in 0u64..n_blocks {
+        let gamma = read_f32_vec_exact(data, mut rd, d_hidden)?
+        let fc = read_tabm_linear(data, mut rd, d_hidden, d_hidden, k_heads, is_compact)?
+        blocks.push(MrwtTabMBlock { norm_gamma: gamma, fc })
+    }
+    let final_gamma = read_f32_vec_exact(data, mut rd, d_hidden)?
+    let head = read_tabm_linear(data, mut rd, d_hidden, 3u64, k_heads, is_compact)?
+    .Ok((tabm_in, move blocks, final_gamma, head, calibrator, thresholds))
+}
+
+priv fn verify_mrwt_header(data: [u8]) -> Result<(u64, u8), MrwtError> {
+    if data.len() < 17u64 { return .Err(.Truncated) }
+    if data[0] != MRWT_MAGIC[0] || data[1] != MRWT_MAGIC[1] || data[2] != MRWT_MAGIC[2] || data[3] != MRWT_MAGIC[3] {
+        return .Err(.BadMagic)
+    }
+    let payload_len = data.len() - 8u64
+    let tail_rd = ByteReader { limit: data.len(), offset: payload_len }
+    let expected = read_u64_le(data, mut tail_rd)?
+    if expected != fnv1a_64_bytes(data[0u64..payload_len]) {
+        return .Err(.ChecksumMismatch)
+    }
+    let head_rd = ByteReader { limit: payload_len, offset: 4u64 }
+    let version = read_u32_le(data, mut head_rd)?
+    if version != MRWT_VERSION { return .Err(.BadMagic) }
+    let kind = read_u8(data, mut head_rd)?
+    if kind != MRWT_KIND_MODSET && kind != MRWT_KIND_MODSET_Q8 { return .Err(.BadMagic) }
+    .Ok((payload_len, kind))
+}
+
+/// Decodes and FNV-1a verifies a unified `MRWT` v1 FP32 or hybrid Q8_0/F16 `ModSetQuantileNet` (`caps: []`).
+pub fn decode_mrwt_modset(data: [u8]) -> Result<MrwtModel, MrwtError> {
+    let (payload_len, kind) = verify_mrwt_header(data)?
+    let is_compact = kind == MRWT_KIND_MODSET_Q8
+    let rd = ByteReader { limit: payload_len, offset: 9u64 }
+    let shape = read_modset_shape(data, mut rd)?
+    let header_enc = read_ple(data, mut rd)?
+    if header_enc.n_features != shape.n_num_features || header_enc.total_bins == 0u64 {
+        return .Err(.InvalidShape)
+    }
+    let d = shape.d_model
+    let header_proj = if is_compact {
+        read_compact_linear(data, mut rd, header_enc.total_bins, d)?
+    } else {
+        read_fp32_linear(data, mut rd, header_enc.total_bins, d)?
+    }
+    let emb_n = shape.mod_vocab_size * d
+    let mod_emb = if is_compact {
+        let is_f16 = read_u8(data, mut rd)? != 0u8
+        if is_f16 { read_f16_as_f32_exact(data, mut rd, emb_n)? } else { read_f32_vec_exact(data, mut rd, emb_n)? }
+    } else {
+        read_f32_vec_exact(data, mut rd, emb_n)?
+    }
+    let mod_val_proj = if is_compact {
+        read_compact_linear(data, mut rd, shape.mod_val_dim, d)?
+    } else {
+        read_fp32_linear(data, mut rd, shape.mod_val_dim, d)?
+    }
+    let mod_val_scale = if shape.use_film {
+        if is_compact {
+            read_compact_linear(data, mut rd, shape.mod_val_dim, d)?
+        } else {
+            read_fp32_linear(data, mut rd, shape.mod_val_dim, d)?
+        }
+    } else {
+        empty_linear()
+    }
+    let cls_token: Vec<f32> = if shape.use_cls_skip {
+        read_f32_vec_exact(data, mut rd, d)?
+    } else {
+        []
+    }
+    let attn_blocks: Vec<MrwtAttnBlock> = Vec.with_capacity(shape.n_attn_layers)
+    for _ in 0u64..shape.n_attn_layers {
+        attn_blocks.push(read_attn_block(data, mut rd, d, shape.d_ff, is_compact)?)
+    }
+    let cls_norm_gamma = read_f32_vec_exact(data, mut rd, d)?
+    let (tabm_in, tabm_blocks, tabm_final_gamma, tabm_head, calibrator, thresholds) = read_tabm_section(data, mut rd, is_compact, shape)?
+    if rd.offset != payload_len { return .Err(.Truncated) }
+    .Ok(MrwtModel {
+        shape, header_enc, header_proj, mod_emb, mod_val_proj, mod_val_scale, cls_token,
+        attn_blocks, cls_norm_gamma, tabm_in, tabm_blocks, tabm_final_gamma, tabm_head,
+        calibrator, thresholds,
+    })
+}

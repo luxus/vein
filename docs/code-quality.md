@@ -2,7 +2,7 @@
 
 This document maps standing `vein` engineering rules to their automated
 enforcers in the pure-Blood workspace (`blood/`). Run all checks inside
-`nix develop path:.` (Blood `v0.0.28`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
+`nix develop path:.` (Blood `v0.0.30`, Linux direct-`dlopen` EGL 1.5 + GLES 3.0).
 
 | Rule | Enforcer |
 |---|---|
@@ -86,7 +86,7 @@ Error types must name the real cause rather than collapsing distinct failures:
   `".."`.
 - **Web host/renderer parity:** Whenever `blood/vendor/ui/web/js/{host,render}.js`
   changes, keep `site/src/ui-web/{host,render}.js` byte-for-byte aligned (for
-  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.28`).
+  example `sizeMilli / 64` and `targetPx` uniform binding at official `v0.0.30`).
 - **Local 16-slot Fontconfig fallback vs. upstream `#7161`:** When backporting
   `text_linux.c` / GLES measurement fixes, preserve `int8_t fb_idx = -1`,
   `resolve_fallback_glyph`, `MEASURE_FALLBACK_CAP 16u`, and `ui_measure_resolve_fallback_adv_locked`.

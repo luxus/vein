@@ -38,7 +38,10 @@ priv fn render_header_identity(
         v.row("hdr_title_line", ui.Box { w: .Fill, min_w: 0.0, gap: 6.0, align: .Center }) { mut v =>
             v.text("title", vein_overlay.clip_line(primary_title, 46), text_style(mut v, font_headline(), title_color))
             if item.quality is .Some(q) && q > 0 { status_pill(mut v, "qual", "Q+$q%", .Neutral, p) }
-            else if check.item_filters.q20_normalized { status_pill(mut v, "qual", "Q20", .Muted, p) }
+            if check.can_toggle_q20() {
+                let q20_on = check.item_filters.q20_normalized
+                filter_chip(mut v, "qual_q20", "Q20", if q20_on { .Accent } else { .Neutral }, !q20_on, p, .ToggleQ20Normalized)
+            }
             if item.flags.corrupted { status_pill(mut v, "hdr_corrupt", "Corrupted", .Danger, p) }
             if check.craft_intel.extra_sockets > 0u32 {
                 if item.augment_sockets is .Some(socks) {
@@ -161,11 +164,12 @@ priv fn header_ext_link(mut v: ui.View<Msg>, key: str, label: str, p: Palette, m
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 17.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Compact inline item stat summary pills (DPS/eDPS/AR/EV/ES/ilvl) inside the header plaque.
 priv fn render_header_stat_badges(item: vein_core.ParsedItem, p: Palette, mut v: ui.View<Msg>) {
-    if item.weapon.total_dps() is .Some(dps) {
+    if vein_core.weapon_total_dps(item.weapon) is .Some(dps) {
         status_pill(mut v, "hs_dps", "DPS ${vein_overlay.format_amount(dps)}", .Muted, p)
     }
     if item.weapon.elemental_dps() is .Some(edps) && edps > 0.0 {
@@ -237,19 +241,37 @@ priv fn render_header_economy_strip(
         v.spacer("he_sp", .Fill, .Fixed { pt: 1.0 })
         if entry.volume is .Some(vol) {
             let vol_text = vein_overlay.format_compact_count(vol)
-            let vol_lbl = if entry.source is .Poe2Scout { "$vol_text listed" } else { "$vol_text/h" }
+            let vol_lbl = match entry.volume_currency {
+                .Some(cur) => "$vol_text ${vein_overlay.short_currency(cur)}/h"
+                .None => "$vol_text listed"
+            }
             v.text("sub_vol", vol_lbl, text_style(mut v, font_meta(), p.text_muted))
         }
     }
 }
 
+@derive(Copy)
+priv struct FracturedFilterFlags {
+    has_fractured_mods: bool
+    any_fractured_exact: bool
+}
+
+@derive(Copy)
+priv struct PropFilterFlags {
+    is_weapon: bool = false
+    is_waystone: bool = false
+    has_sockets: bool
+    show_rarity: bool
+}
+
 priv fn render_identity_filter_row(
     check: vein_overlay.ActiveCheck,
-    has_fractured_mods: bool,
-    any_fractured_exact: bool,
+    ff: FracturedFilterFlags,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let has_fractured_mods = ff.has_fractured_mods
+    let any_fractured_exact = ff.any_fractured_exact
     let item = check.item
     let f = check.item_filters
     v.row("id_filter_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
@@ -278,7 +300,9 @@ priv fn render_identity_filter_row(
     }
 }
 
-priv fn render_armour_filter_rows(check: vein_overlay.ActiveCheck, has_sockets: bool, show_rarity: bool, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_armour_filter_rows(check: vein_overlay.ActiveCheck, pf: PropFilterFlags, p: Palette, mut v: ui.View<Msg>) {
+    let has_sockets = pf.has_sockets
+    let show_rarity = pf.show_rarity
     let item = check.item
     let f = check.item_filters
     v.row("def_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
@@ -300,7 +324,11 @@ priv fn render_armour_filter_rows(check: vein_overlay.ActiveCheck, has_sockets: 
     }
 }
 
-priv fn render_non_armour_filter_rows(check: vein_overlay.ActiveCheck, is_weapon: bool, is_waystone: bool, has_sockets: bool, show_rarity: bool, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_non_armour_filter_rows(check: vein_overlay.ActiveCheck, pf: PropFilterFlags, p: Palette, mut v: ui.View<Msg>) {
+    let is_weapon = pf.is_weapon
+    let is_waystone = pf.is_waystone
+    let has_sockets = pf.has_sockets
+    let show_rarity = pf.show_rarity
     let item = check.item
     let f = check.item_filters
     let wrap_rarity = (is_waystone || is_weapon) && show_rarity
@@ -324,7 +352,13 @@ priv fn render_non_armour_filter_rows(check: vein_overlay.ActiveCheck, is_weapon
     }
 }
 
-priv fn render_waystone_alerts(check: vein_overlay.ActiveCheck, is_waystone: bool, waystone_regex: str, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_waystone_profile_chips(waystone_profile: u8, p: Palette, mut v: ui.View<Msg>) {
+    filter_chip(mut v, "ws_p0", "I", if waystone_profile == 0u8 { .Accent } else { .Neutral }, waystone_profile != 0u8, p, .SetWaystoneProfile(0u8))
+    filter_chip(mut v, "ws_p1", "II", if waystone_profile == 1u8 { .Accent } else { .Neutral }, waystone_profile != 1u8, p, .SetWaystoneProfile(1u8))
+    filter_chip(mut v, "ws_p2", "III", if waystone_profile == 2u8 { .Accent } else { .Neutral }, waystone_profile != 2u8, p, .SetWaystoneProfile(2u8))
+}
+
+priv fn render_waystone_alerts(check: vein_overlay.ActiveCheck, is_waystone: bool, waystone_profile: u8, waystone_regex: str, p: Palette, mut v: ui.View<Msg>) {
     if !check.waystone_dangers.is_empty() {
         let has_high = false
         let tags_out = ""
@@ -336,13 +370,17 @@ priv fn render_waystone_alerts(check: vein_overlay.ActiveCheck, is_waystone: boo
         }
         callout_box(mut v, "waystone_danger", if has_high { .Danger } else { .Warning }, .Warning, if has_high { "Dangerous Waystone mods" } else { "Caution Waystone mods" }, tags_out, p)
     }
-    if !is_waystone || waystone_regex.trim().is_empty() { return }
-    let verdict = vein_overlay.evaluate_waystone_regex(check.item, waystone_regex)
-    if verdict.status is .Neutral { return }
-    v.row("ws_regex_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-        render_waystone_regex_badge(verdict, p, mut v)
-        if verdict.status is .Bad && !verdict.missing_positive_tokens.is_empty() {
-            v.text("ws_miss", "Missing: ${vein_overlay.clip_line(verdict.missing_positive_tokens[0].clone(), 28)}", text_style(mut v, font_meta(), p.text_faint))
+    if !is_waystone { return }
+    let has_regex = !waystone_regex.trim().is_empty()
+    let verdict = if has_regex { vein_overlay.evaluate_waystone_regex(check.item, waystone_regex) } else { vein_overlay.WaystoneRegexVerdict {} }
+    v.row("ws_regex_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        v.text("ws_plbl", "Preset", text_style(mut v, font_meta(), p.text_faint))
+        render_waystone_profile_chips(waystone_profile, p, mut v)
+        if has_regex && !(verdict.status is .Neutral) {
+            render_waystone_regex_badge(verdict, p, mut v)
+            if verdict.status is .Bad && !verdict.missing_positive_tokens.is_empty() {
+                v.text("ws_miss", "Missing: ${vein_overlay.clip_line(verdict.missing_positive_tokens[0].clone(), 24)}", text_style(mut v, font_meta(), p.text_faint))
+            }
         }
         v.spacer("ws_sp", .Fill, .Fixed { pt: 1.0 })
     }
@@ -362,11 +400,12 @@ priv fn render_compact_numeric_chip(
 
 priv fn render_compact_item_filters_row(
     check: vein_overlay.ActiveCheck,
-    has_fractured_mods: bool,
-    any_fractured_exact: bool,
+    ff: FracturedFilterFlags,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let has_fractured_mods = ff.has_fractured_mods
+    let any_fractured_exact = ff.any_fractured_exact
     let item = check.item
     let f = check.item_filters
     let eff_rar = vein_overlay.effective_rarity_filter(f.rarity_filter, check.mods.view_of())
@@ -419,6 +458,7 @@ priv fn render_compact_item_filters_row(
 /// When `show_details == false`, collapses unselected chips into a single calm active-only row.
 pub fn render_item_filters_block(
     check: vein_overlay.ActiveCheck,
+    waystone_profile: u8,
     waystone_regex: str,
     show_details: bool,
     p: Palette,
@@ -436,7 +476,7 @@ pub fn render_item_filters_block(
     }
     let is_armour_cat = match item.category { .Some(cat) => vein_core.cat_is_armour_or_shield(cat), .None => false }
     let is_armour_like = is_armour_cat || item.armour.armour is .Some(_) || item.armour.evasion is .Some(_) || item.armour.energy_shield is .Some(_) || item.armour.block_chance is .Some(_)
-    let is_weapon = item.weapon.total_dps() is .Some(_) || item.weapon.attacks_per_second is .Some(_) || item.weapon.crit_chance is .Some(_) || item.weapon.reload_time is .Some(_)
+    let is_weapon = vein_core.weapon_total_dps(item.weapon) is .Some(_) || item.weapon.attacks_per_second is .Some(_) || item.weapon.crit_chance is .Some(_) || item.weapon.reload_time is .Some(_)
     let is_waystone = item.waystone.tier is .Some(_)
     let has_sockets = (item.augment_sockets ?? 0) > 0
     let show_rarity = match item.rarity { .Some(.Normal) | .Some(.Magic) | .Some(.Rare) => true, _ => false }
@@ -446,15 +486,15 @@ pub fn render_item_filters_block(
 
     v.col("item_filters_block", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
         if !show_details {
-            render_compact_item_filters_row(check, has_fractured_mods, any_fractured_exact, p, mut v)
+            render_compact_item_filters_row(check, FracturedFilterFlags { has_fractured_mods, any_fractured_exact }, p, mut v)
         } else {
-            if has_identity { render_identity_filter_row(check, has_fractured_mods, any_fractured_exact, p, mut v) }
+            if has_identity { render_identity_filter_row(check, FracturedFilterFlags { has_fractured_mods, any_fractured_exact }, p, mut v) }
             if has_stats {
-                if is_armour_like { render_armour_filter_rows(check, has_sockets, show_rarity, p, mut v) }
-                else { render_non_armour_filter_rows(check, is_weapon, is_waystone, has_sockets, show_rarity, p, mut v) }
+                if is_armour_like { render_armour_filter_rows(check, PropFilterFlags { has_sockets, show_rarity }, p, mut v) }
+                else { render_non_armour_filter_rows(check, PropFilterFlags { is_weapon, is_waystone, has_sockets, show_rarity }, p, mut v) }
             }
         }
-        render_waystone_alerts(check, is_waystone, waystone_regex, p, mut v)
+        render_waystone_alerts(check, is_waystone, waystone_profile, waystone_regex, p, mut v)
     }
 }
 
@@ -464,7 +504,7 @@ priv fn render_weapon_chips(
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
-    if item.weapon.total_dps() is .Some(_) {
+    if vein_core.weapon_total_dps(item.weapon) is .Some(_) {
         render_numeric_chip(mut v, "wpn_dps", "DPS", f.total_dps, .TotalDps, p)
     }
     if item.weapon.physical_dps() is .Some(_) {
@@ -553,8 +593,8 @@ priv fn render_range_chip(
     }
     let min_empty = field.min_text.trim().is_empty()
     let max_empty = field.max_text.trim().is_empty()
-    let min_st = bound_field_style_opt(mut v, min_empty, p)
-    let max_st = bound_field_style_opt(mut v, max_empty, p)
+    let min_st = bound_field_style_or_empty(mut v, min_empty, p)
+    let max_st = bound_field_style_or_empty(mut v, max_empty, p)
     let dash_st = text_style(mut v, font_meta(), p.text_faint)
     v.row(key, ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
         filter_chip(mut v, "btn", chip_lbl, chip_tone, false, p, .ToggleNumeric(kind))
@@ -596,7 +636,7 @@ priv fn render_numeric_chip(
         .Off => (label.clone(), Tone.Neutral)
     }
     let empty = field.min_text.trim().is_empty()
-    let input_st = bound_field_style_opt(mut v, empty, p)
+    let input_st = bound_field_style_or_empty(mut v, empty, p)
     v.row(key, ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
         filter_chip(mut v, "btn", chip_lbl, chip_tone, false, p, .ToggleNumeric(kind))
         v.field(
@@ -611,7 +651,7 @@ priv fn render_numeric_chip(
 
 priv fn format_item_summary(item: vein_core.ParsedItem) -> str {
     let parts: Vec<str> = []
-    if item.weapon.total_dps() is .Some(dps) {
+    if vein_core.weapon_total_dps(item.weapon) is .Some(dps) {
         parts.push("DPS ${vein_overlay.format_amount(dps)}")
     }
     if item.armour.armour is .Some(ar) {

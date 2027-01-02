@@ -123,7 +123,7 @@ priv fn apply_open_browser(mut model: Model) {
     } else if model.phase is .Active { check } {
         check.browser_url()
     } else {
-        vein_trade.trade2_browser_url(model.settings.league, .None)
+        vein_trade.trade2_browser_url_with_query(model.settings.league, .None)
     }
     if !url.is_empty() { model.pending_effects.push(.OpenUrl { url }) }
 }
@@ -281,6 +281,7 @@ priv fn apply_popup_select_history(mut model: Model, id: u64) {
             model.popup_listing_cursor = 0
             model.popup_mod_cursor = 0
             model.popup_show_details = !model.settings.compact_popup_default
+            clear_item_anchor(mut model)
             model.screen = .Popup
             model.phase = .Active { check: model.check_history[i].check.clone() }
             break
@@ -290,6 +291,12 @@ priv fn apply_popup_select_history(mut model: Model, id: u64) {
 
 priv fn apply_popup_request_ml(mut model: Model) {
     if model.phase is .Active { check } {
+        if vein_overlay.evaluate_local_ml_estimate(check, model.local_ml, model.economy_snapshot) is .Some(est) {
+            let next = check.clone()
+            next.ml_estimate = .Ready { estimate: est }
+            model.phase = .Active { check: next }
+            return
+        }
         if !(check.item.rarity is .Some(.Rare)) || check.ml_estimate is .Loading || check.raw_text.trim().is_empty() { return }
         let next = check.clone()
         next.ml_estimate = .Loading
@@ -405,6 +412,13 @@ priv fn apply_popup_action_msg(move model: Model, move msg: Msg) -> Model {
                 queue_active_check_search(mut model, move next)
             }
         }
+        .CyclePriceCurrency => {
+            if model.phase is .Active { check } {
+                let next = check.clone()
+                next.item_filters.cycle_price_currency()
+                queue_active_check_search(mut model, move next)
+            }
+        }
         .TravelHideout(index) => apply_travel_hideout(mut model, index)
         .TravelSelectedListing => apply_travel_selected_listing(mut model)
         .DismissWhisper => apply_popup_dismiss_whisper(mut model)
@@ -466,6 +480,7 @@ pub fn apply(move model: Model, move msg: Msg) -> Model {
         .ToggleMatchSpirit => apply_popup_item_flag_msg(mut model, .ToggleMatchSpirit)
         .SetRarity(r) => apply_popup_item_flag_msg(mut model, .SetRarity(r))
         .ToggleExactValues => apply_popup_item_flag_msg(mut model, .ToggleExactValues)
+        .ToggleQ20Normalized => apply_popup_item_flag_msg(mut model, .ToggleQ20Normalized)
         .TogglePopupDetails => model.popup_show_details = !model.popup_show_details
         .ToggleNumeric(k) => apply_popup_numeric_msg(mut model, .ToggleNumeric(k))
         .SetNumericMin(k, t) => apply_popup_numeric_msg(mut model, .SetNumericMin(k, t))
@@ -498,6 +513,7 @@ priv fn apply_popup_item_flag_msg(mut model: Model, move msg: Msg) {
             next.item_filters.rarity_filter = vein_overlay.effective_rarity_filter(next_rarity, next.mods.view_of())
         }
         .ToggleExactValues => next.set_tolerance(!next.item_filters.exact_values, model.settings.stat_fill_percent)
+        .ToggleQ20Normalized => next.toggle_q20_normalized()
         _ => {}
     }
     model.phase = .Active { check: next }

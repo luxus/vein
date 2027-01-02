@@ -17,7 +17,7 @@ test "parse_economy_ticker extracts live and snapshot payloads" {
 }
 
 test "parse_release_update validates github URLs and updates assets" {
-    let s = release_new("")
+    let s = ReleaseState {}
     let payload = "{\"tag\":\"v1.0.0\",\"assets\":[{\"platform\":\"linux-flatpak\",\"name\":\"vein-1.0.0.flatpak\",\"size\":10485760,\"url\":\"https://github.com/luxus/vein/releases/download/v1.0.0/vein-1.0.0.flatpak\"},{\"platform\":\"windows-installer\",\"name\":\"evil.exe\",\"size\":1024,\"url\":\"https://evil.example/evil.exe\"}]}"
     assert parse_release_update(payload, mut s)
     assert s.tag == "v1.0.0"
@@ -26,30 +26,26 @@ test "parse_release_update validates github URLs and updates assets" {
     assert s.windows_installer_url == "https://github.com/luxus/vein/releases"
 }
 
-test "ver_notify updates tag from sticky broadcast" {
-    let s = ver_new("")
-    let cmds = web.Cmds.new<VerMsg>()
-    assert s.tag == "v0.9.8"
-    assert ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "release_tag\nv1.2.3", mut cmds)
-    assert s.tag == "v1.2.3"
-    assert !ver_notify(mut s, web.HOST_CUSTOM.to_u32(), 0u32, "other\nv9.9.9", mut cmds)
-    assert s.tag == "v1.2.3"
+test "parse_release_tag extracts non-empty tag" {
+    assert parse_release_tag("{\"tag\":\"v1.2.3\"}") == .Some("v1.2.3")
+    assert parse_release_tag("{\"tag\":\"  \"}") == .None
+    assert parse_release_tag("not-json") == .None
 }
 
 test "islands render valid SSR HTML" {
-    let ev = web.View.new<EconomyMsg>()
-    economy_draw(economy_new(""), mut ev)
-    let ehtml = ev.render_html(.Resumable)
+    let ehtml = web.render_html { v =>
+        v.mount(economy_app(), src: "/assets/page.wasm", boot: .Eager, tag: "span", class: "bw-inline")
+    }
     assert ehtml.contains("data-econ-ticker")
 
-    let rv = web.View.new<ReleaseMsg>()
-    release_draw(release_new(""), mut rv)
-    let rhtml = rv.render_html(.Resumable)
-    assert rhtml.contains("data-bw-copy")
+    let rhtml = web.render_html { v =>
+        v.mount(release_app(), src: "/assets/page.wasm", boot: .Eager, tag: "div", class: "bw-block")
+    }
+    assert rhtml.contains("data-bw-tap=\"copy\"")
     assert rhtml.contains("linux-flatpak")
 
-    let vv = web.View.new<VerMsg>()
-    ver_draw(ver_new("v0.9.8"), mut vv)
-    let vhtml = vv.render_html(.Resumable)
+    let vhtml = web.render_html { v =>
+        v.mount(ver_badge_app(), src: "/assets/page.wasm", boot: .Eager, tag: "span", class: "bw-inline")
+    }
     assert vhtml.contains("v0.9.8")
 }

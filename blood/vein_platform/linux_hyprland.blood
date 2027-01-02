@@ -88,6 +88,13 @@ pub fn HyprlandClient.eval_lua(client: HyprlandClient, script: str) -> Result<()
     }
 }
 
+/// Updates Hyprland's `_G.__vein_popup_keys` guard so bare Popup shortcuts (`S`, `B`, `F`,
+/// `T`, `D`) are only consumed while the Popup overlay is open without a focused text field.
+pub fn HyprlandClient.set_popup_keys_active(client: HyprlandClient, active: bool) needs { LinuxNative } {
+    let flag = if active { "true" } else { "false" }
+    let _ = client.eval_lua("_G.__vein_popup_keys = $flag")
+}
+
 /// Executes a Hyprland dispatcher command via `dispatch <expr>`.
 pub fn HyprlandClient.dispatch(client: HyprlandClient, expr: str) -> Result<(), PlatformError> needs { LinuxNative } {
     let reply = client.request("dispatch $expr")?
@@ -286,10 +293,10 @@ priv fn hyprland_key_name(name: str) -> Option<str> {
     }
 }
 
-priv const LUA_POE2_CHECK_FN: str = "local function __vein_is_poe2() local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end; local function __vein_is_poe2_or_self() if hl.get_layers then local ok, ls = pcall(hl.get_layers, { namespace = \"vein\" }); if ok and ls then for _, l in ipairs(ls) do if l.mapped then return true end end end end; local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"vein\", 1, true) ~= nil or c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end;"
+priv const LUA_POE2_CHECK_FN: str = "local function __vein_is_poe2() local w = hl.get_active_window(); if not w then return false end; local c = string.lower(w.class or \"\"); local t = string.lower(w.title or \"\"); return c:find(\"2694490\", 1, true) ~= nil or c:find(\"pathofexile\", 1, true) ~= nil or t:find(\"path of exile 2\", 1, true) ~= nil end; local function __vein_layer_mapped() if hl.get_layers then local ok, ls = pcall(hl.get_layers, { namespace = \"vein\" }); if ok and ls then for _, l in ipairs(ls) do if l.mapped then return true end end end end; return false end; local function __vein_is_poe2_or_self() if __vein_is_poe2() then return true end; local w = hl.get_active_window(); if not w then return __vein_layer_mapped() end; local c = string.lower(w.class or \"\"); return c:find(\"vein\", 1, true) ~= nil end; local function __vein_is_poe2_or_mapped() return __vein_is_poe2_or_self() or __vein_layer_mapped() end; local function __vein_can_dismiss_esc() return __vein_layer_mapped() and (__vein_is_poe2() or hl.get_active_window() == nil) end; local function __vein_can_popup_key() return _G.__vein_popup_keys == true and __vein_layer_mapped() and (__vein_is_poe2() or hl.get_active_window() == nil) end;"
 
 priv fn build_lua_unbind_script(owner_token: u64) -> str {
-    "if _G.__vein_owner == nil or _G.__vein_owner == $owner_token then if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end; _G.__vein_binds = {} end; _G.__vein_owner = nil end"
+    "if _G.__vein_owner == nil or _G.__vein_owner == $owner_token then _G.__vein_popup_keys = false; if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end; _G.__vein_binds = {} end; _G.__vein_owner = nil end"
 }
 
 /// Manages dynamic global keybinds registered directly via Hyprland's IPC socket.
@@ -403,7 +410,7 @@ priv struct LuaBindSpec {
 priv fn push_lua_bind(mut entries: Vec<str>, spec: Option<str>, target: LuaBindSpec) -> u64 {
     let .Some(raw) = spec else { return 0 }
     let .Some(chord) = format_hyprland_lua_chord(raw) else { return 0 }
-    entries.push("hl.bind(\"$chord\", function() if not ${target.guard_fn}() then return { ok = false } end; hl.exec_cmd(\"${target.exe} trigger ${target.trigger}\"); return { ok = true } end, { auto_consuming = true, description = \"${target.desc}\" })")
+    entries.push("hl.bind(\"$chord\", function() if not ${target.guard_fn}() then return { ok = false } end; hl.exec_cmd(\"${target.exe} trigger ${target.trigger}\"); return { ok = true } end, { auto_consuming = true, dont_inhibit = true, allow_input_capture = true, description = \"${target.desc}\" })")
     1
 }
 
@@ -419,7 +426,13 @@ priv fn build_lua_apply_script(exe_path: str, owner_token: u64, settings: AppSet
     let count: u64 = 0
     count += push_lua_bind(mut entries, settings.hotkey_hold, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "price-check-locked", desc: "Vein: Price Check (Toggle)" })
     count += push_lua_bind(mut entries, settings.hotkey_locked, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "price-check-locked", desc: "Vein: Price Check (Keep Open)" })
-    count += push_lua_bind(mut entries, settings.hotkey_settings, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "settings", desc: "Vein: Open Settings" })
+    count += push_lua_bind(mut entries, settings.hotkey_settings, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_mapped", trigger: "settings", desc: "Vein: Open Settings" })
+    count += push_lua_bind(mut entries, .Some("escape"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_dismiss_esc", trigger: "dismiss", desc: "Vein: Dismiss Overlay" })
+    count += push_lua_bind(mut entries, .Some("s"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_popup_key", trigger: "popup:search", desc: "Vein: Popup Search" })
+    count += push_lua_bind(mut entries, .Some("b"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_popup_key", trigger: "popup:browser", desc: "Vein: Popup Open Browser" })
+    count += push_lua_bind(mut entries, .Some("f"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_popup_key", trigger: "popup:forecast", desc: "Vein: Popup Forecast" })
+    count += push_lua_bind(mut entries, .Some("t"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_popup_key", trigger: "popup:triage", desc: "Vein: Popup AI Triage" })
+    count += push_lua_bind(mut entries, .Some("d"), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_can_popup_key", trigger: "popup:details", desc: "Vein: Popup Filters" })
     count += push_lua_bind(mut entries, settings.hotkey_item_search, LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2_or_self", trigger: "item-search", desc: "Vein: Item Search" })
     count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_find_item), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "find-item", desc: "Vein: Find Item" })
     count += push_lua_bind(mut entries, opt_non_empty(settings.hotkey_open_wiki), LuaBindSpec { exe: exe.clone(), guard_fn: "__vein_is_poe2", trigger: "open-wiki", desc: "Vein: Open Wiki" })
@@ -440,7 +453,7 @@ priv fn build_lua_apply_script(exe_path: str, owner_token: u64, settings: AppSet
         }
     }
     let body = std.text.join(entries, ", ")
-    let script = "$LUA_POE2_CHECK_FN if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end end; _G.__vein_owner = $owner_token; _G.__vein_binds = { $body }"
+    let script = "pcall(function() if hl.device then hl.device({ name = \"vein-virtual-keyboard\", keybinds = false }) end end); $LUA_POE2_CHECK_FN if _G.__vein_hold_timer then pcall(function() _G.__vein_hold_timer:set_enabled(false) end); _G.__vein_hold_timer = nil end; if _G.__vein_binds then for _, b in ipairs(_G.__vein_binds) do pcall(function() b:remove() end) end end; _G.__vein_popup_keys = _G.__vein_popup_keys == true; _G.__vein_owner = $owner_token; _G.__vein_binds = { $body }"
     (script, count)
 }
 

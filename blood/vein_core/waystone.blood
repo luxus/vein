@@ -101,3 +101,47 @@ pub fn classify_waystone_mod(text: str) -> Option<(WaystoneDanger, str)> {
         .None
     }
 }
+
+pub const GOOD_NEEDLES: [str; 10] = [
+    "increased quantity of items",
+    "increased rarity of items",
+    "increased pack size",
+    "more waystones found",
+    "increased waystones found",
+    "waystone drop chance",
+    "increased number of rare monsters",
+    "additional rare monsters",
+    "increased number of magic monsters",
+    "additional magic monsters",
+]
+
+pub const GOOD_TAGS: [str; 10] = [
+    "Qty+",
+    "Rarity+",
+    "Pack+",
+    "Maps+",
+    "Maps+",
+    "Maps+",
+    "Rare+",
+    "Rare+",
+    "Magic+",
+    "Magic+",
+]
+
+/// Classifies positive Waystone juice modifiers (e.g. Quantity, Rarity, Pack Size, Waystones).
+pub fn classify_waystone_good_mod(text: str) -> Option<str> {
+    let raw: [u8] = text
+    if contains_ascii_ci(raw, "reduced") || contains_ascii_ci(raw, " less ") {
+        return .None
+    }
+    for i in 0..GOOD_NEEDLES.len() {
+        let needle: [u8] = GOOD_NEEDLES[i]
+        if contains_ascii_ci(raw, needle) {
+            return .Some(GOOD_TAGS[i])
+        }
+    }
+    if contains_ascii_ci(raw, "increased gold found") {
+        return .Some("Gold+")
+    }
+    .None
+}

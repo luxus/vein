@@ -494,25 +494,91 @@ priv fn check_home_line(line: str, rel: str, lineno: u64, re: regex.Matcher, mut
     }
 }
 
-priv fn private_strings_in_text_with(rel: str, raw: str, matchers: PrivateStringMatchers, mut errors: Vec<str>) {
-    let lines = raw.lines()
-    for idx in 0..lines.len() {
-        let line = lines[idx]
-        let lineno = idx + 1
-        if matchers.tailnet is .Some(re) {
-            check_tailnet_line(line, rel, lineno, re, mut errors)
-        }
-        if matchers.cgnat is .Some(re) {
-            let spans = regex.find_all(re, line)
-            for i in 0..spans.len() {
-                let sp = spans.get(i)
-                let ip: view str = line[sp.lo..sp.hi]
-                errors.push("$rel:$lineno: private CGNAT/Tailscale IP `$ip`")
+priv fn bytes_contains_ci(hay: [u8], needle: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen == 0 { return true }
+    if nlen > hay.len() { return false }
+    let f_lo = needle[0]
+    let f_hi = if f_lo >= 'a' && f_lo <= 'z' { f_lo - 32 } else { f_lo }
+    let limit = hay.len() - nlen + 1
+    let i: u64 = 0
+    while i < limit {
+        let c = hay[i]
+        if c == f_lo || c == f_hi {
+            let ok = for j in 1..nlen {
+                let a = hay[i + j]
+                let al = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+                if al != needle[j] { break false }
+            } else {
+                true
             }
+            if ok { return true }
         }
-        if matchers.home is .Some(re) {
-            check_home_line(line, rel, lineno, re, mut errors)
+        i += 1
+    }
+    false
+}
+
+priv fn check_cgnat_line(line_s: str, rel: str, lineno: u64, re: regex.Matcher, mut errors: Vec<str>) {
+    let spans = regex.find_all(re, line_s)
+    for si in 0..spans.len() {
+        let sp = spans.get(si)
+        let ip: view str = line_s[sp.lo..sp.hi]
+        errors.push("$rel:$lineno: private CGNAT/Tailscale IP `$ip`")
+    }
+}
+
+@derive(Copy)
+priv struct PrivateHints {
+    tailnet: bool
+    cgnat: bool
+    home: bool
+}
+
+priv fn check_private_strings_line(
+    raw: str,
+    lb: [u8],
+    start: u64,
+    end: u64,
+    rel: str,
+    lineno: u64,
+    hints: PrivateHints,
+    matchers: PrivateStringMatchers,
+    mut errors: Vec<str>,
+) {
+    let line_s: view str = raw[start..end]
+    if hints.tailnet && bytes_contains_ci(lb, ".ts.net") {
+        if matchers.tailnet is .Some(re) { check_tailnet_line(line_s, rel, lineno, re, mut errors) }
+    }
+    if hints.cgnat && bytes_contains_slice(lb, "100.") {
+        if matchers.cgnat is .Some(re) { check_cgnat_line(line_s, rel, lineno, re, mut errors) }
+    }
+    if hints.home && bytes_contains_slice(lb, "/home/") {
+        if matchers.home is .Some(re) { check_home_line(line_s, rel, lineno, re, mut errors) }
+    }
+}
+
+priv fn private_strings_in_text_with(rel: str, raw: str, matchers: PrivateStringMatchers, mut errors: Vec<str>) {
+    let raw_b: [u8] = raw
+    let hints = PrivateHints {
+        tailnet: bytes_contains_ci(raw_b, ".ts.net")
+        cgnat: bytes_contains_slice(raw_b, "100.")
+        home: bytes_contains_slice(raw_b, "/home/")
+    }
+    if !hints.tailnet && !hints.cgnat && !hints.home { return }
+    let start: u64 = 0
+    let lineno: u64 = 1
+    let i: u64 = 0
+    while i <= raw_b.len() {
+        if i == raw_b.len() || raw_b[i] == '\n' {
+            let end = if i > start && raw_b[i - 1] == '\r' { i - 1 } else { i }
+            if end > start {
+                check_private_strings_line(raw, raw_b[start..end], start, end, rel, lineno, hints, matchers, mut errors)
+            }
+            start = i + 1
+            lineno += 1
         }
+        i += 1
     }
 }
 
@@ -564,46 +630,6 @@ priv fn scan_dir_private_strings(
     }
 }
 
-pub fn check_private_strings(root: str) -> Vec<str> needs { std.sys.Fs } {
-    let errors: Vec<str> = []
-    let matchers = compile_private_string_matchers()
-    let empty_exts: [str; 0] = []
-    let blood_c_exts: [str; 2] = [".blood", ".c"]
-    scan_dir_private_strings(root, "scripts", empty_exts, true, matchers, mut errors)
-    for i in 0..BLOOD_PACKAGES.len() {
-        scan_dir_private_strings(root, "blood/${BLOOD_PACKAGES[i]}", blood_c_exts, false, matchers, mut errors)
-    }
-    for i in 0..EXTRA_PRIVATE_SCAN_DIRS.len() {
-        scan_dir_private_strings(root, EXTRA_PRIVATE_SCAN_DIRS[i], empty_exts, true, matchers, mut errors)
-    }
-    errors
-}
-
-pub fn check_blood_file_sizes_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
-    let errors: Vec<str> = []
-    let blood_c_exts: [str; 2] = [".blood", ".c"]
-    let no_skip: [str; 0] = []
-    for i in 0..BLOOD_PACKAGES.len() {
-        let pkg_dir = join_path(blood_root, BLOOD_PACKAGES[i])
-        if !is_dir(pkg_dir) { continue }
-        let files: Vec<str> = []
-        collect_files_rec_exts(pkg_dir, blood_c_exts, no_skip, mut files)
-        for path in files {
-            let text = read_text_opt(path) ?? continue
-            let line_count = count_lines(text)
-            if line_count > FILE_SIZE_LIMIT {
-                let rel = std.path.relative(root_base, path)
-                errors.push("$rel: $line_count lines exceeds limit $FILE_SIZE_LIMIT")
-            }
-        }
-    }
-    errors
-}
-
-pub fn check_blood_file_sizes(root: str) -> Vec<str> needs { std.sys.Fs } {
-    check_blood_file_sizes_at(join_path(root, "blood"), root)
-}
-
 pub fn check_blood_folder_shapes_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
     let errors: Vec<str> = []
     for i in 0..BLOOD_PACKAGES.len() {
@@ -632,6 +658,53 @@ pub fn check_blood_folder_shapes(root: str) -> Vec<str> needs { std.sys.Fs } {
     check_blood_folder_shapes_at(join_path(root, "blood"), root)
 }
 
+pub fn check_blood_packages_single_pass_at(blood_root: str, root_base: str, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let blood_c_exts: [str; 2] = [".blood", ".c"]
+    let no_skip: [str; 0] = []
+    let matchers = compile_private_string_matchers()
+    let strip_buf = std.bytes.Bytes.with_capacity(65536)
+    for i in 0..BLOOD_PACKAGES.len() {
+        let pkg = BLOOD_PACKAGES[i]
+        let pkg_dir = join_path(blood_root, pkg)
+        if !is_dir(pkg_dir) { continue }
+        let is_app = pkg == "vein_app"
+        let files: Vec<str> = []
+        collect_files_rec_exts(pkg_dir, blood_c_exts, no_skip, mut files)
+        for path in files {
+            let text = read_text_opt(path) ?? continue
+            let rel = std.path.relative(root_base, path)
+            let base = basename_view(rel)
+            let line_count = count_lines(text)
+            if line_count > FILE_SIZE_LIMIT {
+                errors.push("$rel: $line_count lines exceeds limit $FILE_SIZE_LIMIT")
+            }
+            if !rel.ends_with("_tests.blood") {
+                private_strings_in_text_with(rel, text, matchers, mut errors)
+            }
+            if base.ends_with(".blood") {
+                strip_blood_source_into(text, mut strip_buf)
+                let stripped = strip_buf.view_of()
+                if is_app && is_view_event_loop_file(base) {
+                    find_view_blocking_in_stripped(rel, stripped, mut errors)
+                }
+                if is_app && base != "palette.blood" && !base.ends_with("_tests.blood") {
+                    find_raw_colors_in_stripped(rel, stripped, mut errors)
+                }
+                find_packed_semicolons_in_stripped(rel, stripped, mut errors)
+            }
+        }
+    }
+}
+
+pub fn check_extra_private_strings(root: str, mut errors: Vec<str>) needs { std.sys.Fs } {
+    let matchers = compile_private_string_matchers()
+    let empty_exts: [str; 0] = []
+    scan_dir_private_strings(root, "scripts", empty_exts, true, matchers, mut errors)
+    for i in 0..EXTRA_PRIVATE_SCAN_DIRS.len() {
+        scan_dir_private_strings(root, EXTRA_PRIVATE_SCAN_DIRS[i], empty_exts, true, matchers, mut errors)
+    }
+}
+
 pub fn run_all_checks(root: str) -> Vec<str> needs { std.sys.Fs } {
     let errors: Vec<str> = []
     if is_file(join_path(root, "Cargo.toml")) {
@@ -653,12 +726,9 @@ pub fn run_all_checks(root: str) -> Vec<str> needs { std.sys.Fs } {
     Vec.append_move(mut errors, move check_blood_rev_pin(root))
     Vec.append_move(mut errors, move check_blood_lock_rev_parity(root))
     Vec.append_move(mut errors, move check_blood_lint_config(root))
-    Vec.append_move(mut errors, move check_view_event_loop_guards(root))
-    Vec.append_move(mut errors, move check_no_raw_colors(root))
-    Vec.append_move(mut errors, move check_no_packed_semicolons(root))
+    check_blood_packages_single_pass_at(join_path(root, "blood"), root, mut errors)
+    check_extra_private_strings(root, mut errors)
     Vec.append_move(mut errors, move check_lint_coverage(root))
-    Vec.append_move(mut errors, move check_private_strings(root))
-    Vec.append_move(mut errors, move check_blood_file_sizes(root))
     Vec.append_move(mut errors, move check_blood_folder_shapes(root))
     Vec.append_move(mut errors, move check_vein_film_src_sizes(root))
     Vec.append_move(mut errors, move check_ui_web_sync(root))

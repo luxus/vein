@@ -257,7 +257,7 @@ priv fn normalize_pob_code(code: str) -> Vec<u8> {
 }
 
 /// Decodes a Path of Building 2 share code (sanitized URL-safe Base64 + zlib or raw deflate) to XML.
-pub fn decode_pob_share_code(code: str) -> Result<str, str> {
+priv fn decode_pob_share_code(code: str) -> Result<str, str> {
     let normalized = normalize_pob_code(code)
     if normalized.is_empty() {
         return .Err("invalid PoB code: empty input")
@@ -677,7 +677,7 @@ priv fn parse_pob_skills(xml: str) -> Vec<McpSkillGroup> {
 }
 
 /// Parses a Path of Building 2 XML document into structured character, gear, skill, and stat data.
-pub fn parse_pob_xml(
+priv fn parse_pob_xml(
     xml: str,
     build_name: str,
     source: str,

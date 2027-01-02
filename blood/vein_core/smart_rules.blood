@@ -385,6 +385,8 @@ pub fn SmartRuleSet.default_rules() -> SmartRuleSet {
             unique_hide_const_rolls: false
             unique_auto_enable_max_visible: 0
             hide_runes_on_uniques: true
+            preserve_solo_all_ele_res_max_tier: 2
+            preserve_solo_all_ele_res_min_val: 12.0
             hide_runes_except_names: [
                 "morior invictus",
                 "darkness enthroned",
@@ -607,18 +609,24 @@ priv fn apply_rules_root_field(f: std.json.Field, mut acc: RulesJsonAcc) {
     }
 }
 
+/// Error returned by JSON rule and data loaders in `vein_core`.
+@derive(Eq, Show)
+pub struct DataLoadError {
+    pub message: str
+}
+
 /// Parses and validates a rules JSON file (`version: 1` or `version: 2`) using zero-copy `std.json.Cursor`.
-pub fn load_smart_rules_json(json_bytes: [u8]) -> Result<SmartRuleSet, str> {
-    if json_bytes.len() == 0 { return .Err("empty smart_rules.json") }
+pub fn load_smart_rules_json(json_bytes: [u8]) -> Result<SmartRuleSet, DataLoadError> {
+    if json_bytes.len() == 0 { return .Err(DataLoadError { message: "empty smart_rules.json" }) }
     let root = std.json.Cursor.new(json_bytes)
-    if !((try root.kind()) is .Ok(.Object)) { return .Err("smart_rules.json root must be an object") }
+    if !((try root.kind()) is .Ok(.Object)) { return .Err(DataLoadError { message: "smart_rules.json root must be an object" }) }
     let acc = RulesJsonAcc {}
     let it = root
     while (try it.next_field()) is .Ok(.Some(f)) {
         apply_rules_root_field(f, mut acc)
     }
     if acc.version != 1 && acc.version != 2 {
-        return .Err("unsupported rules JSON version: ${acc.version} (expected 1 or 2)")
+        return .Err(DataLoadError { message: "unsupported rules JSON version: ${acc.version} (expected 1 or 2)" })
     }
     let is_ee2 = acc.preset_mode == "ee2_pseudo" || acc.preset_mode == "ee2_exact"
     let defaults = if is_ee2 { SmartRuleSet.ee2_parity_rules() } else { SmartRuleSet.default_rules() }

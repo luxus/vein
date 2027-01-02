@@ -231,7 +231,7 @@ test "TradeCredentials roundtrips and redacts typesafe_api_key" {
 }
 
 test "resolve_jev_endpoint_url normalizes base, /v1, and OpenCode Console/Go URLs" {
-    assert resolve_jev_endpoint_url("") == DEFAULT_JEV_ENDPOINT_URL
+    assert resolve_jev_endpoint_url("") == JEV_ENDPOINT_URL
     assert resolve_jev_endpoint_url("https://api.typesafe.ai") == "https://api.typesafe.ai/v1/systemone"
     assert resolve_jev_endpoint_url("https://api.typesafe.ai/") == "https://api.typesafe.ai/v1/systemone"
     assert resolve_jev_endpoint_url("https://api.typesafe.ai/v1/") == "https://api.typesafe.ai/v1/systemone"
@@ -249,7 +249,7 @@ test "resolve_jev_endpoint_url normalizes base, /v1, and OpenCode Console/Go URL
     assert jev_url_uses_opencode_host(OPENCODE_CONSOLE_JEV_URL)
     assert jev_url_uses_opencode_host(OPENCODE_GO_JEV_URL)
     assert jev_url_uses_opencode_host(OPENCODE_ZEN_JEV_URL)
-    assert !jev_url_uses_opencode_host(DEFAULT_JEV_ENDPOINT_URL)
+    assert !jev_url_uses_opencode_host(JEV_ENDPOINT_URL)
 }
 
 test "validate_jev_endpoint_url enforces HTTPS, no userinfo, and no control chars" {

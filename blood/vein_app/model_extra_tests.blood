@@ -459,6 +459,23 @@ test "NavUp and NavDown skip hidden modifiers and search clamps at 60" {
     let sm = Model { screen: .Search, economy_snapshot: .Some(snap), economy_rev: 1, search_row_cursor: 59 }
     let sm = apply(sm, .NavDown)
     assert sm.search_row_cursor == 59
+
+    let sm = apply(sm, .ToggleSearchSort(.Volume))
+    assert sm.item_search.sort_col == .Volume
+    assert sm.item_search.sort_dir == .Desc
+    assert sm.search_row_cursor == 0
+
+    let sm = apply(sm, .NavDown)
+    assert sm.search_row_cursor == 1
+    let sm = apply(sm, .ToggleSearchSort(.Volume))
+    assert sm.item_search.sort_col == .Volume
+    assert sm.item_search.sort_dir == .Asc
+    assert sm.search_row_cursor == 0
+
+    let sm = apply(sm, .ToggleSearchSort(.Change))
+    assert sm.item_search.sort_col == .Change
+    assert sm.item_search.sort_dir == .Desc
+    assert sm.search_row_cursor == 0
 }
 
 test "SetAutoSearch delay_500 sets delay mode and json_escape_str escapes quotes" {
@@ -478,14 +495,14 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: true
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == std.u64.MAX
-    assert compute_next_poll_wait_ms(false, false, true, true, false, true, 0u64, .None, .None, st, 5_000_000_000u64) == 2000u64
-    assert compute_next_poll_wait_ms(true, false, true, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 16u64
+    assert compute_next_poll_wait_ms(PollWaitFlags {}, 0u64, .None, .None, st, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(PollWaitFlags { gamepad_rescan_idle: true }, 0u64, .None, .None, st, 5_000_000_000u64) == 2000u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { active_or_anim: true }, 0u64, .None, .None, st, 5_000_000_000u64) == 16u64
     // Non-Linux or missing FD wake falls back to 100 ms visible / 500 ms hidden polling.
-    assert compute_next_poll_wait_ms(false, true, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
-    assert compute_next_poll_wait_ms(false, false, false, true, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
-    assert compute_next_poll_wait_ms(false, true, true, false, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
-    assert compute_next_poll_wait_ms(false, false, true, false, false, false, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true, is_linux: false }, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_linux: false }, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true, has_worker_wake: false }, 0u64, .None, .None, st, 5_000_000_000u64) == 100u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { has_worker_wake: false }, 0u64, .None, .None, st, 5_000_000_000u64) == 500u64
     // Hidden / unfocused countdown to BG_GPU_SUSPEND_NS when GPU is not yet suspended.
     let st_hid = IdlePowerState {
         window_focused: false
@@ -496,7 +513,7 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, false, true, true, false, false, 0u64, .None, .None, st_hid, 2_000_000_000u64) == 2000u64
+    assert compute_next_poll_wait_ms(PollWaitFlags {}, 0u64, .None, .None, st_hid, 2_000_000_000u64) == 2000u64
     let st_blur = IdlePowerState {
         window_focused: false
         last_paint_ns: 0u64
@@ -506,7 +523,7 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_blur, 2_250_000_000u64) == 1750u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true }, 0u64, .None, .None, st_blur, 2_250_000_000u64) == 1750u64
     let st_fg = IdlePowerState {
         window_focused: true
         last_paint_ns: 1_000_000_000u64
@@ -516,10 +533,10 @@ test "compute_next_poll_wait_ms returns infinite wait when Linux idle with FD wa
         gpu_suspended: false
         pending_snapshot_suspend: false
     }
-    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_fg, 1_500_000_000u64) == 1500u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true }, 0u64, .None, .None, st_fg, 1_500_000_000u64) == 1500u64
     st_fg.fg_scratch_trimmed = true
-    assert compute_next_poll_wait_ms(false, true, true, true, false, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == std.u64.MAX
-    assert compute_next_poll_wait_ms(false, true, true, true, true, false, 0u64, .None, .None, st_fg, 5_000_000_000u64) == 1000u64
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true }, 0u64, .None, .None, st_fg, 5_000_000_000u64) == std.u64.MAX
+    assert compute_next_poll_wait_ms(PollWaitFlags { is_visible: true, hud_clock_ticking: true }, 0u64, .None, .None, st_fg, 5_000_000_000u64) == 1000u64
 }
 
 test "show_startup_splash defaults to true and ToggleStartupSplash persists" {
@@ -555,24 +572,6 @@ test "CopyMcpAuthToken emits trimmed CopyText effect with toast" {
     }
     let m_empty = apply(Model { creds_mcp_token: "   " }, .CopyMcpAuthToken)
     assert m_empty.pending_effects.is_empty()
-}
-
-test "compute_multiclick_selection selects word tokens on double-click and full line on triple-click" {
-    let tok = "vein_mcp_0123abcd"
-    let tok_bytes: [u8] = tok
-    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 5u64, 1u32) is .None
-    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 5u64, 2u32) is .Some((0u32, 17u32))
-    assert compute_multiclick_selection(tok_bytes, 0u64, tok_bytes.len, 17u64, 2u32) is .Some((0u32, 17u32))
-
-    let url = "https://opencode.ai/inference"
-    let url_bytes: [u8] = url
-    assert compute_multiclick_selection(url_bytes, 0u64, url_bytes.len, 11u64, 2u32) is .Some((8u32, 16u32))
-    assert compute_multiclick_selection(url_bytes, 0u64, url_bytes.len, 11u64, 3u32) is .Some((0u32, 29u32))
-
-    let empty = ""
-    let empty_bytes: [u8] = empty
-    assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 2u32) is .None
-    assert compute_multiclick_selection(empty_bytes, 0u64, 0u64, 0u64, 3u32) is .None
 }
 
 test "TravelSelectedListing travels to hovered or cursor listing and toasts without results" {
@@ -694,4 +693,100 @@ test "scene bare d toggles popup_show_details while typing ignores it and Ctrl+D
     let m_ctrl2 = step_scene_key(mut w, m_ctrl, ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true })
     assert !m_ctrl2.popup_show_details
     assert m_ctrl2.pending_effects.len() == 1 && m_ctrl2.pending_effects[0] is .CloseApp
+}
+
+test "ui_scale_pct defaults to 100, clamps to 75..160, and SetUiScalePct emits ApplyUiScale" {
+    assert vein_platform.normalize_ui_scale_pct(0u32) == 100u32
+    assert vein_platform.normalize_ui_scale_pct(50u32) == 75u32
+    assert vein_platform.normalize_ui_scale_pct(130u32) == 130u32
+    assert vein_platform.normalize_ui_scale_pct(250u32) == 160u32
+    let def = vein_platform.AppSettings {}
+    assert def.ui_scale_pct == 100u32
+    let m = apply(Model {}, .SetUiScalePct(130u32))
+    assert m.settings.ui_scale_pct == 130u32
+    assert m.pending_effects.len() == 2
+    assert m.pending_effects[0] is .ApplyUiScale { pct: 130u32 }
+    assert m.pending_effects[1] is .SaveSettings
+}
+
+test "NumberInput handlers step, commit, cancel, and clamp numeric settings" {
+    let m = Model {}
+    m = apply(move m, .GamepadDeadzoneInput(.Step(1i64)))
+    assert m.num_inputs.gamepad_deadzone.is_editing()
+    m = apply(move m, .GamepadDeadzoneInput(.Cancel))
+    assert !m.num_inputs.gamepad_deadzone.is_editing()
+    assert m.settings.gamepad_deadzone > 0.27 && m.settings.gamepad_deadzone < 0.29
+
+    m = apply(move m, .GamepadDeadzoneInput(.Step(1i64)))
+    m = apply(move m, .GamepadDeadzoneInput(.Commit))
+    assert m.settings.gamepad_deadzone > 0.29 && m.settings.gamepad_deadzone < 0.31
+
+    m = apply(move m, .McpPortInput(.Text("99999")))
+    assert m.num_inputs.mcp_port.error() is .Some(.AboveMax)
+    m = apply(move m, .McpPortInput(.Commit))
+    assert m.settings.mcp_http_port == 47311u32
+    m = apply(move m, .McpPortInput(.Text("47400")))
+    m = apply(move m, .McpPortInput(.Commit))
+    assert m.settings.mcp_http_port == 47400u32
+    m = apply(move m, .McpPortInput(.Step(100000i64)))
+    m = apply(move m, .McpPortInput(.Commit))
+    assert m.settings.mcp_http_port == 65535u32
+
+    m = apply(move m, .Widget(.CharLevelInput(.Text("150"))))
+    assert m.widgets.char_level_input.error() is .Some(.AboveMax)
+    m = apply(move m, .Widget(.CharLevelInput(.Step(1000i64))))
+    m = apply(move m, .Widget(.CharLevelInput(.Commit)))
+    assert m.settings.char_level_override == 100u32
+}
+
+test "narrow mode, waystone profiles, favorites, currency filter, and Q20 toggle" {
+    let m = apply(Model {}, .SetResultsPosition("narrow"))
+    assert m.settings.results_position == "narrow"
+    let m = apply(m, .SetWaystoneProfile(1u8))
+    assert m.settings.waystone_profile == 1u8
+    let m = apply(m, .SetWaystoneRegex("rarity"))
+    assert m.settings.waystone_regex_2 == "rarity"
+    assert m.settings.active_waystone_regex() == "rarity"
+    let m = apply(m, .SetWaystoneProfile(0u8))
+    assert m.settings.active_waystone_regex() == ""
+    let m = apply(m, .SetWaystoneProfile(9u8))
+    assert m.settings.waystone_profile == 0u8
+
+    let m = apply(m, .ToggleSearchFavorite("Divine Orb"))
+    assert m.settings.search_favorites.len() == 1
+    assert m.favorites_rev == 1
+    let m = apply(m, .ToggleSearchFavoritesOnly)
+    assert m.item_search.favorites_only
+    let m = apply(m, .ToggleSearchFavorite("divine orb"))
+    assert m.settings.search_favorites.is_empty()
+    assert m.favorites_rev == 2
+
+    let item = vein_core.ParsedItem {
+        item_class: "Body Armours"
+        category: .Some(.BodyArmour)
+        rarity: .Some(.Rare)
+        quality: .Some(0u32)
+        armour: vein_core.ArmourStats { armour: .Some(100u32) }
+    }
+    let chk = vein_overlay.ActiveCheck {
+        item
+        raw_text: ""
+        league: "Standard"
+        copy_ms: 0u64
+        primary_currency: "exalted"
+        item_filters: vein_overlay.ItemFilterToggles.from_item(item, 0.9, "securable")
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let pm = apply(Model { screen: .Popup, phase: .Active { check: chk } }, .ToggleQ20Normalized)
+    if pm.phase is .Active { check: c1 } {
+        assert !c1.item_filters.q20_normalized
+    } else {
+        assert false
+    }
+    let pm2 = apply(pm, .CyclePriceCurrency)
+    if pm2.phase is .Active { check: c2 } {
+        assert c2.item_filters.price_currency == .Some("exalted")
+    } else {
+        assert false
+    }
 }

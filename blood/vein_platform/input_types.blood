@@ -43,18 +43,36 @@ pub struct CopyTiming {
     pub post_release_ms: u64 = 15
 }
 
+priv fn scan_held_ctrl(held_modifiers: [ModifierKey]) -> (bool, bool) {
+    let has_left = false
+    let has_right = false
+    for i in 0..held_modifiers.len() {
+        if held_modifiers[i] == .LeftCtrl { has_left = true }
+        if held_modifiers[i] == .RightCtrl { has_right = true }
+    }
+    (has_left, has_right)
+}
+
 /// Picks a `Control` key that avoids colliding with the user's held `Ctrl`.
 pub fn choose_copy_ctrl_key(held_modifiers: [ModifierKey]) -> ModifierKey {
-    let has_right = false
-    let has_left = false
-    for i in 0..held_modifiers.len() {
-        if held_modifiers[i] == .RightCtrl { has_right = true }
-        if held_modifiers[i] == .LeftCtrl { has_left = true }
-    }
+    let (has_left, has_right) = scan_held_ctrl(held_modifiers)
     if has_right && !has_left {
         .LeftCtrl
     } else {
         .RightCtrl
+    }
+}
+
+/// Picks the `Control` key matching the user's physically held `Ctrl` on Linux so multi-keyboard
+/// compositors (e.g. Hyprland `shareKeyFromAllKBs`) ref-count the key instead of sending a
+/// spurious opposite-`Ctrl` release (`WM_KEYUP(VK_CONTROL)`) into Wine/PoE 2. Defaults to
+/// `.LeftCtrl` when neither or both `Ctrl` keys are held.
+pub fn choose_linux_shared_ctrl_key(held_modifiers: [ModifierKey]) -> ModifierKey {
+    let (has_left, has_right) = scan_held_ctrl(held_modifiers)
+    if has_right && !has_left {
+        .RightCtrl
+    } else {
+        .LeftCtrl
     }
 }
 
@@ -115,11 +133,6 @@ pub fn build_advanced_copy_sequence_with_ctrl(held_modifiers: [ModifierKey], ctr
     actions
 }
 
-/// Builds a modifier-clean `Ctrl+Alt+C` sequence so PoE 2 copies advanced mod roll ranges.
-pub fn build_advanced_copy_sequence(held_modifiers: [ModifierKey], restore_modifiers: bool) -> Vec<KeyAction> {
-    build_advanced_copy_sequence_with_ctrl(held_modifiers, choose_copy_ctrl_key(held_modifiers), restore_modifiers)
-}
-
 /// Builds a modifier-clean `Ctrl+V` sequence using an explicit `ctrl` key.
 pub fn build_paste_sequence_with_ctrl(held_modifiers: [ModifierKey], ctrl: ModifierKey, restore_modifiers: bool) -> Vec<KeyAction> {
     let actions: Vec<KeyAction> = []
@@ -132,11 +145,6 @@ pub fn build_paste_sequence_with_ctrl(held_modifiers: [ModifierKey], ctrl: Modif
         restore_held(held_modifiers, mut actions)
     }
     actions
-}
-
-/// Builds a modifier-clean `Ctrl+V` sequence for pasting regex or chat text.
-pub fn build_paste_sequence(held_modifiers: [ModifierKey], restore_modifiers: bool) -> Vec<KeyAction> {
-    build_paste_sequence_with_ctrl(held_modifiers, choose_copy_ctrl_key(held_modifiers), restore_modifiers)
 }
 
 /// Builds a modifier-clean chat macro sequence using an explicit `ctrl` key.
@@ -154,11 +162,6 @@ pub fn build_chat_sequence_with_ctrl(held_modifiers: [ModifierKey], ctrl: Modifi
         actions.push(KeyAction { key: .Enter, pressed: false })
     }
     actions
-}
-
-/// Builds a modifier-clean chat macro sequence: `Enter`, `Ctrl+V`, and optionally `Enter`.
-pub fn build_chat_sequence(held_modifiers: [ModifierKey], submit: bool) -> Vec<KeyAction> {
-    build_chat_sequence_with_ctrl(held_modifiers, choose_copy_ctrl_key(held_modifiers), submit)
 }
 
 /// Builds arrow key actions for stash tab scrolling (`go_left = true` emits `Left`, else `Right`).

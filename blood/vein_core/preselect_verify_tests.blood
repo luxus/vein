@@ -132,7 +132,7 @@ priv fn kw_match(text: str, kws: Vec<str>) -> bool {
 test "preselect length, unresolved, covered, and None mode invariants" {
     verify.property(.{ name: "preselect_structural", seed: 101, trials: 350 }) { mut t =>
         let inp = gen_input(mut t)
-        let r_none = plan_preselect_with_rules(inp, .None, SmartRuleSet.default_rules().scoring)
+        let r_none = plan_preselect_with_rules(inp, .Off, SmartRuleSet.default_rules().scoring)
         let r_all = plan_preselect_with_rules(inp, .All, SmartRuleSet.default_rules().scoring)
         let r_smart = plan_preselect_with_rules(inp, .Smart, SmartRuleSet.default_rules().scoring)
         if r_none.selected.len() != inp.mods.len() || r_all.selected.len() != inp.mods.len() || r_smart.selected.len() != inp.mods.len() {

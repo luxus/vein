@@ -324,6 +324,8 @@ Nay, villain, a man never bleeds alone."
             return
         }
         assert wsi.modifiers.len() == 0 && wsi.unparsed.len() == 0
+        assert wsi.waystone.monster_rarity == .Some(45u32)
+        assert wsi.waystone.monster_effectiveness == .Some(22u32)
 
         let relic = "Item Class: Relics\nRarity: Unique\nTest Relic\nAmphora Relic\n--------\nItem Level: 80\n--------\nPlace this item onto the Relic Altar at the start of the Trial of the Sekhemas."
         let .Ok(ri) = parse_item(relic, db) else {

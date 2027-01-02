@@ -145,6 +145,9 @@ priv fn merge_row_into(mut merged: ModFilterRow, row: ModFilterRow, tolerance: f
     merged.filter_chase = merged.filter_chase || row.filter_chase
     merged.hidden = merged.hidden && row.hidden
     merged.match_exact_origin = merged.match_exact_origin || row.match_exact_origin
+    if merged.covering_pseudo_id.is_none() && row.covering_pseudo_id is .Some(pid) {
+        merged.covering_pseudo_id = .Some(pid.clone())
+    }
     if row.origin is .Fractured {
         merged.origin = .Fractured
         if row.stat_id is .Some(fid) {

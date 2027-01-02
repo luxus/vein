@@ -252,3 +252,37 @@ test "hot scanners, waystone classifier, rate-limit fast paths, and telemetry ti
     tel.current_zone_kind = .WaystoneMap
     assert zero_alloc_telemetry_tick(mut tel)
 }
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_norm_sing_lookup(
+    db: StatDatabase,
+    mut norm_buf: std.bytes.Bytes,
+    mut sing_buf: std.bytes.Bytes,
+) -> bool {
+    normalize_template_into("  +#%  Increased  Fire  Resistances  ", mut norm_buf)
+    let changed = singularize_template_into(norm_buf.view_of(), mut sing_buf)
+    let hit = db.by_template.lookup_bytes(norm_buf.view_of()).is_some()
+        || db.by_singular.lookup_bytes(sing_buf.view_of()).is_some()
+    changed && hit
+}
+
+test "template normalize, singularize, and StatDatabase lookup_bytes allocate zero bytes" {
+    let sample = "{\"result\":[{\"id\":\"explicit\",\"entries\":[{\"id\":\"explicit.stat_3372524247\",\"text\":\"#% increased Fire Resistance\",\"type\":\"explicit\"}]}]}"
+    let .Some(db) = load_stat_database(sample, "") else {
+        assert false
+        return
+    }
+    let norm_buf = std.bytes.Bytes.with_capacity(128)
+    let sing_buf = std.bytes.Bytes.with_capacity(128)
+    assert zero_alloc_norm_sing_lookup(db, mut norm_buf, mut sing_buf)
+    normalize_template_into("-+#%  TO  Life", mut norm_buf)
+    assert std.text.from_utf8_lossy(norm_buf.view_of()) == "#% to life"
+    normalize_template_into("+-#%  TO  Life", mut norm_buf)
+    assert std.text.from_utf8_lossy(norm_buf.view_of()) == "#% to life"
+    normalize_template_into("++#%  TO  Life", mut norm_buf)
+    assert std.text.from_utf8_lossy(norm_buf.view_of()) == "#% to life"
+    normalize_template_into("x+-#%  TO  Life", mut norm_buf)
+    assert std.text.from_utf8_lossy(norm_buf.view_of()) == "x+#% to life"
+    normalize_template_into("x++#%  TO  Life", mut norm_buf)
+    assert std.text.from_utf8_lossy(norm_buf.view_of()) == "x+#% to life"
+}

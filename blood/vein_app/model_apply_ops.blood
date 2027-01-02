@@ -53,6 +53,35 @@ priv fn apply_download_update_now(mut model: Model) {
     model.pending_effects.push(.DownloadUpdate { version: v, asset, notes_url: notes })
 }
 
+priv fn toggle_search_favorite(mut model: Model, name: str) {
+    let trimmed = name.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let next_favs: Vec<str> = []
+    let removed = false
+    for fi in 0..model.settings.search_favorites.len() {
+        let cur = model.settings.search_favorites[fi]
+        if cur.eq_ignore_ascii_case(trimmed) {
+            removed = true
+        } else {
+            next_favs.push(cur.clone())
+        }
+    }
+    if removed {
+        model.settings.search_favorites = next_favs
+        model.toast = "Removed favorite"
+    } else if model.settings.search_favorites.len() < vein_platform.MAX_SEARCH_FAVORITES {
+        model.settings.search_favorites.push(trimmed.clone())
+        model.toast = "Pinned favorite"
+    } else {
+        model.toast = "Favorites limit reached (64)"
+    }
+    model.favorites_rev += 1
+    model.search_row_cursor = 0
+    model.pending_effects.push(.SaveSettings)
+}
+
 priv fn apply_search_screen_msg(mut model: Model, move msg: Msg) {
     match move msg {
         .SetSearchQuery(text) => {
@@ -62,6 +91,25 @@ priv fn apply_search_screen_msg(mut model: Model, move msg: Msg) {
         }
         .SetSearchCategory(index) => {
             model.item_search.category_index = index
+            model.search_row_cursor = 0
+            model.pending_scroll_follow = .Some(.SearchRow(0))
+        }
+        .ToggleSearchSort(col) => {
+            if model.item_search.sort_col == col {
+                model.item_search.sort_dir = match model.item_search.sort_dir {
+                    .Desc => .Asc
+                    .Asc => .Desc
+                }
+            } else {
+                model.item_search.sort_col = col
+                model.item_search.sort_dir = .Desc
+            }
+            model.search_row_cursor = 0
+            model.pending_scroll_follow = .Some(.SearchRow(0))
+        }
+        .ToggleSearchFavorite(name) => toggle_search_favorite(mut model, name)
+        .ToggleSearchFavoritesOnly => {
+            model.item_search.favorites_only = !model.item_search.favorites_only
             model.search_row_cursor = 0
             model.pending_scroll_follow = .Some(.SearchRow(0))
         }
@@ -142,6 +190,30 @@ priv fn apply_loot_and_update_msg(mut model: Model, move msg: Msg) {
     }
 }
 
+/// `NumberInput.Spec` for gamepad stick deadzone (`0.05..=0.80`, step `0.02`, 2 decimals).
+pub fn gamepad_deadzone_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec { min: .Some(0.05), max: .Some(0.80), step: 0.02, decimals: 2u8 }
+}
+
+/// `NumberInput.Spec` for MCP HTTP server port (`1024..=65535`, step `1`, integer).
+pub fn mcp_port_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec { min: .Some(1024.0), max: .Some(65535.0), step: 1.0, decimals: 0u8 }
+}
+
+priv fn apply_mcp_port_change(mut model: Model, port: u32, move tok_opt: Option<str>) {
+    model.settings.mcp_http_port = port
+    model.mcp_port_draft = "$port"
+    model.mcp_error = ""
+    model.pending_effects.push(.ReconfigureMcp {
+        enabled: model.settings.mcp_http_enabled
+        bind: model.settings.mcp_http_bind.clone()
+        port: port.to_u16()
+        auth_token: tok_opt
+    })
+    model.toast = "MCP port set to $port"
+    model.pending_effects.push(.SaveSettings)
+}
+
 priv fn apply_mcp_msg(mut model: Model, move msg: Msg) {
     let tok_opt = vein_platform.opt_non_empty(model.creds_mcp_token)
     match move msg {
@@ -183,20 +255,19 @@ priv fn apply_mcp_msg(mut model: Model, move msg: Msg) {
             model.pending_effects.push(.SaveSettings)
         }
         .SetMcpPortDraft(text) => model.mcp_port_draft = text
+        .McpPortInput(ev) => {
+            let ch = ui.kit.NumberInput.apply(mut model.num_inputs.mcp_port, move ev, model.settings.mcp_http_port.to_f64(), mcp_port_spec())
+            if ch is .Commit { after, .. } {
+                let port = vein_platform.normalize_mcp_http_port(after.to_u32())
+                apply_mcp_port_change(mut model, port, move tok_opt)
+            } else {
+                model.mcp_port_draft = model.num_inputs.mcp_port.text(model.settings.mcp_http_port.to_f64(), mcp_port_spec())
+            }
+        }
         .SaveMcpHttpPort => {
             let parsed = (try std.num.parse_u64(model.mcp_port_draft.trim())).ok() ?? 47311u64
             let port = vein_platform.normalize_mcp_http_port(parsed.to_u32())
-            model.settings.mcp_http_port = port
-            model.mcp_port_draft = "$port"
-            model.mcp_error = ""
-            model.pending_effects.push(.ReconfigureMcp {
-                enabled: model.settings.mcp_http_enabled
-                bind: model.settings.mcp_http_bind.clone()
-                port: port.to_u16()
-                auth_token: tok_opt
-            })
-            model.toast = "MCP port set to $port"
-            model.pending_effects.push(.SaveSettings)
+            apply_mcp_port_change(mut model, port, move tok_opt)
         }
         .SetCredsMcpToken(text) => {
             model.creds_mcp_token = text
@@ -319,6 +390,7 @@ priv fn apply_secondary(move model: Model, move msg: Msg) -> Model {
         .ToggleMcpHttp(on) => apply_mcp_msg(mut model, .ToggleMcpHttp(on))
         .SetMcpHttpBind(raw) => apply_mcp_msg(mut model, .SetMcpHttpBind(raw))
         .SetMcpPortDraft(text) => apply_mcp_msg(mut model, .SetMcpPortDraft(text))
+        .McpPortInput(ev) => apply_mcp_msg(mut model, .McpPortInput(move ev))
         .SaveMcpHttpPort => apply_mcp_msg(mut model, .SaveMcpHttpPort)
         .SetCredsMcpToken(text) => apply_mcp_msg(mut model, .SetCredsMcpToken(text))
         .ToggleShowMcpToken => apply_mcp_msg(mut model, .ToggleShowMcpToken)
@@ -373,6 +445,12 @@ priv fn apply_secondary(move model: Model, move msg: Msg) -> Model {
             model.pending_effects.push(.SaveSettings)
         }
         .ToggleReducedMotion(on) => apply_reduced_motion_toggle(mut model, on)
+        .SetUiScalePct(pct) => {
+            let norm = vein_platform.normalize_ui_scale_pct(pct)
+            model.settings.ui_scale_pct = norm
+            model.pending_effects.push(.ApplyUiScale { pct: norm })
+            model.pending_effects.push(.SaveSettings)
+        }
         .SetUpdateMode(mode) => {
             let norm = vein_platform.normalize_update_mode(mode)
             model.settings.update_mode = norm.clone()

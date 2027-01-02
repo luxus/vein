@@ -258,6 +258,38 @@ priv fn render_advisor_ready_card(
             }
         }
     }
+    let explain = vein_overlay.build_jev_explain_summary(check, triage, model.economy_snapshot)
+    render_advisor_explain_row(explain, p, mut v)
+}
+
+priv fn render_advisor_explain_row(
+    explain: vein_overlay.JevExplainSummary,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let has_any = !explain.value_band.is_empty()
+        || !explain.synergy_label.is_empty()
+        || !explain.drivers_pos.is_empty()
+        || !explain.drivers_neg.is_empty()
+    if !has_any {
+        return
+    }
+    v.row("adv_explain_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        if !explain.value_band.is_empty() {
+            status_pill(mut v, "ax_band", explain.value_band, .Accent, p)
+        }
+        if !explain.synergy_label.is_empty() {
+            let syn_tone: Tone = if explain.synergy_label == "Synergy High" { .Success } else if explain.synergy_label == "Synergy Mid" { .Muted } else { .Warning }
+            status_pill(mut v, "ax_syn", explain.synergy_label, syn_tone, p)
+        }
+        for i in 0..explain.drivers_pos.len() {
+            status_pill(mut v, "ax_p$i", "+ ${explain.drivers_pos[i]}", .Success, p)
+        }
+        for i in 0..explain.drivers_neg.len() {
+            status_pill(mut v, "ax_n$i", "− ${explain.drivers_neg[i]}", .Muted, p)
+        }
+        v.spacer("ax_sp", .Fill, .Fixed { pt: 1.0 })
+    }
 }
 
 priv fn render_advisor_status_row(

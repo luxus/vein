@@ -206,7 +206,7 @@ priv fn open_overlay_window(
             bottom: .Some(0)
             left: .Some(0)
             exclusive_zone: -1
-            keyboard: .Exclusive
+            keyboard: .None
         }
         return ui.Window.open_layer(canvas_w, canvas_h, "vein", ui.tokens.Theme.Dark, mode, opts)
     }
@@ -490,19 +490,22 @@ priv fn ensure_ui_assets_loaded(
 }
 
 priv fn step_visible_scene(
-    is_visible: bool,
-    pending_snapshot_suspend: bool,
+    sf: SceneStepFlags,
     state: AppState,
     handle: u64,
     mut sh: ui.Window,
     mut scene: ui.Scene<Msg>,
 ) -> ui.engine.FrameKind needs { ui.WindowHost } {
-    if !is_visible && !pending_snapshot_suspend {
+    if !sf.is_visible && !sf.pending_snapshot_suspend {
         return ui.engine.FrameKind.Idle {}
     }
     let kind = scene.step_host_with(state, mut sh, draw_live)
     if std.hot.try_box_take<Model>(handle) is .Some(m) {
         let need_restep = apply_pending_field_focus(mut m, mut scene)
+        if m.widgets.pending_notes_delta is .Some(delta) && m.widgets.notes_doc is .Some(doc) {
+            scene.reconcile_document(doc, delta)
+            m.widgets.pending_notes_delta = .None
+        }
         let _ = std.hot.try_box_put<Model>(handle, m)
         if need_restep {
             scene.invalidate()
@@ -546,7 +549,7 @@ priv fn poll_system_tray_actions(
     mut last_tray_league: str,
     mut last_tray_zone: Option<str>,
 ) -> (bool, bool) needs {
-    ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
+    std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
 } {
     let changed = false
     let quit = false
@@ -555,7 +558,7 @@ priv fn poll_system_tray_actions(
             .None => break
             .Some(.Activate) | .Some(.ToggleOverlay) => {
                 changed = true
-                if dispatch_trigger_command(.ToggleOverlay, [], mut cur, cmd_tx, bg_tx, mut sh, mut rt) {
+                if dispatch_trigger_command(.ToggleOverlay, [], .None, mut cur, cmd_tx, bg_tx, mut sh, mut rt) {
                     quit = true
                 }
             }
@@ -608,7 +611,7 @@ priv fn poll_linux_wheel_deltas(
     mut sh: ui.Window,
     mut rt: LoopRuntime,
 ) needs {
-    ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
+    std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative
 } {
     let deltas = wl.poll_deltas()
     if deltas.is_empty() || !cur.settings.stash_scroll_enabled || !ctrl_held_now {
@@ -629,7 +632,7 @@ priv fn poll_linux_wheel_deltas(
         let d = deltas[di]
         if d != 0 {
             let cmd: vein_platform.TriggerCommand = if d > 0 { .StashScrollLeft } else { .StashScrollRight }
-            let _ = dispatch_trigger_command(cmd, [], mut cur, cmd_tx, bg_tx, mut sh, mut rt)
+            let _ = dispatch_trigger_command(cmd, [], hypr_client, mut cur, cmd_tx, bg_tx, mut sh, mut rt)
         }
     }
 }
@@ -653,9 +656,7 @@ priv fn apply_overlay_resize(
         cur.card_w = want_w
         cur.card_h = want_h
         if cur.screen is .Popup {
-            let pos = vein_platform.normalize_results_position(cur.settings.results_position)
-            let next_x = if pos == "left" { cur.card_x - (want_w - old_w) } else { cur.card_x }
-            let (cx, cy) = clamp_card_origin(next_x, cur.card_y, want_w, want_h, cur.canvas_w, cur.canvas_h)
+            let (cx, cy) = resize_canvas_card_origin(cur.card_x, cur.card_y, old_w, want_w, want_h, cur.canvas_w, cur.canvas_h, cur.settings.results_position, cur.item_anchor_pos)
             cur.card_x = cx
             cur.card_y = cy
         } else {

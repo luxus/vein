@@ -86,10 +86,10 @@ priv fn parse_slot_overrides_array(cur: std.json.Cursor, mut db: CraftToolsDb) {
 }
 
 /// Loads official RePoE crafting tool descriptions and base slot overrides from `craft_tools.json`.
-pub fn load_craft_tools_json(data: [u8]) -> Result<CraftToolsDb, str> {
+pub fn load_craft_tools_json(data: [u8]) -> Result<CraftToolsDb, DataLoadError> {
     let root = std.json.Cursor.new(data)
     if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("craft_tools.json: expected JSON object")
+        return .Err(DataLoadError { message: "craft_tools.json: expected JSON object" })
     }
     let db = CraftToolsDb {}
     let it = root

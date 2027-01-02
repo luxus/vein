@@ -258,14 +258,21 @@ priv fn apply_prop_clamping_rules(
     }
 }
 
+@derive(Copy)
+priv struct PostFilterFlags {
+    is_ee2: bool
+    use_exact: bool
+}
+
 priv fn apply_post_item_filter_rules(
     item: vein_core.ParsedItem,
     cat: vein_core.ItemCat,
     fcfg: vein_core.Ee2ItemFilterRules,
-    is_ee2: bool,
-    use_exact: bool,
+    pf: PostFilterFlags,
     mut base: ItemFilterToggles,
 ) {
+    let is_ee2 = pf.is_ee2
+    let use_exact = pf.use_exact
     if item.augment_sockets is .Some(socks) && socks > 0 {
         if socks > vein_core.normal_augment_sockets(cat, item.name) || item.flags.corrupted {
             base.rune_sockets.mode = .Include
@@ -326,6 +333,6 @@ pub fn ItemFilterToggles.from_item_with_rules(
     }
     apply_ilvl_and_req_lvl(item, cat, rules, mut base)
     apply_quality_filter(item, cat, fcfg, mut base)
-    apply_post_item_filter_rules(item, cat, fcfg, is_ee2, use_exact, mut base)
+    apply_post_item_filter_rules(item, cat, fcfg, PostFilterFlags { is_ee2, use_exact }, mut base)
     base
 }

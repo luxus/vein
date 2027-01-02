@@ -20,6 +20,7 @@ Package {
             "vein_platform_ei_close",
             "vein_platform_set_wayland_display_override",
             "vein_platform_evdev_count_keyboards",
+            "vein_platform_evdev_held_modifiers",
             "vein_platform_evdev_open_all",
             "vein_platform_evdev_poll",
             "vein_platform_evdev_close_all",

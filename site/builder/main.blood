@@ -1,96 +1,109 @@
 /// Static site builder for vein.luxus.ai using `anomalyco/blood-web`.
-/// Tier 0 `/404.html` (0 B JS/WASM), Tier 2 `/` (strict CSP, BLAKE3-hashed assets, SSR-resumed islands).
+/// Tier 0 `/404.html` (0 B JS/WASM), Tier 2 `/` (BLAKE3-hashed assets, SSR-hydrated islands).
 namespace vein_site_builder
 
-priv fn base_head(title: str, desc: str, canonical: str, css_url: str) -> web.Head {
-    let h = web.Head.new(title)
-    h.description = desc.clone()
-    h.canonical = canonical.clone()
-    h.theme_color = "#090608"
-    h.links.push(web.LinkTag { rel: "icon", href: "/vein-logo.png", type_attr: "image/png" })
-    h.links.push(web.LinkTag { rel: "preconnect", href: "https://fonts.googleapis.com" })
-    h.links.push(web.LinkTag { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: true })
-    h.stylesheet("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@600;700&display=swap")
-    h.stylesheet(css_url)
-    h.og = web.OgMeta {
-        kind: "website",
-        site_name: "Vein",
-        title: title.clone(),
-        description: desc.clone(),
-        url: canonical.clone(),
-        image: "https://vein.luxus.ai/vein-trailer-poster.jpg",
-        image_alt: "Vein — Native Path of Exile 2 Price Checker",
-    }
-    h.twitter = web.TwitterMeta {
-        card: "summary_large_image",
-        title: title.clone(),
-        description: desc.clone(),
-    }
-    h.strict_csp = true
-    h.view_transitions = false
-    h
+priv struct HomeAssets {
+    css_url: str
+    page_wasm_url: str
+    web_wasm_url: str
+    ui_wasm_url: str
+    econ_json_url: str
+    stats_json_url: str
+    aliases_json_url: str
+    lb_json_url: str
+    fx_js_url: str
+    pg_js_url: str
+    canonical: str
 }
 
-priv fn home_page(
-    css_url: str,
-    page_wasm_url: str,
-    web_wasm_url: str,
-    ui_wasm_url: str,
-    econ_json_url: str,
-    stats_json_url: str,
-    aliases_json_url: str,
-    lb_json_url: str,
-    fx_js_url: str,
-    pg_js_url: str,
-    canonical: str,
-) -> web.Document {
-    let v = web.View.new<web.NoMsg>()
-    draw_topbar(page_wasm_url.clone(), mut v)
-    v.main_el { v =>
-        v.id("top")
-        draw_hero(page_wasm_url.clone(), web_wasm_url, mut v)
-        draw_trailer(mut v)
-        draw_demo(ui_wasm_url, econ_json_url, stats_json_url, aliases_json_url, lb_json_url, mut v)
-        draw_features(mut v)
-        draw_install(page_wasm_url, mut v)
-    }
-    draw_footer(mut v)
-    let h = base_head(
-        "Vein — Native Path of Exile 2 Price Checker",
-        "Fast native Path of Exile 2 price checker for Linux (Hyprland/Wayland) and Windows. Built with the Blood programming language, native GPU rendering, and an interactive WebAssembly demo.",
-        canonical,
-        css_url,
+priv fn base_head_tags(extra_scripts: [str]) -> Vec<web.Head.Tag> {
+    let tags: Vec<web.Head.Tag> = []
+    let p1 = web.Head.Tag.link("preconnect", "https://fonts.googleapis.com")
+    tags.push(p1)
+    let p2 = web.Head.Tag.link("preconnect", "https://fonts.gstatic.com")
+    tags.push(web.Head.Tag.attr(move p2, "crossorigin", ""))
+    let fonts = web.Head.Tag.link(
+        "stylesheet",
+        "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@600;700&display=swap",
     )
-    h.module_script(fx_js_url)
-    h.module_script(pg_js_url)
-    web.Document.from_view(move h, v)
+    tags.push(fonts)
+    for i in 0..extra_scripts.len() {
+        tags.push(web.Head.Tag {
+            kind: "script"
+            attrs: [("type", "module"), ("src", extra_scripts[i].clone())]
+        })
+    }
+    tags
+}
+
+priv fn add_home_page(mut site: web.build.Site, move a: HomeAssets) {
+    let HomeAssets { css_url, page_wasm_url, web_wasm_url, ui_wasm_url, econ_json_url, stats_json_url, aliases_json_url, lb_json_url, fx_js_url, pg_js_url, canonical } = a
+    let scripts: [str; 2] = [move fx_js_url, move pg_js_url]
+    let head = web.Head {
+        title: "Vein — Native Path of Exile 2 Price Checker"
+        description: "Fast native Path of Exile 2 price checker for Linux (Hyprland/Wayland) and Windows. Built with the Blood programming language, native GPU rendering, and an interactive WebAssembly demo."
+        canonical: canonical
+        icons: web.Icons { png32: "/vein-logo.png" }
+        color_scheme: "dark"
+        theme_color: "#090608"
+        styles: [move css_url]
+        preload: page_wasm_url.clone()
+        social: web.Social {
+            card: .LargeImage
+            site_name: "Vein"
+            image: "https://vein.luxus.ai/vein-trailer-poster.jpg"
+            image_alt: "Vein — Native Path of Exile 2 Price Checker"
+        }
+        more: base_head_tags(scripts)
+    }
+    let demo_urls = DemoUrls {
+        ui_wasm: move ui_wasm_url
+        econ_json: move econ_json_url
+        stats_json: move stats_json_url
+        aliases_json: move aliases_json_url
+        lb_json: move lb_json_url
+    }
+    site.add_page("/", head) { v =>
+        draw_topbar(page_wasm_url.clone(), mut v)
+        v.main(id: "top") { v =>
+            draw_hero(page_wasm_url.clone(), web_wasm_url, mut v)
+            draw_trailer(mut v)
+            draw_demo(demo_urls, mut v)
+            draw_features(mut v)
+            draw_install(page_wasm_url, mut v)
+        }
+        draw_footer(mut v)
+    }
 }
 
 priv fn not_found_css() -> str {
     "*{box-sizing:border-box}body{margin:0;background:#090608;color:#f3ebec;font-family:Inter,system-ui,sans-serif}.nf{min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}.nf-code{font-family:\"Space Grotesk\",sans-serif;font-size:clamp(72px,14vw,148px);line-height:.9;color:#e81c30;margin:0}.nf h1{font-size:20px;font-weight:600;margin:0}.nf p{margin:0;color:#9d8d91}.nf a{color:#ff8a96;text-decoration:none;border-bottom:1px solid #5c1922;padding-bottom:2px}.nf a:hover{color:#fff;border-color:#e81c30}"
 }
 
-priv fn not_found_page() -> web.Document {
-    let v = web.View.new<web.NoMsg>()
-    v.div { v =>
-        v.class("nf")
-        v.p { v =>
-            v.class("nf-code")
-            v.text("404")
-        }
-        v.h1 { v => v.text("That page does not exist.") }
-        v.p { v => v.text("The blood ran dry. Head back to Vein.") }
-        v.a("/") { v => v.text("Back home") }
+priv fn add_not_found_page(mut site: web.build.Site) {
+    let more: Vec<web.Head.Tag> = []
+    more.push(web.Head.Tag {
+        kind: "style"
+        attrs: []
+        body: not_found_css()
+    })
+    let head = web.Head {
+        title: "Not found — Vein"
+        description: "Page not found."
+        icons: web.Icons { png32: "/vein-logo.png" }
+        color_scheme: "dark"
+        theme_color: "#090608"
+        noindex: true
+        more: move more
     }
-    let h = web.Head.new("Not found — Vein")
-    h.description = "Page not found."
-    h.robots = "noindex"
-    h.strict_csp = true
-    h.view_transitions = false
-    h.style(not_found_css())
-    let d = web.Document.from_view(move h, v)
-    d.in_sitemap = false
-    d
+    site.add_page("/404.html", head) { v =>
+        v.div(class: "nf") { v =>
+            v.cls_text("p", "nf-code", "404")
+            v.h1 { v => v.text("That page does not exist.") }
+            v.p { v => v.text("The blood ran dry. Head back to Vein.") }
+            v.link("/") { v => v.text("Back home") }
+        }
+    }
 }
 
 priv fn require_file(path: str, hint: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -106,21 +119,23 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     let args = std.os.args()
     let out_dir = if args.len() > 0u64 { args[0].clone() } else { "dist/assets" }
 
-    let ok_dom = require_file(".blood-web/js/blood-dom.min.js", "run bash site/build.sh")?
+    let ok_tap = require_file(".blood-web/js/blood-tap.min.js", "run bash site/build.sh")?
+    let ok_boot = require_file(".blood-web/js/blood-boot-prod.min.js", "run bash site/build.sh")?
     let ok_page = require_file("target/page.wasm", "build vein_site_app to target/page.wasm")?
     let ok_web = require_file("public/vein-web.wasm", "run bash site/wasm/build.sh")?
     let ok_ui = require_file("public/vein-ui.wasm", "run bash site/wasm/build.sh")?
     let ok_css = require_file("src/styles.css", "run from site/")?
     let ok_fx = require_file("src/bridge/vein-fx.js", "missing ES module bridge")?
     let ok_pg = require_file("src/bridge/vein-playground.js", "missing ES module bridge")?
-    if !ok_dom || !ok_page || !ok_web || !ok_ui || !ok_css || !ok_fx || !ok_pg {
+    if !ok_tap || !ok_boot || !ok_page || !ok_web || !ok_ui || !ok_css || !ok_fx || !ok_pg {
         return false
     }
 
-    let site = web_build.Site.new(out_dir)
+    let site = web.build.Site.new(out_dir)
     site.origin = "https://vein.luxus.ai"
     site.public_dir = "public"
-    site.runtime_file = ".blood-web/js/blood-dom.min.js"
+    site.tap_file = ".blood-web/js/blood-tap.min.js"
+    site.runtime_file = ".blood-web/js/blood-boot-prod.min.js"
     site.emit_cf_headers = false
     site.emit_manifest = false
 
@@ -142,23 +157,24 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     site.add_raw_file("ui-web/trap.js", "src/ui-web/trap.js")?
     site.add_raw_file("ui-web/window.js", "src/ui-web/window.js")?
 
-    site.add_page(
-        "/",
-        home_page(
-            css_url,
-            page_wasm_url,
-            web_wasm_url,
-            ui_wasm_url,
-            econ_json_url,
-            stats_json_url,
-            aliases_json_url,
-            lb_json_url,
-            fx_js_url,
-            pg_js_url,
-            site.canonical("/"),
-        ),
+    let canonical = site.canonical("/")
+    add_home_page(
+        mut site,
+        move HomeAssets {
+            css_url
+            page_wasm_url
+            web_wasm_url
+            ui_wasm_url
+            econ_json_url
+            stats_json_url
+            aliases_json_url
+            lb_json_url
+            fx_js_url
+            pg_js_url
+            canonical
+        },
     )
-    site.add_page("/404.html", not_found_page())
+    add_not_found_page(mut site)
 
     let rep = site.build()?
     std.sys.Stdio.write_out(rep.format_table())?

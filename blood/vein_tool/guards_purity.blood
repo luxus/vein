@@ -98,25 +98,40 @@ priv fn match_char_literal_end(raw: [u8], pos: u64) -> Option<u64> {
 priv fn skip_line_comment(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
     let pos = i
     while pos < raw.len() && raw[pos] != '\n' {
-        out.push_byte(' ')
         pos += 1
+    }
+    if pos > i {
+        out.resize(out.len() + (pos - i), ' ')
     }
     pos
 }
 
+priv fn push_blank_run(mut out: std.bytes.Bytes, count: u64) {
+    if count > 0 {
+        out.resize(out.len() + count, ' ')
+    }
+}
+
 priv fn skip_block_comment(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
-    out.push_byte(' ')
-    out.push_byte(' ')
+    out.push_bytes("  ")
     let pos = i + 2
+    let blank_run: u64 = 0
     while pos < raw.len() {
-        if raw[pos] == '*' && pos + 1 < raw.len() && raw[pos + 1] == '/' {
-            out.push_byte(' ')
-            out.push_byte(' ')
+        let ch = raw[pos]
+        if ch == '*' && pos + 1 < raw.len() && raw[pos + 1] == '/' {
+            push_blank_run(mut out, blank_run + 2)
             return pos + 2
         }
-        push_blank_or_nl(mut out, raw[pos])
+        if ch == '\n' {
+            push_blank_run(mut out, blank_run)
+            blank_run = 0
+            out.push_byte('\n')
+        } else {
+            blank_run += 1
+        }
         pos += 1
     }
+    push_blank_run(mut out, blank_run)
     pos
 }
 
@@ -130,16 +145,25 @@ priv fn has_closing_hashes(raw: [u8], quote_pos: u64, hashes: u64) -> bool {
 
 priv fn skip_raw_string(raw: [u8], i: u64, hashes: u64, mut out: std.bytes.Bytes) -> u64 {
     let open_len = 2 + hashes
-    for _k in 0..open_len { out.push_byte(' ') }
+    push_blank_run(mut out, open_len)
     let pos = i + open_len
+    let blank_run: u64 = 0
     while pos < raw.len() {
-        if raw[pos] == '"' && has_closing_hashes(raw, pos, hashes) {
-            for _k in 0..(1 + hashes) { out.push_byte(' ') }
+        let ch = raw[pos]
+        if ch == '"' && has_closing_hashes(raw, pos, hashes) {
+            push_blank_run(mut out, blank_run + 1 + hashes)
             return pos + 1 + hashes
         }
-        push_blank_or_nl(mut out, raw[pos])
+        if ch == '\n' {
+            push_blank_run(mut out, blank_run)
+            blank_run = 0
+            out.push_byte('\n')
+        } else {
+            blank_run += 1
+        }
         pos += 1
     }
+    push_blank_run(mut out, blank_run)
     pos
 }
 
@@ -238,26 +262,122 @@ priv fn step_string_mode(
     i + 1
 }
 
-/// Strips Blood comments (`//`, `/* */`), string literals (`"..."`, `"""..."""`,
-/// raw `r"..."`/`r#"..."#`), and char literals (`'...'`) while preserving exact
-/// line breaks and keeping code inside `${...}` string interpolations visible.
-pub fn strip_blood_source(text: str) -> str {
-    let raw: [u8] = text
-    let out = std.bytes.Bytes.with_capacity(raw.len())
+priv fn is_code_trigger(ch: u8) -> bool {
+    ch == '/' || ch == '"' || ch == '\'' || ch == 'r' || ch == '{' || ch == '}'
+}
+
+priv fn scan_code_run(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
+    let pos = i
+    while pos < raw.len() && !is_code_trigger(raw[pos]) {
+        pos += 1
+    }
+    if pos > i {
+        out.push_bytes(raw[i..pos])
+    }
+    pos
+}
+
+priv fn scan_string_run(raw: [u8], i: u64, mut out: std.bytes.Bytes) -> u64 {
+    let pos = i
+    let blank_run: u64 = 0
+    while pos < raw.len() {
+        let ch = raw[pos]
+        if ch == '\\' || ch == '$' || ch == '"' {
+            break
+        }
+        if ch == '\n' {
+            push_blank_run(mut out, blank_run)
+            blank_run = 0
+            out.push_byte('\n')
+        } else {
+            blank_run += 1
+        }
+        pos += 1
+    }
+    push_blank_run(mut out, blank_run)
+    pos
+}
+
+/// Strips Blood comments/strings/chars into a reused `Bytes` buffer with exact line breaks preserved.
+pub fn strip_blood_source_into(raw: [u8], mut out: std.bytes.Bytes) {
+    out.clear()
+    out.reserve(raw.len())
     let frames: Vec<InterpFrame> = []
     let mode: u8 = 0
     let i: u64 = 0
     while i < raw.len() {
-        i = if mode == 0 {
-            step_code_mode(raw, i, mut out, mut frames, mut mode)
+        if mode == 0 {
+            let next_i = scan_code_run(raw, i, mut out)
+            if next_i >= raw.len() { break }
+            i = step_code_mode(raw, next_i, mut out, mut frames, mut mode)
         } else {
-            step_string_mode(raw, i, mut out, mut frames, mut mode)
+            let next_i = scan_string_run(raw, i, mut out)
+            if next_i >= raw.len() { break }
+            i = step_string_mode(raw, next_i, mut out, mut frames, mut mode)
         }
     }
-    (try out.to_str()).ok() ?? ""
 }
 
-priv fn is_view_event_loop_file(name: str) -> bool {
+pub fn bytes_contains_slice(hay: [u8], needle: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen == 0 { return true }
+    if nlen > hay.len() { return false }
+    let first = needle[0]
+    let limit = hay.len() - nlen + 1
+    let i: u64 = 0
+    while i < limit {
+        if hay[i] == first {
+            let ok = for j in 1..nlen {
+                if hay[i + j] != needle[j] { break false }
+            } else {
+                true
+            }
+            if ok { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn count_lines_before(buf: [u8], pos: u64) -> u64 {
+    let line: u64 = 1
+    for i in 0..pos {
+        if buf[i] == '\n' { line += 1 }
+    }
+    line
+}
+
+priv fn find_needle_in_stripped(stripped: [u8], needle: str, mut line_out: Vec<u64>) {
+    line_out.clear()
+    let nb: [u8] = needle
+    let nlen = nb.len()
+    if nlen == 0 || nlen > stripped.len() { return }
+    let first = nb[0]
+    let limit = stripped.len() - nlen + 1
+    let i: u64 = 0
+    let last_line: u64 = 0
+    while i < limit {
+        if stripped[i] == first {
+            let ok = for j in 1..nlen {
+                if stripped[i + j] != nb[j] { break false }
+            } else {
+                true
+            }
+            if ok {
+                let lineno = count_lines_before(stripped, i)
+                if lineno != last_line {
+                    line_out.push(lineno)
+                    last_line = lineno
+                }
+                i += nlen
+                continue
+            }
+        }
+        i += 1
+    }
+}
+
+pub fn is_view_event_loop_file(name: str) -> bool {
     if name.ends_with("_tests.blood") {
         return false
     }
@@ -270,143 +390,68 @@ priv fn is_view_event_loop_file(name: str) -> bool {
         || name == "scroll_follow.blood"
 }
 
-pub fn find_view_blocking_in_text(rel: str, text: str) -> Vec<str> {
-    let errors: Vec<str> = []
-    let stripped = strip_blood_source(text)
-    let lines = stripped.lines()
-    for idx in 0..lines.len() {
-        let code = lines[idx]
-        for n in 0..VIEW_BLOCKING_NEEDLES.len() {
-            let needle = VIEW_BLOCKING_NEEDLES[n]
-            if code.contains(needle) {
-                let lineno = idx + 1
-                errors.push("$rel:$lineno: `$needle` forbidden in UI view/FX module; move off the UI event loop")
-            }
+pub fn find_view_blocking_in_stripped(rel: str, stripped: [u8], mut errors: Vec<str>) {
+    let hits: Vec<u64> = []
+    for n in 0..VIEW_BLOCKING_NEEDLES.len() {
+        let needle = VIEW_BLOCKING_NEEDLES[n]
+        find_needle_in_stripped(stripped, needle, mut hits)
+        for h in 0..hits.len() {
+            let lineno = hits[h]
+            errors.push("$rel:$lineno: `$needle` forbidden in UI view/FX module; move off the UI event loop")
         }
     }
-    errors
 }
 
-pub fn find_raw_colors_in_text(rel: str, text: str) -> Vec<str> {
-    let errors: Vec<str> = []
-    let stripped = strip_blood_source(text)
-    let lines = stripped.lines()
-    for idx in 0..lines.len() {
-        let code = lines[idx]
-        for n in 0..RAW_COLOR_NEEDLES.len() {
-            let needle = RAW_COLOR_NEEDLES[n]
-            if code.contains(needle) {
-                let lineno = idx + 1
-                errors.push("$rel:$lineno: raw color literal `$needle` forbidden outside `palette.blood`")
-            }
+pub fn find_raw_colors_in_stripped(rel: str, stripped: [u8], mut errors: Vec<str>) {
+    let hits: Vec<u64> = []
+    for n in 0..RAW_COLOR_NEEDLES.len() {
+        let needle = RAW_COLOR_NEEDLES[n]
+        find_needle_in_stripped(stripped, needle, mut hits)
+        for h in 0..hits.len() {
+            let lineno = hits[h]
+            errors.push("$rel:$lineno: raw color literal `$needle` forbidden outside `palette.blood`")
         }
     }
-    errors
 }
 
-pub fn find_packed_semicolons_in_text(rel: str, text: str) -> Vec<str> {
-    let errors: Vec<str> = []
-    let stripped = strip_blood_source(text)
-    let lines = stripped.lines()
+priv fn tail_is_packed_stmt(stripped: [u8], after_semi: u64, line_end: u64) -> bool {
+    let k = after_semi
+    while k < line_end {
+        let c = stripped[k]
+        if c != ' ' && c != '\t' && c != '\r' {
+            return c != '}'
+        }
+        k += 1
+    }
+    false
+}
+
+pub fn find_packed_semicolons_in_stripped(rel: str, stripped: [u8], mut errors: Vec<str>) {
     let bracket_depth: u64 = 0
-    for idx in 0..lines.len() {
-        let line = lines[idx]
-        let raw: [u8] = line
-        for j in 0..raw.len() {
-            let ch = raw[j]
-            if ch == '[' {
-                bracket_depth += 1
-            } else if ch == ']' {
-                if bracket_depth > 0 {
-                    bracket_depth -= 1
-                }
-            } else if ch == ';' && bracket_depth == 0 {
-                let tail: view str = line[(j + 1)..line.len()]
-                let trimmed = tail.trim()
-                if trimmed != "" && !trimmed.starts_with("}") {
-                    let lineno = idx + 1
-                    errors.push("$rel:$lineno: packed semicolon statement separator forbidden (one statement per line)")
-                    break
-                }
+    let lineno: u64 = 1
+    let i: u64 = 0
+    while i < stripped.len() {
+        let ch = stripped[i]
+        if ch == '\n' {
+            lineno += 1
+            i += 1
+            continue
+        }
+        if ch == '[' {
+            bracket_depth += 1
+        } else if ch == ']' && bracket_depth > 0 {
+            bracket_depth -= 1
+        } else if ch == ';' && bracket_depth == 0 {
+            let line_end = i + 1
+            while line_end < stripped.len() && stripped[line_end] != '\n' {
+                line_end += 1
             }
-        }
-    }
-    errors
-}
-
-priv fn collect_app_blood_files(app_dir: str) -> Vec<str> needs { std.sys.Fs } {
-    if !is_dir(app_dir) {
-        return []
-    }
-    let blood_ext: [str; 1] = [".blood"]
-    let no_skip: [str; 0] = []
-    let files: Vec<str> = []
-    collect_files_rec_exts(app_dir, blood_ext, no_skip, mut files)
-    files
-}
-
-/// Recursively forbids blocking filesystem, process, network, platform-FFI, HTTP,
-/// and sleep calls in UI view, widget, palette, scroll, and animation modules.
-pub fn check_view_event_loop_guards_at(app_dir: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
-    let files = collect_app_blood_files(app_dir)
-    let errors: Vec<str> = []
-    for path in files {
-        let rel = std.path.relative(root_base, path)
-        if !is_view_event_loop_file(basename_view(rel)) {
+            if tail_is_packed_stmt(stripped, i + 1, line_end) {
+                errors.push("$rel:$lineno: packed semicolon statement separator forbidden (one statement per line)")
+            }
+            i = line_end
             continue
         }
-        let text = read_text_opt(path) ?? continue
-        Vec.append_move(mut errors, move find_view_blocking_in_text(rel, text))
+        i += 1
     }
-    errors
-}
-
-pub fn check_view_event_loop_guards(root: str) -> Vec<str> needs { std.sys.Fs } {
-    check_view_event_loop_guards_at(join_path(root, "blood/vein_app"), root)
-}
-
-/// Recursively forbids raw `ui.Color.(from_rgb|srgb|rgb|rgba|hex)(` calls across
-/// `vein_app` outside `palette.blood` and `*_tests.blood`.
-pub fn check_no_raw_colors_at(app_dir: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
-    let files = collect_app_blood_files(app_dir)
-    let errors: Vec<str> = []
-    for path in files {
-        let rel = std.path.relative(root_base, path)
-        let base = basename_view(rel)
-        if base == "palette.blood" || base.ends_with("_tests.blood") {
-            continue
-        }
-        let text = read_text_opt(path) ?? continue
-        Vec.append_move(mut errors, move find_raw_colors_in_text(rel, text))
-    }
-    errors
-}
-
-pub fn check_no_raw_colors(root: str) -> Vec<str> needs { std.sys.Fs } {
-    check_no_raw_colors_at(join_path(root, "blood/vein_app"), root)
-}
-
-/// Recursively forbids semicolon-packed statements across all 9 Blood packages.
-pub fn check_no_packed_semicolons_at(blood_root: str, root_base: str) -> Vec<str> needs { std.sys.Fs } {
-    let blood_ext: [str; 1] = [".blood"]
-    let no_skip: [str; 0] = []
-    let errors: Vec<str> = []
-    for i in 0..BLOOD_PACKAGES.len() {
-        let pkg_dir = join_path(blood_root, BLOOD_PACKAGES[i])
-        if !is_dir(pkg_dir) {
-            continue
-        }
-        let files: Vec<str> = []
-        collect_files_rec_exts(pkg_dir, blood_ext, no_skip, mut files)
-        for path in files {
-            let rel = std.path.relative(root_base, path)
-            let text = read_text_opt(path) ?? continue
-            Vec.append_move(mut errors, move find_packed_semicolons_in_text(rel, text))
-        }
-    }
-    errors
-}
-
-pub fn check_no_packed_semicolons(root: str) -> Vec<str> needs { std.sys.Fs } {
-    check_no_packed_semicolons_at(join_path(root, "blood"), root)
 }

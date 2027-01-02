@@ -69,16 +69,26 @@ test "parses poe ninja exchange with divine and exalted primary" {
                     "id": "fracturing-orb",
                     "primaryValue": 1.67,
                     "volumePrimaryValue": 4972.0,
+                    "maxVolumeCurrency": "divine",
+                    "maxVolumeRate": 0.5988,
                     "sparkline": { "totalChange": 8.96, "data": [67.98, null, 30.88, 8.96] }
+                },
+                {
+                    "id": "chaos",
+                    "primaryValue": 0.05,
+                    "volumePrimaryValue": 1000.0,
+                    "maxVolumeCurrency": "   ",
+                    "maxVolumeRate": 0.0
                 }
             ],
             "items": [
-                { "id": "fracturing-orb", "name": "Fracturing Orb", "category": "Currency", "detailsId": "fracturing-orb" }
+                { "id": "fracturing-orb", "name": "Fracturing Orb", "category": "Currency", "detailsId": "fracturing-orb" },
+                { "id": "chaos", "name": "Chaos Orb", "category": "Currency", "detailsId": "chaos-orb" }
             ]
         }
         """
     let .Ok((entries, rates)) = parse_ninja_exchange_overview(conquerors, "Currency", "conquerors-of-wraeclast") else { assert false }
-    assert entries.len() == 1
+    assert entries.len() == 2
     assert approx_eq(rates.divine_to_exalted, 322.2, 0.0001)
     assert approx_eq(rates.divine_to_chaos, 24.18, 0.0001)
     let e = entries[0]
@@ -89,7 +99,13 @@ test "parses poe ninja exchange with divine and exalted primary" {
     assert e.sparkline.len() == 3
     assert e.sparkline_days is .Some(7u16)
     assert e.volume_currency is .Some("divine")
+    assert e.max_volume_currency is .Some("divine")
+    let .Some(mvr) = e.max_volume_rate else { assert false }
+    assert approx_eq(mvr, 0.5988, 0.0001)
     assert e.details_url is .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/fracturing-orb")
+    let e_blank = entries[1]
+    assert e_blank.max_volume_currency.is_none()
+    assert e_blank.max_volume_rate.is_none()
 
     let standard = """
         {
@@ -197,6 +213,8 @@ test "economy cache round trip staleness age formatting and slug" {
                 change_pct: .Some(12.5)
                 volume: .Some(1000.0)
                 volume_currency: .Some("divine")
+                max_volume_currency: .Some("chaos")
+                max_volume_rate: .Some(0.04132)
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/divine.webp")
             }
         ]
@@ -209,11 +227,14 @@ test "economy cache round trip staleness age formatting and slug" {
         assert loaded.entries.len() == 1
         assert loaded.entries[0].source == .PoeNinja
         assert loaded.entries[0].source.label() == "poe.ninja"
+        assert loaded.entries[0].max_volume_currency is .Some("chaos")
+        let .Some(rt) = loaded.entries[0].max_volume_rate else { assert false }
+        assert approx_eq(rt, 0.04132, 0.00001)
     }
 
-    assert !snap.is_stale(11_000, DEFAULT_ECONOMY_TTL_SECS)
-    assert !snap.is_stale(96_399, DEFAULT_ECONOMY_TTL_SECS)
-    assert snap.is_stale(96_400, DEFAULT_ECONOMY_TTL_SECS)
+    assert !snap.is_stale(11_000, ECONOMY_TTL_SECS)
+    assert !snap.is_stale(96_399, ECONOMY_TTL_SECS)
+    assert snap.is_stale(96_400, ECONOMY_TTL_SECS)
     assert EconomySnapshot.format_age(10_000, 10_020) == "just now"
     assert EconomySnapshot.format_age(10_000, 10_300) == "5 min ago"
     assert EconomySnapshot.format_age(10_000, 17_200) == "2 h ago"
@@ -233,8 +254,8 @@ test "stats cache round trip and staleness" {
         let .Ok(.Some((loaded, _))) = stats_cache_load_from_path(path) else { assert false }
         assert loaded == payload
     }
-    assert !stats_cache_is_stale(10_000, 10_500, DEFAULT_ECONOMY_TTL_SECS)
-    assert stats_cache_is_stale(10_000, 96_400, DEFAULT_ECONOMY_TTL_SECS)
+    assert !stats_cache_is_stale(10_000, 10_500, ECONOMY_TTL_SECS)
+    assert stats_cache_is_stale(10_000, 96_400, ECONOMY_TTL_SECS)
 }
 
 test "updater selects platform assets, validates filenames, verifies signatures, and stages files" {
@@ -525,7 +546,24 @@ test "economy cache invalidates legacy snapshots without schema_version" {
         (try std.sys.Fs.write_atomic("/cache/legacy.json", legacy_json)).ok() ?? ()
         let .Ok(.Some(legacy)) = economy_cache_load_from_path("/cache/legacy.json") else { assert false }
         assert legacy.schema_version == 0u32
-        assert legacy.is_stale(50_001, DEFAULT_ECONOMY_TTL_SECS)
+        assert legacy.is_stale(50_001, ECONOMY_TTL_SECS)
+
+        let v2_json = """
+            {
+                "league": "Standard",
+                "updated_at_unix": 50000,
+                "divine_to_exalted": 100.0,
+                "divine_to_chaos": 20.0,
+                "ninja_count": 0,
+                "scout_count": 0,
+                "schema_version": 2,
+                "entries": []
+            }
+            """
+        (try std.sys.Fs.write_atomic("/cache/v2_old.json", v2_json)).ok() ?? ()
+        let .Ok(.Some(v2_old)) = economy_cache_load_from_path("/cache/v2_old.json") else { assert false }
+        assert v2_old.schema_version == 2u32
+        assert v2_old.is_stale(50_001, ECONOMY_TTL_SECS)
 
         let fresh = EconomySnapshot {
             league: "Standard"
@@ -536,9 +574,9 @@ test "economy cache invalidates legacy snapshots without schema_version" {
             scout_count: 0
             entries: []
         }
-        assert economy_cache_save_to_path("/cache/v2.json", fresh) is .Ok(())
-        let .Ok(.Some(loaded)) = economy_cache_load_from_path("/cache/v2.json") else { assert false }
+        assert economy_cache_save_to_path("/cache/v3.json", fresh) is .Ok(())
+        let .Ok(.Some(loaded)) = economy_cache_load_from_path("/cache/v3.json") else { assert false }
         assert loaded.schema_version == ECONOMY_SCHEMA_VERSION
-        assert !loaded.is_stale(50_001, DEFAULT_ECONOMY_TTL_SECS)
+        assert !loaded.is_stale(50_001, ECONOMY_TTL_SECS)
     }
 }

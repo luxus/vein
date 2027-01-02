@@ -64,6 +64,8 @@
     "exact_tolerance_max_pct": 2.0,
     "tablet_relic_exact_tolerance": true,
     "magic_corrupted_exact_tolerance": false,
+    "preserve_solo_all_ele_res_max_tier": 2,
+    "preserve_solo_all_ele_res_min_val": 12,
     "high_value_anoint_oils": [
       "Concentrated Liquid Isolation",
       "Potent Liquid Ferocity",

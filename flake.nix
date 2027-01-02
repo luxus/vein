@@ -101,6 +101,7 @@
             install -Dm755 "$TMPDIR/blood-out/bin/vein-chrome-sync" "$out/bin/vein-chrome-sync"
             mkdir -p \
               "$out/share/vein/data/locales" \
+              "$out/share/vein/data/models" \
               "$out/share/vein/fonts" \
               "$out/share/vein/extensions/chrome-sync" \
               "$out/share/applications" \
@@ -111,6 +112,7 @@
               "$out/share/pixmaps"
             install -m644 vein_app/data/*.json vein_app/data/*.ndjson vein_app/data/*.png "$out/share/vein/data/"
             install -m644 vein_app/data/locales/*.json "$out/share/vein/data/locales/"
+            install -m644 vein_app/data/models/*.mrwt vein_app/data/models/*.json "$out/share/vein/data/models/"
             install -m644 vein_app/assets/fonts/*.ttf vein_app/assets/fonts/LICENSE.txt "$out/share/vein/fonts/"
             cp -r ${./extensions/chrome-sync}/. "$out/share/vein/extensions/chrome-sync/"
             install -Dm644 ${./packaging/vein.desktop} "$out/share/applications/vein.desktop"
@@ -172,6 +174,7 @@
             ];
             shellHook = ''
               export LD_LIBRARY_PATH="${dlopenPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              export NIX_CFLAGS_COMPILE="''${NIX_CFLAGS_COMPILE:-} -isystem ${pkgs.lib.getDev pkgs.harfbuzz}/include/harfbuzz -isystem ${pkgs.lib.getDev pkgs.freetype}/include/freetype2 -DUI_LINUX_HAS_SHELL=1 -DUI_LINUX_HAS_TEXT=1 -DUI_LINUX_HAS_GLES=1"
               echo "Vein — PoE 2 Price Checker written in Blood"
               echo "just ci        — check, test, guards, bandage"
               echo "just vein-app  — build the overlay (EGL 1.5 + GLES 3.0)"

@@ -59,10 +59,6 @@ pub fn WeaponStats.chaos_dps(stats: WeaponStats) -> Option<f64> {
     .Some((lo + hi) * 0.5 * aps)
 }
 
-pub fn WeaponStats.total_dps(stats: WeaponStats) -> Option<f64> {
-    weapon_total_dps(stats)
-}
-
 pub fn WeaponStats.physical_dps_q20(stats: WeaponStats, quality: Option<u32>, modifiable: bool) -> Option<f64> {
     let dps = stats.physical_dps()?
     .Some(scale_to_quality_20(dps, quality, modifiable))

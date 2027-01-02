@@ -6,7 +6,17 @@
 # invocations, and locate XCB + HarfBuzz + FreeType + Wayland.
 # EGL/GLES3/wayland-egl are loaded dynamically via dlopen at runtime (zero link deps).
 set -eu
-cc="${BLOOD_HOST_CC:-clang}"
+cc="${BLOOD_HOST_CC:-}"
+if [ -z "$cc" ] && command -v blood >/dev/null 2>&1; then
+    blood_bin="$(command -v blood)"
+    if [ -r "$blood_bin" ]; then
+        nix_cc="$(sed -n 's/^default_cc="\([^"]*\)"$/\1/p' "$blood_bin" | head -n 1 || true)"
+        if [ -n "$nix_cc" ] && [ -x "$nix_cc" ]; then
+            cc="$nix_cc"
+        fi
+    fi
+fi
+cc="${cc:-clang}"
 
 flags="${NIX_CFLAGS_COMPILE:-} -DUI_LINUX_HAS_GLES=1"
 libs=""

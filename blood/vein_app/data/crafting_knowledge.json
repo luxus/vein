@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "patch": "1.0",
-  "updated_at": "2026-12-30",
+  "updated_at": "2027-01-01",
   "verified_tool_hashes": {
     "Blazing Flux": "0f528352ad1dca70",
     "Chaos Orb": "6816739c179f2eaf",
@@ -9,6 +9,7 @@
     "Crackling Flux": "2e816c5a1f92d9a1",
     "Essence of the Abyss": "5d1253f3c5b5e4af",
     "Essence of the Breach": "86e8a7bf1981b03b",
+    "Exalted Orb": "fde7e5a09f22d182",
     "Fracturing Orb": "d46c668d7fa1dca4",
     "Greater Chaos Orb": "6816739c179f2eaf",
     "Omen of Abyssal Echoes": "9791c5ace71fe2cc",
@@ -19,8 +20,10 @@
     "Omen of Light": "88bcfb1d83972098",
     "Omen of Whittling": "14f3d97e54279e3c",
     "Orb of Annulment": "f2f0c2b2225230d9",
+    "Orb of Chance": "96936ad0d4aef969",
     "Perfect Exalted Orb": "fde7e5a09f22d182",
     "Reaver Catalyst": "4e855723ab1e8de5",
+    "Regal Orb": "771bf86f39e9e103",
     "Sibilant Catalyst": "65934089a8a412c8",
     "Swift Alloy": "5d1253f3c5b5e4af",
     "Vaal Blacksmith's Infuser": "15d1d46553321b54",
@@ -81,6 +84,16 @@
       "title": "Canonical PoE 2 chancing base seed rule",
       "creator": "vein",
       "url": "",
+      "companion_urls": [],
+      "published": "2026-12-30",
+      "patch": "1.0"
+    },
+    {
+      "id": "yt_MS2LsjjONQw",
+      "kind": "youtube_transcript",
+      "title": "What Items Should You Pick Up in Path of Exile 2? | 1.0 Guide",
+      "creator": "MisoxShiru",
+      "url": "https://www.youtube.com/watch?v=MS2LsjjONQw",
       "companion_urls": [],
       "published": "2026-12-30",
       "patch": "1.0"
@@ -156,6 +169,15 @@
       "Orb of Annulment": [
         "orb of an omen",
         "r&g a null"
+      ],
+      "Lazuli Ring": [
+        "zuli ring"
+      ],
+      "Headhunter": [
+        "heavy hunter"
+      ],
+      "Warlord Cuirass": [
+        "warlord's cuirass"
       ]
     },
     "term_aliases": {
@@ -178,6 +200,15 @@
       ],
       "Fractured modifier": [
         "level four melee skills three"
+      ],
+      "Chanceable bases": [
+        "chantable bases"
+      ],
+      "Solo Self-Found": [
+        "soul sellfound"
+      ],
+      "Desecrated Belt": [
+        "desiccated belt"
       ]
     }
   },
@@ -187,34 +218,74 @@
       "title": "+4 Melee Skills / Spirit / Rarity / Resistance Amulet",
       "patch": "1.0",
       "item_class": "Amulet",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
-      "base_types": ["Gold Amulet", "Solar Amulet"],
-      "excluded_base_types": ["Lament Amulet"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
+      "base_types": [
+        "Gold Amulet",
+        "Solar Amulet"
+      ],
+      "excluded_base_types": [
+        "Lament Amulet"
+      ],
       "required_socketables": [],
       "start_state": {
         "rarity": "Rare",
         "min_ilvl": 76,
         "recommended_ilvl": 82,
         "min_sockets": 0,
-        "fractured_mod_ids": ["explicit.stat_9187492"],
+        "fractured_mod_ids": [
+          "explicit.stat_9187492"
+        ],
         "required_mod_ids": [],
         "notes": "Start with a fractured +3 to Level of all Melee Skills amulet (iLvl 82 recommended for T1 resistances; iLvl 76 acceptable on tighter budgets). Avoid Lament Amulet (-1 prefix)."
       },
       "target_mods": [
-        { "stat_id": "explicit.stat_9187492", "priority": "mandatory", "min_tier": 1, "notes": "Fractured +3 scales to +4 with 34% Reaver Catalyst quality." },
-        { "stat_id": "explicit.stat_3981240776", "priority": "core", "min_tier": 2, "notes": "Aim for T1 Spirit (T2 acceptable)." },
-        { "stat_id": "explicit.stat_2039822488", "priority": "core", "min_tier": 1, "notes": "Forced via Essence of the Breach + Omen of Dextral Crystallisation." },
-        { "stat_id": "explicit.stat_3299347043", "priority": "core", "min_tier": 2, "notes": "Unveiled on final prefix via Ancient Collarbone." },
-        { "stat_id": "explicit.stat_2901986750", "priority": "luxury", "min_tier": 2, "notes": "High elemental resistance suffixes via catalyst-biased exalts." }
+        {
+          "stat_id": "explicit.stat_9187492",
+          "priority": "mandatory",
+          "min_tier": 1,
+          "notes": "Fractured +3 scales to +4 with 34% Reaver Catalyst quality."
+        },
+        {
+          "stat_id": "explicit.stat_3981240776",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Aim for T1 Spirit (T2 acceptable)."
+        },
+        {
+          "stat_id": "explicit.stat_2039822488",
+          "priority": "core",
+          "min_tier": 1,
+          "notes": "Forced via Essence of the Breach + Omen of Dextral Crystallisation."
+        },
+        {
+          "stat_id": "explicit.stat_3299347043",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Unveiled on final prefix via Ancient Collarbone."
+        },
+        {
+          "stat_id": "explicit.stat_2901986750",
+          "priority": "luxury",
+          "min_tier": 2,
+          "notes": "High elemental resistance suffixes via catalyst-biased exalts."
+        }
       ],
       "steps": [
         {
           "order": 1,
           "action": "Clean down to one non-fractured modifier and Chaos spam for high-tier Spirit.",
-          "currencies": ["Orb of Annulment", "Chaos Orb"],
+          "currencies": [
+            "Orb of Annulment",
+            "Chaos Orb"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3981240776"],
+          "target_mod_ids": [
+            "explicit.stat_3981240776"
+          ],
           "expected_attempts": "Moderate-to-high Chaos spam depending on T1 vs T2 settle.",
           "fallback": "Settle on T2 Spirit if currency-constrained.",
           "timestamp": "03:28"
@@ -222,8 +293,12 @@
         {
           "order": 2,
           "action": "Add a filler suffix with Omen of Dextral Exaltation + Greater Exalted Orb.",
-          "currencies": ["Greater Exalted Orb"],
-          "omens": ["Omen of Dextral Exaltation"],
+          "currencies": [
+            "Greater Exalted Orb"
+          ],
+          "omens": [
+            "Omen of Dextral Exaltation"
+          ],
           "catalysts": [],
           "target_mod_ids": [],
           "expected_attempts": "1 attempt (mod roll does not matter).",
@@ -233,10 +308,16 @@
         {
           "order": 3,
           "action": "Remove the filler suffix and guarantee Maximum Quality prefix with Essence of the Breach.",
-          "currencies": ["Essence of the Breach"],
-          "omens": ["Omen of Dextral Crystallisation"],
+          "currencies": [
+            "Essence of the Breach"
+          ],
+          "omens": [
+            "Omen of Dextral Crystallisation"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_2039822488"],
+          "target_mod_ids": [
+            "explicit.stat_2039822488"
+          ],
           "expected_attempts": "Deterministic (1 attempt).",
           "fallback": "Verify Omen of Dextral Crystallisation is active before clicking.",
           "timestamp": "04:15"
@@ -244,10 +325,16 @@
         {
           "order": 4,
           "action": "Desecrate the open prefix with Omen of Sinistral Necromancy + Ancient Collarbone (leave veiled until suffixes are done).",
-          "currencies": ["Ancient Collarbone"],
-          "omens": ["Omen of Sinistral Necromancy"],
+          "currencies": [
+            "Ancient Collarbone"
+          ],
+          "omens": [
+            "Omen of Sinistral Necromancy"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3299347043"],
+          "target_mod_ids": [
+            "explicit.stat_3299347043"
+          ],
           "expected_attempts": "1 attempt to place the veiled prefix.",
           "fallback": "Do not unveil before finishing suffixes.",
           "timestamp": "04:42"
@@ -255,10 +342,25 @@
         {
           "order": 5,
           "action": "Apply elemental catalysts and slam suffixes using Omen of Catalysing Exaltation + Greater/Perfect Exalted Orb; annul misses with Omen of Dextral Annulment.",
-          "currencies": ["Greater Exalted Orb", "Perfect Exalted Orb", "Orb of Annulment"],
-          "omens": ["Omen of Catalysing Exaltation", "Omen of Dextral Annulment"],
-          "catalysts": ["Tul's Catalyst", "Xoph's Catalyst", "Esh's Catalyst"],
-          "target_mod_ids": ["explicit.stat_4220027924", "explicit.stat_3372524247", "explicit.stat_2901986750"],
+          "currencies": [
+            "Greater Exalted Orb",
+            "Perfect Exalted Orb",
+            "Orb of Annulment"
+          ],
+          "omens": [
+            "Omen of Catalysing Exaltation",
+            "Omen of Dextral Annulment"
+          ],
+          "catalysts": [
+            "Tul's Catalyst",
+            "Xoph's Catalyst",
+            "Esh's Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_4220027924",
+            "explicit.stat_3372524247",
+            "explicit.stat_2901986750"
+          ],
           "expected_attempts": "Variable; repeatable without bricking prefixes.",
           "fallback": "Settle on acceptable mid-tier res or use Perfect Exalted Orb on the second suffix.",
           "timestamp": "05:17"
@@ -266,10 +368,16 @@
         {
           "order": 6,
           "action": "Unveil the prefix using Omen of Abyssal Echoes aiming for high Maximum Life.",
-          "currencies": ["Ancient Collarbone"],
-          "omens": ["Omen of Abyssal Echoes"],
+          "currencies": [
+            "Ancient Collarbone"
+          ],
+          "omens": [
+            "Omen of Abyssal Echoes"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3299347043"],
+          "target_mod_ids": [
+            "explicit.stat_3299347043"
+          ],
           "expected_attempts": "1 to a few unveil attempts.",
           "fallback": "Optionally Divine Orb values after hitting Life.",
           "timestamp": "07:43"
@@ -277,10 +385,19 @@
         {
           "order": 7,
           "action": "Apply Reaver Catalyst up to 34% quality so +3 Melee Skills becomes +4; optionally swap elemental resistance with a Flux.",
-          "currencies": ["Blazing Flux", "Chilling Flux", "Crackling Flux", "Void Flux"],
+          "currencies": [
+            "Blazing Flux",
+            "Chilling Flux",
+            "Crackling Flux",
+            "Void Flux"
+          ],
           "omens": [],
-          "catalysts": ["Reaver Catalyst"],
-          "target_mod_ids": ["explicit.stat_9187492"],
+          "catalysts": [
+            "Reaver Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_9187492"
+          ],
           "expected_attempts": "Deterministic (stop at 34% if only targeting +4 breakpoint).",
           "fallback": "Use Flux if your big single resistance is the wrong element.",
           "timestamp": "08:34"
@@ -322,8 +439,15 @@
       "title": "Vitalic Life / Flat Phys / Max Quality / Resistance Ring",
       "patch": "1.0",
       "item_class": "Ring",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
-      "base_types": ["Vitalic Ring", "Gold Ring", "Amethyst Ring"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
+      "base_types": [
+        "Vitalic Ring",
+        "Gold Ring",
+        "Amethyst Ring"
+      ],
       "excluded_base_types": [],
       "required_socketables": [],
       "start_state": {
@@ -331,25 +455,64 @@
         "min_ilvl": 76,
         "recommended_ilvl": 82,
         "min_sockets": 0,
-        "fractured_mod_ids": ["explicit.stat_3299347043", "explicit.stat_3032590688"],
+        "fractured_mod_ids": [
+          "explicit.stat_3299347043",
+          "explicit.stat_3032590688"
+        ],
         "required_mod_ids": [],
         "notes": "Budget path: buy an already-fractured Life or Flat Phys Gold/Amethyst Ring. Endgame path: self-fracture a Vitalic Ring (% maximum Life implicit) with T1 flat Life."
       },
       "target_mods": [
-        { "stat_id": "explicit.stat_3299347043", "priority": "mandatory", "min_tier": 1, "notes": "Fractured high Maximum Life (paired with Vitalic implicit)." },
-        { "stat_id": "explicit.stat_3032590688", "priority": "core", "min_tier": 2, "notes": "Flat Physical Damage to Attacks via Chaos spam." },
-        { "stat_id": "explicit.stat_2039822488", "priority": "core", "min_tier": 1, "notes": "Forced via Essence of the Breach + Omen of Dextral Crystallisation." },
-        { "stat_id": "explicit.stat_2901986750", "priority": "core", "min_tier": 2, "notes": "Resistance suffixes via catalyzing exaltation." },
-        { "stat_id": "explicit.stat_3917489142", "priority": "luxury", "min_tier": 2, "notes": "Optional final suffix unveil via Ancient Collarbone." }
+        {
+          "stat_id": "explicit.stat_3299347043",
+          "priority": "mandatory",
+          "min_tier": 1,
+          "notes": "Fractured high Maximum Life (paired with Vitalic implicit)."
+        },
+        {
+          "stat_id": "explicit.stat_3032590688",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Flat Physical Damage to Attacks via Chaos spam."
+        },
+        {
+          "stat_id": "explicit.stat_2039822488",
+          "priority": "core",
+          "min_tier": 1,
+          "notes": "Forced via Essence of the Breach + Omen of Dextral Crystallisation."
+        },
+        {
+          "stat_id": "explicit.stat_2901986750",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Resistance suffixes via catalyzing exaltation."
+        },
+        {
+          "stat_id": "explicit.stat_3917489142",
+          "priority": "luxury",
+          "min_tier": 2,
+          "notes": "Optional final suffix unveil via Ancient Collarbone."
+        }
       ],
       "steps": [
         {
           "order": 1,
           "action": "If self-fracturing Vitalic Ring: roll T1/T2 Life with Chaos Orb, apply Uul-Netol's Catalyst, slam prefix with Omen of Catalysing + Sinistral Exaltation, pad to 4 mods with Greater Exalted Orb, and Fracturing Orb (1-in-4).",
-          "currencies": ["Chaos Orb", "Greater Exalted Orb", "Fracturing Orb"],
-          "omens": ["Omen of Catalysing Exaltation", "Omen of Sinistral Exaltation"],
-          "catalysts": ["Uul-Netol's Catalyst"],
-          "target_mod_ids": ["explicit.stat_3299347043"],
+          "currencies": [
+            "Chaos Orb",
+            "Greater Exalted Orb",
+            "Fracturing Orb"
+          ],
+          "omens": [
+            "Omen of Catalysing Exaltation",
+            "Omen of Sinistral Exaltation"
+          ],
+          "catalysts": [
+            "Uul-Netol's Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_3299347043"
+          ],
           "expected_attempts": "Average ~4 Fracturing Orbs per hit (1-in-4).",
           "fallback": "Buy an already-fractured Gold Ring or Amethyst Ring to skip fracture variance.",
           "timestamp": "13:28"
@@ -357,10 +520,15 @@
         {
           "order": 2,
           "action": "Annul non-fractured mods down to 1 mod and Chaos spam until hitting T1/T2 flat Physical Damage to Attacks.",
-          "currencies": ["Orb of Annulment", "Chaos Orb"],
+          "currencies": [
+            "Orb of Annulment",
+            "Chaos Orb"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3032590688"],
+          "target_mod_ids": [
+            "explicit.stat_3032590688"
+          ],
           "expected_attempts": "High Chaos spam for T1, moderate for T2.",
           "fallback": "Settle on T2 flat Phys for lower budget.",
           "timestamp": "15:26"
@@ -368,10 +536,18 @@
         {
           "order": 3,
           "action": "Slam a filler suffix with Omen of Dextral Exaltation + Exalted Orb, then overwrite it with Essence of the Breach + Omen of Dextral Crystallisation for Maximum Quality prefix.",
-          "currencies": ["Exalted Orb", "Essence of the Breach"],
-          "omens": ["Omen of Dextral Exaltation", "Omen of Dextral Crystallisation"],
+          "currencies": [
+            "Exalted Orb",
+            "Essence of the Breach"
+          ],
+          "omens": [
+            "Omen of Dextral Exaltation",
+            "Omen of Dextral Crystallisation"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_2039822488"],
+          "target_mod_ids": [
+            "explicit.stat_2039822488"
+          ],
           "expected_attempts": "Deterministic (1 attempt).",
           "fallback": "Prefixes are now locked in.",
           "timestamp": "15:40"
@@ -379,10 +555,24 @@
         {
           "order": 4,
           "action": "Catalyst to 40% quality and slam resistances with Omen of Catalysing Exaltation + Greater Exalted Orb; annul misses with Omen of Dextral Annulment.",
-          "currencies": ["Greater Exalted Orb", "Orb of Annulment"],
-          "omens": ["Omen of Catalysing Exaltation", "Omen of Dextral Annulment"],
-          "catalysts": ["Tul's Catalyst", "Xoph's Catalyst", "Esh's Catalyst"],
-          "target_mod_ids": ["explicit.stat_2901986750", "explicit.stat_3372524247", "explicit.stat_1671376347"],
+          "currencies": [
+            "Greater Exalted Orb",
+            "Orb of Annulment"
+          ],
+          "omens": [
+            "Omen of Catalysing Exaltation",
+            "Omen of Dextral Annulment"
+          ],
+          "catalysts": [
+            "Tul's Catalyst",
+            "Xoph's Catalyst",
+            "Esh's Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_2901986750",
+            "explicit.stat_3372524247",
+            "explicit.stat_1671376347"
+          ],
           "expected_attempts": "Variable depending on whether rerolling second suffix.",
           "fallback": "Accept a decent second suffix rather than risking a costly Omen of Dextral Annulment.",
           "timestamp": "16:40"
@@ -390,10 +580,18 @@
         {
           "order": 5,
           "action": "Finish final suffix with Ancient Collarbone (Resistance, Chaos Res, or Rarity), then apply Flesh Catalyst for maximum Life scaling.",
-          "currencies": ["Ancient Collarbone"],
+          "currencies": [
+            "Ancient Collarbone"
+          ],
           "omens": [],
-          "catalysts": ["Flesh Catalyst"],
-          "target_mod_ids": ["explicit.stat_1671376347", "explicit.stat_2923486259", "explicit.stat_3917489142"],
+          "catalysts": [
+            "Flesh Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_1671376347",
+            "explicit.stat_2923486259",
+            "explicit.stat_3917489142"
+          ],
           "expected_attempts": "1 to a few attempts if chasing Rarity.",
           "fallback": "Take T1 Resistance immediately for a solid finish.",
           "timestamp": "17:52"
@@ -433,8 +631,12 @@
       "title": "High Phys DPS + Attack Skills Dagger",
       "patch": "1.0",
       "item_class": "Dagger",
-      "archetypes": ["attack_phys_crit"],
-      "base_types": ["Spectral Kris"],
+      "archetypes": [
+        "attack_phys_crit"
+      ],
+      "base_types": [
+        "Spectral Kris"
+      ],
       "excluded_base_types": [],
       "required_socketables": [],
       "start_state": {
@@ -442,25 +644,61 @@
         "min_ilvl": 82,
         "recommended_ilvl": 82,
         "min_sockets": 2,
-        "fractured_mod_ids": ["explicit.stat_1509134228"],
+        "fractured_mod_ids": [
+          "explicit.stat_1509134228"
+        ],
         "required_mod_ids": [],
         "notes": "Requires an iLvl 82 uncorrupted base with high % increased Physical Damage (165%+) fractured. Desecrated mods do not count as fracturable mods."
       },
       "target_mods": [
-        { "stat_id": "explicit.stat_1509134228", "priority": "mandatory", "min_tier": 1, "notes": "Fractured high % increased Physical Damage." },
-        { "stat_id": "explicit.stat_1940865751", "priority": "mandatory", "min_tier": 2, "notes": "High flat Physical Damage prefix paired with hybrid % Phys/Accuracy." },
-        { "stat_id": "explicit.stat_3035140377", "priority": "core", "min_tier": 1, "notes": "Added deterministically via Perfect Essence of Battle." },
-        { "stat_id": "explicit.stat_210067635", "priority": "core", "min_tier": 3, "notes": "Unveiled local Attack Speed suffix via Jawbone desecration loop." },
-        { "stat_id": "explicit.stat_1953405407", "priority": "luxury", "min_tier": 1, "notes": "Optional high-value bonus suffix; expensive to preserve." }
+        {
+          "stat_id": "explicit.stat_1509134228",
+          "priority": "mandatory",
+          "min_tier": 1,
+          "notes": "Fractured high % increased Physical Damage."
+        },
+        {
+          "stat_id": "explicit.stat_1940865751",
+          "priority": "mandatory",
+          "min_tier": 2,
+          "notes": "High flat Physical Damage prefix paired with hybrid % Phys/Accuracy."
+        },
+        {
+          "stat_id": "explicit.stat_3035140377",
+          "priority": "core",
+          "min_tier": 1,
+          "notes": "Added deterministically via Perfect Essence of Battle."
+        },
+        {
+          "stat_id": "explicit.stat_210067635",
+          "priority": "core",
+          "min_tier": 3,
+          "notes": "Unveiled local Attack Speed suffix via Jawbone desecration loop."
+        },
+        {
+          "stat_id": "explicit.stat_1953405407",
+          "priority": "luxury",
+          "min_tier": 1,
+          "notes": "Optional high-value bonus suffix; expensive to preserve."
+        }
       ],
       "steps": [
         {
           "order": 1,
           "action": "Prep 4 fracturable mods: annul excess mods or swap a 5th mod to a desecrated suffix using Omen of Dextral Crystallisation + Essence of the Abyss (desecrated mods are unfracturable), then Fracturing Orb (1-in-4).",
-          "currencies": ["Orb of Annulment", "Essence of the Abyss", "Preserved Jawbone", "Fracturing Orb"],
-          "omens": ["Omen of Dextral Crystallisation"],
+          "currencies": [
+            "Orb of Annulment",
+            "Essence of the Abyss",
+            "Preserved Jawbone",
+            "Fracturing Orb"
+          ],
+          "omens": [
+            "Omen of Dextral Crystallisation"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_1509134228"],
+          "target_mod_ids": [
+            "explicit.stat_1509134228"
+          ],
           "expected_attempts": "Average ~4 Fracturing Orbs per hit (1-in-4).",
           "fallback": "Move onto an already-fractured exceptional base once obtained.",
           "timestamp": "01:42"
@@ -468,10 +706,20 @@
         {
           "order": 2,
           "action": "Chaos spam prefixes for T1/T2 flat Phys or hybrid %Phys/Accuracy, then Omen of Sinistral Exaltation + Perfect/Greater Exalted Orb to pair the other prefix.",
-          "currencies": ["Chaos Orb", "Perfect Exalted Orb", "Greater Exalted Orb", "Orb of Annulment"],
-          "omens": ["Omen of Sinistral Exaltation", "Omen of Whittling"],
+          "currencies": [
+            "Chaos Orb",
+            "Perfect Exalted Orb",
+            "Greater Exalted Orb",
+            "Orb of Annulment"
+          ],
+          "omens": [
+            "Omen of Sinistral Exaltation",
+            "Omen of Whittling"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_1940865751"],
+          "target_mod_ids": [
+            "explicit.stat_1940865751"
+          ],
           "expected_attempts": "High variance; use 50/50 annul on misses unless protecting T1 flat Phys.",
           "fallback": "Only invest Omen of Whittling when protecting T1 flat Physical Damage, not hybrid.",
           "timestamp": "04:02"
@@ -479,10 +727,17 @@
         {
           "order": 3,
           "action": "Fill suffixes with Omen of Greater Exaltation + Exalted Orb, then apply Perfect Essence of Battle for +2 to Level of all Attack Skills.",
-          "currencies": ["Exalted Orb", "Perfect Essence of Battle"],
-          "omens": ["Omen of Greater Exaltation"],
+          "currencies": [
+            "Exalted Orb",
+            "Perfect Essence of Battle"
+          ],
+          "omens": [
+            "Omen of Greater Exaltation"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3035140377"],
+          "target_mod_ids": [
+            "explicit.stat_3035140377"
+          ],
           "expected_attempts": "Deterministic once prefixes are locked.",
           "fallback": "Re-apply Perfect Essence of Battle if a later desecration step removes it.",
           "timestamp": "05:07"
@@ -490,10 +745,23 @@
         {
           "order": 4,
           "action": "Desecrate suffix with Omen of Dextral Necromancy + Preserved/Ancient Jawbone and unveil with Omen of Abyssal Echoes aiming for T3+ local Attack Speed; pick the worst-tier mod to safely reset via Omen of Whittling + Greater Chaos Orb (or Omen of Light to protect Maximum Darkness).",
-          "currencies": ["Preserved Jawbone", "Ancient Jawbone", "Greater Chaos Orb", "Orb of Annulment"],
-          "omens": ["Omen of Dextral Necromancy", "Omen of Abyssal Echoes", "Omen of Whittling", "Omen of Light"],
+          "currencies": [
+            "Preserved Jawbone",
+            "Ancient Jawbone",
+            "Greater Chaos Orb",
+            "Orb of Annulment"
+          ],
+          "omens": [
+            "Omen of Dextral Necromancy",
+            "Omen of Abyssal Echoes",
+            "Omen of Whittling",
+            "Omen of Light"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_210067635", "explicit.stat_1953405407"],
+          "target_mod_ids": [
+            "explicit.stat_210067635",
+            "explicit.stat_1953405407"
+          ],
           "expected_attempts": "Repeatable loop until T3+ Attack Speed hits.",
           "fallback": "Drop Maximum Darkness chase if Omen of Light costs outweigh DPS upside.",
           "timestamp": "06:03"
@@ -501,7 +769,10 @@
         {
           "order": 5,
           "action": "Socket runes, Divine rolls if strong, and push weapon quality past 20% with Vaal Blacksmith's Infuser (corrupt risk if doing directly).",
-          "currencies": ["Divine Orb", "Vaal Blacksmith's Infuser"],
+          "currencies": [
+            "Divine Orb",
+            "Vaal Blacksmith's Infuser"
+          ],
           "omens": [],
           "catalysts": [],
           "target_mod_ids": [],
@@ -545,34 +816,69 @@
       "title": "+4 Spell Skills / Spirit / Cast Speed / ES Amulet",
       "patch": "1.0",
       "item_class": "Amulet",
-      "archetypes": ["es_caster"],
+      "archetypes": [
+        "es_caster"
+      ],
       "base_types": [],
-      "excluded_base_types": ["Lament Amulet"],
+      "excluded_base_types": [
+        "Lament Amulet"
+      ],
       "required_socketables": [],
       "start_state": {
         "rarity": "Rare",
         "min_ilvl": 75,
         "recommended_ilvl": 82,
         "min_sockets": 0,
-        "fractured_mod_ids": ["explicit.stat_124131830"],
+        "fractured_mod_ids": [
+          "explicit.stat_124131830"
+        ],
         "required_mod_ids": [],
         "notes": "Start with a +3 to Level of all Spell Skills amulet with exactly 4 modifiers to Fracture (1-in-4)."
       },
       "target_mods": [
-        { "stat_id": "explicit.stat_124131830", "priority": "mandatory", "min_tier": 1, "notes": "Fractured +3 Spell Skills scales to +4 via 40% Sibilant Catalyst." },
-        { "stat_id": "explicit.stat_2039822488", "priority": "core", "min_tier": 1, "notes": "Added via Essence of the Breach." },
-        { "stat_id": "explicit.stat_3981240776", "priority": "mandatory", "min_tier": 3, "notes": "Must satisfy build Spirit breakpoint (T2 preferred, T3 viable)." },
-        { "stat_id": "explicit.stat_2891184298", "priority": "core", "min_tier": 2, "notes": "Biased onto open suffixes via Skittering Catalyst + Omen of Catalysing + Dextral + Greater Exaltation." },
-        { "stat_id": "explicit.stat_2482852589", "priority": "core", "min_tier": 2, "notes": "Unveiled on final prefix (Spell Damage, Rarity, or ES all good hits)." }
+        {
+          "stat_id": "explicit.stat_124131830",
+          "priority": "mandatory",
+          "min_tier": 1,
+          "notes": "Fractured +3 Spell Skills scales to +4 via 40% Sibilant Catalyst."
+        },
+        {
+          "stat_id": "explicit.stat_2039822488",
+          "priority": "core",
+          "min_tier": 1,
+          "notes": "Added via Essence of the Breach."
+        },
+        {
+          "stat_id": "explicit.stat_3981240776",
+          "priority": "mandatory",
+          "min_tier": 3,
+          "notes": "Must satisfy build Spirit breakpoint (T2 preferred, T3 viable)."
+        },
+        {
+          "stat_id": "explicit.stat_2891184298",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Biased onto open suffixes via Skittering Catalyst + Omen of Catalysing + Dextral + Greater Exaltation."
+        },
+        {
+          "stat_id": "explicit.stat_2482852589",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Unveiled on final prefix (Spell Damage, Rarity, or ES all good hits)."
+        }
       ],
       "steps": [
         {
           "order": 1,
           "action": "Fracture +3 to Level of all Spell Skills on a 4-modifier amulet base.",
-          "currencies": ["Fracturing Orb"],
+          "currencies": [
+            "Fracturing Orb"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_124131830"],
+          "target_mod_ids": [
+            "explicit.stat_124131830"
+          ],
           "expected_attempts": "Average ~4 Fracturing Orbs (1-in-4).",
           "fallback": "Resell failed fractures that still hit a useful mod.",
           "timestamp": "01:28"
@@ -580,10 +886,14 @@
         {
           "order": 2,
           "action": "Apply Essence of the Breach to add Maximum Quality.",
-          "currencies": ["Essence of the Breach"],
+          "currencies": [
+            "Essence of the Breach"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_2039822488"],
+          "target_mod_ids": [
+            "explicit.stat_2039822488"
+          ],
           "expected_attempts": "Deterministic.",
           "fallback": "None.",
           "timestamp": "01:52"
@@ -591,10 +901,15 @@
         {
           "order": 3,
           "action": "Annul down so only fractured/protected mods remain and Chaos spam until hitting T2+ (or breakpoint T3) Spirit.",
-          "currencies": ["Orb of Annulment", "Chaos Orb"],
+          "currencies": [
+            "Orb of Annulment",
+            "Chaos Orb"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3981240776"],
+          "target_mod_ids": [
+            "explicit.stat_3981240776"
+          ],
           "expected_attempts": "Author estimates roughly ~200 Chaos Orbs average.",
           "fallback": "Settle on T3 Spirit if body armour covers remaining Spirit requirement.",
           "timestamp": "02:10"
@@ -602,10 +917,20 @@
         {
           "order": 4,
           "action": "Catalyst to 40% with Skittering Catalyst, then activate Omen of Catalysing Exaltation + Omen of Dextral Exaltation + Omen of Greater Exaltation and slam Perfect Exalted Orb for two biased suffix shots at Cast Speed.",
-          "currencies": ["Perfect Exalted Orb"],
-          "omens": ["Omen of Catalysing Exaltation", "Omen of Dextral Exaltation", "Omen of Greater Exaltation"],
-          "catalysts": ["Skittering Catalyst"],
-          "target_mod_ids": ["explicit.stat_2891184298"],
+          "currencies": [
+            "Perfect Exalted Orb"
+          ],
+          "omens": [
+            "Omen of Catalysing Exaltation",
+            "Omen of Dextral Exaltation",
+            "Omen of Greater Exaltation"
+          ],
+          "catalysts": [
+            "Skittering Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_2891184298"
+          ],
           "expected_attempts": "Biased (not guaranteed) double roll.",
           "fallback": "Suffixes are now filled.",
           "timestamp": "03:40"
@@ -615,8 +940,12 @@
           "action": "Apply Sibilant Catalyst to 40% so +3 Spell Skills upgrades to +4 and Cast Speed scales up.",
           "currencies": [],
           "omens": [],
-          "catalysts": ["Sibilant Catalyst"],
-          "target_mod_ids": ["explicit.stat_124131830"],
+          "catalysts": [
+            "Sibilant Catalyst"
+          ],
+          "target_mod_ids": [
+            "explicit.stat_124131830"
+          ],
           "expected_attempts": "Deterministic.",
           "fallback": "Re-apply catalyst after step 4 consumed Skittering Catalyst.",
           "timestamp": "04:53"
@@ -624,10 +953,20 @@
         {
           "order": 6,
           "action": "Desecrate the final open prefix with Preserved or Ancient Collarbone and unveil using Omen of Abyssal Echoes targeting %ES, Flat ES, Spell Damage, or Rarity.",
-          "currencies": ["Preserved Collarbone", "Ancient Collarbone"],
-          "omens": ["Omen of Abyssal Echoes"],
+          "currencies": [
+            "Preserved Collarbone",
+            "Ancient Collarbone"
+          ],
+          "omens": [
+            "Omen of Abyssal Echoes"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_2482852589", "explicit.stat_3489782002", "explicit.stat_2974417149", "explicit.stat_3917489142"],
+          "target_mod_ids": [
+            "explicit.stat_2482852589",
+            "explicit.stat_3489782002",
+            "explicit.stat_2974417149",
+            "explicit.stat_3917489142"
+          ],
           "expected_attempts": "Roughly 1-in-3 per unveil option pool (boosted by Abyssal Echoes reroll).",
           "fallback": "Keep Spell Damage or Rarity if ES does not appear; prefer %ES for ES caster builds.",
           "timestamp": "06:01"
@@ -668,25 +1007,59 @@
       "title": "+2 Projectile Skills 2-Socket Marksman Gloves",
       "patch": "1.0",
       "item_class": "Gloves",
-      "archetypes": ["es_caster", "attack_ele", "bow_proj"],
+      "archetypes": [
+        "es_caster",
+        "attack_ele",
+        "bow_proj"
+      ],
       "base_types": [],
       "excluded_base_types": [],
-      "required_socketables": ["Kolr's Hunt", "Jiquani's Thesis"],
+      "required_socketables": [
+        "Kolr's Hunt",
+        "Jiquani's Thesis"
+      ],
       "start_state": {
         "rarity": "Normal",
         "min_ilvl": 65,
         "recommended_ilvl": 75,
         "min_sockets": 2,
-        "fractured_mod_ids": ["explicit.stat_1202301673"],
+        "fractured_mod_ids": [
+          "explicit.stat_1202301673"
+        ],
         "required_mod_ids": [],
         "notes": "MUST use a 2-socket ES (caster) or EV/ES (bow) base and socket Kolr's Hunt before rolling — +2 Projectile Skills cannot roll without it. iLvl 75+ unlocks T1 speed/damage/crit/flat ele."
       },
       "target_mods": [
-        { "stat_id": "explicit.stat_1202301673", "priority": "mandatory", "min_tier": 1, "notes": "Fractured +2 to Level of all Projectile Skills." },
-        { "stat_id": "explicit.stat_3759663284", "priority": "core", "min_tier": 2, "notes": "Projectile Speed (strong for both Spark and Bow)." },
-        { "stat_id": "explicit.stat_1839076647", "priority": "core", "min_tier": 2, "notes": "Projectile Damage (strong for both Spark and Bow)." },
-        { "stat_id": "explicit.stat_2891184298", "priority": "luxury", "min_tier": 1, "notes": "Deterministic 12% Cast Speed finish for Spark via Swift Alloy + Omen of Dextral Crystallisation." },
-        { "stat_id": "explicit.stat_4052037485", "priority": "core", "min_tier": 2, "notes": "Defensive ES prefix for Spark casters." }
+        {
+          "stat_id": "explicit.stat_1202301673",
+          "priority": "mandatory",
+          "min_tier": 1,
+          "notes": "Fractured +2 to Level of all Projectile Skills."
+        },
+        {
+          "stat_id": "explicit.stat_3759663284",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Projectile Speed (strong for both Spark and Bow)."
+        },
+        {
+          "stat_id": "explicit.stat_1839076647",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Projectile Damage (strong for both Spark and Bow)."
+        },
+        {
+          "stat_id": "explicit.stat_2891184298",
+          "priority": "luxury",
+          "min_tier": 1,
+          "notes": "Deterministic 12% Cast Speed finish for Spark via Swift Alloy + Omen of Dextral Crystallisation."
+        },
+        {
+          "stat_id": "explicit.stat_4052037485",
+          "priority": "core",
+          "min_tier": 2,
+          "notes": "Defensive ES prefix for Spark casters."
+        }
       ],
       "steps": [
         {
@@ -703,10 +1076,19 @@
         {
           "order": 2,
           "action": "Use Perfect Orb of Transmutation, Perfect Orb of Augmentation, Perfect Regal Orb, and Exalted Orb; if missing +2 Projectile Skills, Chaos spam until hitting it, then Fracturing Orb (1-in-4).",
-          "currencies": ["Perfect Orb of Transmutation", "Perfect Orb of Augmentation", "Perfect Regal Orb", "Exalted Orb", "Chaos Orb", "Fracturing Orb"],
+          "currencies": [
+            "Perfect Orb of Transmutation",
+            "Perfect Orb of Augmentation",
+            "Perfect Regal Orb",
+            "Exalted Orb",
+            "Chaos Orb",
+            "Fracturing Orb"
+          ],
           "omens": [],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_1202301673"],
+          "target_mod_ids": [
+            "explicit.stat_1202301673"
+          ],
           "expected_attempts": "Rare mod; average ~4 Fracturing Orbs once hit.",
           "fallback": "Check prices before rolling over high-tier bow mods.",
           "timestamp": "03:44"
@@ -714,10 +1096,19 @@
         {
           "order": 3,
           "action": "Chaos spam until hitting 4 synergistic mods for EITHER Spark (Proj Speed/Dmg/Crit/ES/Res) OR Bow (Attack Speed/Flat Cold+Lightning/Proj Dmg/Proj Speed/Rarity); optionally salvage near-misses with Omen of Whittling.",
-          "currencies": ["Chaos Orb"],
-          "omens": ["Omen of Whittling"],
+          "currencies": [
+            "Chaos Orb"
+          ],
+          "omens": [
+            "Omen of Whittling"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_3759663284", "explicit.stat_1839076647", "explicit.stat_587431675", "explicit.stat_4052037485"],
+          "target_mod_ids": [
+            "explicit.stat_3759663284",
+            "explicit.stat_1839076647",
+            "explicit.stat_587431675",
+            "explicit.stat_4052037485"
+          ],
           "expected_attempts": "Very high variance (often large Chaos Orb investment).",
           "fallback": "If rolling the opposite archetype's god mods, price-check and sell rather than rolling over.",
           "timestamp": "04:14"
@@ -725,8 +1116,13 @@
         {
           "order": 4,
           "action": "Finish with targeted Perfect Exalted Orb, then unveil the final modifier with Ancient Rib + Omen of Abyssal Echoes.",
-          "currencies": ["Perfect Exalted Orb", "Ancient Rib"],
-          "omens": ["Omen of Abyssal Echoes"],
+          "currencies": [
+            "Perfect Exalted Orb",
+            "Ancient Rib"
+          ],
+          "omens": [
+            "Omen of Abyssal Echoes"
+          ],
           "catalysts": [],
           "target_mod_ids": [],
           "expected_attempts": "1 targeted slam + 1 desecrate unveil (rerollable once).",
@@ -736,10 +1132,16 @@
         {
           "order": 5,
           "action": "Optional Spark finish: replace one unwanted suffix with guaranteed 12% Cast Speed using Omen of Dextral Crystallisation + Swift Alloy.",
-          "currencies": ["Swift Alloy"],
-          "omens": ["Omen of Dextral Crystallisation"],
+          "currencies": [
+            "Swift Alloy"
+          ],
+          "omens": [
+            "Omen of Dextral Crystallisation"
+          ],
           "catalysts": [],
-          "target_mod_ids": ["explicit.stat_2891184298"],
+          "target_mod_ids": [
+            "explicit.stat_2891184298"
+          ],
           "expected_attempts": "Deterministic (1 attempt).",
           "fallback": "Only apply when prefixes are already complete and one suffix is expendable.",
           "timestamp": "05:15"
@@ -795,234 +1197,987 @@
       "item_class": "Amulet",
       "stat_id": "explicit.stat_9187492",
       "role": "mandatory",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
-      "confirmations": 1,
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
+      "confirmations": 2,
       "note": "Fracture target (+3 scales to +4 with 34% Reaver Catalyst).",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "00:49", "quote": "+3 level of all melee skills is the primary fracture base.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "00:49",
+          "quote": "+3 level of all melee skills is the primary fracture base.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Amulets can roll all +level to skills mods; even a single +level line gives instant value.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_124131830",
       "role": "mandatory",
-      "archetypes": ["es_caster"],
-      "confirmations": 1,
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 2,
       "note": "Fracture target (+3 scales to +4 with 40% Sibilant Catalyst).",
       "sources": [
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "01:28", "quote": "First step, fracture +3 to all spell skills on an amulet base.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "01:28",
+          "quote": "First step, fracture +3 to all spell skills on an amulet base.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Every build uses +level to skills on amulets.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_3981240776",
       "role": "core",
-      "archetypes": ["attack_phys_crit", "melee_duelist", "es_caster"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist",
+        "es_caster"
+      ],
       "confirmations": 2,
       "note": "Confirmed chase/core mod across both melee and spellcaster endgame amulets.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "03:47", "quote": "Aim for tier one maximum spirit, tier two works in many cases.", "strength": "demonstrated" },
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "02:10", "quote": "Roll for T2/T1 spirit (or T3 if it clears the build's spirit breakpoint).", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "03:47",
+          "quote": "Aim for tier one maximum spirit, tier two works in many cases.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "02:10",
+          "quote": "Roll for T2/T1 spirit (or T3 if it clears the build's spirit breakpoint).",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_2039822488",
       "role": "core",
-      "archetypes": ["attack_phys_crit", "melee_duelist", "es_caster"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist",
+        "es_caster"
+      ],
       "confirmations": 2,
       "note": "Deterministic Essence of the Breach prefix boosting catalyst breakpoint past +3 into +4 skills.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "04:15", "quote": "Essence of the Breach gives maximum quality as a prefix.", "strength": "demonstrated" },
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "01:52", "quote": "Next step is Essence of the Breach to reach 40% catalyst scaling.", "strength": "demonstrated" }
-      ]
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "04:15",
+          "quote": "Essence of the Breach gives maximum quality as a prefix.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "01:52",
+          "quote": "Next step is Essence of the Breach to reach 40% catalyst scaling.",
+          "strength": "demonstrated"
+        }
+      ],
+      "pool_source": "essence"
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_2891184298",
       "role": "core",
-      "archetypes": ["es_caster"],
+      "archetypes": [
+        "es_caster"
+      ],
       "confirmations": 1,
       "note": "Targeted suffix via Skittering Catalyst + Catalysing Exaltation.",
       "sources": [
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "03:40", "quote": "Catalyze speed to 40% to bias suffixes into cast speed.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "03:40",
+          "quote": "Catalyze speed to 40% to bias suffixes into cast speed.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_2482852589",
       "role": "chase",
-      "archetypes": ["es_caster"],
+      "archetypes": [
+        "es_caster"
+      ],
       "confirmations": 1,
       "note": "Top unveil prefix for ES casters.",
       "sources": [
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "06:26", "quote": "Maximum Energy Shield % is the best unveil hit for ES casters.", "strength": "opinion" }
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "06:26",
+          "quote": "Maximum Energy Shield % is the best unveil hit for ES casters.",
+          "strength": "opinion"
+        }
       ]
     },
     {
       "item_class": "Amulet",
       "stat_id": "explicit.stat_3917489142",
       "role": "chase",
-      "archetypes": ["attack_phys_crit", "es_caster"],
+      "archetypes": [
+        "attack_phys_crit",
+        "es_caster"
+      ],
       "confirmations": 2,
       "note": "Gold Amulet implicit / unveil rarity is prized for profit crafting and mapping.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "03:02", "quote": "Gold Amulet rarity base carries the highest profit-craft ceiling.", "strength": "stated_rule" },
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "06:26", "quote": "Rarity is a good unveil prefix hit alongside ES and Spell Damage.", "strength": "opinion" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "03:02",
+          "quote": "Gold Amulet rarity base carries the highest profit-craft ceiling.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "06:26",
+          "quote": "Rarity is a good unveil prefix hit alongside ES and Spell Damage.",
+          "strength": "opinion"
+        }
       ]
     },
     {
       "item_class": "Ring",
       "stat_id": "explicit.stat_3299347043",
       "role": "mandatory",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
       "confirmations": 1,
       "note": "Primary fracture target, amplified by Vitalic Ring implicit and Flesh Catalyst.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "10:03", "quote": "Look for flat life or flat physical damage fractures on rings.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "10:03",
+          "quote": "Look for flat life or flat physical damage fractures on rings.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "item_class": "Ring",
       "stat_id": "explicit.stat_3032590688",
       "role": "core",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
       "confirmations": 1,
       "note": "Key attack damage prefix paired with life and max quality.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "15:26", "quote": "Chaos spam until hitting tier one or tier two physical damage to attacks.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "15:26",
+          "quote": "Chaos spam until hitting tier one or tier two physical damage to attacks.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "item_class": "Ring",
       "stat_id": "explicit.stat_2039822488",
       "role": "core",
-      "archetypes": ["attack_phys_crit", "melee_duelist"],
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
       "confirmations": 1,
       "note": "Forced via Essence of the Breach to amplify Life/Phys/Res catalyst totals.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "16:06", "quote": "Essence of the Breach finishes prefixes with maximum quality.", "strength": "demonstrated" }
-      ]
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "16:06",
+          "quote": "Essence of the Breach finishes prefixes with maximum quality.",
+          "strength": "demonstrated"
+        }
+      ],
+      "pool_source": "essence"
     },
     {
       "item_class": "Dagger",
       "stat_id": "explicit.stat_1509134228",
       "role": "mandatory",
-      "archetypes": ["attack_phys_crit"],
-      "confirmations": 1,
+      "archetypes": [
+        "attack_phys_crit"
+      ],
+      "confirmations": 2,
       "note": "Primary fracture target on iLvl 82 dagger bases (165%+).",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "00:13", "quote": "Looking for at least 165% increased physical damage to fracture.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "00:13",
+          "quote": "Looking for at least 165% increased physical damage to fracture.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "29:28",
+          "quote": "For attack weapons, the highest tier of increased physical damage rolls at iLvl 82+.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Dagger",
       "stat_id": "explicit.stat_1940865751",
       "role": "mandatory",
-      "archetypes": ["attack_phys_crit"],
+      "archetypes": [
+        "attack_phys_crit"
+      ],
       "confirmations": 1,
       "note": "T1 flat Physical Damage is the single mod worth protecting with Omen of Whittling.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "04:51", "quote": "T1 flat physical damage is the only prefix worth protecting with Omen of Whittling.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "04:51",
+          "quote": "T1 flat physical damage is the only prefix worth protecting with Omen of Whittling.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Dagger",
       "stat_id": "explicit.stat_210067635",
       "role": "core",
-      "archetypes": ["attack_phys_crit"],
+      "archetypes": [
+        "attack_phys_crit"
+      ],
       "confirmations": 1,
       "note": "Desecrated local Attack Speed suffix (aim T3+).",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "10:55", "quote": "Rolled into T3 increased attack speed which completes the high-DPS dagger.", "strength": "demonstrated" }
-      ]
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "10:55",
+          "quote": "Rolled into T3 increased attack speed which completes the high-DPS dagger.",
+          "strength": "demonstrated"
+        }
+      ],
+      "pool_source": "local_trade2"
     },
     {
       "item_class": "Dagger",
       "stat_id": "explicit.stat_3035140377",
       "role": "core",
-      "archetypes": ["attack_phys_crit"],
+      "archetypes": [
+        "attack_phys_crit"
+      ],
       "confirmations": 1,
       "note": "Deterministic +2 Attack Skills via Perfect Essence of Battle.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "05:07", "quote": "Perfect Essence of Battle gives +2 to level of all attack skills.", "strength": "demonstrated" }
-      ]
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "05:07",
+          "quote": "Perfect Essence of Battle gives +2 to level of all attack skills.",
+          "strength": "demonstrated"
+        }
+      ],
+      "pool_source": "essence"
     },
     {
       "item_class": "Dagger",
       "stat_id": "explicit.stat_1953405407",
       "role": "chase",
-      "archetypes": ["attack_phys_crit"],
+      "archetypes": [
+        "attack_phys_crit"
+      ],
       "confirmations": 1,
       "note": "High-tier Maximum Darkness suffix makes the dagger a rare luxury combo.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "07:48", "quote": "Maximum Darkness paired with +2 attack skills is a huge combination.", "strength": "opinion" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "07:48",
+          "quote": "Maximum Darkness paired with +2 attack skills is a huge combination.",
+          "strength": "opinion"
+        }
       ]
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_1202301673",
       "role": "mandatory",
-      "archetypes": ["es_caster", "attack_ele", "bow_proj"],
-      "confirmations": 1,
+      "archetypes": [
+        "es_caster",
+        "attack_ele",
+        "bow_proj"
+      ],
+      "confirmations": 2,
       "note": "Requires Kolr's Hunt socketed to appear in mod pool (min iLvl 65).",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "00:44", "quote": "+2 to level of all projectile skills is mandatory on both Spark and Bow gloves.", "strength": "stated_rule" }
-      ]
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "00:44",
+          "quote": "+2 to level of all projectile skills is mandatory on both Spark and Bow gloves.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Gloves can get +projectile skills via crafting while +melee skills drops natively.",
+          "strength": "stated_rule"
+        }
+      ],
+      "pool_source": "socketable"
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_3759663284",
       "role": "core",
-      "archetypes": ["es_caster", "attack_ele", "bow_proj"],
+      "archetypes": [
+        "es_caster",
+        "attack_ele",
+        "bow_proj"
+      ],
       "confirmations": 1,
       "note": "Core synergy mod across Spark and Bow projectile builds.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "01:22", "quote": "Projectile speed, projectile damage, and crit chance are desirable offensive mods.", "strength": "stated_rule" }
-      ]
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "01:22",
+          "quote": "Projectile speed, projectile damage, and crit chance are desirable offensive mods.",
+          "strength": "stated_rule"
+        }
+      ],
+      "pool_source": "socketable"
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_1839076647",
       "role": "core",
-      "archetypes": ["es_caster", "attack_ele", "bow_proj"],
+      "archetypes": [
+        "es_caster",
+        "attack_ele",
+        "bow_proj"
+      ],
       "confirmations": 1,
       "note": "Core synergy mod across Spark and Bow projectile builds.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "02:09", "quote": "Bow builds also value projectile damage, projectile speed, flat phys, and rarity.", "strength": "stated_rule" }
-      ]
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "02:09",
+          "quote": "Bow builds also value projectile damage, projectile speed, flat phys, and rarity.",
+          "strength": "stated_rule"
+        }
+      ],
+      "pool_source": "socketable"
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_4067062424",
       "role": "synergy",
-      "archetypes": ["attack_ele", "bow_proj"],
-      "confirmations": 1,
+      "archetypes": [
+        "attack_ele",
+        "bow_proj"
+      ],
+      "confirmations": 2,
       "note": "High-tier flat Cold damage to Attacks is a major cross-sell signal on +2 Proj gloves.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "01:53", "quote": "For bow characters, target high tier flat cold and lightning damage to attacks with attack speed.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "01:53",
+          "quote": "For bow characters, target high tier flat cold and lightning damage to attacks with attack speed.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "11:07",
+          "quote": "High-tier flat attack damage lines on gloves add strong endgame value, especially 2-3 lines.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_1754445556",
       "role": "synergy",
-      "archetypes": ["attack_ele", "bow_proj"],
-      "confirmations": 1,
+      "archetypes": [
+        "attack_ele",
+        "bow_proj"
+      ],
+      "confirmations": 2,
       "note": "High-tier flat Lightning damage to Attacks is a major cross-sell signal on +2 Proj gloves.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "01:53", "quote": "For bow characters, target high tier flat cold and lightning damage to attacks with attack speed.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "01:53",
+          "quote": "For bow characters, target high tier flat cold and lightning damage to attacks with attack speed.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "11:07",
+          "quote": "Flat lightning damage to attacks is a high-value offensive prefix on endgame gloves.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "item_class": "Gloves",
       "stat_id": "explicit.stat_681332047",
       "role": "synergy",
-      "archetypes": ["attack_ele", "bow_proj"],
+      "archetypes": [
+        "attack_ele",
+        "bow_proj"
+      ],
       "confirmations": 1,
       "note": "Attack Speed suffix completes high-value bow projectile gloves.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "02:22", "quote": "If you hit flat elemental damage and attack speed while crafting for Spark, price check before rolling over.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "02:22",
+          "quote": "If you hit flat elemental damage and attack speed while crafting for Spark, price check before rolling over.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Amulet",
+      "stat_id": "explicit.stat_1202301673",
+      "role": "mandatory",
+      "archetypes": [
+        "bow_proj",
+        "attack_ele"
+      ],
+      "confirmations": 1,
+      "note": "Amulets can roll +Level of all Projectile Skills for instant value.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Amulets can roll all +level to skills mods including projectile skills.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Amulet",
+      "stat_id": "explicit.stat_2162097452",
+      "role": "mandatory",
+      "archetypes": [
+        "minion"
+      ],
+      "confirmations": 1,
+      "note": "Amulets can roll +Level of all Minion Skills for instant value.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Amulets can roll all +level to skills mods including minion skills.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Ring",
+      "stat_id": "explicit.stat_1754445556",
+      "role": "core",
+      "archetypes": [
+        "attack_ele",
+        "bow_proj"
+      ],
+      "confirmations": 1,
+      "note": "High-tier flat Lightning damage to Attacks is a key offensive prefix on endgame rings.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:32",
+          "quote": "Having flat damage on rings is very good and easy to get value on.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Ring",
+      "stat_id": "explicit.stat_4067062424",
+      "role": "core",
+      "archetypes": [
+        "attack_ele",
+        "bow_proj"
+      ],
+      "confirmations": 1,
+      "note": "High-tier flat Cold damage to Attacks is a key offensive prefix on endgame rings.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:32",
+          "quote": "Having flat damage on rings is very good and easy to get value on.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Ring",
+      "stat_id": "explicit.stat_1573130764",
+      "role": "core",
+      "archetypes": [
+        "attack_ele"
+      ],
+      "confirmations": 1,
+      "note": "High-tier flat Fire damage to Attacks adds strong offensive value on endgame rings.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:32",
+          "quote": "Having flat damage on rings is very good and easy to get value on.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Boots",
+      "stat_id": "explicit.stat_2250533757",
+      "role": "mandatory",
+      "archetypes": [
+        "all"
+      ],
+      "confirmations": 1,
+      "note": "30-35% Movement Speed; 35% T1 unlocks at iLvl 82+.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "10:05",
+          "quote": "35% movement speed gives boots instant value; boots without movement speed rarely sell.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Gloves",
+      "stat_id": "explicit.stat_9187492",
+      "role": "chase",
+      "archetypes": [
+        "melee_duelist",
+        "attack_phys_crit"
+      ],
+      "confirmations": 1,
+      "note": "Drops natively on gloves and provides strong instant value for melee builds.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Gloves can roll +level to melee skills directly as a drop.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Gloves",
+      "stat_id": "explicit.stat_587431675",
+      "role": "chase",
+      "archetypes": [
+        "attack_phys_crit",
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "One of the few armour slots offering Critical Hit Chance in 1.0.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "11:37",
+          "quote": "Gloves are one of the few armour pieces that can roll critical hit chance in 1.0.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Gloves",
+      "stat_id": "explicit.stat_3032590688",
+      "role": "core",
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
+      "confirmations": 1,
+      "note": "High-tier flat Physical Damage to Attacks adds strong offensive value on gloves.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "11:07",
+          "quote": "Flat physical damage to attacks on gloves adds strong endgame value.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Gloves",
+      "stat_id": "explicit.stat_1573130764",
+      "role": "synergy",
+      "archetypes": [
+        "attack_ele"
+      ],
+      "confirmations": 1,
+      "note": "Flat Fire damage to Attacks pairs with other flat damage prefixes on endgame gloves.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "11:07",
+          "quote": "Flat fire damage to attacks helps fill 2-3 offensive lines on endgame gloves.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Dagger",
+      "stat_id": "explicit.stat_587431675",
+      "role": "core",
+      "archetypes": [
+        "attack_phys_crit"
+      ],
+      "confirmations": 1,
+      "note": "Daggers remain the main weapon crit exception in 1.0.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "15:25",
+          "quote": "Daggers are the big weapon exception where high critical hit chance still adds major value.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Dagger",
+      "stat_id": "explicit.stat_2694482655",
+      "role": "core",
+      "archetypes": [
+        "attack_phys_crit"
+      ],
+      "confirmations": 1,
+      "note": "Critical Damage Bonus pairs with crit chance and high damage on endgame daggers.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "15:36",
+          "quote": "Critical damage bonus adds strong value alongside crit chance on daggers.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Dagger",
+      "stat_id": "explicit.stat_9187492",
+      "role": "core",
+      "archetypes": [
+        "attack_phys_crit",
+        "melee_duelist"
+      ],
+      "confirmations": 1,
+      "note": "+Level of all Melee Skills adds major value on attack daggers.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "15:36",
+          "quote": "High damage, +levels, crit chance, and crit damage all drive dagger value.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Helmet",
+      "stat_id": "explicit.stat_2162097452",
+      "role": "chase",
+      "archetypes": [
+        "minion"
+      ],
+      "confirmations": 1,
+      "note": "Helmets can roll +Level of all Minion Skills for instant drop value.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "07:09",
+          "quote": "Helmets can roll +levels to minions as a drop.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Quiver",
+      "stat_id": "explicit.stat_1202301673",
+      "role": "mandatory",
+      "archetypes": [
+        "bow_proj"
+      ],
+      "confirmations": 1,
+      "note": "Quivers can roll +Level of all Projectile Skills for instant value.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "07:21",
+          "quote": "Quivers can roll +levels to projectile skills for instant value.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Focus",
+      "stat_id": "explicit.stat_124131830",
+      "role": "mandatory",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Foci can roll +Level of all Spell Skills as a native drop.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "07:09",
+          "quote": "Foci can roll +levels to spells as a drop.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Focus",
+      "stat_id": "desecrated.stat_2162097452",
+      "role": "chase",
+      "archetypes": [
+        "minion"
+      ],
+      "confirmations": 1,
+      "note": "Desecrated +Level of all Minion Skills on Focus.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "07:09",
+          "quote": "Plus levels to minions on foci can be desecrated.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Wand",
+      "stat_id": "explicit.stat_124131830",
+      "role": "mandatory",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Primary spell build scaling stat on wands.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "20:36",
+          "quote": "Plus levels to spell skills is the main stat to look for on wands and staves.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Wand",
+      "stat_id": "explicit.stat_2886964002",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "#% more Spell Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "20:55",
+          "quote": "More Spell Damage is one of the top three stats on wands and staves.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Wand",
+      "stat_id": "explicit.stat_3278136794",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Lightning Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Wand",
+      "stat_id": "explicit.stat_2505884597",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Cold Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Wand",
+      "stat_id": "explicit.stat_3015669065",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Fire Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Staff",
+      "stat_id": "explicit.stat_124131830",
+      "role": "mandatory",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Primary spell build scaling stat on staves.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "20:36",
+          "quote": "Plus levels to spell skills is the main stat to look for on wands and staves.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Staff",
+      "stat_id": "explicit.stat_2886964002",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "#% more Spell Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "20:55",
+          "quote": "More Spell Damage is one of the top three stats on wands and staves.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Staff",
+      "stat_id": "explicit.stat_3278136794",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Lightning Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Staff",
+      "stat_id": "explicit.stat_2505884597",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Cold Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Staff",
+      "stat_id": "explicit.stat_3015669065",
+      "role": "core",
+      "archetypes": [
+        "es_caster"
+      ],
+      "confirmations": 1,
+      "note": "Gain #% of Damage as Extra Fire Damage (T1 unlocks at iLvl 80+).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "21:05",
+          "quote": "Gain damage as extra elemental damage is a top-three wand and staff stat.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Bow",
+      "stat_id": "explicit.stat_1509134228",
+      "role": "mandatory",
+      "archetypes": [
+        "bow_proj",
+        "attack_phys_crit"
+      ],
+      "confirmations": 1,
+      "note": "Highest tier of increased Physical Damage unlocks at iLvl 82+.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "29:28",
+          "quote": "For attack weapons, the highest tier of increased physical damage rolls at iLvl 82+.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "item_class": "Bow",
+      "stat_id": "explicit.stat_1202301673",
+      "role": "mandatory",
+      "archetypes": [
+        "bow_proj"
+      ],
+      "confirmations": 1,
+      "note": "+Level of all Projectile Skills is a top endgame bow modifier.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "06:40",
+          "quote": "Weapons can roll +level to projectile skills for strong value.",
+          "strength": "stated_rule"
+        }
       ]
     }
   ],
@@ -1035,7 +2190,18 @@
       "min_ilvl": 0,
       "reason": "Normal Heavy Belt is a high-value Orb of Chance base targeting Headhunter.",
       "sources": [
-        { "source_id": "curated_core_1_0", "timestamp": "00:00", "quote": "Normal Heavy Belt can be chanced with Orb of Chance into Headhunter.", "strength": "stated_rule" }
+        {
+          "source_id": "curated_core_1_0",
+          "timestamp": "00:00",
+          "quote": "Normal Heavy Belt can be chanced with Orb of Chance into Headhunter.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "34:22",
+          "quote": "Heavy Belt is an evergreen Orb of Chance base targeting Headhunter.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1046,7 +2212,12 @@
       "min_ilvl": 82,
       "reason": "Highest profit-craft ceiling for +4 Melee / Rarity endgame amulets.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "03:02", "quote": "Gold Amulet is the top rarity implicit base for profit crafting.", "strength": "opinion" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "03:02",
+          "quote": "Gold Amulet is the top rarity implicit base for profit crafting.",
+          "strength": "opinion"
+        }
       ]
     },
     {
@@ -1057,7 +2228,12 @@
       "min_ilvl": 75,
       "reason": "Premium endgame amulet base below Gold Amulet pricing.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "02:39", "quote": "Solar Amulet is the mid-premium alternative to Gold Amulet.", "strength": "opinion" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "02:39",
+          "quote": "Solar Amulet is the mid-premium alternative to Gold Amulet.",
+          "strength": "opinion"
+        }
       ]
     },
     {
@@ -1068,7 +2244,12 @@
       "min_ilvl": 0,
       "reason": "Has -1 allowed prefix modifier, breaking standard 3P/3S amulet crafting recipes.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "01:56", "quote": "Keep in mind your base should not be Lament Amulet which has minus one prefix modifier allowed.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "01:56",
+          "quote": "Keep in mind your base should not be Lament Amulet which has minus one prefix modifier allowed.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1079,7 +2260,12 @@
       "min_ilvl": 82,
       "reason": "High-end % maximum Life implicit ring base for life/phys profit crafts.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "11:05", "quote": "Vitalic Ring gives % increased maximum Life implicit for endgame life rings.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "11:05",
+          "quote": "Vitalic Ring gives % increased maximum Life implicit for endgame life rings.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
@@ -1090,7 +2276,172 @@
       "min_ilvl": 82,
       "reason": "Endgame high-phys-DPS dagger crafting base (2-socket exceptional version commands large premium).",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "00:00", "quote": "Working with iLvl 82 Spectral Kris exceptional dagger base.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "00:00",
+          "quote": "Working with iLvl 82 Spectral Kris exceptional dagger base.",
+          "strength": "demonstrated"
+        }
+      ]
+    },
+    {
+      "base_type": "Utility Belt",
+      "kind": "chancing_target",
+      "target_unique": "Mageblood",
+      "currency": "Orb of Chance",
+      "min_ilvl": 0,
+      "reason": "Normal Utility Belt is an evergreen Orb of Chance base targeting Mageblood.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "34:22",
+          "quote": "Utility Belt can be chanced with Orb of Chance into Mageblood every league.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Tribal Mask",
+      "kind": "chancing_target",
+      "target_unique": "The Vertex",
+      "currency": "Orb of Chance",
+      "min_ilvl": 0,
+      "reason": "League-dependent Orb of Chance base targeting The Vertex — check live market price first.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "33:16",
+          "quote": "The Vertex varies by league; check live value before chancing Tribal Mask.",
+          "strength": "opinion"
+        }
+      ]
+    },
+    {
+      "base_type": "Warmonger Bow",
+      "kind": "exceptional_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 82,
+      "reason": "Meta bow base whose iLvl 82+ extra-socket exceptional version commands a large premium.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "31:11",
+          "quote": "An iLvl 82 Warmonger Bow with an extra socket sells for a huge premium over a normal one.",
+          "strength": "demonstrated"
+        }
+      ]
+    },
+    {
+      "base_type": "Gemini Bow",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 82,
+      "reason": "Inherent 50% surpassing chance to fire an additional projectile makes it valuable for projectile clear builds.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "16:02",
+          "quote": "Gemini Bow has 50% surpassing chance to fire an additional projectile.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Ornate Knife",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 82,
+      "reason": "Inherent lucky ambushing hit damage makes it a strong crit dagger crafting base.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "16:55",
+          "quote": "Ornate Knife makes damage of ambushing hits lucky, boosting crit reliability.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Striking Spear",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 82,
+      "reason": "Inherent Spirit implicit adds strong value on a spear base.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "17:06",
+          "quote": "Striking Spear grants Spirit, a premium stat that adds value to the base.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Warlord Cuirass",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 82,
+      "reason": "Inherent 15-25% of Armour also applies to Elemental Damage makes it valuable despite lower raw armour.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "09:33",
+          "quote": "Warlord Cuirass has 15-25% of armour also applying to elemental damage.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Dueling Wand",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 80,
+      "reason": "Neutral elemental-agnostic wand base granting Spellslinger, widely favored across caster builds.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "19:47",
+          "quote": "Dueling Wand is a neutral wand base with Spellslinger used widely by wand/focus builds.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Chiming Staff",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 80,
+      "reason": "Neutral staff base granting Sigil of Power, widely used as main or weapon-swap caster staff.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "20:13",
+          "quote": "Chiming Staff grants Sigil of Power and sees very high usage across caster builds.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "base_type": "Breach Ring",
+      "kind": "craft_base",
+      "target_unique": "",
+      "currency": "",
+      "min_ilvl": 75,
+      "reason": "Breach/Genesis tree ring base with inherent +20% to Maximum Quality (up to 40% catalyst quality).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "22:47",
+          "quote": "Breach Ring can roll +20% to maximum quality, allowing 40% catalyst quality.",
+          "strength": "stated_rule"
+        }
       ]
     }
   ],
@@ -1099,11 +2450,18 @@
       "id": "no_lament_amulet_base",
       "rule_type": "legality",
       "item_class": "Amulet",
-      "base_types": ["Lament Amulet"],
+      "base_types": [
+        "Lament Amulet"
+      ],
       "currencies": [],
       "summary": "Never craft standard 3-prefix amulet recipes on Lament Amulet because it allows -1 prefix.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "01:56", "quote": "Avoid Lament Amulet because it reduces allowed prefixes by one.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "01:56",
+          "quote": "Avoid Lament Amulet because it reduces allowed prefixes by one.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1111,10 +2469,18 @@
       "rule_type": "cost_trap",
       "item_class": "Dagger",
       "base_types": [],
-      "currencies": ["Omen of Whittling", "Orb of Annulment"],
+      "currencies": [
+        "Omen of Whittling",
+        "Orb of Annulment"
+      ],
       "summary": "Do not spend Omen of Whittling to protect a hybrid %Phys/Accuracy roll — reserve Whittling for T1 flat Physical Damage; use 50/50 Orb of Annulment otherwise.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "04:51", "quote": "Only use Omen of Whittling when protecting T1 flat physical damage, not hybrid.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "04:51",
+          "quote": "Only use Omen of Whittling when protecting T1 flat physical damage, not hybrid.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1122,10 +2488,17 @@
       "rule_type": "cost_trap",
       "item_class": "Dagger",
       "base_types": [],
-      "currencies": ["Omen of Light"],
+      "currencies": [
+        "Omen of Light"
+      ],
       "summary": "Do not burn Omen of Light to salvage a desecration unless protecting a truly rare combo such as T1 Maximum Darkness + Attack Skills.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "08:17", "quote": "Usually I would not use Omen of Light here except for preserving Maximum Darkness + Attack Skills.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "08:17",
+          "quote": "Usually I would not use Omen of Light here except for preserving Maximum Darkness + Attack Skills.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1133,10 +2506,17 @@
       "rule_type": "legality",
       "item_class": "",
       "base_types": [],
-      "currencies": ["Fracturing Orb"],
+      "currencies": [
+        "Fracturing Orb"
+      ],
       "summary": "Desecrated modifiers do not count toward the 4 fracturable modifiers required by Fracturing Orb.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "01:11", "quote": "The desecrated modifier doesn't count; it stays a 1-in-4 chance.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "01:11",
+          "quote": "The desecrated modifier doesn't count; it stays a 1-in-4 chance.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1144,10 +2524,17 @@
       "rule_type": "legality",
       "item_class": "Gloves",
       "base_types": [],
-      "currencies": ["Kolr's Hunt"],
+      "currencies": [
+        "Kolr's Hunt"
+      ],
       "summary": "+2 to Level of all Projectile Skills cannot roll on Gloves unless Kolr's Hunt is already socketed.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "03:23", "quote": "You cannot even roll plus two projectile skills unless you have Kolr's Hunt socketed first.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "03:23",
+          "quote": "You cannot even roll plus two projectile skills unless you have Kolr's Hunt socketed first.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1155,10 +2542,17 @@
       "rule_type": "do_not_roll_over",
       "item_class": "Gloves",
       "base_types": [],
-      "currencies": ["Chaos Orb"],
+      "currencies": [
+        "Chaos Orb"
+      ],
       "summary": "Never Chaos-roll over +2 Projectile gloves that hit strong off-archetype combos (Spark vs Ice Shot / Lightning Arrow) — price check and sell instead.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "02:22", "quote": "If playing Spark and hitting high flat ele + attack speed, price check before rolling over.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "02:22",
+          "quote": "If playing Spark and hitting high flat ele + attack speed, price check before rolling over.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1166,21 +2560,37 @@
       "rule_type": "threshold_tip",
       "item_class": "Amulet",
       "base_types": [],
-      "currencies": ["Reaver Catalyst"],
+      "currencies": [
+        "Reaver Catalyst"
+      ],
       "summary": "On +3 Melee Skills amulets, stop at 34% Reaver Catalyst quality if only chasing the +4 breakpoint — pushing to 40% is unnecessary for +4.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "08:34", "quote": "Apply Reaver Catalyst up to 34% to get +4 melee; you do not need to reach 40%.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "08:34",
+          "quote": "Apply Reaver Catalyst up to 34% to get +4 melee; you do not need to reach 40%.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "id": "self_fracture_expensive_base_trap",
       "rule_type": "cost_trap",
       "item_class": "Ring",
-      "base_types": ["Vitalic Ring"],
-      "currencies": ["Fracturing Orb"],
+      "base_types": [
+        "Vitalic Ring"
+      ],
+      "currencies": [
+        "Fracturing Orb"
+      ],
       "summary": "Self-fracturing expensive implicit bases risks costly 3-in-4 bricks; compare live market cost of already-fractured bases first.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "11:34", "quote": "Buying expensive bases and risking failed fractures is much pricier than an already-fractured Gold or Amethyst base.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "11:34",
+          "quote": "Buying expensive bases and risking failed fractures is much pricier than an already-fractured Gold or Amethyst base.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
@@ -1189,10 +2599,26 @@
       "item_class": "",
       "base_types": [],
       "currencies": [],
-      "summary": "Low iLvl for endgame crafting: Jewellery T1 res needs iLvl 82+; Proj Gloves want iLvl 75+.",
+      "summary": "Low iLvl for endgame crafting: Rings/Amulets/Gloves want iLvl 75+ (T1 res 82+), Wands/Staves 80+, Attack Weapons/Boots/Armour/Shields/Foci 82+, Flasks 83+.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "01:28", "quote": "For maximum tier one resistances, item level 82 is recommended.", "strength": "stated_rule" },
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "02:50", "quote": "Min iLvl is 65 for +2 projectiles, iLvl 75+ unlocks T1 speed/damage/crit/flat ele.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "01:28",
+          "quote": "For maximum tier one resistances, item level 82 is recommended.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "02:50",
+          "quote": "Min iLvl is 65 for +2 projectiles, iLvl 75+ unlocks T1 speed/damage/crit/flat ele.",
+          "strength": "stated_rule"
+        },
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "27:41",
+          "quote": "Rings/amulets/gloves hit top damage and +skills at iLvl 75+, wands/staves at 80+, attack weapons/armour/boots at 82+, flasks at 83+.",
+          "strength": "stated_rule"
+        }
       ]
     }
   ],
@@ -1201,92 +2627,259 @@
       "id": "breach_max_quality_prefix",
       "title": "Essence of the Breach + Omen of Dextral Crystallisation",
       "patch": "1.0",
-      "currencies": ["Essence of the Breach", "Omen of Dextral Crystallisation"],
+      "currencies": [
+        "Essence of the Breach",
+        "Omen of Dextral Crystallisation"
+      ],
       "summary": "Removes a suffix modifier and deterministically adds Maximum Quality as a prefix, enabling 34–40% catalyst breakpoints.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "04:15", "quote": "Eats a suffix and guarantees Maximum Quality prefix.", "strength": "demonstrated" },
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "16:06", "quote": "Works identically on rings to finish prefixes.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "04:15",
+          "quote": "Eats a suffix and guarantees Maximum Quality prefix.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "16:06",
+          "quote": "Works identically on rings to finish prefixes.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "id": "catalyst_breakpoint_plus4_skills",
       "title": "Catalyst quality scales +3 skill level mods to +4",
       "patch": "1.0",
-      "currencies": ["Reaver Catalyst", "Sibilant Catalyst"],
+      "currencies": [
+        "Reaver Catalyst",
+        "Sibilant Catalyst"
+      ],
       "summary": "34% Reaver Catalyst scales +3 Melee Skills to +4; 40% Sibilant Catalyst scales +3 Spell Skills to +4 (and boosts Cast Speed).",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "08:34", "quote": "34% Reaver Catalyst upgrades +3 melee to +4.", "strength": "demonstrated" },
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "04:50", "quote": "40% caster catalyst scales +3 spell skills to +4.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "08:34",
+          "quote": "34% Reaver Catalyst upgrades +3 melee to +4.",
+          "strength": "demonstrated"
+        },
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "04:50",
+          "quote": "40% caster catalyst scales +3 spell skills to +4.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "id": "abyss_essence_fracture_prep",
       "title": "Desecrated mods are excluded from Fracturing Orb pool",
       "patch": "1.0",
-      "currencies": ["Essence of the Abyss", "Omen of Dextral Crystallisation", "Fracturing Orb"],
+      "currencies": [
+        "Essence of the Abyss",
+        "Omen of Dextral Crystallisation",
+        "Fracturing Orb"
+      ],
       "summary": "Replacing a 5th modifier with a desecrated suffix drops a 5-mod item back to 4 fracturable modifiers (keeping 1-in-4 odds).",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "01:42", "quote": "Turns five modifiers into four fracturable modifiers.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "01:42",
+          "quote": "Turns five modifiers into four fracturable modifiers.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "id": "catalysing_greater_double_slam",
       "title": "Omen of Catalysing + Greater Exaltation double bias",
       "patch": "1.0",
-      "currencies": ["Omen of Catalysing Exaltation", "Omen of Greater Exaltation", "Omen of Dextral Exaltation", "Perfect Exalted Orb"],
+      "currencies": [
+        "Omen of Catalysing Exaltation",
+        "Omen of Greater Exaltation",
+        "Omen of Dextral Exaltation",
+        "Perfect Exalted Orb"
+      ],
       "summary": "Combining Catalysing Exaltation with Greater Exaltation applies the catalyst tag bias to both added suffixes from a single Exalted slam.",
       "sources": [
-        { "source_id": "yt_xjriCSlfDe0", "timestamp": "03:40", "quote": "When using Greater Exaltation so the slam hits twice, both exalts get the catalyst bonus.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_xjriCSlfDe0",
+          "timestamp": "03:40",
+          "quote": "When using Greater Exaltation so the slam hits twice, both exalts get the catalyst bonus.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "id": "whittling_desecrate_retry_loop",
       "title": "Worst-tier unveil + Omen of Whittling desecration loop",
       "patch": "1.0",
-      "currencies": ["Omen of Whittling", "Greater Chaos Orb", "Omen of Abyssal Echoes"],
+      "currencies": [
+        "Omen of Whittling",
+        "Greater Chaos Orb",
+        "Omen of Abyssal Echoes"
+      ],
       "summary": "When unveiling misses, intentionally pick the lowest-tier desecrated modifier so Omen of Whittling + Greater Chaos Orb reliably targets and removes it for another desecration attempt.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "06:03", "quote": "Grab the worst modifier so Whittling + Greater Chaos removes the desecration.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "06:03",
+          "quote": "Grab the worst modifier so Whittling + Greater Chaos removes the desecration.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "id": "flux_resistance_swap",
       "title": "Flux elemental/chaos resistance transformation",
       "patch": "1.0",
-      "currencies": ["Blazing Flux", "Chilling Flux", "Crackling Flux", "Void Flux"],
+      "currencies": [
+        "Blazing Flux",
+        "Chilling Flux",
+        "Crackling Flux",
+        "Void Flux"
+      ],
       "summary": "Transforms a large elemental resistance into another element or chaos resistance when finishing jewellery.",
       "sources": [
-        { "source_id": "yt_gjTAukpKMyc", "timestamp": "08:54", "quote": "Use a Flux to swap Cold/Lightning/Fire resistances or turn them into Chaos.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_gjTAukpKMyc",
+          "timestamp": "08:54",
+          "quote": "Use a Flux to swap Cold/Lightning/Fire resistances or turn them into Chaos.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "id": "swift_alloy_cast_speed_gloves",
       "title": "Deterministic Cast Speed on Gloves via Swift Alloy",
       "patch": "1.0",
-      "currencies": ["Omen of Dextral Crystallisation", "Swift Alloy"],
+      "currencies": [
+        "Omen of Dextral Crystallisation",
+        "Swift Alloy"
+      ],
       "summary": "Replaces one unwanted suffix on gloves with guaranteed 12% increased Cast Speed.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "05:15", "quote": "Force 12% Cast Speed with Omen of Dextral Crystallisation and a Swift Alloy.", "strength": "demonstrated" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "05:15",
+          "quote": "Force 12% Cast Speed with Omen of Dextral Crystallisation and a Swift Alloy.",
+          "strength": "demonstrated"
+        }
       ]
     },
     {
       "id": "kolrs_hunt_marksman_unlock",
       "title": "Kolr's Hunt enables Marksman glove mod pool",
       "patch": "1.0",
-      "currencies": ["Kolr's Hunt", "Jiquani's Thesis"],
+      "currencies": [
+        "Kolr's Hunt",
+        "Jiquani's Thesis"
+      ],
       "summary": "Socketing Kolr's Hunt in 2-socket gloves unlocks Marksman modifiers (required to roll +2 Projectile Skills); Jiquani's Thesis fills the second socket for Spark ES recharge.",
       "sources": [
-        { "source_id": "yt_aeFtq-HEZyE", "timestamp": "01:14", "quote": "One rune socket holds Kolr's Hunt to enable Marksman modifiers; second holds Jiquani's Thesis.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_aeFtq-HEZyE",
+          "timestamp": "01:14",
+          "quote": "One rune socket holds Kolr's Hunt to enable Marksman modifiers; second holds Jiquani's Thesis.",
+          "strength": "stated_rule"
+        }
       ]
     },
     {
       "id": "vaal_infuser_overquality",
       "title": "Vaal Blacksmith's Infuser pushes weapon quality beyond 20%",
       "patch": "1.0",
-      "currencies": ["Vaal Blacksmith's Infuser"],
+      "currencies": [
+        "Vaal Blacksmith's Infuser"
+      ],
       "summary": "Improves martial weapon quality past 20% (up to +10%) with a corruption risk.",
       "sources": [
-        { "source_id": "yt_nzqnuB6cTZo", "timestamp": "11:48", "quote": "Vaal Blacksmith's Infuser improves martial weapon quality beyond its limits with corruption risk.", "strength": "stated_rule" }
+        {
+          "source_id": "yt_nzqnuB6cTZo",
+          "timestamp": "11:48",
+          "quote": "Vaal Blacksmith's Infuser improves martial weapon quality beyond its limits with corruption risk.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "id": "slot_ilvl_breakpoints_1_0",
+      "title": "Slot-by-slot item level breakpoints (1.0)",
+      "patch": "1.0",
+      "currencies": [],
+      "summary": "Rings/Amulets/Gloves unlock T1 damage and +skills at iLvl 75+ (T1 single res 82+), Wands/Staves unlock top caster rolls at 80+, Attack Weapons/Boots/Armour/Shields/Foci want 82+, and Flasks want 83+.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "27:41",
+          "quote": "Rings, amulets, and gloves hit top damage and +skills at iLvl 75+; wands/staves at 80+; attack weapons/boots/armour/shields/foci at 82+; flasks at 83+.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "id": "exceptional_base_socket_and_rarity_1_0",
+      "title": "Exceptional bases: extra socket priority and rarity scaling (0.5/1.0)",
+      "patch": "1.0",
+      "currencies": [],
+      "summary": "Exceptional bases drop Normal only; an extra socket far outweighs extra quality. Since 0.5/1.0 exceptional base drop rate scales with higher Item Rarity rather than negative rarity.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "30:47",
+          "quote": "Exceptional bases only drop white, extra sockets matter far more than extra quality, and higher rarity now increases exceptional base chances.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "id": "unidentified_item_tier_scope",
+      "title": "Unidentified ground item tier only governs drop-time rolls",
+      "patch": "1.0",
+      "currencies": [
+        "Regal Orb",
+        "Exalted Orb"
+      ],
+      "summary": "Ground unidentified item tiers (e.g. Tier 5) only improve drop-time modifier tiers; subsequent Regal/Exalted slams roll across all tiers normally.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "05:42",
+          "quote": "Item tier only affects the modifiers rolled at drop time; later Regal or Exalted slams can roll any tier.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "id": "wand_staff_elemental_base_lock",
+      "title": "Wand and staff bases lock elemental roll pools",
+      "patch": "1.0",
+      "currencies": [],
+      "summary": "Neutral bases (Dueling Wand, Attuned Wand, Siphoning Wand, Chiming Staff) roll all elemental stats, while elemental bases (Searing Wand, Frigid Wand) lock rolls to their element; item level and skill level govern roll tiers rather than base level requirement.",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "18:47",
+          "quote": "Neutral wand/staff bases roll any element while Searing/Frigid bases roll only their element; item level determines modifier tiers.",
+          "strength": "stated_rule"
+        }
+      ]
+    },
+    {
+      "id": "belt_endgame_unique_pressure_1_0",
+      "title": "Rare belt depreciation under endgame unique belts (1.0)",
+      "patch": "1.0",
+      "currencies": [
+        "Orb of Chance"
+      ],
+      "summary": "Rare belts depreciate quickly after week 1-2 due to Coward's Legacy, Headhunter, and Mageblood (rare endgame exception: high-roll belts upgraded with Savira's Blood Vial rolling Mage's Legacy).",
+      "sources": [
+        {
+          "source_id": "yt_MS2LsjjONQw",
+          "timestamp": "12:23",
+          "quote": "Rare belts lose value quickly as players transition to Coward's Legacy, Headhunter, or Mageblood.",
+          "strength": "stated_rule"
+        }
       ]
     }
   ],

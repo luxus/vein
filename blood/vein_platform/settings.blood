@@ -12,6 +12,10 @@ pub const MAX_NOTES_BYTES: u64 = 32 * 1024
 pub const MAX_PINNED_CHEAT_SHEET_IMAGES: u64 = 8
 /// Maximum byte length for each pinned cheat-sheet image path.
 pub const MAX_PINNED_IMAGE_PATH_BYTES: u64 = 512
+/// Maximum saved Economy Search favorite item names.
+pub const MAX_SEARCH_FAVORITES: u64 = 64
+/// Maximum byte length for each saved favorite item name.
+pub const MAX_SEARCH_FAVORITE_BYTES: u64 = 128
 
 /// User-configured in-game chat command bound to an optional global shortcut.
 @derive(std.Json, Eq)
@@ -83,6 +87,7 @@ pub struct AppSettings {
     pub show_startup_splash: bool = true
     pub theme: str = "vein"
     pub dark_mode: bool = true
+    pub ui_scale_pct: u32 = 100
     pub setup_dismissed: bool = false
     pub results_position: str = "right"
     pub game_language: str = "auto"
@@ -101,6 +106,10 @@ pub struct AppSettings {
     pub pinned_cheat_sheet_images: Vec<str> = []
     pub char_level_override: u32 = 0
     pub waystone_regex: str = ""
+    pub waystone_profile: u8 = 0
+    pub waystone_regex_2: str = ""
+    pub waystone_regex_3: str = ""
+    pub search_favorites: Vec<str> = []
     pub compact_listings: bool = false
     pub compact_popup_default: bool = true
     pub dev_inspector: bool = false
@@ -159,6 +168,7 @@ pub fn AppSettings.sanitized(move settings: AppSettings) -> AppSettings {
     settings.always_select_mods = sanitize_csv_keywords(settings.always_select_mods.clone())
     settings.always_ignore_mods = sanitize_csv_keywords(settings.always_ignore_mods.clone())
     settings.theme = normalize_theme(settings.theme.clone())
+    settings.ui_scale_pct = normalize_ui_scale_pct(settings.ui_scale_pct)
     settings.update_mode = normalize_update_mode(settings.update_mode.clone()).clone()
     if !settings.auto_check_updates && settings.update_mode == "ask" {
         settings.update_mode = "off"
@@ -180,6 +190,10 @@ pub fn AppSettings.sanitized(move settings: AppSettings) -> AppSettings {
     settings.pinned_cheat_sheet_images = sanitize_pinned_cheat_sheet_images(settings.pinned_cheat_sheet_images.clone())
     settings.char_level_override = clamp_u64(settings.char_level_override.to_u64(), 0, 100).to_u32()
     settings.waystone_regex = sanitize_waystone_regex(settings.waystone_regex.clone())
+    settings.waystone_profile = if settings.waystone_profile <= 2u8 { settings.waystone_profile } else { 0u8 }
+    settings.waystone_regex_2 = sanitize_waystone_regex(settings.waystone_regex_2.clone())
+    settings.waystone_regex_3 = sanitize_waystone_regex(settings.waystone_regex_3.clone())
+    settings.search_favorites = sanitize_search_favorites(settings.search_favorites.clone())
     settings.gamepad_deadzone = normalize_gamepad_deadzone(settings.gamepad_deadzone)
     settings.gamepad_chord = normalize_gamepad_chord(settings.gamepad_chord.clone())
     settings.trade_account_name = settings.trade_account_name.replace("\r", "").replace("\n", "").replace("\0", "").trim().clone()
@@ -194,6 +208,24 @@ pub fn AppSettings.effective_min_tolerance(settings: AppSettings) -> f64 {
         return 1.0
     }
     clamp_f64(1.0 - clamp_u64(settings.stat_fill_percent.to_u64(), 0, 50).to_f64() / 100.0, 0.5, 1.0)
+}
+
+/// Returns the active Waystone regex pattern for the selected profile (`0..=2`).
+pub fn AppSettings.active_waystone_regex(settings: AppSettings) -> str {
+    match settings.waystone_profile {
+        1u8 => settings.waystone_regex_2.clone()
+        2u8 => settings.waystone_regex_3.clone()
+        _ => settings.waystone_regex.clone()
+    }
+}
+
+/// Updates the active Waystone regex pattern for the selected profile (`0..=2`).
+pub fn AppSettings.set_active_waystone_regex(mut settings: AppSettings, val: str) {
+    match settings.waystone_profile {
+        1u8 => settings.waystone_regex_2 = val.clone()
+        2u8 => settings.waystone_regex_3 = val.clone()
+        _ => settings.waystone_regex = val.clone()
+    }
 }
 
 priv fn clamp_u64(value: u64, lo: u64, hi: u64) -> u64 {
@@ -217,6 +249,12 @@ pub fn is_valid_macro_id(id: str) -> bool {
         }
     }
     true
+}
+
+/// Clamps the interface scale percentage to `75..=160` (`0` defaults to `100`).
+pub fn normalize_ui_scale_pct(raw: u32) -> u32 {
+    if raw == 0u32 { return 100u32 }
+    clamp_u64(raw.to_u64(), 75u64, 160u64).to_u32()
 }
 
 /// Validates a `trade2` status option, falling back to `"securable"`.
@@ -331,6 +369,7 @@ pub fn normalize_results_position(raw: str) -> str {
     match std.text.ascii_lower_str(raw.trim()) {
         "left" => "left"
         "bottom" => "bottom"
+        "narrow" => "narrow"
         _ => "right"
     }
 }
@@ -406,6 +445,24 @@ priv fn sanitize_csv_keywords(raw: str) -> str {
 priv fn sanitize_waystone_regex(raw: str) -> str {
     let cleaned = raw.replace("\r", "").replace("\n", "").replace("\0", "")
     utf8_truncate_bytes(cleaned.trim(), 256)
+}
+
+priv fn sanitize_search_favorites(entries: Vec<str>) -> Vec<str> {
+    let cap = if entries.len() < MAX_SEARCH_FAVORITES { entries.len() } else { MAX_SEARCH_FAVORITES }
+    let out: Vec<str> = Vec.with_capacity(cap)
+    for i in 0..entries.len() {
+        if out.len() >= MAX_SEARCH_FAVORITES { break }
+        let cleaned = entries[i].replace("\r", "").replace("\n", "").replace("\0", "")
+        let trimmed = utf8_truncate_bytes(cleaned.trim(), MAX_SEARCH_FAVORITE_BYTES)
+        if trimmed.is_empty() { continue }
+        let dup = for j in 0..out.len() {
+            if out[j].eq_ignore_ascii_case(trimmed) { break true }
+        } else {
+            false
+        }
+        if !dup { out.push(trimmed) }
+    }
+    out
 }
 
 priv fn sanitize_optional_hotkey(raw: Option<str>) -> Option<str> {

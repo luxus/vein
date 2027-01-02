@@ -563,16 +563,32 @@ test "hyprland lua apply and unbind scripts are owner-scoped, layer-aware, and i
     }
     let (script, count) = build_lua_apply_script("/opt/vein/vein", 424242u64, settings)
     assert script.contains("_G.__vein_owner = 424242")
+    assert script.contains("vein-virtual-keyboard")
+    assert script.contains("keybinds = false")
     assert script.contains("hl.get_layers")
     assert script.contains("namespace = \"vein\"")
     assert script.contains("trigger find-item")
     assert script.contains("trigger open-wiki")
     assert script.contains("trigger widgets")
     assert script.contains("trigger stopwatch-toggle")
-    assert count == 10
+    assert script.contains("trigger dismiss")
+    assert script.contains("__vein_can_dismiss_esc")
+    assert script.contains("trigger popup:search")
+    assert script.contains("trigger popup:browser")
+    assert script.contains("trigger popup:forecast")
+    assert script.contains("trigger popup:triage")
+    assert script.contains("trigger popup:details")
+    assert script.contains("__vein_can_popup_key")
+    assert script.contains("dont_inhibit = true")
+    assert script.contains("allow_input_capture = true")
+    assert script.contains("if not w then return __vein_layer_mapped() end")
+    assert script.contains("(__vein_is_poe2() or hl.get_active_window() == nil)")
+    assert script.contains("__vein_layer_mapped")
+    assert count == 16
 
     let unbind = build_lua_unbind_script(424242u64)
     assert unbind.contains("_G.__vein_owner == 424242")
+    assert unbind.contains("_G.__vein_popup_keys = false")
     assert unbind.contains("_G.__vein_owner = nil")
     assert unbind.contains("_G.__vein_binds = {}")
 }

@@ -21,6 +21,7 @@ pub shareable extern service LinuxNative {
     fn ei_close(handle: i64) = "vein_platform_ei_close"
     fn set_wayland_display_override(name: std.ffi.CStr) -> i32 = "vein_platform_set_wayland_display_override"
     fn evdev_count_keyboards() -> i32 = "vein_platform_evdev_count_keyboards"
+    fn evdev_held_modifiers() -> i32 = "vein_platform_evdev_held_modifiers"
     fn evdev_open_all(mut fds_out: [i32]) -> i32 = "vein_platform_evdev_open_all"
     fn evdev_poll(fds: [i32], mut out_code: NativeI32, mut out_value: NativeI32) -> i32 = "vein_platform_evdev_poll"
     fn evdev_close_all(fds: [i32]) = "vein_platform_evdev_close_all"

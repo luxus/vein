@@ -4,7 +4,7 @@ Package {
     entry: "vein_site_builder.main"
     deps: [
         Dep { name: "web", caps: [] }
-        Dep { name: "web_build", caps: [.Fs, .Stdio] }
+        Dep { name: "web.build", caps: [.Fs, .Stdio] }
         Dep { name: "vein_site_app", caps: [] }
     ]
     caps: [.Fs, .Stdio, .Env]

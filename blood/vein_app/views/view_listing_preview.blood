@@ -57,6 +57,12 @@ priv fn count_extra_mods_in_list(
     n
 }
 
+@derive(Copy)
+priv struct PreviewGroupFlags {
+    is_rune: bool
+    compact: bool
+}
+
 priv fn append_preview_mod_group(
     mut v: ui.View<Msg>,
     group_key: str,
@@ -64,12 +70,13 @@ priv fn append_preview_mod_group(
     badge_col: ui.Color,
     base_ink: ui.Color,
     mods: [str],
-    is_rune: bool,
     rune_fps: [str],
     other_fps: [str],
-    compact: bool,
+    pf: PreviewGroupFlags,
     p: Palette,
 ) {
+    let is_rune = pf.is_rune
+    let compact = pf.compact
     if mods.is_empty() {
         return
     }
@@ -137,6 +144,7 @@ pub enum PreviewAnchor {
     Right
     Left
     Bottom
+    Narrow
 }
 
 priv fn preview_item_title(item: vein_trade.ListingItemPreview) -> str {
@@ -157,9 +165,10 @@ priv fn count_preview_extra_mods(item: vein_trade.ListingItemPreview, rune_fps: 
 
 priv fn preview_anchor_layout(anchor: PreviewAnchor) -> (ui.Justify, ui.Align, ui.Insets) {
     match anchor {
-        .Left => (.Start, .Center, ui.Insets { left: 382.0, top: 10.0, right: 14.0, bottom: 10.0 })
+        .Left => (.Start, .Center, ui.Insets { left: 418.0, top: 10.0, right: 14.0, bottom: 10.0 })
         .Bottom => (.End, .End, ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 312.0 })
-        .Right => (.End, .Center, ui.Insets { left: 14.0, top: 10.0, right: 382.0, bottom: 10.0 })
+        .Narrow => (.Center, .Start, ui.Insets { left: 16.0, top: 72.0, right: 16.0, bottom: 16.0 })
+        .Right => (.End, .Center, ui.Insets { left: 14.0, top: 10.0, right: 418.0, bottom: 10.0 })
     }
 }
 
@@ -257,13 +266,13 @@ pub fn render_listing_item_preview(
                         pad: ui.Insets.xy(10.0, if compact { 5.0 } else { 7.0 })
                     },
                 ) { mut v =>
-                    append_preview_mod_group(mut v, "en", "ENCH", pp.enchant_badge, pp.enchant_ink, item.enchant_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "rn", "RUNE", pp.rune_badge, pp.rune_ink, item.rune_mods.view_of(), true, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "im", "IMP", gold_ink(p), pp.implicit_ink, item.implicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "fr", "FRAC", pp.fractured_badge, pp.fractured_ink, item.fractured_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "de", "DESC", p.success, pp.desecrated_ink, item.desecrated_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "ex", "EXP", p.text_faint, p.text_base, item.explicit_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
-                    append_preview_mod_group(mut v, "cr", "CRFT", pp.crafted_badge, pp.crafted_ink, item.crafted_mods.view_of(), false, rune_fps.view_of(), other_fps.view_of(), compact, p)
+                    append_preview_mod_group(mut v, "en", "ENCH", pp.enchant_badge, pp.enchant_ink, item.enchant_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
+                    append_preview_mod_group(mut v, "rn", "RUNE", pp.rune_badge, pp.rune_ink, item.rune_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: true, compact }, p)
+                    append_preview_mod_group(mut v, "im", "IMP", gold_ink(p), pp.implicit_ink, item.implicit_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
+                    append_preview_mod_group(mut v, "fr", "FRAC", pp.fractured_badge, pp.fractured_ink, item.fractured_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
+                    append_preview_mod_group(mut v, "de", "DESC", p.success, pp.desecrated_ink, item.desecrated_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
+                    append_preview_mod_group(mut v, "ex", "EXP", p.text_faint, p.text_base, item.explicit_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
+                    append_preview_mod_group(mut v, "cr", "CRFT", pp.crafted_badge, pp.crafted_ink, item.crafted_mods.view_of(), rune_fps.view_of(), other_fps.view_of(), PreviewGroupFlags { is_rune: false, compact }, p)
                 }
             }
             divider_h(mut v, "lp_foot_div", p)
@@ -278,7 +287,10 @@ pub fn render_listing_item_preview(
                     font_tabular(12.0, .Left),
                     gold_ink(p),
                 )
-                v.text("lp_seller", vein_overlay.clip_line(listing.account_name, 18), text_style(mut v, font_meta(), p.text_muted))
+                if listing.fee is .Some(fee) && fee > 0 {
+                    status_pill(mut v, "lp_fee", format_gold_fee(fee), .Warning, p)
+                }
+                v.text("lp_seller", vein_overlay.clip_line(listing.account_name, 16), text_style(mut v, font_meta(), p.text_muted))
                 v.spacer("lp_fsp", .Fill, .Fixed { pt: 1.0 })
                 v.text("lp_age", vein_trade.format_relative_age(listing.indexed, model.now_unix), text_style(mut v, font_meta(), p.text_faint))
             }

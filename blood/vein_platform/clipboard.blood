@@ -18,6 +18,28 @@ pub fn looks_like_poe2_item(text: str) -> bool {
 }
 
 priv const MAX_CLIPBOARD_BYTES: u64 = 64 * 1024
+/// Delay before re-emitting `Ctrl+Alt+C` on Linux when a fast key tap interrupts the first injection.
+pub const LINUX_COPY_RETRY_MS: u64 = 130
+/// Total clipboard poll timeout for Linux item copy (includes one automatic retry).
+pub const LINUX_COPY_TIMEOUT_MS: u64 = 480
+priv const LINUX_COPY_POLL_MS: i64 = 10
+
+/// Tuned timing profile for Linux `/dev/uinput`: skips the no-op `pre_release_ms` sleep on the
+/// separate virtual keyboard so `Ctrl+Alt+C` lands well before a quick `Ctrl+D` tap releases.
+pub fn linux_uinput_copy_timing() -> CopyTiming {
+    CopyTiming {
+        pre_release_ms: 0
+        modifier_settle_ms: 10
+        key_hold_ms: 12
+        post_key_ms: 5
+        post_release_ms: 10
+    }
+}
+
+/// Returns `true` when the Linux copy poll should issue its single retry injection.
+pub fn linux_copy_should_retry(already_retried: bool, elapsed_ms: u64) -> bool {
+    !already_retried && elapsed_ms >= LINUX_COPY_RETRY_MS
+}
 
 /// Writes `text` to the Linux Wayland (or Gamescope X11) clipboard without needing a visible window.
 pub fn linux_clipboard_write(text: str, x11_display: Option<str>) -> Result<(), PlatformError> needs { LinuxNative } {
@@ -74,7 +96,9 @@ priv fn poll_copied_poe2_item_linux(
     previous: Option<str>,
     x11_display: Option<str>,
     timer: std.time.Timer,
+    emit: () -> Result<(), PlatformError>,
 ) -> Result<CopyOutcome, PlatformError> needs { std.sys.Clock, LinuxNative } {
+    let retried = false
     let outcome: Result<CopyOutcome, PlatformError> = loop {
         match linux_clipboard_read(x11_display) {
             .Err(err) => break .Err(err)
@@ -89,10 +113,15 @@ priv fn poll_copied_poe2_item_linux(
             }
             .Ok(_) => {}
         }
-        if timer.elapsed_ms() >= 450 {
+        let elapsed = timer.elapsed_ms()
+        if linux_copy_should_retry(retried, elapsed) {
+            retried = true
+            let _ = emit()
+        }
+        if elapsed >= LINUX_COPY_TIMEOUT_MS {
             break .Err(.Timeout)
         }
-        std.time.sleep(std.time.millis(15))
+        std.time.sleep(std.time.millis(LINUX_COPY_POLL_MS))
     }
     if previous is .Some(prev) {
         let _ = linux_clipboard_write(prev, x11_display)
@@ -122,7 +151,18 @@ priv fn copy_poe2_item_linux_with(
             return .Err(err)
         }
     }
-    poll_copied_poe2_item_linux(sentinel, previous, x11_display, timer)
+    poll_copied_poe2_item_linux(sentinel, previous, x11_display, timer, emit)
+}
+
+priv fn resolve_live_linux_held_modifiers(fallback: [ModifierKey]) -> Vec<ModifierKey> needs { LinuxNative } {
+    if linux_held_modifiers() is .Some(actual) {
+        return actual
+    }
+    let out: Vec<ModifierKey> = []
+    for i in 0..fallback.len() {
+        out.push(fallback[i])
+    }
+    out
 }
 
 /// Copies the hovered PoE 2 item on Linux using sentinel-guarded `Ctrl+Alt+C` via `/dev/uinput`.
@@ -132,8 +172,10 @@ pub fn copy_poe2_item_linux(
     x11_display: Option<str>,
     restore_previous: bool,
 ) -> Result<CopyOutcome, PlatformError> needs { std.sys.Clock, LinuxNative } {
+    let timing = linux_uinput_copy_timing()
     copy_poe2_item_linux_with(x11_display, restore_previous) {
-        injector.send_advanced_copy(held_modifiers, CopyTiming {}, false)
+        let live_held = resolve_live_linux_held_modifiers(held_modifiers)
+        injector.send_advanced_copy(live_held.view_of(), timing, false)
     }
 }
 
@@ -145,7 +187,8 @@ pub fn copy_poe2_item_linux_ei(
     restore_previous: bool,
 ) -> Result<CopyOutcome, PlatformError> needs { std.sys.Clock, LinuxNative } {
     copy_poe2_item_linux_with(x11_display, restore_previous) {
-        injector.send_advanced_copy(held_modifiers, CopyTiming {}, false)
+        let live_held = resolve_live_linux_held_modifiers(held_modifiers)
+        injector.send_advanced_copy(live_held.view_of(), CopyTiming {}, false)
     }
 }
 
@@ -162,7 +205,7 @@ pub fn copy_poe2_item_windows(
     }
     let sentinel = new_sentinel(std.sys.Clock.now())
     windows_clipboard_write(sentinel)?
-    match windows_send_advanced_copy(held_modifiers, CopyTiming {}, false) {
+    match windows_send_advanced_copy(held_modifiers, CopyTiming {}, true) {
         .Ok(()) => {}
         .Err(err) => {
             if previous is .Some(prev) {

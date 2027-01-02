@@ -347,7 +347,9 @@ priv fn sync_dynamic_economy_icons(mut s: WebState) {
         return
     }
     let .Some(snap) = s.model.economy_snapshot else { return }
-    let sig = "${s.model.item_search.category_index}:${s.model.item_search.query}:${snap.entries.len()}:${snap.updated_at_unix}"
+    let is_s = s.model.item_search
+    let col_id: u32 = match is_s.sort_col { .Price => 0u32, .Volume => 1u32, .Change => 2u32 }
+    let sig = "${is_s.category_index}:${is_s.query}:${snap.entries.len()}:${snap.updated_at_unix}:$col_id:${if is_s.sort_dir is .Desc { 1u32 } else { 0u32 }}"
     if sig == s.last_icon_sig {
         return
     }
@@ -357,11 +359,7 @@ priv fn sync_dynamic_economy_icons(mut s: WebState) {
     let fresh = vein_app.IconGpuStore.new()
     seed_web_icons(mut fresh)
     let dynamic_urls: Vec<str> = []
-    let matched = vein_overlay.search_economy_entry_indices(
-        snap,
-        s.model.item_search.query,
-        s.model.item_search.category_index,
-    )
+    let matched = vein_overlay.search_economy_entry_indices_sorted(snap, is_s.query, is_s.category_index, is_s.sort_col, is_s.sort_dir)
     let max_dynamic = 48u64
     for i in 0..matched.len() {
         if dynamic_urls.len() >= max_dynamic {

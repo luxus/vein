@@ -396,7 +396,7 @@ priv fn fetch_https(url: str) -> Result<str, str> needs { std.sys.Process } {
     }
 }
 
-pub fn write_ee2_derived_data(data_dir: str, raw_ee2_stats: str, raw_ee2_items: Option<str>, mut msgs: Vec<str>) -> Result<(), str> needs { std.sys.Fs } {
+priv fn write_ee2_derived_data(data_dir: str, raw_ee2_stats: str, raw_ee2_items: Option<str>, mut msgs: Vec<str>) -> Result<(), str> needs { std.sys.Fs } {
     let aliases = extract_aliases(raw_ee2_stats)
     if aliases.len() < 100 {
         return .Err("refusing unexpectedly small alias set (${aliases.len()} aliases)")
@@ -442,7 +442,7 @@ pub fn write_ee2_derived_data(data_dir: str, raw_ee2_stats: str, raw_ee2_items: 
     .Ok(())
 }
 
-pub fn sync_stats(root: str, aliases_only: bool) -> Result<Vec<str>, str> needs { std.sys.Fs, std.sys.Process } {
+priv fn sync_stats(root: str, aliases_only: bool) -> Result<Vec<str>, str> needs { std.sys.Fs, std.sys.Process } {
     let msgs: Vec<str> = []
     let data_dir = std.path.join(root, "blood/vein_app/data")
     if !aliases_only {
@@ -647,7 +647,7 @@ priv fn sync_locales_from_ee2_data(data_dir: str, ee2_data_dir: str, mut msgs: V
     .Ok(())
 }
 
-pub fn sync_ee2_local(root: str, ee2_dir: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+priv fn sync_ee2_local(root: str, ee2_dir: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
     let msgs: Vec<str> = []
     let data_dir = std.path.join(root, "blood/vein_app/data")
     let repo_data_dir = std.path.join(ee2_dir, "renderer/public/data")

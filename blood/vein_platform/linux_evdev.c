@@ -84,6 +84,51 @@ int vein_platform_evdev_count_keyboards(void) {
     return count;
 }
 
+// Queries physically held modifier keys across all readable non-vein keyboard devices via EVIOCGKEY.
+// Returns a bitmask (bit 0..7 = LCtrl, RCtrl, LShift, RShift, LAlt, RAlt, LMeta, RMeta),
+// or -1 if no keyboard device could be opened/read.
+int32_t vein_platform_evdev_held_modifiers(void) {
+    DIR *dir = opendir("/dev/input");
+    if (!dir) {
+        return -1;
+    }
+    int found = 0;
+    int32_t mask = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strncmp(ent->d_name, "event", 5) != 0) {
+            continue;
+        }
+        char path[320];
+        int written = snprintf(path, sizeof(path), "/dev/input/%s", ent->d_name);
+        if (written <= 0 || (size_t)written >= sizeof(path)) {
+            continue;
+        }
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) {
+            continue;
+        }
+        if (is_evdev_keyboard(fd)) {
+            uint8_t keystate[(KEY_MAX / 8) + 1];
+            memset(keystate, 0, sizeof(keystate));
+            if (ioctl(fd, EVIOCGKEY(sizeof(keystate)), keystate) >= 0) {
+                found = 1;
+                if (test_bit(keystate, sizeof(keystate), KEY_LEFTCTRL)) mask |= 1;
+                if (test_bit(keystate, sizeof(keystate), KEY_RIGHTCTRL)) mask |= 2;
+                if (test_bit(keystate, sizeof(keystate), KEY_LEFTSHIFT)) mask |= 4;
+                if (test_bit(keystate, sizeof(keystate), KEY_RIGHTSHIFT)) mask |= 8;
+                if (test_bit(keystate, sizeof(keystate), KEY_LEFTALT)) mask |= 16;
+                if (test_bit(keystate, sizeof(keystate), KEY_RIGHTALT)) mask |= 32;
+                if (test_bit(keystate, sizeof(keystate), KEY_LEFTMETA)) mask |= 64;
+                if (test_bit(keystate, sizeof(keystate), KEY_RIGHTMETA)) mask |= 128;
+            }
+        }
+        close(fd);
+    }
+    closedir(dir);
+    return found ? mask : -1;
+}
+
 int vein_platform_evdev_open_all(int32_t *fds_out, size_t max_fds) {
     if (!fds_out || max_fds == 0) {
         return 0;

@@ -201,6 +201,14 @@ pub fn tick_vein_timers(mut model: Model, now_ms: u64) -> bool {
     if tick_one_shot_timer(mut model.refresh_vein_start_ms, now_ms, REFRESH_VEIN_DURATION_MS, reduced) {
         changed = true
     }
+    if model.pending_start_anchor_vein {
+        model.pending_start_anchor_vein = false
+        model.item_anchor_anim_start_ms = if reduced { 0 } else { now_ms }
+        changed = true
+    }
+    if tick_one_shot_timer(mut model.item_anchor_anim_start_ms, now_ms, ANCHOR_VEIN_GROW_MS, reduced) {
+        changed = true
+    }
     changed
 }
 
@@ -267,8 +275,8 @@ pub fn render_searching_vein_bg(
     let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
 
     v.canvas_styled(key, ui.Size { w, h: strip_h }, ov_st) { mut c, _t =>
-        draw_vascular_trunk(mut c, 0.0, w, 4.5, surge_u, pulse, 1.0, 12.0, 1.9, alpha, reduced_motion, 31u32, false)
-        draw_vascular_branches(mut c, 0.0, w, 4.5, surge_u, pulse, 1.0, 1.9, alpha * 0.88, reduced_motion, 31u32, false)
+        draw_vascular_trunk(mut c, VascularStyle { start_x: 0.0, span_w: w, base_y: 4.5, surge_u, pulse, fill_frac: 1.0, halo_h: 12.0, meander_amp: 1.9, alpha, reduced_motion, seed: 31u32, symmetric_burst: false })
+        draw_vascular_branches(mut c, VascularStyle { start_x: 0.0, span_w: w, base_y: 4.5, surge_u, pulse, fill_frac: 1.0, halo_h: 12.0, meander_amp: 1.9, alpha: alpha * 0.88, reduced_motion, seed: 31u32, symmetric_burst: false })
         if !reduced_motion && w > 40.0 {
             let offsets: [f32; 5] = [-0.08, -0.03, 0.01, 0.05, 0.11]
             let r_offs: [f32; 5] = [0.2, 0.65, 0.4, 0.8, 0.1]
@@ -357,8 +365,8 @@ pub fn render_searching_pulse_line(
     let e_f = elapsed_ms.to_f32()
 
     v.canvas_styled(key, ui.Size { w, h: line_h }, bg_st) { mut c, _t =>
-        draw_vascular_trunk(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 14.0, 3.0, alpha, reduced_motion, 71u32, false)
-        draw_vascular_branches(mut c, 0.0, w, base_y, surge_u, pulse, 1.0, 3.0, alpha, reduced_motion, 71u32, false)
+        draw_vascular_trunk(mut c, VascularStyle { start_x: 0.0, span_w: w, base_y, surge_u, pulse, fill_frac: 1.0, halo_h: 14.0, meander_amp: 3.0, alpha, reduced_motion, seed: 71u32, symmetric_burst: false })
+        draw_vascular_branches(mut c, VascularStyle { start_x: 0.0, span_w: w, base_y, surge_u, pulse, fill_frac: 1.0, halo_h: 14.0, meander_amp: 3.0, alpha, reduced_motion, seed: 71u32, symmetric_burst: false })
         draw_pulse_micro_drips(mut c, w, base_y, e_f, alpha, reduced_motion)
         if !reduced_motion && w > 40.0 {
             draw_pulse_crest_motes(mut c, w, base_y, surge_u, e_f, alpha)
@@ -395,8 +403,8 @@ pub fn render_refresh_vein_burst(
     let ov_st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) })
 
     v.canvas_styled("refresh_vein_burst", ui.Size { w, h: band_h }, ov_st) { mut c, _t =>
-        draw_vascular_trunk(mut c, left_x, cur_w, seam_y, expand, 1.0 - clamped * 0.28, 1.0, 16.5, 2.8, alpha, false, 97u32, true)
-        draw_vascular_branches(mut c, pad_x, span, seam_y, expand, 1.0 - clamped * 0.24, expand, 2.8, alpha * 0.95, false, 97u32, true)
+        draw_vascular_trunk(mut c, VascularStyle { start_x: left_x, span_w: cur_w, base_y: seam_y, surge_u: expand, pulse: 1.0 - clamped * 0.28, fill_frac: 1.0, halo_h: 16.5, meander_amp: 2.8, alpha, reduced_motion: false, seed: 97u32, symmetric_burst: true })
+        draw_vascular_branches(mut c, VascularStyle { start_x: pad_x, span_w: span, base_y: seam_y, surge_u: expand, pulse: 1.0 - clamped * 0.24, fill_frac: expand, halo_h: 16.5, meander_amp: 2.8, alpha: alpha * 0.95, reduced_motion: false, seed: 97u32, symmetric_burst: true })
 
         // 10 arterial crimson motes bursting outward from the vessel surge
         let spark_dir: [f32; 10] = [-0.42, -0.30, -0.19, -0.09, -0.03, 0.04, 0.11, 0.22, 0.31, 0.43]
@@ -444,6 +452,21 @@ pub fn logo_v_pulse_alpha(elapsed_ms: u64, env: f32, reduced_motion: bool) -> f3
     }
 }
 
+/// Parameters for `render_heart_in_stone_emblem`.
+@derive(Copy)
+pub struct EmblemSpec {
+    pub size: f32
+    pub logo: Option<ui.ImageId>
+    pub logo_glow: Option<ui.ImageId>
+    pub logo_glow_core: Option<ui.ImageId>
+    pub logo_glow_mid: Option<ui.ImageId>
+    pub logo_glow_outer: Option<ui.ImageId>
+    pub elapsed_ms: u64
+    pub env: f32
+    pub entry_scale: f32
+    pub reduced_motion: bool
+}
+
 /// Shared "heart-in-stone" obsidian emblem renderer used by Startup Splash and Awakening.
 /// Layers base `vein-logo.png`, a sub-surface crimson heart-core bloom over `(0.50, 0.72)`,
 /// and the 3 radially lagged glow masks (`outer` 175 ms -> `mid` 85 ms -> `core` 0 ms) with
@@ -451,18 +474,19 @@ pub fn logo_v_pulse_alpha(elapsed_ms: u64, env: f32, reduced_motion: bool) -> f3
 pub fn render_heart_in_stone_emblem(
     mut v: ui.View<Msg>,
     key: str,
-    size: f32,
-    logo: Option<ui.ImageId>,
-    logo_glow: Option<ui.ImageId>,
-    logo_glow_core: Option<ui.ImageId>,
-    logo_glow_mid: Option<ui.ImageId>,
-    logo_glow_outer: Option<ui.ImageId>,
-    elapsed_ms: u64,
-    env: f32,
-    entry_scale: f32,
-    reduced_motion: bool,
+    spec: EmblemSpec,
     p: Palette,
 ) {
+    let size = spec.size
+    let logo = spec.logo
+    let logo_glow = spec.logo_glow
+    let logo_glow_core = spec.logo_glow_core
+    let logo_glow_mid = spec.logo_glow_mid
+    let logo_glow_outer = spec.logo_glow_outer
+    let elapsed_ms = spec.elapsed_ms
+    let env = spec.env
+    let entry_scale = spec.entry_scale
+    let reduced_motion = spec.reduced_motion
     let beat = if reduced_motion { 0.0 } else { cardiac_pulse_intensity(elapsed_ms) }
     let core_a = logo_heart_zone_alpha(elapsed_ms, 0u8, env, reduced_motion)
     let mid_a = logo_heart_zone_alpha(elapsed_ms, 1u8, env, reduced_motion)

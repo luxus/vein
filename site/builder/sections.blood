@@ -1,180 +1,142 @@
 namespace vein_site_builder
 
-priv fn ver_badge_spec(page_wasm: str) -> web.IslandSpec {
-    web.IslandSpec {
-        name: "ver_badge",
-        src: page_wasm.clone(),
-        trigger: .Load,
-        entry: "ver_badge",
-        class_name: "bw-inline",
-        resume: true,
+pub struct DemoUrls {
+    pub ui_wasm: str
+    pub econ_json: str
+    pub stats_json: str
+    pub aliases_json: str
+    pub lb_json: str
+}
+
+priv fn ext_link(mut v: web.View<()>, href: str, label: str) {
+    v.link(href) { v =>
+        v.attr("target", "_blank")
+        v.attr("rel", "noopener noreferrer")
+        v.text(label)
     }
 }
 
-priv fn economy_spec(page_wasm: str) -> web.IslandSpec {
-    web.IslandSpec {
-        name: "economy",
-        src: page_wasm.clone(),
-        trigger: .Load,
-        entry: "economy",
-        class_name: "bw-inline",
-        resume: true,
-    }
+priv fn mount_ver_badge(mut v: web.View<()>, page_wasm: str) {
+    v.mount(
+        vein_site_app.ver_badge_app(),
+        src: page_wasm,
+        build_id: "1",
+        boot: .Eager,
+        tag: "span",
+        class: "bw-inline",
+    )
 }
 
-priv fn release_spec(page_wasm: str) -> web.IslandSpec {
-    web.IslandSpec {
-        name: "release",
-        src: page_wasm.clone(),
-        trigger: .Load,
-        entry: "release",
-        class_name: "bw-block",
-        resume: true,
-    }
-}
-
-pub fn draw_topbar(page_wasm: str, mut v: web.View<web.NoMsg>) {
-    v.header { v =>
-        v.class("topbar")
-        v.a("#top") { v =>
-            v.class("brand")
-            v.img("/vein-logo.png", "Vein logo") { v =>
-                v.width_attr("24")
-                v.height_attr("24")
+pub fn draw_topbar(page_wasm: str, mut v: web.View<()>) {
+    v.header(class: "topbar") { v =>
+        v.link("#top", class: "brand") { v =>
+            v.el("img") { v =>
+                v.attr("src", "/vein-logo.png")
+                v.attr("alt", "Vein logo")
+                v.attr("width", "24")
+                v.attr("height", "24")
             }
             v.span { v => v.text("VEIN") }
         }
-        v.nav { v =>
-            v.class("topnav")
-            v.a("#trailer") { v => v.text("Film") }
-            v.a("#demo") { v => v.text("Demo") }
-            v.a("#features") { v => v.text("Features") }
-            v.a("#install") { v => v.text("Install") }
-            v.a("https://github.com/luxus/vein") { v =>
-                v.target_blank()
-                v.text("GitHub")
-            }
-            v.span { v =>
-                v.class("ver-badge")
-                v.island_of<web.NoMsg, vein_site_app.VerState, vein_site_app.VerMsg>(
-                    ver_badge_spec(page_wasm.clone()),
-                    vein_site_app.ver_new,
-                    vein_site_app.ver_draw,
-                )
+        v.nav(class: "topnav") { v =>
+            v.link("#trailer") { v => v.text("Film") }
+            v.link("#demo") { v => v.text("Demo") }
+            v.link("#features") { v => v.text("Features") }
+            v.link("#install") { v => v.text("Install") }
+            ext_link(mut v, "https://github.com/luxus/vein", "GitHub")
+            v.span(class: "ver-badge") { v =>
+                mount_ver_badge(mut v, page_wasm)
             }
         }
     }
 }
 
-pub fn draw_hero(page_wasm: str, web_wasm_url: str, mut v: web.View<web.NoMsg>) {
-    v.section { v =>
-        v.class("hero")
-        v.div { v =>
-            v.class("hero-canvas-wrap")
-            v.canvas { v =>
-                v.id("hero-splash-canvas")
-                v.width_attr("300")
-                v.height_attr("340")
+pub fn draw_hero(page_wasm: str, web_wasm_url: str, mut v: web.View<()>) {
+    v.section(class: "hero") { v =>
+        v.div(class: "hero-canvas-wrap") { v =>
+            v.el("canvas", id: "hero-splash-canvas", label: "Vein animated obsidian emblem with pulsing red fissure and dripping blood") { v =>
+                v.attr("width", "300")
+                v.attr("height", "340")
                 v.attr("data-web-wasm", web_wasm_url)
-                v.aria_label("Vein animated obsidian emblem with pulsing red fissure and dripping blood")
             }
         }
         v.h1 { v => v.text("Price-check Path of Exile 2 at native speed.") }
-        v.p { v =>
-            v.class("hero-sub")
-            v.text("Vein is a native GPU overlay for Linux (Hyprland/Wayland) and Windows. Zero Electron, zero WebView — written in the Blood language with Smart Preselect v2, 10-language parsing, and live economy data.")
-        }
-        v.div { v =>
-            v.class("hero-ctas")
-            v.a("#install") { v =>
-                v.class("btn-vein btn-primary")
+        v.cls_text(
+            "p",
+            "hero-sub",
+            "Vein is a native GPU overlay for Linux (Hyprland/Wayland) and Windows. Zero Electron, zero WebView — written in the Blood language with Smart Preselect v2, 10-language parsing, and live economy data.",
+        )
+        v.div(class: "hero-ctas") { v =>
+            v.link("#install", class: "btn-vein btn-primary") { v =>
                 v.attr("data-drip-btn", "primary")
                 v.span { v =>
                     v.text("Download ")
-                    v.island_of<web.NoMsg, vein_site_app.VerState, vein_site_app.VerMsg>(
-                        ver_badge_spec(page_wasm.clone()),
-                        vein_site_app.ver_new,
-                        vein_site_app.ver_draw,
-                    )
+                    mount_ver_badge(mut v, page_wasm.clone())
                 }
             }
-            v.a("#demo") { v =>
-                v.class("btn-vein btn-secondary")
+            v.link("#demo", class: "btn-vein btn-secondary") { v =>
                 v.attr("data-drip-btn", "secondary")
                 v.span { v => v.text("Try Live Demo") }
             }
         }
-        v.div { v =>
-            v.class("nix-pill")
+        v.div(class: "nix-pill") { v =>
             v.code { v => v.text("nix run github:luxus/vein") }
-            v.button { v =>
-                v.type_attr("button")
-                v.client_copy("nix run github:luxus/vein", "Copied")
+            v.tap_button(.Copy { text: "nix run github:luxus/vein", done: "Copied" }) { v =>
                 v.text("Copy")
             }
         }
-        v.div { v =>
-            v.class("status-strip")
-            v.span { v =>
-                v.class("status-pill")
-                v.span { v => v.class("dot-live") }
+        v.div(class: "status-strip") { v =>
+            v.span(class: "status-pill") { v =>
+                v.span(class: "dot-live") { _ => () }
                 v.span { v =>
                     v.attr("data-wasm-pill", "")
                     v.text("Loading WebAssembly…")
                 }
             }
-            v.island_of<web.NoMsg, vein_site_app.EconomyState, vein_site_app.EconomyMsg>(
-                economy_spec(page_wasm),
-                vein_site_app.economy_new,
-                vein_site_app.economy_draw,
+            v.mount(
+                vein_site_app.economy_app(),
+                src: page_wasm,
+                build_id: "1",
+                boot: .Eager,
+                tag: "span",
+                class: "bw-inline",
             )
         }
     }
 }
 
-priv fn draw_pillar(mut v: web.View<web.NoMsg>, title: str, sub: str) {
-    v.div { v =>
-        v.class("trailer-pillar")
+priv fn draw_pillar(mut v: web.View<()>, title: str, sub: str) {
+    v.div(class: "trailer-pillar") { v =>
         v.strong { v => v.text(title) }
         v.span { v => v.text(sub) }
     }
 }
 
-pub fn draw_trailer(mut v: web.View<web.NoMsg>) {
-    v.section { v =>
-        v.class("section")
-        v.id("trailer")
-        v.div { v =>
-            v.class("section-head")
-            v.span { v =>
-                v.class("trailer-kicker")
-                v.text("1080p60 · Rendered in Blood")
-            }
+pub fn draw_trailer(mut v: web.View<()>) {
+    v.section(id: "trailer", class: "section") { v =>
+        v.div(class: "section-head") { v =>
+            v.cls_text("span", "trailer-kicker", "1080p60 · Rendered in Blood")
             v.h2 { v => v.text("See Vein in Action") }
             v.p { v =>
                 v.text("Built in Blood for Path of Exile 2 — perfect Linux & Windows support, native GPU performance, full feature parity, and always free.")
             }
         }
-        v.div { v =>
-            v.class("trailer-shell")
-            v.div { v =>
-                v.class("trailer-frame")
-                v.video { v =>
-                    v.id("vein-trailer-video")
-                    v.bool_attr("controls", true)
-                    v.bool_attr("playsinline", true)
+        v.div(class: "trailer-shell") { v =>
+            v.div(class: "trailer-frame") { v =>
+                v.el("video", id: "vein-trailer-video") { v =>
+                    v.attr("controls", "")
+                    v.attr("playsinline", "")
                     v.attr("preload", "metadata")
                     v.attr("poster", "/vein-trailer-poster.jpg")
-                    v.width_attr("1920")
-                    v.height_attr("1080")
-                    v.source { v =>
-                        v.src("/vein-trailer.mp4")
-                        v.type_attr("video/mp4")
+                    v.attr("width", "1920")
+                    v.attr("height", "1080")
+                    v.el("source") { v =>
+                        v.attr("src", "/vein-trailer.mp4")
+                        v.attr("type", "video/mp4")
                     }
                 }
             }
-            v.div { v =>
-                v.class("trailer-pillars")
+            v.div(class: "trailer-pillars") { v =>
                 draw_pillar(mut v, "Perfect Linux Support", "Hyprland · Wayland · Deck · Nix · Win")
                 draw_pillar(mut v, "6.5 MiB · 0 Electron", "Native GPU · 38 ms check")
                 draw_pillar(mut v, "Full Feature Parity", "EE2 · Sidekick · 10 languages")
@@ -184,19 +146,9 @@ pub fn draw_trailer(mut v: web.View<web.NoMsg>) {
     }
 }
 
-pub fn draw_demo(
-    ui_wasm_url: str,
-    econ_json_url: str,
-    stats_json_url: str,
-    aliases_json_url: str,
-    lb_json_url: str,
-    mut v: web.View<web.NoMsg>,
-) {
-    v.section { v =>
-        v.class("section")
-        v.id("demo")
-        v.div { v =>
-            v.class("section-head")
+pub fn draw_demo(urls: DemoUrls, mut v: web.View<()>) {
+    v.section(id: "demo", class: "section") { v =>
+        v.div(class: "section-head") { v =>
             v.h2 { v => v.text("Try Vein in Your Browser") }
             v.p { v =>
                 v.text("This is the real Vein desktop overlay compiled to WebAssembly (")
@@ -206,51 +158,46 @@ pub fn draw_demo(
                 v.text(" item directly into the overlay.")
             }
         }
-        v.div { v =>
-            v.id("playground-root")
-            v.attr("data-ui-wasm", ui_wasm_url)
-            v.attr("data-econ-json", econ_json_url)
-            v.attr("data-stats-json", stats_json_url)
-            v.attr("data-aliases-json", aliases_json_url)
-            v.attr("data-lb-json", lb_json_url)
+        v.div(id: "playground-root") { v =>
+            v.attr("data-ui-wasm", urls.ui_wasm)
+            v.attr("data-econ-json", urls.econ_json)
+            v.attr("data-stats-json", urls.stats_json)
+            v.attr("data-aliases-json", urls.aliases_json)
+            v.attr("data-lb-json", urls.lb_json)
         }
     }
 }
 
-pub fn draw_features(mut v: web.View<web.NoMsg>) {
-    v.section { v =>
-        v.class("section")
-        v.id("features")
-        v.div { v =>
-            v.class("section-head")
+priv fn svg_stroke_icon(mut v: web.View<()>, view_box: str, body: (mut web.View<()>) -> ()) {
+    v.el("svg", decorative: true) { v =>
+        v.attr("viewBox", view_box)
+        v.attr("width", "18")
+        v.attr("height", "18")
+        v.attr("fill", "none")
+        v.attr("stroke", "currentColor")
+        v.attr("stroke-width", "1.9")
+        v.attr("stroke-linecap", "round")
+        v.attr("stroke-linejoin", "round")
+        body(mut v)
+    }
+}
+
+pub fn draw_features(mut v: web.View<()>) {
+    v.section(id: "features", class: "section") { v =>
+        v.div(class: "section-head") { v =>
             v.h2 { v => v.text("Built to price-check faster — and smarter.") }
             v.p { v => v.text("Everything you need mid-map, without the bloat, guesswork, or bait listings.") }
         }
-        v.div { v =>
-            v.class("bento")
-            v.article { v =>
-                v.class("card feature-card")
-                v.div { v =>
-                    v.class("feature-top")
-                    v.span { v =>
-                        v.class("feature-icon")
-                        v.aria_hidden()
-                        v.svg("0 0 24 24") { v =>
-                            v.width_attr("18")
-                            v.height_attr("18")
-                            v.attr("fill", "none")
-                            v.attr("stroke", "currentColor")
-                            v.attr("stroke-width", "1.9")
-                            v.attr("stroke-linecap", "round")
-                            v.attr("stroke-linejoin", "round")
-                            v.svg_path("M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z")
-                            v.svg_path("M9 12l2 2 4-4")
+        v.div(class: "bento") { v =>
+            v.el("article", class: "card feature-card") { v =>
+                v.div(class: "feature-top") { v =>
+                    v.span(class: "feature-icon", decorative: true) { v =>
+                        svg_stroke_icon(mut v, "0 0 24 24") { v =>
+                            v.el("path") { v => v.attr("d", "M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z") }
+                            v.el("path") { v => v.attr("d", "M9 12l2 2 4-4") }
                         }
                     }
-                    v.span { v =>
-                        v.class("card-kicker")
-                        v.text("Price Intelligence")
-                    }
+                    v.cls_text("span", "card-kicker", "Price Intelligence")
                 }
                 v.h3 { v => v.text("Beat Price-Fixers & Guesswork") }
                 v.p { v =>
@@ -258,39 +205,22 @@ pub fn draw_features(mut v: web.View<web.NoMsg>) {
                     v.code { v => v.text("≥ 3 of 5") }
                     v.text("), and relaxes dry searches in one click.")
                 }
-                v.div { v =>
-                    v.class("mini-preview")
-                    v.span { v => v.class("mp-price"); v.text("30 ex") }
-                    v.span { v => v.class("mp-pill mp-amber"); v.text("Moderate") }
-                    v.span { v => v.class("mp-pill mp-fixer"); v.text("1 fixer?") }
-                    v.span { v => v.class("mp-muted"); v.text("Clean ≈ 38 ex") }
-                    v.span { v => v.class("mp-chip"); v.text("Match 3/5") }
+                v.div(class: "mini-preview") { v =>
+                    v.cls_text("span", "mp-price", "30 ex")
+                    v.cls_text("span", "mp-pill mp-amber", "Moderate")
+                    v.cls_text("span", "mp-pill mp-fixer", "1 fixer?")
+                    v.cls_text("span", "mp-muted", "Clean ≈ 38 ex")
+                    v.cls_text("span", "mp-chip", "Match 3/5")
                 }
             }
-            v.article { v =>
-                v.class("card feature-card")
-                v.div { v =>
-                    v.class("feature-top")
-                    v.span { v =>
-                        v.class("feature-icon")
-                        v.aria_hidden()
-                        v.svg("0 0 24 24") { v =>
-                            v.width_attr("18")
-                            v.height_attr("18")
-                            v.attr("fill", "none")
-                            v.attr("stroke", "currentColor")
-                            v.attr("stroke-width", "1.9")
-                            v.attr("stroke-linecap", "round")
-                            v.attr("stroke-linejoin", "round")
-                            v.svg_polygon { v =>
-                                v.attr("points", "12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2")
-                            }
+            v.el("article", class: "card feature-card") { v =>
+                v.div(class: "feature-top") { v =>
+                    v.span(class: "feature-icon", decorative: true) { v =>
+                        svg_stroke_icon(mut v, "0 0 24 24") { v =>
+                            v.el("polygon") { v => v.attr("points", "12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2") }
                         }
                     }
-                    v.span { v =>
-                        v.class("card-kicker")
-                        v.text("Affix & Roll Radar")
-                    }
+                    v.cls_text("span", "card-kicker", "Affix & Roll Radar")
                 }
                 v.h3 { v => v.text("Spot Craftable Drops Instantly") }
                 v.p { v =>
@@ -298,78 +228,44 @@ pub fn draw_features(mut v: web.View<web.NoMsg>) {
                     v.code { v => v.text("MAX") }
                     v.text(" badges, Magic base checks, and auto-detected loot filters.")
                 }
-                v.div { v =>
-                    v.class("mini-preview")
-                    v.span { v => v.class("mp-pill mp-green"); v.text("2P/2S · 2 open") }
-                    v.span { v =>
-                        v.class("mp-bar-wrap")
-                        v.aria_hidden()
-                        v.span { v => v.class("mp-bar-fill") }
+                v.div(class: "mini-preview") { v =>
+                    v.cls_text("span", "mp-pill mp-green", "2P/2S · 2 open")
+                    v.span(class: "mp-bar-wrap", decorative: true) { v =>
+                        v.span(class: "mp-bar-fill") { _ => () }
                     }
-                    v.span { v => v.class("mp-pill mp-gold"); v.text("MAX") }
-                    v.span { v => v.class("mp-muted"); v.text("NeverSink") }
+                    v.cls_text("span", "mp-pill mp-gold", "MAX")
+                    v.cls_text("span", "mp-muted", "NeverSink")
                 }
             }
-            v.article { v =>
-                v.class("card feature-card")
-                v.div { v =>
-                    v.class("feature-top")
-                    v.span { v =>
-                        v.class("feature-icon")
-                        v.aria_hidden()
-                        v.svg("0 0 24 24") { v =>
-                            v.width_attr("18")
-                            v.height_attr("18")
-                            v.attr("fill", "none")
-                            v.attr("stroke", "currentColor")
-                            v.attr("stroke-width", "1.9")
-                            v.attr("stroke-linecap", "round")
-                            v.attr("stroke-linejoin", "round")
-                            v.svg_polygon { v =>
-                                v.attr("points", "13 2 3 14 12 14 11 22 21 10 12 10 13 2")
-                            }
+            v.el("article", class: "card feature-card") { v =>
+                v.div(class: "feature-top") { v =>
+                    v.span(class: "feature-icon", decorative: true) { v =>
+                        svg_stroke_icon(mut v, "0 0 24 24") { v =>
+                            v.el("polygon") { v => v.attr("points", "13 2 3 14 12 14 11 22 21 10 12 10 13 2") }
                         }
                     }
-                    v.span { v =>
-                        v.class("card-kicker")
-                        v.text("Built for Gaming")
-                    }
+                    v.cls_text("span", "card-kicker", "Built for Gaming")
                 }
                 v.h3 { v => v.text("Instant Overlay, Zero FPS Tax") }
                 v.p { v =>
                     v.text("No Electron or Chromium draining RAM behind PoE 2. Opens in milliseconds with a 15-item instant history strip and full 10-language item parsing.")
                 }
-                v.div { v =>
-                    v.class("mini-preview")
-                    v.span { v => v.class("mp-stat"); v.text("Native GPU") }
-                    v.span { v => v.class("mp-stat"); v.text("0% Electron") }
-                    v.span { v => v.class("mp-stat"); v.text("10 Languages") }
-                    v.span { v => v.class("mp-stat"); v.text("15 History") }
+                v.div(class: "mini-preview") { v =>
+                    v.cls_text("span", "mp-stat", "Native GPU")
+                    v.cls_text("span", "mp-stat", "0% Electron")
+                    v.cls_text("span", "mp-stat", "10 Languages")
+                    v.cls_text("span", "mp-stat", "15 History")
                 }
             }
-            v.article { v =>
-                v.class("card feature-card")
-                v.div { v =>
-                    v.class("feature-top")
-                    v.span { v =>
-                        v.class("feature-icon")
-                        v.aria_hidden()
-                        v.svg("0 0 24 24") { v =>
-                            v.width_attr("18")
-                            v.height_attr("18")
-                            v.attr("fill", "none")
-                            v.attr("stroke", "currentColor")
-                            v.attr("stroke-width", "1.9")
-                            v.attr("stroke-linecap", "round")
-                            v.attr("stroke-linejoin", "round")
-                            v.svg_polyline { v => v.attr("points", "22 7 13.5 15.5 8.5 10.5 2 17") }
-                            v.svg_polyline { v => v.attr("points", "16 7 22 7 22 13") }
+            v.el("article", class: "card feature-card") { v =>
+                v.div(class: "feature-top") { v =>
+                    v.span(class: "feature-icon", decorative: true) { v =>
+                        svg_stroke_icon(mut v, "0 0 24 24") { v =>
+                            v.el("polyline") { v => v.attr("points", "22 7 13.5 15.5 8.5 10.5 2 17") }
+                            v.el("polyline") { v => v.attr("points", "16 7 22 7 22 13") }
                         }
                     }
-                    v.span { v =>
-                        v.class("card-kicker")
-                        v.text("Connected to Wraeclast")
-                    }
+                    v.cls_text("span", "card-kicker", "Connected to Wraeclast")
                 }
                 v.h3 { v => v.text("Live Economy & Hover Diffs") }
                 v.p { v =>
@@ -379,14 +275,12 @@ pub fn draw_features(mut v: web.View<web.NoMsg>) {
                     v.code { v => v.text("poe.ninja") }
                     v.text(" price curves, listing hover previews showing mods your item is missing, and optional Chrome session sync.")
                 }
-                v.div { v =>
-                    v.class("mini-preview")
-                    v.svg("0 0 54 16") { v =>
-                        v.class("mp-spark")
-                        v.width_attr("54")
-                        v.height_attr("16")
-                        v.aria_hidden()
-                        v.svg_polyline { v =>
+                v.div(class: "mini-preview") { v =>
+                    v.el("svg", class: "mp-spark", decorative: true) { v =>
+                        v.attr("viewBox", "0 0 54 16")
+                        v.attr("width", "54")
+                        v.attr("height", "16")
+                        v.el("polyline") { v =>
                             v.attr("fill", "none")
                             v.attr("stroke", "#2ee58d")
                             v.attr("stroke-width", "1.8")
@@ -395,45 +289,39 @@ pub fn draw_features(mut v: web.View<web.NoMsg>) {
                             v.attr("points", "1,13 11,11 20,12 31,7 41,8 53,2")
                         }
                     }
-                    v.span { v => v.class("mp-pill mp-green"); v.text("+15% 7d") }
-                    v.span { v => v.class("mp-chip"); v.text("Hover Diff") }
-                    v.span { v => v.class("mp-chip"); v.text("Trade (B)") }
+                    v.cls_text("span", "mp-pill mp-green", "+15% 7d")
+                    v.cls_text("span", "mp-chip", "Hover Diff")
+                    v.cls_text("span", "mp-chip", "Trade (B)")
                 }
             }
         }
     }
 }
 
-pub fn draw_install(page_wasm: str, mut v: web.View<web.NoMsg>) {
-    v.section { v =>
-        v.class("section")
-        v.id("install")
-        v.div { v =>
-            v.class("section-head")
+pub fn draw_install(page_wasm: str, mut v: web.View<()>) {
+    v.section(id: "install", class: "section") { v =>
+        v.div(class: "section-head") { v =>
             v.h2 { v => v.text("Install Vein") }
             v.p { v => v.text("Choose your platform. Free, open source, zero installers you don’t trust.") }
         }
-        v.island_of<web.NoMsg, vein_site_app.ReleaseState, vein_site_app.ReleaseMsg>(
-            release_spec(page_wasm),
-            vein_site_app.release_new,
-            vein_site_app.release_draw,
+        v.mount(
+            vein_site_app.release_app(),
+            src: page_wasm,
+            build_id: "1",
+            boot: .Eager,
+            tag: "div",
+            class: "bw-block",
         )
     }
 }
 
-pub fn draw_footer(mut v: web.View<web.NoMsg>) {
+pub fn draw_footer(mut v: web.View<()>) {
     v.footer { v =>
         v.span { v => v.text("Vein · Native Path of Exile 2 Price Checker · Built with Blood") }
         v.span { v =>
-            v.a("https://github.com/luxus/vein") { v =>
-                v.target_blank()
-                v.text("GitHub")
-            }
+            ext_link(mut v, "https://github.com/luxus/vein", "GitHub")
             v.text(" · ")
-            v.a("https://github.com/anomalyco/blood") { v =>
-                v.target_blank()
-                v.text("Blood Language")
-            }
+            ext_link(mut v, "https://github.com/anomalyco/blood", "Blood Language")
             v.text(" · Served from Cloudflare Workers")
         }
     }

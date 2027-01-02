@@ -1,6 +1,6 @@
 namespace vein_trade
 
-pub const DEFAULT_ML_BASE_URL: str = "https://vein.luxus.ai"
+priv const DEFAULT_ML_BASE_URL: str = "https://vein.luxus.ai"
 priv const MAX_ML_BYTES: u64 = 262_144
 priv const DEFAULT_ML_RETRY_AFTER_SECS: u64 = 15
 priv const MAX_ML_RETRY_AFTER_SECS: u64 = 300
@@ -41,6 +41,7 @@ pub struct MlEstimate {
     pub knn_note: str = ""
     pub training_data_as_of: str = ""
     pub model_version: str = ""
+    pub source_label: str = ""
     pub neighbors: Vec<MlNeighbor> = []
 }
 
@@ -107,9 +108,15 @@ priv fn ml_parse_neighbors(cur: std.json.Cursor) -> Vec<MlNeighbor> {
     out
 }
 
-priv fn apply_ml_estimate_field_core(f: std.json.Field, mut est: MlEstimate, mut has_pred: bool, mut ok_flag: bool) {
+@derive(Copy)
+priv struct MlParseFlags {
+    has_pred: bool = false
+    ok_flag: bool = true
+}
+
+priv fn apply_ml_estimate_field_core(f: std.json.Field, mut est: MlEstimate, mut flags: MlParseFlags) {
     if f.key_eq("ok") {
-        if (try f.value.as_bool()) is .Ok(b) { ok_flag = b }
+        if (try f.value.as_bool()) is .Ok(b) { flags.ok_flag = b }
     } else if f.key_eq("cached") {
         if (try f.value.as_bool()) is .Ok(b) { est.cached = b }
     } else if f.key_eq("request_id") { ml_read_str(f.value, mut est.request_id) }
@@ -118,7 +125,7 @@ priv fn apply_ml_estimate_field_core(f: std.json.Field, mut est: MlEstimate, mut
     else if f.key_eq("predicted_exalts") {
         if ml_read_opt_f64(f.value) is .Some(v) && v >= 0.0 {
             est.predicted_exalts = v
-            has_pred = true
+            flags.has_pred = true
         }
     } else if f.key_eq("bucket") { ml_read_str(f.value, mut est.bucket) }
     else if f.key_eq("bucket_low_exalts") { est.bucket_low_exalts = ml_read_opt_f64(f.value) }
@@ -140,8 +147,8 @@ priv fn apply_ml_estimate_field_knn(f: std.json.Field, mut est: MlEstimate) {
     else if f.key_eq("neighbors") { est.neighbors = ml_parse_neighbors(f.value) }
 }
 
-priv fn apply_ml_estimate_field(f: std.json.Field, mut est: MlEstimate, mut has_pred: bool, mut ok_flag: bool) {
-    apply_ml_estimate_field_core(f, mut est, mut has_pred, mut ok_flag)
+priv fn apply_ml_estimate_field(f: std.json.Field, mut est: MlEstimate, mut flags: MlParseFlags) {
+    apply_ml_estimate_field_core(f, mut est, mut flags)
     apply_ml_estimate_field_knn(f, mut est)
 }
 
@@ -152,12 +159,13 @@ pub fn parse_ml_estimate_json(body: str) -> Result<MlEstimate, TradeError> {
         return .Err(.ApiError { status: 200, code: .None, message: "invalid ML estimate JSON" })
     }
     let est = MlEstimate {}
-    let has_pred = false
-    let ok_flag = true
+    let flags = MlParseFlags {}
     let it = root
     while (try it.next_field()) is .Ok(.Some(f)) {
-        apply_ml_estimate_field(f, mut est, mut has_pred, mut ok_flag)
+        apply_ml_estimate_field(f, mut est, mut flags)
     }
+    let has_pred = flags.has_pred
+    let ok_flag = flags.ok_flag
     if !ok_flag {
         return .Err(.ApiError { status: 200, code: .None, message: "ML estimate returned ok=false" })
     }
@@ -234,7 +242,7 @@ pub fn StashSageClient.predict(
         source: "vein-desktop"
     })
     let headers: Vec<(str, str)> = [
-        ("User-Agent", DEFAULT_USER_AGENT),
+        ("User-Agent", VEIN_USER_AGENT),
         ("Accept", "application/json"),
     ]
     if client.api_token is .Some(raw_tok) {

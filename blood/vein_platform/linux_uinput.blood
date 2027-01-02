@@ -46,9 +46,10 @@ pub fn EiInjector.send_advanced_copy(
     timing: CopyTiming,
     restore_modifiers: bool,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_advanced_copy_sequence(held_modifiers, restore_modifiers)
-    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let _ = restore_modifiers
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_advanced_copy_sequence_with_ctrl([], ctrl_key, false)
+    emit_ei_actions(injector.handle, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits a modifier-clean `Ctrl+V` into headless Gamescope via `libei`.
@@ -57,9 +58,9 @@ pub fn EiInjector.send_paste(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_paste_sequence(held_modifiers, false)
-    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_paste_sequence_with_ctrl([], ctrl_key, false)
+    emit_ei_actions(injector.handle, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits `Enter`, `Ctrl+V`, and optionally `Enter` into headless Gamescope via `libei`.
@@ -69,9 +70,9 @@ pub fn EiInjector.send_chat_command(
     submit: bool,
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_chat_sequence(held_modifiers, submit)
-    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_chat_sequence_with_ctrl([], ctrl_key, submit)
+    emit_ei_actions(injector.handle, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits a single `Left` or `Right` arrow key tap into headless Gamescope via `libei`.
@@ -90,9 +91,9 @@ pub fn EiInjector.send_find_sequence(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_find_sequence_with_ctrl(held_modifiers, ctrl_key)
-    emit_ei_actions(injector.handle, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_find_sequence_with_ctrl([], ctrl_key)
+    emit_ei_actions(injector.handle, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Stops emulating and closes the `libei` sender handle.
@@ -146,9 +147,10 @@ pub fn UinputInjector.send_advanced_copy(
     timing: CopyTiming,
     restore_modifiers: bool,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_advanced_copy_sequence(held_modifiers, restore_modifiers)
-    emit_actions(injector.fd, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let _ = restore_modifiers
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_advanced_copy_sequence_with_ctrl([], ctrl_key, false)
+    emit_actions(injector.fd, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits a modifier-clean `Ctrl+V` into the currently focused window.
@@ -157,9 +159,9 @@ pub fn UinputInjector.send_paste(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_paste_sequence(held_modifiers, false)
-    emit_actions(injector.fd, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_paste_sequence_with_ctrl([], ctrl_key, false)
+    emit_actions(injector.fd, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits `Enter`, `Ctrl+V`, and optionally `Enter` to paste and submit a PoE 2 chat command.
@@ -169,9 +171,9 @@ pub fn UinputInjector.send_chat_command(
     submit: bool,
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_chat_sequence(held_modifiers, submit)
-    emit_actions(injector.fd, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_chat_sequence_with_ctrl([], ctrl_key, submit)
+    emit_actions(injector.fd, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Emits a single `Left` or `Right` arrow key tap for stash tab scrolling.
@@ -190,9 +192,9 @@ pub fn UinputInjector.send_find_sequence(
     held_modifiers: [ModifierKey],
     timing: CopyTiming,
 ) -> Result<(), PlatformError> needs { LinuxNative, std.sys.Clock } {
-    let ctrl_key = choose_copy_ctrl_key(held_modifiers)
-    let actions = build_find_sequence_with_ctrl(held_modifiers, ctrl_key)
-    emit_actions(injector.fd, actions.view_of(), held_modifiers.len(), ctrl_key, timing)
+    let ctrl_key = choose_linux_shared_ctrl_key(held_modifiers)
+    let actions = build_find_sequence_with_ctrl([], ctrl_key)
+    emit_actions(injector.fd, actions.view_of(), 0, ctrl_key, timing)
 }
 
 /// Destroys and closes the `/dev/uinput` virtual keyboard descriptor.

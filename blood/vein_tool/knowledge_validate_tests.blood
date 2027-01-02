@@ -259,3 +259,46 @@ test "validator catches tooltip desc_sha256 drift between craft_tools.json and c
         assert has_err_containing(errs, "Omen of Whittling")
     }
 }
+
+test "validator catches wrong-pool popular_mods stat_id, unknown item_class, and accepts explicit pool_source" {
+    provide { std.sys.MemFs } {
+        let stats = "{\"result\":[{\"id\":\"explicit\",\"label\":\"Explicit\",\"entries\":[{\"id\":\"explicit.stat_2886964002\",\"text\":\"#% more Spell Damage\"},{\"id\":\"explicit.stat_2974417149\",\"text\":\"#% increased Spell Damage\"},{\"id\":\"explicit.stat_2039822488\",\"text\":\"#% to Maximum Quality\"}]}]}"
+        let mp = "{\"schema_version\":1,\"patch\":\"1.0\",\"repoe_version\":\"1.0.1.2.2\",\"classes\":{\"Wand\":{\"prefixes\":[{\"group\":\"SpellDmg\",\"stat_ids\":[\"explicit.stat_2886964002\"],\"tiers\":[{\"tier\":1,\"min_ilvl\":80,\"weight\":1000}]}]},\"Amulet\":{\"prefixes\":[{\"group\":\"SpellDmg\",\"stat_ids\":[\"explicit.stat_2886964002\"],\"tiers\":[{\"tier\":1,\"min_ilvl\":80,\"weight\":1000}]}]}}}"
+        let ov = "{\"schema_version\":1,\"patch\":\"1.0\",\"overrides\":[]}"
+        let ns = "{\"schema_version\":1,\"bases\":[{\"base_type\":\"Heavy Belt\",\"label\":\"Chancing Base\"}]}"
+        let ct = "{\"schema_version\":1,\"tools\":[{\"name\":\"Essence of the Breach\",\"category\":\"essence\",\"description\":\"Max quality\",\"desc_sha256\":\"86e8a7bf1981b03b\"}],\"base_slot_overrides\":[]}"
+        let ck_bad = "{\"schema_version\":1,\"patch\":\"1.0\",\"updated_at\":\"2027-01-01\",\"verified_tool_hashes\":{},\"popular_mods\":[{\"item_class\":\"Wand\",\"stat_id\":\"explicit.stat_2974417149\"},{\"item_class\":\"Wands\",\"stat_id\":\"explicit.stat_2886964002\"},{\"item_class\":\"Wand\",\"stat_id\":\"explicit.stat_2039822488\",\"pool_source\":\"bogus\"}],\"mechanics\":[],\"anti_patterns\":[]}"
+        let _ = try std.sys.Fs.write("stats.json", std.bytes.of_str(stats))
+        let _ = try std.sys.Fs.write("mp.json", std.bytes.of_str(mp))
+        let _ = try std.sys.Fs.write("ov.json", std.bytes.of_str(ov))
+        let _ = try std.sys.Fs.write("ns.json", std.bytes.of_str(ns))
+        let _ = try std.sys.Fs.write("ct.json", std.bytes.of_str(ct))
+        let _ = try std.sys.Fs.write("ck_bad.json", std.bytes.of_str(ck_bad))
+        let bad_errs = check_layer2_craft_data_at(Layer2DataPaths {
+            mod_pools: "mp.json"
+            overrides: "ov.json"
+            neversink: "ns.json"
+            craft_tools: "ct.json"
+            stats: "stats.json"
+            knowledge: "ck_bad.json"
+        })
+        assert has_err_containing(bad_errs, "not in mod_pools.json")
+        assert has_err_containing(bad_errs, "explicit.stat_2974417149")
+        assert has_err_containing(bad_errs, "unknown class")
+        assert has_err_containing(bad_errs, "Wands")
+        assert has_err_containing(bad_errs, "pool_source")
+        assert has_err_containing(bad_errs, "bogus")
+
+        let ck_ok = "{\"schema_version\":1,\"patch\":\"1.0\",\"updated_at\":\"2027-01-01\",\"verified_tool_hashes\":{},\"popular_mods\":[{\"item_class\":\"Wand\",\"stat_id\":\"explicit.stat_2886964002\"},{\"item_class\":\"Amulet\",\"stat_id\":\"explicit.stat_2039822488\",\"pool_source\":\"essence\"}],\"mechanics\":[],\"anti_patterns\":[]}"
+        let _ = try std.sys.Fs.write("ck_ok.json", std.bytes.of_str(ck_ok))
+        let ok_errs = check_layer2_craft_data_at(Layer2DataPaths {
+            mod_pools: "mp.json"
+            overrides: "ov.json"
+            neversink: "ns.json"
+            craft_tools: "ct.json"
+            stats: "stats.json"
+            knowledge: "ck_ok.json"
+        })
+        assert ok_errs.len() == 0
+    }
+}

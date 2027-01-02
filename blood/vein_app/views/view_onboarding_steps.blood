@@ -27,6 +27,7 @@ priv fn ob_league_chip(mut v: ui.View<Msg>, key: str, league: str, selected: boo
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(.PickLeague(league.clone()))
+        v.cursor(.Pointer)
         let dot_st = v.style(ui.Style {
             bg: .Some(if selected { ob_col(.CrimsonBright, 1.0) } else { ob_col(.ObsidianEdge, 1.0) })
             corners: .Circle
@@ -154,6 +155,7 @@ priv fn ob_option_card(
     })
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         v.row("top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
             let dot_st = v.style(ui.Style {
                 bg: .Some(if selected { ob_col(.CrimsonBright, 1.0) } else { ob_col(.ObsidianEdge, 1.0) })
@@ -329,6 +331,7 @@ priv fn btn_crimson(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 30.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 priv fn ob_keycap_mini(mut v: ui.View<Msg>, key: str, chord: str, p: Palette) {

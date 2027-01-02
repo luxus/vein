@@ -1,0 +1,99 @@
+namespace vein_core
+
+priv const BENCH_STATS_JSON: str = """
+{"result":[
+  {"id":"explicit","entries":[
+    {"id":"explicit.stat_3299347043","text":"+# to maximum Life","type":"explicit"},
+    {"id":"explicit.stat_3372524247","text":"#% to Fire Resistance","type":"explicit"},
+    {"id":"explicit.stat_1671376347","text":"#% to Lightning Resistance","type":"explicit"},
+    {"id":"explicit.stat_4220027924","text":"#% to Cold Resistance","type":"explicit"},
+    {"id":"explicit.stat_2923486259","text":"#% to Chaos Resistance","type":"explicit"},
+    {"id":"explicit.stat_2250533757","text":"#% increased Movement Speed","type":"explicit"},
+    {"id":"explicit.stat_3489782002","text":"+# to maximum Energy Shield (Local)","type":"explicit"},
+    {"id":"explicit.stat_4015621042","text":"#% increased Energy Shield (Local)","type":"explicit"},
+    {"id":"explicit.stat_1062208444","text":"#% increased Armour (Local)","type":"explicit"},
+    {"id":"explicit.stat_124859000","text":"#% increased Evasion Rating (Local)","type":"explicit"},
+    {"id":"explicit.stat_3695891184","text":"Adds # to # Physical Damage","type":"explicit"},
+    {"id":"explicit.stat_709508406","text":"Adds # to # Fire Damage","type":"explicit"},
+    {"id":"explicit.stat_1037193709","text":"Adds # to # Cold Damage","type":"explicit"},
+    {"id":"explicit.stat_3336890334","text":"Adds # to # Lightning Damage","type":"explicit"},
+    {"id":"explicit.stat_681332047","text":"#% increased Attack Speed (Local)","type":"explicit"},
+    {"id":"explicit.stat_2375316951","text":"#% increased Critical Hit Chance (Local)","type":"explicit"},
+    {"id":"explicit.stat_2694482655","text":"#% to Critical Damage Bonus","type":"explicit"},
+    {"id":"explicit.stat_4080418644","text":"+# to Strength","type":"explicit"},
+    {"id":"explicit.stat_3261801346","text":"+# to Dexterity","type":"explicit"},
+    {"id":"explicit.stat_328541901","text":"+# to Intelligence","type":"explicit"}
+  ]},
+  {"id":"implicit","entries":[
+    {"id":"implicit.stat_3299347043","text":"+# to maximum Life","type":"implicit"},
+    {"id":"implicit.stat_3372524247","text":"#% to Fire Resistance","type":"implicit"}
+  ]}
+]}
+"""
+
+pub fn bench_normalize_template_into(mut b: std.perf.Bencher) -> u64 {
+    let inputs: [str; 4] = [
+        "  +#%  Increased  Fire  Resistances  ",
+        "+82(70-99) to maximum Life",
+        "-+#%  reduced  Attribute Requirements",
+        "Adds # to # Lightning Damage (Local)",
+    ]
+    let out = std.bytes.Bytes.with_capacity(128)
+    let acc: u64 = 0
+    let idx: u64 = 0
+    while b.step() {
+        normalize_template_into(inputs[idx & 3], mut out)
+        acc = acc.wrapping_add(out.len())
+        idx += 1
+    }
+    acc
+}
+
+pub fn bench_singularize_template_into(mut b: std.perf.Bencher) -> u64 {
+    let inputs: [str; 4] = [
+        "enemies in area have reduced resistances",
+        "breaches open with extra monsters",
+        "has # charm slots",
+        "#% increased maximum energy shield",
+    ]
+    let out = std.bytes.Bytes.with_capacity(128)
+    let acc: u64 = 0
+    let idx: u64 = 0
+    while b.step() {
+        if singularize_template_into(inputs[idx & 3], mut out) {
+            acc = acc.wrapping_add(out.len())
+        }
+        idx += 1
+    }
+    acc
+}
+
+pub fn bench_load_stat_database_sample(mut b: std.perf.Bencher) -> u64 {
+    let raw: [u8] = BENCH_STATS_JSON
+    let acc: u64 = 0
+    while b.step() {
+        if load_stat_database(raw, "") is .Some(db) {
+            acc = acc.wrapping_add(db.by_template.len())
+        }
+    }
+    acc
+}
+
+pub fn bench_match_mod_text(mut b: std.perf.Bencher) -> u64 {
+    let .Some(db) = load_stat_database(BENCH_STATS_JSON, "") else { return 0 }
+    let lines: [str; 4] = [
+        "+87 to maximum Life",
+        "+38% to Fire Resistance",
+        "Adds 14 to 29 Lightning Damage",
+        "25% increased Movement Speed",
+    ]
+    let acc: u64 = 0
+    let idx: u64 = 0
+    while b.step() {
+        if match_mod_text_with_context(db, lines[idx & 3], .Explicit, .Some(.Boots)) is .Some(m) {
+            acc = acc.wrapping_add(m.id.len())
+        }
+        idx += 1
+    }
+    acc
+}

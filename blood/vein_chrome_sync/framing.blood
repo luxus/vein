@@ -2,7 +2,7 @@ namespace vein_chrome_sync
 
 pub const MAX_NATIVE_MSG_BYTES: u64 = 65536
 
-pub fn encode_frame(payload: [u8]) -> Result<Vec<u8>, str> {
+priv fn encode_frame(payload: [u8]) -> Result<Vec<u8>, str> {
     let n = payload.len()
     if n == 0 || n > MAX_NATIVE_MSG_BYTES {
         return .Err("invalid native message length: $n")
@@ -13,7 +13,7 @@ pub fn encode_frame(payload: [u8]) -> Result<Vec<u8>, str> {
     .Ok(std.bytes.Bytes.into_vec(move out))
 }
 
-pub fn decode_frame_len(header: [u8]) -> Result<u64, str> {
+priv fn decode_frame_len(header: [u8]) -> Result<u64, str> {
     if header.len() != 4 {
         return .Err("truncated native message header")
     }
@@ -49,7 +49,7 @@ priv fn read_exact_stdin(want: u64, mut pending: std.bytes.Bytes) -> Result<Vec<
     .Ok(std.bytes.Bytes.into_vec(move out))
 }
 
-pub fn read_native_message() -> Result<str, str> needs { std.sys.Stdio } {
+priv fn read_native_message() -> Result<str, str> needs { std.sys.Stdio } {
     let pending = std.bytes.Bytes.new()
     let header = read_exact_stdin(4, mut pending)?
     let len = decode_frame_len(header.view_of())?
@@ -60,7 +60,7 @@ pub fn read_native_message() -> Result<str, str> needs { std.sys.Stdio } {
     }
 }
 
-pub fn write_native_response(json_text: str) -> Result<(), str> needs { std.sys.Stdio } {
+priv fn write_native_response(json_text: str) -> Result<(), str> needs { std.sys.Stdio } {
     let frame = encode_frame(json_text)?
     match (try std.sys.Stdio.write_out(frame.view_of())) {
         .Ok(_) => .Ok(())

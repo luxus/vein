@@ -1,0 +1,70 @@
+namespace vein_overlay
+
+priv fn build_bench_economy_snapshot(count: u64) -> vein_trade.EconomySnapshot {
+    let cats: [str; 6] = [
+        "Currency",
+        "UniqueWeapons",
+        "UniqueArmours",
+        "Ritual",
+        "Essences",
+        "PrecursorTablets",
+    ]
+    let names: [str; 8] = [
+        "Divine Orb",
+        "Chaos Orb",
+        "Exalted Orb",
+        "Headhunter",
+        "Astramentis",
+        "Omen of Whittling",
+        "Greater Essence of Electricity",
+        "Breach Precursor Tablet",
+    ]
+    let entries: Vec<vein_trade.EconomyEntry> = Vec.with_capacity(count)
+    for i in 0..count {
+        let base_name = names[i % names.len()]
+        let cat = cats[i % cats.len()]
+        let is_scout = i % 3 == 0
+        entries.push(vein_trade.EconomyEntry {
+            name: if i < 8 { base_name.clone() } else { "$base_name #$i" }
+            base_type: if is_scout { .Some("Heavy Belt") } else { .None }
+            category: cat.clone()
+            source: if is_scout { .Poe2Scout } else { .PoeNinja }
+            chaos_value: (10 + (i % 500)).to_f64()
+            exalted_value: (50 + (i % 1000)).to_f64()
+            divine_value: (i % 30).to_f64() * 0.25
+        })
+    }
+    let idx = vein_trade.EconomySnapshot.build_name_index(entries)
+    vein_trade.EconomySnapshot {
+        league: "Bench"
+        updated_at_unix: 1000
+        divine_to_exalted: 200.0
+        divine_to_chaos: 33.0
+        ninja_count: count / 2
+        scout_count: count / 2
+        entries
+        name_index: idx
+    }
+}
+
+pub fn bench_search_economy_entries(mut b: std.perf.Bencher) -> u64 {
+    let snap = build_bench_economy_snapshot(512)
+    let queries: [str; 4] = ["orb", "head", "omen", "tablet"]
+    let empty_favs: [str; 0] = []
+    let acc: u64 = 0
+    let idx: u64 = 0
+    while b.step() {
+        let matched = search_economy_entry_indices_filtered(
+            snap,
+            queries[idx & 3],
+            0,
+            .Price,
+            .Desc,
+            empty_favs[0..0],
+            false,
+        )
+        acc = acc.wrapping_add(matched.len())
+        idx += 1
+    }
+    acc
+}

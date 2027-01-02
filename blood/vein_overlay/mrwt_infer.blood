@@ -1,0 +1,591 @@
+namespace vein_overlay
+
+priv const MRWT_RMS_EPS: f32 = 1.0e-5f32
+
+/// Error modes for decoding or executing a bundled `MRWT` model checkpoint.
+@derive(Copy, Eq)
+pub enum MrwtError {
+    BadMagic
+    Truncated
+    ChecksumMismatch
+    InvalidShape
+    InvalidVocab
+}
+
+/// Model architecture header stored inside an `MRWT` `ModSetQuantileNet` checkpoint.
+pub struct MrwtShape {
+    pub n_num_features: u64
+    pub num_ple_bins: u64
+    pub mod_vocab_size: u64
+    pub mod_val_dim: u64
+    pub max_mods: u64
+    pub d_model: u64
+    pub n_heads: u64
+    pub d_ff: u64
+    pub n_attn_layers: u64
+    pub k_ensemble: u64
+    pub n_tabm_blocks: u64
+    pub dropout_p: f32
+    pub tau_lo: f32
+    pub tau_mid: f32
+    pub tau_hi: f32
+    pub use_film: bool = false
+    pub use_cls_skip: bool = false
+    pub rademacher_init: bool = false
+}
+
+/// Piecewise linear encoding boundaries fitted during training (`PleEncoder`).
+pub struct MrwtPleEncoder {
+    pub n_features: u64
+    pub total_bins: u64
+    pub bin_offsets: Vec<u64>
+    pub edges: Vec<f32>
+    pub edge_offsets: Vec<u64>
+}
+
+/// Dense FP32 linear layer (`[out_features, in_features]`).
+pub struct MrwtLinear {
+    pub in_features: u64
+    pub out_features: u64
+    pub weight: Vec<f32>
+    pub bias: Vec<f32>
+}
+
+/// Bidirectional self-attention + SwiGLU block (no RoPE, permutation invariant).
+pub struct MrwtAttnBlock {
+    pub norm1_gamma: Vec<f32>
+    pub wq: Vec<f32>
+    pub wk: Vec<f32>
+    pub wv: Vec<f32>
+    pub wo: Vec<f32>
+    pub norm2_gamma: Vec<f32>
+    pub w_gate: Vec<f32>
+    pub w_up: Vec<f32>
+    pub w_down: Vec<f32>
+}
+
+/// BatchEnsemble (`r`, `s`, `head_b`) projection layer used in `TabMQuantileNet`.
+pub struct MrwtTabMLinear {
+    pub linear: MrwtLinear
+    pub rank_r: Vec<f32>
+    pub rank_s: Vec<f32>
+    pub head_b: Vec<f32>
+    pub k_heads: u64
+}
+
+/// Residual TabM block.
+pub struct MrwtTabMBlock {
+    pub norm_gamma: Vec<f32>
+    pub fc: MrwtTabMLinear
+}
+
+/// Conformalized quantile calibrator parameters (additive CQR or locally-scaled CQR-r).
+@derive(Copy)
+pub struct MrwtCalibrator {
+    pub alpha: f32
+    pub q_hat: f32
+    pub sample_count: u64
+    pub scaled: bool = false
+    pub min_spread: f32 = 0.05f32
+}
+
+/// Calibrated log-price reliability cutoffs.
+@derive(Copy)
+pub struct MrwtThresholds {
+    pub high_max_spread: f32
+    pub moderate_max_spread: f32
+    pub high_max_epistemic: f32
+    pub moderate_max_epistemic: f32
+}
+
+/// Reliability classification returned by `MRWT` inference.
+@derive(Copy, Eq)
+pub enum MrwtReliability {
+    High
+    Moderate
+    Low
+}
+
+/// Log-space quantile prediction returned by `MrwtModel`.
+@derive(Copy)
+pub struct MrwtPrediction {
+    pub q_lo: f32
+    pub q_mid: f32
+    pub q_hi: f32
+    pub epistemic_std: f32
+    pub aleatoric_spread: f32
+    pub reliability: MrwtReliability
+}
+
+/// Leave-one-out attribution for a single modifier token.
+@derive(Copy)
+pub struct MrwtModImpact {
+    pub mod_index: u64
+    pub mod_id: u32
+    pub log_delta: f32
+    pub price_multiplier: f32
+}
+
+/// Pure-Blood FP32 runtime for Marrow's `MRWT` v1/v2 `ModSetQuantileNet`.
+pub struct MrwtModel {
+    pub shape: MrwtShape
+    pub header_enc: MrwtPleEncoder
+    pub header_proj: MrwtLinear
+    pub mod_emb: Vec<f32>
+    pub mod_val_proj: MrwtLinear
+    pub mod_val_scale: MrwtLinear
+    pub cls_token: Vec<f32>
+    pub attn_blocks: Vec<MrwtAttnBlock>
+    pub cls_norm_gamma: Vec<f32>
+    pub tabm_in: MrwtTabMLinear
+    pub tabm_blocks: Vec<MrwtTabMBlock>
+    pub tabm_final_gamma: Vec<f32>
+    pub tabm_head: MrwtTabMLinear
+    pub calibrator: MrwtCalibrator
+    pub thresholds: MrwtThresholds
+}
+
+priv fn mrwt_sigmoid(x: f32) -> f32 {
+    if x >= 0.0f32 {
+        if x > 88.0f32 { return 1.0f32 }
+        1.0f32 / (1.0f32 + std.f32.exp(-x))
+    } else {
+        if x < -88.0f32 { return 0.0f32 }
+        let e = std.f32.exp(x)
+        e / (1.0f32 + e)
+    }
+}
+
+priv fn mrwt_silu(x: f32) -> f32 {
+    x * mrwt_sigmoid(x)
+}
+
+priv fn mrwt_tanh(x: f32) -> f32 {
+    if x > 10.0f32 { return 1.0f32 }
+    if x < -10.0f32 { return -1.0f32 }
+    std.f32.tanh(x)
+}
+
+priv fn mrwt_softplus(x: f32) -> f32 {
+    if x > 20.0f32 { x }
+    else if x < -20.0f32 { std.f32.exp(x) }
+    else { std.f32.ln(1.0f32 + std.f32.exp(x)) }
+}
+
+priv fn mrwt_encode_ple(enc: MrwtPleEncoder, num_x: [f32]) -> Vec<f32> {
+    let out = Vec.filled(enc.total_bins, 0.0f32)
+    for f in 0u64..enc.n_features {
+        let xv = num_x[f]
+        let b_start = enc.bin_offsets[f]
+        let b_end = enc.bin_offsets[f + 1u64]
+        let e_start = enc.edge_offsets[f]
+        let nb = b_end - b_start
+        for b in 0u64..nb {
+            let lo = enc.edges[e_start + b]
+            let hi = enc.edges[e_start + b + 1u64]
+            let width = hi - lo
+            let val = if width <= 1.0e-7f32 || xv <= lo {
+                0.0f32
+            } else if xv >= hi {
+                1.0f32
+            } else {
+                (xv - lo) / width
+            }
+            out[b_start + b] = val
+        }
+    }
+    out
+}
+
+priv fn mrwt_matmul_bias(
+    rows: u64,
+    out_dim: u64,
+    in_dim: u64,
+    x: [f32],
+    weight: [f32],
+    bias: [f32],
+) -> Vec<f32> {
+    let out = Vec.filled(rows * out_dim, 0.0f32)
+    let has_bias = bias.len() == out_dim
+    for r in 0u64..rows {
+        let x_off = r * in_dim
+        let o_off = r * out_dim
+        for o in 0u64..out_dim {
+            let w_off = o * in_dim
+            let acc: f32 = if has_bias { bias[o] } else { 0.0f32 }
+            for k in 0u64..in_dim { acc += x[x_off + k] * weight[w_off + k] }
+            out[o_off + o] = acc
+        }
+    }
+    out
+}
+
+priv fn mrwt_rmsnorm(rows: u64, dim: u64, x: [f32], gamma: [f32]) -> Vec<f32> {
+    let out = Vec.filled(rows * dim, 0.0f32)
+    let inv_dim = 1.0 / dim.to_f64()
+    for r in 0u64..rows {
+        let off = r * dim
+        let sum_sq: f64 = 0.0
+        for j in 0u64..dim {
+            let v = x[off + j].to_f64()
+            sum_sq += v * v
+        }
+        let rstd = (1.0 / std.f64.sqrt(sum_sq * inv_dim + MRWT_RMS_EPS.to_f64())).to_f32()
+        for j in 0u64..dim { out[off + j] = x[off + j] * rstd * gamma[j] }
+    }
+    out
+}
+
+priv fn mrwt_attention_one_head(
+    seq: u64,
+    d_model: u64,
+    head_dim: u64,
+    scale: f32,
+    b_off: u64,
+    h_off: u64,
+    q: [f32],
+    k: [f32],
+    v: [f32],
+    mut scores: [f32],
+    mut out: [f32],
+) {
+    for qi in 0u64..seq {
+        let q_base = b_off + qi * d_model + h_off
+        let max_s: f32 = -1.0e30f32
+        for ki in 0u64..seq {
+            let k_base = b_off + ki * d_model + h_off
+            let dot: f32 = 0.0f32
+            for d in 0u64..head_dim { dot += q[q_base + d] * k[k_base + d] }
+            let s = dot * scale
+            scores[ki] = s
+            if s > max_s { max_s = s }
+        }
+        let denom: f32 = 0.0f32
+        for ki in 0u64..seq {
+            let w = std.f32.exp(scores[ki] - max_s)
+            scores[ki] = w
+            denom += w
+        }
+        let inv_d = 1.0f32 / denom
+        for d in 0u64..head_dim {
+            let acc: f32 = 0.0f32
+            for ki in 0u64..seq {
+                acc += scores[ki] * inv_d * v[b_off + ki * d_model + h_off + d]
+            }
+            out[q_base + d] = acc
+        }
+    }
+}
+
+priv fn mrwt_attention_batch(
+    batch: u64,
+    seq: u64,
+    d_model: u64,
+    n_heads: u64,
+    q: [f32],
+    k: [f32],
+    v: [f32],
+) -> Vec<f32> {
+    let head_dim = d_model / n_heads
+    let scale = (1.0 / std.f64.sqrt(head_dim.to_f64())).to_f32()
+    let out = Vec.filled(batch * seq * d_model, 0.0f32)
+    let scores = Vec.filled(seq, 0.0f32)
+    for bi in 0u64..batch {
+        let b_off = bi * seq * d_model
+        for h in 0u64..n_heads {
+            mrwt_attention_one_head(seq, d_model, head_dim, scale, b_off, h * head_dim, q, k, v, mut scores, mut out)
+        }
+    }
+    out
+}
+
+priv fn mrwt_tabm_linear_batch(layer: MrwtTabMLinear, batch: u64, x: [f32]) -> Vec<f32> {
+    let kh = layer.k_heads
+    let inf = layer.linear.in_features
+    let outf = layer.linear.out_features
+    let rows = batch * kh
+    let scaled = Vec.filled(rows * inf, 0.0f32)
+    for bi in 0u64..batch {
+        let base = bi * kh
+        for h in 0u64..kh {
+            let x_off = (base + h) * inf
+            let r_off = h * inf
+            for j in 0u64..inf { scaled[x_off + j] = x[x_off + j] * layer.rank_r[r_off + j] }
+        }
+    }
+    let y = mrwt_matmul_bias(rows, outf, inf, scaled, layer.linear.weight, layer.linear.bias)
+    let out = Vec.filled(rows * outf, 0.0f32)
+    for bi in 0u64..batch {
+        let base = bi * kh
+        for h in 0u64..kh {
+            let y_off = (base + h) * outf
+            let s_off = h * outf
+            for c in 0u64..outf {
+                out[y_off + c] = y[y_off + c] * layer.rank_s[s_off + c] + layer.head_b[s_off + c]
+            }
+        }
+    }
+    out
+}
+
+priv fn mrwt_encode_mod_tokens(
+    model: MrwtModel,
+    mod_off: u64,
+    mod_ids: [u32],
+    mod_vals: [f32],
+    mut tokens: [f32],
+) {
+    let n_mods = mod_ids.len()
+    if n_mods == 0u64 { return }
+    let d = model.shape.d_model
+    let mshift = mrwt_matmul_bias(n_mods, d, model.shape.mod_val_dim, mod_vals, model.mod_val_proj.weight, model.mod_val_proj.bias)
+    let mscale: Vec<f32> = if model.shape.use_film {
+        mrwt_matmul_bias(n_mods, d, model.shape.mod_val_dim, mod_vals, model.mod_val_scale.weight, model.mod_val_scale.bias)
+    } else {
+        []
+    }
+    for j in 0u64..n_mods {
+        let id = mod_ids[j].to_u64()
+        let safe_id = if id < model.shape.mod_vocab_size { id } else { 0u64 }
+        let e_off = safe_id * d
+        let t_off = mod_off + j * d
+        let m_off = j * d
+        for c in 0u64..d {
+            let g: f32 = if model.shape.use_film { 1.0f32 + mrwt_tanh(mscale[m_off + c]) } else { 1.0f32 }
+            tokens[t_off + c] = model.mod_emb[e_off + c] * g + mshift[m_off + c]
+        }
+    }
+}
+
+priv fn mrwt_encode_tokens(
+    model: MrwtModel,
+    num_x: [f32],
+    mod_ids: [u32],
+    mod_vals: [f32],
+) -> (Vec<f32>, Vec<f32>) {
+    let d = model.shape.d_model
+    let hdr_toks: u64 = if model.shape.use_cls_skip { 2u64 } else { 1u64 }
+    let tokens = Vec.filled((hdr_toks + mod_ids.len()) * d, 0.0f32)
+    let ple = mrwt_encode_ple(model.header_enc, num_x)
+    let hdr = mrwt_matmul_bias(1u64, d, model.header_enc.total_bins, ple, model.header_proj.weight, model.header_proj.bias)
+    for c in 0u64..d { hdr[c] = mrwt_silu(hdr[c]) }
+    if model.shape.use_cls_skip {
+        for c in 0u64..d {
+            tokens[c] = model.cls_token[c]
+            tokens[d + c] = hdr[c]
+        }
+    } else {
+        for c in 0u64..d { tokens[c] = hdr[c] }
+    }
+    mrwt_encode_mod_tokens(model, hdr_toks * d, mod_ids, mod_vals, mut tokens)
+    (move tokens, move hdr)
+}
+
+priv fn mrwt_run_attn_batch_cls(
+    model: MrwtModel,
+    batch: u64,
+    seq: u64,
+    init_tokens: [f32],
+) -> Vec<f32> {
+    let d = model.shape.d_model
+    let ff = model.shape.d_ff
+    let nh = model.shape.n_heads
+    let bt = batch * seq
+    let btd = bt * d
+    let btff = bt * ff
+    let no_bias: [f32; 0] = []
+    let x = init_tokens.to_vec()
+    for l in 0u64..model.attn_blocks.len() {
+        let blk = model.attn_blocks[l]
+        let h1 = mrwt_rmsnorm(bt, d, x, blk.norm1_gamma)
+        let q = mrwt_matmul_bias(bt, d, d, h1, blk.wq, no_bias[0..0])
+        let k = mrwt_matmul_bias(bt, d, d, h1, blk.wk, no_bias[0..0])
+        let v = mrwt_matmul_bias(bt, d, d, h1, blk.wv, no_bias[0..0])
+        let att = mrwt_attention_batch(batch, seq, d, nh, q, k, v)
+        let ao = mrwt_matmul_bias(bt, d, d, att, blk.wo, no_bias[0..0])
+        for i in 0u64..btd { x[i] += ao[i] }
+
+        let h2 = mrwt_rmsnorm(bt, d, x, blk.norm2_gamma)
+        let gate = mrwt_matmul_bias(bt, ff, d, h2, blk.w_gate, no_bias[0..0])
+        let up = mrwt_matmul_bias(bt, ff, d, h2, blk.w_up, no_bias[0..0])
+        for i in 0u64..btff { gate[i] = mrwt_silu(gate[i]) * up[i] }
+        let down = mrwt_matmul_bias(bt, d, ff, gate, blk.w_down, no_bias[0..0])
+        for i in 0u64..btd { x[i] += down[i] }
+    }
+    let cls_raw = Vec.filled(batch * d, 0.0f32)
+    for bi in 0u64..batch {
+        let s_off = bi * seq * d
+        let d_off = bi * d
+        for c in 0u64..d { cls_raw[d_off + c] = x[s_off + c] }
+    }
+    mrwt_rmsnorm(batch, d, cls_raw, model.cls_norm_gamma)
+}
+
+priv fn mrwt_classify_reliability(spread: f32, epi: f32, th: MrwtThresholds) -> MrwtReliability {
+    if spread <= th.high_max_spread && epi <= th.high_max_epistemic {
+        .High
+    } else if spread <= th.moderate_max_spread && epi <= th.moderate_max_epistemic {
+        .Moderate
+    } else {
+        .Low
+    }
+}
+
+priv fn mrwt_apply_calibrator(cal: MrwtCalibrator, mean_lo: f32, mean_mid: f32, mean_hi: f32) -> (f32, f32) {
+    let margin = if cal.scaled {
+        let raw_s = mean_hi - mean_lo
+        let eps = if cal.min_spread > 1.0e-4f32 { cal.min_spread } else { 1.0e-4f32 }
+        let denom = if raw_s > eps { raw_s } else { eps }
+        cal.q_hat * denom
+    } else {
+        cal.q_hat
+    }
+    let adj_lo = mean_lo - margin
+    let adj_hi = mean_hi + margin
+    (if adj_lo > mean_mid { mean_mid } else { adj_lo }, if adj_hi < mean_mid { mean_mid } else { adj_hi })
+}
+
+priv fn mrwt_tabm_predict_batch(model: MrwtModel, batch: u64, tabm_in_vecs: [f32]) -> Vec<MrwtPrediction> {
+    let kh = model.shape.k_ensemble
+    let d = model.shape.d_model
+    let tin: u64 = if model.shape.use_cls_skip { 2u64 * d } else { d }
+    let rows = batch * kh
+    let total = rows * d
+    let bcast = Vec.filled(rows * tin, 0.0f32)
+    for bi in 0u64..batch {
+        let s_off = bi * tin
+        for h in 0u64..kh {
+            let d_off = (bi * kh + h) * tin
+            for j in 0u64..tin { bcast[d_off + j] = tabm_in_vecs[s_off + j] }
+        }
+    }
+    let x = mrwt_tabm_linear_batch(model.tabm_in, batch, bcast)
+    for i in 0u64..total { x[i] = mrwt_silu(x[i]) }
+    for b in 0u64..model.tabm_blocks.len() {
+        let blk = model.tabm_blocks[b]
+        let hn = mrwt_rmsnorm(rows, d, x, blk.norm_gamma)
+        let delta = mrwt_tabm_linear_batch(blk.fc, batch, hn)
+        for i in 0u64..total { x[i] += mrwt_silu(delta[i]) }
+    }
+    let hf = mrwt_rmsnorm(rows, d, x, model.tabm_final_gamma)
+    let raw = mrwt_tabm_linear_batch(model.tabm_head, batch, hf)
+    let inv_k = 1.0 / kh.to_f64()
+    let preds: Vec<MrwtPrediction> = Vec.with_capacity(batch)
+    let mids = Vec.filled(kh, 0.0f64)
+    for bi in 0u64..batch {
+        let sum_lo: f64 = 0.0
+        let sum_mid: f64 = 0.0
+        let sum_hi: f64 = 0.0
+        for h in 0u64..kh {
+            let off = (bi * kh + h) * 3u64
+            let mid = raw[off]
+            let lo = mid - mrwt_softplus(raw[off + 1u64])
+            let hi = mid + mrwt_softplus(raw[off + 2u64])
+            sum_lo += lo.to_f64()
+            sum_mid += mid.to_f64()
+            sum_hi += hi.to_f64()
+            mids[h] = mid.to_f64()
+        }
+        let mean_lo = (sum_lo * inv_k).to_f32()
+        let mean_mid = (sum_mid * inv_k).to_f32()
+        let mean_hi = (sum_hi * inv_k).to_f32()
+        let var_sum: f64 = 0.0
+        for h in 0u64..kh {
+            let diff = mids[h] - mean_mid.to_f64()
+            var_sum += diff * diff
+        }
+        let epi = std.f64.sqrt(var_sum * inv_k).to_f32()
+        let (cal_lo, cal_hi) = mrwt_apply_calibrator(model.calibrator, mean_lo, mean_mid, mean_hi)
+        let spread = cal_hi - cal_lo
+        preds.push(MrwtPrediction {
+            q_lo: cal_lo, q_mid: mean_mid, q_hi: cal_hi,
+            epistemic_std: epi, aleatoric_spread: spread,
+            reliability: mrwt_classify_reliability(spread, epi, model.thresholds),
+        })
+    }
+    preds
+}
+
+priv fn mrwt_write_tabm_in_row(
+    use_cls_skip: bool,
+    d: u64,
+    cls_src: [f32],
+    cls_off: u64,
+    hdr_vec: [f32],
+    dst_row: u64,
+    mut dst: [f32],
+) {
+    let tin: u64 = if use_cls_skip { 2u64 * d } else { d }
+    let dst_off = dst_row * tin
+    for c in 0u64..d { dst[dst_off + c] = cls_src[cls_off + c] }
+    if use_cls_skip {
+        for c in 0u64..d { dst[dst_off + d + c] = hdr_vec[c] }
+    }
+}
+
+priv fn mrwt_pack_loo_batch(hdr_toks: u64, d: u64, n_mods: u64, tokens: [f32]) -> Vec<f32> {
+    let sub_seq = hdr_toks + n_mods - 1u64
+    let sub_batch = Vec.filled(n_mods * sub_seq * d, 0.0f32)
+    for omit in 0u64..n_mods {
+        let b_base = omit * sub_seq * d
+        for h in 0u64..hdr_toks {
+            let s_off = h * d
+            let d_off = b_base + h * d
+            for c in 0u64..d { sub_batch[d_off + c] = tokens[s_off + c] }
+        }
+        let dst_row = hdr_toks
+        for j in 0u64..n_mods {
+            if j == omit { continue }
+            let s_off = (hdr_toks + j) * d
+            let d_off = b_base + dst_row * d
+            for c in 0u64..d { sub_batch[d_off + c] = tokens[s_off + c] }
+            dst_row += 1u64
+        }
+    }
+    sub_batch
+}
+
+/// Runs FP32 inference and batched leave-one-out modifier attribution on an item (`caps: []`).
+pub fn MrwtModel.predict_with_loo(
+    model: MrwtModel,
+    num_x: [f32],
+    mod_ids: [u32],
+    mod_vals: [f32],
+) -> Result<(MrwtPrediction, Vec<MrwtModImpact>), MrwtError> {
+    let n_mods = mod_ids.len()
+    if num_x.len() != model.shape.n_num_features { return .Err(.InvalidShape) }
+    if n_mods > model.shape.max_mods { return .Err(.InvalidShape) }
+    if mod_vals.len() != n_mods * model.shape.mod_val_dim { return .Err(.InvalidShape) }
+
+    let d = model.shape.d_model
+    let use_skip = model.shape.use_cls_skip
+    let hdr_toks: u64 = if use_skip { 2u64 } else { 1u64 }
+    let tin: u64 = if use_skip { 2u64 * d } else { d }
+    let (tokens, hdr_vec) = mrwt_encode_tokens(model, num_x, mod_ids, mod_vals)
+
+    let all_tabm_in = Vec.filled((1u64 + n_mods) * tin, 0.0f32)
+    let cls_full = mrwt_run_attn_batch_cls(model, 1u64, hdr_toks + n_mods, tokens)
+    mrwt_write_tabm_in_row(use_skip, d, cls_full, 0u64, hdr_vec, 0u64, mut all_tabm_in)
+
+    if n_mods > 0u64 {
+        let sub_batch = mrwt_pack_loo_batch(hdr_toks, d, n_mods, tokens)
+        let cls_subs = mrwt_run_attn_batch_cls(model, n_mods, hdr_toks + n_mods - 1u64, sub_batch)
+        for omit in 0u64..n_mods {
+            mrwt_write_tabm_in_row(use_skip, d, cls_subs, omit * d, hdr_vec, 1u64 + omit, mut all_tabm_in)
+        }
+    }
+
+    let preds = mrwt_tabm_predict_batch(model, 1u64 + n_mods, all_tabm_in)
+    let base_pred = preds[0u64]
+    let impacts: Vec<MrwtModImpact> = Vec.with_capacity(n_mods)
+    for omit in 0u64..n_mods {
+        let delta = base_pred.q_mid - preds[1u64 + omit].q_mid
+        impacts.push(MrwtModImpact {
+            mod_index: omit
+            mod_id: mod_ids[omit]
+            log_delta: delta
+            price_multiplier: std.f32.exp(delta)
+        })
+    }
+    .Ok((base_pred, move impacts))
+}

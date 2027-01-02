@@ -5,7 +5,7 @@ pub const ICON_NEGATIVE_TTL_SECS: u64 = 300
 pub const MAX_ICON_MEMORY_ENTRIES: u64 = 256
 priv const ICON_TIMEOUT_MS: u64 = 12_000
 priv const POE_CDN_BASE: str = "https://web.poecdn.com"
-priv const ICON_USER_AGENT: str = DEFAULT_USER_AGENT
+priv const ICON_USER_AGENT: str = VEIN_USER_AGENT
 
 priv fn allowed_icon_hosts() -> Vec<str> {
     ["web.poecdn.com", "assets.poe.ninja"]
@@ -25,11 +25,6 @@ pub fn normalize_icon_url(raw: str) -> Option<str> {
         return .None
     }
     (validate_url(candidate, allowed_icon_hosts(), false)).ok()
-}
-
-/// Returns a deterministic SHA-256 hex key safe for local cache filenames.
-pub fn icon_cache_key(url: str) -> str {
-    sha256_hex(url)
 }
 
 /// Picks a cache file extension from the icon URL path (defaults to `".png"`).
@@ -167,7 +162,7 @@ pub fn icon_cache_path_for_url(url: str) -> Option<str> needs { std.sys.Env } {
 }
 
 pub fn icon_cache_path_in_dir(dir: str, url: str) -> str {
-    let key = icon_cache_key(url)
+    let key = sha256_hex(url)
     let ext = icon_extension(url)
     std.path.join(dir, "$key$ext")
 }

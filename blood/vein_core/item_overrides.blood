@@ -275,9 +275,9 @@ pub fn read_item_overrides_array(cur: std.json.Cursor, mut out: Vec<ItemOverride
 
 /// Loads standalone `~/.config/vein/item_overrides.json` accepting either a bare JSON array
 /// `[...]` or a versioned object `{"version": 1, "item_overrides": [...]}` (or `"overrides"`).
-pub fn load_item_overrides_json(json_bytes: [u8]) -> Result<Vec<ItemOverrideRule>, str> {
+pub fn load_item_overrides_json(json_bytes: [u8]) -> Result<Vec<ItemOverrideRule>, DataLoadError> {
     if json_bytes.len() == 0 {
-        return .Err("empty item_overrides.json")
+        return .Err(DataLoadError { message: "empty item_overrides.json" })
     }
     let root = std.json.Cursor.new(json_bytes)
     let out: Vec<ItemOverrideRule> = []
@@ -299,10 +299,10 @@ pub fn load_item_overrides_json(json_bytes: [u8]) -> Result<Vec<ItemOverrideRule
                 }
             }
             if has_version && version != 1 && version != 2 {
-                return .Err("unsupported item_overrides JSON version: ${version}")
+                return .Err(DataLoadError { message: "unsupported item_overrides JSON version: ${version}" })
             }
             .Ok(out)
         }
-        _ => .Err("item_overrides.json must be a JSON array or object")
+        _ => .Err(DataLoadError { message: "item_overrides.json must be a JSON array or object" })
     }
 }

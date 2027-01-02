@@ -6,7 +6,7 @@ pub const DEMO_CURRENCY_TEXT: str = "Item Class: Stackable Currency\nRarity: Cur
 
 pub const DEMO_UNIQUE_TEXT: str = "Item Class: Belts\nRarity: Unique\nByrnabas\nWide Belt\n--------\nRequires: Level 14\n--------\nItem Level: 80\n--------\n{ Corruption Enhancement — Attribute }\n+12(10-15) to Intelligence\n--------\n{ Implicit Modifier }\n21(20-30)% increased Flask Charges gained\n{ Implicit Modifier — Charm }\nHas 2(1-2) Charm Slots\n--------\nGrants Skill: Level 17 Storm Caster (Max Level 18)\n--------\n{ Unique Modifier — Mana }\n+58(40-60) to maximum Mana\n{ Unique Modifier — Life }\n8.8(7-12) Life Regeneration per second\n{ Unique Modifier }\nStorm Skills have +1 to Limit\n{ Unique Modifier }\n+40(30-40)% to Lightning Resistance\nCannot be Shocked — Unscalable Value\n--------\nThe Brinerot sail without fear of storms.\n--------\nCorrupted"
 
-pub const DEMO_WAYSTONE_TEXT: str = "Item Class: Waystones\nRarity: Rare\nGrim Sanctuary\nWaystone (Tier 15)\n--------\nWaystone Tier: 15\nRevives Available: 2\nMonster Pack Size: +28% (augmented)\nItem Rarity: +44% (augmented)\n--------\nItem Level: 81\n--------\nPlayers have 30% less Recovery Rate of Life and Energy Shield\nMonsters have 30% increased Critical Hit Chance\nArea has patches of Burning Ground\nMonsters deal 24% of Damage as extra Cold Damage"
+pub const DEMO_WAYSTONE_TEXT: str = "Item Class: Waystones\nRarity: Rare\nGrim Sanctuary\nWaystone (Tier 15)\n--------\nWaystone Tier: 15\nRevives Available: 2\nMonster Pack Size: +28% (augmented)\nItem Rarity: +44% (augmented)\n--------\nItem Level: 81\n--------\n42% increased Quantity of Items found in this Area\nPlayers have 30% less Recovery Rate of Life and Energy Shield\nMonsters have 30% increased Critical Hit Chance\nArea has patches of Burning Ground\nMonsters deal 24% of Damage as extra Cold Damage"
 
 pub const DEMO_FRACTURED_TEXT: str = "Item Class: Body Armours\nRarity: Rare\nFate Shell\nSlipstrike Vest\n--------\nQuality: +20% (augmented)\nEvasion Rating: 412 (augmented)\nEnergy Shield: 164 (augmented)\n--------\nRequires: Level 65, 86 Dex, 54 Int\n--------\nItem Level: 81\n--------\n{ Fractured Prefix Modifier Tier: 1 — Life }\n+118(110-129) to maximum Life\n{ Prefix Modifier Tier: 2 — Defences }\n+84(74-91)% increased Evasion and Energy Shield\n{ Suffix Modifier Tier: 2 — Resistance }\n+38(36-40)% to Cold Resistance\n{ Suffix Modifier Tier: 3 — Resistance }\n+29(26-30)% to Chaos Resistance\n--------\nFractured Item"
 
@@ -81,6 +81,7 @@ pub fn sample_demo_rare(
                     indexed: .Some(demo_iso_ago(now_unix, 42))
                     listed_times: 1
                     hideout_token: .Some("demo-1")
+                    fee: .Some(18500)
                     has_buyout: true
                     item: .Some(vein_trade.ListingItemPreview {
                         name: "Entropy Vest"
@@ -115,6 +116,7 @@ pub fn sample_demo_rare(
                     indexed: .Some(demo_iso_ago(now_unix, 720))
                     listed_times: 2
                     hideout_token: .Some("demo-2")
+                    fee: .Some(24000)
                     has_buyout: true
                     item: .Some(vein_trade.ListingItemPreview {
                         name: "Storm Shroud"
@@ -200,6 +202,8 @@ pub fn sample_demo_currency(league: str, db: vein_core.StatDatabase) -> ActiveCh
         change_pct: .Some(-44.8)
         volume: .Some(38.52)
         volume_currency: .Some("divine")
+        max_volume_currency: .Some("exalted")
+        max_volume_rate: .Some(0.9346)
         details_url: .Some("https://poe.ninja/poe2/economy/standard/artificers-orb")
         icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddequipmentsocket.webp")
     }
@@ -436,9 +440,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [0.92, 0.95, 0.98, 1.0, 1.02, 1.0]
                 sparkline_days: .Some(7)
                 change_pct: .Some(8.7)
-                volume: .Some(250_000.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(18_500.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("chaos")
+                max_volume_rate: .Some(0.04167)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/divine-orb")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp")
             }
             vein_trade.EconomyEntry {
@@ -468,9 +474,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [120.0, 128.0, 130.0, 132.0, 135.0]
                 sparkline_days: .Some(7)
                 change_pct: .Some(12.5)
-                volume: .Some(12_000.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(1_420.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("chaos")
+                max_volume_rate: .Some(0.05556)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/perfect-jewellers-orb")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollsocketnumbers03.webp")
             }
             vein_trade.EconomyEntry {
@@ -500,9 +508,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [1.5, 1.6, 1.55, 1.65, 1.67]
                 sparkline_days: .Some(7)
                 change_pct: .Some(11.3)
-                volume: .Some(5_000.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(4_972.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("divine")
+                max_volume_rate: .Some(0.5988)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/fracturing-orb")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/fracturingorb.webp")
             }
             vein_trade.EconomyEntry {
@@ -516,9 +526,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [38.0, 40.0, 41.0, 42.0]
                 sparkline_days: .Some(7)
                 change_pct: .Some(10.5)
-                volume: .Some(1_200.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(185.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("exalted")
+                max_volume_rate: .Some(0.02381)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/greater-essence-of-electricity")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/greaterlightningessence.webp")
             }
             vein_trade.EconomyEntry {
@@ -532,9 +544,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [1.0, 1.0, 1.0, 1.0]
                 sparkline_days: .Some(7)
                 change_pct: .Some(0.0)
-                volume: .Some(900_000.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(9_200.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("divine")
+                max_volume_rate: .Some(180.0)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/exalted-orb")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp")
             }
             vein_trade.EconomyEntry {
@@ -548,9 +562,11 @@ pub fn sample_item_search_snapshot(league: str, now_unix: u64) -> vein_trade.Eco
                 sparkline: [7.0, 7.2, 7.4, 7.5]
                 sparkline_days: .Some(7)
                 change_pct: .Some(7.1)
-                volume: .Some(400_000.0)
-                volume_currency: .Some("exalted")
-                details_url: .None
+                volume: .Some(18_500.0)
+                volume_currency: .Some("divine")
+                max_volume_currency: .Some("divine")
+                max_volume_rate: .Some(24.0)
+                details_url: .Some("https://poe.ninja/poe2/economy/conquerors-of-wraeclast/chaos-orb")
                 icon_url: .Some("https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp")
             }
         ]

@@ -10,7 +10,7 @@ test "item_search ranks matches in 5 tiers, filters categories, and builds trade
     let now = 1_760_000_000u64
     let snap = sample_item_search_snapshot("Standard", now)
     assert snap.entries.len() == 8
-    assert ITEM_SEARCH_WIDTH == 740.0
+    assert ITEM_SEARCH_WIDTH == 880.0
     assert ITEM_SEARCH_HEIGHT == 580.0
     assert ITEM_SEARCH_CATEGORIES.len() == 18
 
@@ -267,4 +267,337 @@ test "item_search covers all 18 economy sections, aliases, labels, and tier-4 ca
     assert search_economy_entry_indices(snap, "lineage", 0).len() == 1
     assert search_economy_entry_indices(snap, "soul core", 0).len() == 1
     assert search_economy_entry_indices(snap, "tablet", 0).len() == 1
+}
+
+test "format_popular_trade formats exchange ratios and handles missing or blank fields" {
+    let frac = vein_trade.EconomyEntry {
+        name: "Fracturing Orb"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 40.0
+        exalted_value: 300.0
+        divine_value: 1.67
+        max_volume_currency: .Some("divine")
+        max_volume_rate: .Some(0.5988)
+    }
+    let .Some(pf) = format_popular_trade(frac) else { assert false }
+    assert pf.ratio_text == "1 ↔ 1.67"
+    assert pf.currency == "divine"
+    assert pf.vs_label == "vs Divine"
+
+    let chaos = vein_trade.EconomyEntry {
+        name: "Chaos Orb"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 1.0
+        exalted_value: 7.5
+        divine_value: 0.042
+        max_volume_currency: .Some("divine")
+        max_volume_rate: .Some(24.0)
+    }
+    let .Some(pc) = format_popular_trade(chaos) else { assert false }
+    assert pc.ratio_text == "24 ↔ 1"
+    assert pc.vs_label == "vs Divine"
+
+    let mirror = vein_trade.EconomyEntry {
+        name: "Mirror of Kalandra"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 60000.0
+        exalted_value: 1000000.0
+        divine_value: 3441.0
+        max_volume_currency: .Some("divine")
+        max_volume_rate: .Some(0.0002906)
+    }
+    let .Some(pm) = format_popular_trade(mirror) else { assert false }
+    assert pm.ratio_text == "1 ↔ 3.4k"
+
+    let no_rate = vein_trade.EconomyEntry {
+        name: "Orb"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 1.0
+        exalted_value: 1.0
+        divine_value: 0.01
+        max_volume_currency: .Some("exalted")
+        max_volume_rate: .None
+    }
+    let .Some(pn) = format_popular_trade(no_rate) else { assert false }
+    assert pn.ratio_text == ""
+    assert pn.vs_label == "vs Exalted"
+
+    let blank = vein_trade.EconomyEntry {
+        name: "Orb"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 1.0
+        exalted_value: 1.0
+        divine_value: 0.01
+        max_volume_currency: .Some("  ")
+    }
+    assert format_popular_trade(blank).is_none()
+}
+
+test "format_trade_volume scales small divine volumes, labels stash items listed, and computes hourly units" {
+    let snap = sample_item_search_snapshot("Standard", 1_760_000_000u64)
+
+    let div = vein_trade.EconomyEntry {
+        name: "Divine Orb"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 24.0
+        exalted_value: 180.0
+        divine_value: 1.0
+        volume: .Some(18_500.0)
+        volume_currency: .Some("divine")
+    }
+    let vd = format_trade_volume(div, .Some(snap.clone()), "exalted")
+    assert vd.amount_text == "18.5k"
+    assert vd.currency is .Some("divine")
+    assert vd.sub_label == "traded/h"
+
+    let small_ex = vein_trade.EconomyEntry {
+        name: "Tiny Essence"
+        category: "Essences"
+        source: .PoeNinja
+        chaos_value: 0.5
+        exalted_value: 3.6
+        divine_value: 0.02
+        volume: .Some(0.2)
+        volume_currency: .Some("divine")
+    }
+    let vs = format_trade_volume(small_ex, .Some(snap.clone()), "exalted")
+    assert vs.amount_text == "36"
+    assert vs.currency is .Some("exalted")
+    assert vs.sub_label == "10 traded/h"
+
+    let vs_chaos = format_trade_volume(small_ex, .Some(snap.clone()), "chaos")
+    assert vs_chaos.amount_text == "4.8"
+    assert vs_chaos.currency is .Some("chaos")
+
+    let stash_unique = vein_trade.EconomyEntry {
+        name: "For Utopia"
+        category: "UniqueCharms"
+        source: .PoeNinja
+        chaos_value: 24.0
+        exalted_value: 180.0
+        divine_value: 1.0
+        volume: .Some(42.0)
+        volume_currency: .None
+    }
+    let vu = format_trade_volume(stash_unique, .Some(snap.clone()), "exalted")
+    assert vu.amount_text == "42"
+    assert vu.currency.is_none()
+    assert vu.sub_label == "listed"
+
+    let missing = vein_trade.EconomyEntry {
+        name: "Unknown"
+        category: "Currency"
+        source: .PoeNinja
+        chaos_value: 1.0
+        exalted_value: 1.0
+        divine_value: 0.01
+        volume: .None
+    }
+    let vm = format_trade_volume(missing, .Some(snap), "exalted")
+    assert vm.amount_text == "—"
+    assert vm.sub_label == ""
+}
+
+test "search_economy_entry_indices_sorted orders by price, volume, and change with missing last" {
+    let snap = vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: 100
+        divine_to_exalted: 100.0
+        divine_to_chaos: 20.0
+        ninja_count: 3
+        scout_count: 1
+        entries: [
+            vein_trade.EconomyEntry { name: "LowVolDiv", category: "Currency", source: .PoeNinja, chaos_value: 20.0, exalted_value: 100.0, divine_value: 1.0, volume: .Some(5.0), volume_currency: .Some("divine"), change_pct: .Some(-10.0) },
+            vein_trade.EconomyEntry { name: "HighVolEx", category: "Currency", source: .PoeNinja, chaos_value: 2.0, exalted_value: 10.0, divine_value: 0.1, volume: .Some(2000.0), volume_currency: .Some("exalted"), change_pct: .Some(25.0) },
+            vein_trade.EconomyEntry { name: "UniqueListed", category: "UniqueAccessories", source: .Poe2Scout, chaos_value: 100.0, exalted_value: 500.0, divine_value: 5.0, volume: .Some(500.0), volume_currency: .None, change_pct: .None },
+            vein_trade.EconomyEntry { name: "NoVol", category: "Currency", source: .PoeNinja, chaos_value: 4.0, exalted_value: 20.0, divine_value: 0.2, volume: .None, change_pct: .Some(5.0) },
+        ]
+    }
+    let p_asc = search_economy_entry_indices_sorted(snap, "", 0, .Price, .Asc)
+    assert snap.entries[p_asc[0]].name == "HighVolEx"
+    assert snap.entries[p_asc[3]].name == "UniqueListed"
+
+    let v_desc = search_economy_entry_indices_sorted(snap, "", 0, .Volume, .Desc)
+    assert snap.entries[v_desc[0]].name == "HighVolEx"
+    assert snap.entries[v_desc[1]].name == "LowVolDiv"
+    assert snap.entries[v_desc[2]].name == "UniqueListed"
+    assert snap.entries[v_desc[3]].name == "NoVol"
+
+    let v_asc = search_economy_entry_indices_sorted(snap, "", 0, .Volume, .Asc)
+    assert snap.entries[v_asc[0]].name == "LowVolDiv"
+    assert snap.entries[v_asc[1]].name == "HighVolEx"
+    assert snap.entries[v_asc[2]].name == "UniqueListed"
+    assert snap.entries[v_asc[3]].name == "NoVol"
+
+    let c_desc = search_economy_entry_indices_sorted(snap, "", 0, .Change, .Desc)
+    assert snap.entries[c_desc[0]].name == "HighVolEx"
+    assert snap.entries[c_desc[1]].name == "NoVol"
+    assert snap.entries[c_desc[2]].name == "LowVolDiv"
+    assert snap.entries[c_desc[3]].name == "UniqueListed"
+
+    let c_asc = search_economy_entry_indices_sorted(snap, "", 0, .Change, .Asc)
+    assert snap.entries[c_asc[0]].name == "LowVolDiv"
+    assert snap.entries[c_asc[2]].name == "HighVolEx"
+    assert snap.entries[c_asc[3]].name == "UniqueListed"
+
+    let cache = SearchIndexCache.new()
+    let r1 = cache.get_or_search_sorted(snap, 1, "", 0, .Volume, .Desc)
+    let r2 = cache.get_or_search_sorted(snap, 1, "", 0, .Volume, .Asc)
+    assert snap.entries[r1[0]].name == "HighVolEx"
+    assert snap.entries[r2[0]].name == "LowVolDiv"
+}
+
+test "policy_snapshot tracks hits and 429 backoff" {
+    let rl = vein_core.RateLimiter.new()
+    let headers: [(str, str)] = [
+        ("x-rate-limit-policy", "trade-search-request-limit"),
+        ("x-rate-limit-rules", "Ip"),
+        ("x-rate-limit-ip", "5:10:60"),
+        ("x-rate-limit-ip-state", "2:10:0"),
+    ]
+    rl.update_from_headers("search", headers, 1000)
+    rl.record_request("trade-search-request-limit", 2000)
+    let .Some(s1) = rl.policy_snapshot("trade-search-request-limit", 2000) else {
+        assert false
+        return
+    }
+    assert s1.used == 3u32
+    assert s1.max == 5u32
+    assert s1.window_secs == 10u64
+    assert s1.wait_ms == 0u64
+
+    rl.record_429("trade-search-request-limit", 15, 3000)
+    let .Some(s2) = rl.policy_snapshot("", 3000) else {
+        assert false
+        return
+    }
+    assert s2.wait_ms == 15_000u64
+}
+
+test "classify_waystone_good_mod tags juice and rejects reduced" {
+    assert vein_core.classify_waystone_good_mod("42% increased Quantity of Items found in this Area") == .Some("Qty+")
+    assert vein_core.classify_waystone_good_mod("35% increased Rarity of Items found in this Area") == .Some("Rarity+")
+    assert vein_core.classify_waystone_good_mod("22% increased Pack Size") == .Some("Pack+")
+    assert vein_core.classify_waystone_good_mod("80% increased Waystone Drop Chance") == .Some("Maps+")
+    assert vein_core.classify_waystone_good_mod("20% increased Gold found in this Area") == .Some("Gold+")
+    assert vein_core.classify_waystone_good_mod("30% reduced Quantity of Items found in this Area").is_none()
+}
+
+test "group_listings propagates and preserves fee across dedup" {
+    let e1 = vein_trade.TradeFetchEntry {
+        id: "a"
+        listing: vein_trade.TradeListingDetails {
+            indexed: .None
+            account: vein_trade.ListingAccount { name: "seller1", last_character_name: .None }
+            price: .Some(vein_trade.ListingPrice { kind: .None, amount: 10.0, currency: "exalted" })
+            fee: .None
+        }
+    }
+    let e2 = vein_trade.TradeFetchEntry {
+        id: "b"
+        listing: vein_trade.TradeListingDetails {
+            indexed: .None
+            account: vein_trade.ListingAccount { name: "seller1", last_character_name: .None }
+            price: .Some(vein_trade.ListingPrice { kind: .None, amount: 10.0, currency: "exalted" })
+            fee: .Some(18500u64)
+        }
+    }
+    let grouped = vein_trade.group_listings([e1, e2])
+    assert grouped.len() == 1
+    assert grouped[0].listed_times == 2
+    assert grouped[0].fee == .Some(18500u64)
+}
+
+test "cycle_price_currency emits trade_filters.price.option and favorites filter works" {
+    let t = ItemFilterToggles {}
+    assert t.price_currency.is_none()
+    t.cycle_price_currency()
+    assert t.price_currency == .Some("exalted")
+    let req = build_search_request_with_filters(
+        vein_core.ParsedItem { item_class: "Rings" },
+        t.to_item_filter_spec(),
+        [],
+    )
+    let .Some(tf) = req.query.filters.trade_filters else {
+        assert false
+        return
+    }
+    let .Some(pr) = tf.filters.price else {
+        assert false
+        return
+    }
+    assert pr.option == .Some("exalted")
+    t.cycle_price_currency()
+    t.cycle_price_currency()
+    t.cycle_price_currency()
+    assert t.price_currency.is_none()
+
+    let snap = vein_trade.EconomySnapshot {
+        league: "Standard"
+        updated_at_unix: 100
+        divine_to_exalted: 100.0
+        divine_to_chaos: 20.0
+        ninja_count: 2
+        scout_count: 0
+        entries: [
+            vein_trade.EconomyEntry { name: "Divine Orb", category: "Currency", source: .PoeNinja, chaos_value: 20.0, exalted_value: 100.0, divine_value: 1.0 },
+            vein_trade.EconomyEntry { name: "Chaos Orb", category: "Currency", source: .PoeNinja, chaos_value: 1.0, exalted_value: 5.0, divine_value: 0.05 },
+        ]
+    }
+    let favs: [str; 1] = ["divine orb"]
+    assert is_search_favorite(favs, "Divine Orb")
+    let out = search_economy_entry_indices_filtered(snap, "", 0, .Price, .Desc, favs, true)
+    assert out.len() == 1
+    assert snap.entries[out[0]].name == "Divine Orb"
+}
+
+test "toggle_q20_normalized and build_jev_explain_summary work accurately" {
+    let item = vein_core.ParsedItem {
+        item_class: "Body Armours"
+        category: .Some(.BodyArmour)
+        rarity: .Some(.Rare)
+        quality: .Some(0u32)
+        armour: vein_core.ArmourStats { armour: .Some(100u32) }
+    }
+    let chk = ActiveCheck {
+        item
+        raw_text: ""
+        league: "Standard"
+        copy_ms: 0u64
+        primary_currency: "exalted"
+        item_filters: ItemFilterToggles.from_item(item, 0.9, "securable")
+        mods: [
+            ModFilterRow { text: "+110(90-120) to maximum Life" },
+            ModFilterRow { text: "10% increased Light Radius" },
+        ]
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert chk.can_toggle_q20()
+    assert chk.item_filters.q20_normalized
+    let q20_ar = chk.item_filters.armour.base_value ?? 0.0
+    chk.toggle_q20_normalized()
+    assert !chk.item_filters.q20_normalized
+    let raw_ar = chk.item_filters.armour.base_value ?? 0.0
+    assert raw_ar < q20_ar
+    assert std.f64.abs(raw_ar - 100.0) < 0.01
+
+    let triage = vein_trade.JevTriageResult {
+        value_score: 2.7
+        synergy_score: 2.5
+        mod_ratings: [
+            vein_trade.JevModRating { row_index: 0, verdict: .Key, confidence: 0.95 },
+            vein_trade.JevModRating { row_index: 1, verdict: .Dead, confidence: 0.88 },
+        ]
+    }
+    let explain = build_jev_explain_summary(chk, triage, .None)
+    assert explain.value_band == "1–10 div"
+    assert explain.synergy_label == "Synergy High"
+    assert explain.drivers_pos.len() == 1
+    assert explain.drivers_neg.len() == 1
 }

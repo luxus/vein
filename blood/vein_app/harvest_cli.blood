@@ -1,0 +1,609 @@
+namespace vein_app
+
+priv const HARVEST_FETCH_CHUNK: u64 = 10u64
+priv const HARVEST_DEFAULT_PER_SLICE: u64 = 100u64
+priv const HARVEST_DEFAULT_DELAY_MS: u64 = 2500u64
+priv const HARVEST_DEFAULT_ITEMS_PER_HOUR: u64 = 330u64
+priv const HARVEST_MAX_ITEMS_PER_HOUR: u64 = 2000u64
+priv const HARVEST_SAFE_MAX_WAIT_SECS: u64 = 60u64
+priv const HARVEST_SAFE_MAX_WAIT_MS: u64 = 60_000u64
+priv const HARVEST_LONG_WINDOW_SECS: u64 = 300u64
+priv const HARVEST_SAFE_LONG_BUCKET_PCT: u64 = 70u64
+priv const HARVEST_BATCH_CUSHION_MS: u64 = 2500u64
+priv const HARVEST_TRANSIENT_SLEEP_MS: u64 = 5000u64
+priv const HARVEST_MAX_TRANSIENT_RETRIES: u64 = 1u64
+priv const HARVEST_SCHEMA_VERSION: u32 = 1u32
+priv const HARVEST_HEX_DIGITS: [u8; 16] = [
+    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+    56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8,
+]
+
+/// Parsed CLI options for `vein harvest`.
+pub struct HarvestSpec {
+    pub kind: str = "all"
+    pub league: str = ""
+    pub out_path: str = ""
+    pub per_slice: u64 = HARVEST_DEFAULT_PER_SLICE
+    pub max_slices: u64 = 0u64
+    pub indexed: str = "3days"
+    pub status: str = "securable"
+    pub delay_ms: u64 = HARVEST_DEFAULT_DELAY_MS
+    pub items_per_hour: u64 = HARVEST_DEFAULT_ITEMS_PER_HOUR
+    pub resume: bool = false
+}
+
+/// One stratified GGG `trade2` harvest query.
+pub struct HarvestSlice {
+    pub name: str
+    pub kind: str
+    pub request: vein_trade.TradeSearchRequest
+}
+
+/// Lossless JSONL training record emitted by `vein harvest`.
+@derive(std.Json)
+pub struct HarvestRecord {
+    pub schema_version: u32 = HARVEST_SCHEMA_VERSION
+    pub kind: str
+    pub stratum: str
+    pub league: str
+    pub fetched_at_unix: u64
+    pub listing_id: str
+    @std.Json(omit_empty: true) pub indexed: Option<str> = .None
+    pub account_hash: str
+    pub has_buyout: bool
+    @std.Json(omit_empty: true) pub fee: Option<u64> = .None
+    pub price_amount: f64
+    pub price_currency: str
+    @std.Json(omit_empty: true) pub price_exalted: Option<f64> = .None
+    @std.Json(omit_empty: true) pub price_chaos: Option<f64> = .None
+    @std.Json(omit_empty: true) pub price_divine: Option<f64> = .None
+    pub divine_to_exalted: f64
+    pub divine_to_chaos: f64
+    @std.Json(omit_empty: true) pub slice_total: Option<u64> = .None
+    @std.Json(omit_empty: true) pub item: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+priv struct SeenListingRow {
+    pub listing_id: str = ""
+}
+
+@derive(Copy)
+priv struct HarvestSummary {
+    pub slices_ok: u64 = 0u64
+    pub slices_err: u64 = 0u64
+    pub records_written: u64 = 0u64
+    pub fatal_stop: bool = false
+    pub safety_stop: bool = false
+    pub next_fetch_ms: u64 = 0u64
+}
+
+priv fn is_valid_harvest_kind(val: str) -> bool {
+    match val {
+        "waystones" | "tablets" | "all" | "items" | "jewels" | "jewellery" | "armour" | "weapons" => true
+        _ => false
+    }
+}
+
+priv fn parse_bounded_u64_flag(flag: str, raw: str, min_val: u64, max_val: u64) -> Result<u64, str> {
+    let parsed = (try std.num.parse_u64(raw.trim())).ok()
+    let .Some(val) = parsed else {
+        return .Err("invalid $flag value '$raw' (expected $min_val..$max_val)")
+    }
+    if val < min_val || val > max_val {
+        return .Err("invalid $flag value '$val' (expected $min_val..$max_val)")
+    }
+    .Ok(val)
+}
+
+priv fn apply_harvest_value_flag(flag: str, raw: str, mut spec: HarvestSpec) -> Result<(), str> {
+    match flag {
+        "--kind" => {
+            let val = std.text.ascii_lower_str(raw.trim())
+            if !is_valid_harvest_kind(val) {
+                return .Err("invalid --kind value '$raw' (expected waystones|tablets|all|items|jewels|jewellery|armour|weapons)")
+            }
+            spec.kind = val
+        }
+        "--league" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--league cannot be empty") }
+            spec.league = val.clone()
+        }
+        "--out" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--out cannot be empty") }
+            spec.out_path = val.clone()
+        }
+        "--per-slice" => { spec.per_slice = parse_bounded_u64_flag(flag, raw, 1u64, 100u64)? }
+        "--max-slices" => { spec.max_slices = parse_bounded_u64_flag(flag, raw, 0u64, 2000u64)? }
+        "--delay-ms" => { spec.delay_ms = parse_bounded_u64_flag(flag, raw, 0u64, 300_000u64)? }
+        "--items-per-hour" => { spec.items_per_hour = parse_bounded_u64_flag(flag, raw, 0u64, HARVEST_MAX_ITEMS_PER_HOUR)? }
+        "--indexed" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--indexed cannot be empty") }
+            spec.indexed = val.clone()
+        }
+        "--status" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--status cannot be empty") }
+            spec.status = vein_platform.normalize_listing_status(val).clone()
+        }
+        other => return .Err("unknown harvest flag: $other")
+    }
+    .Ok(())
+}
+
+/// Parses `vein harvest` CLI arguments into a validated `HarvestSpec`.
+priv fn parse_harvest_args(args: [str], default_league: str) -> Result<HarvestSpec, str> {
+    let spec = HarvestSpec { league: default_league.clone() }
+    let i: u64 = 1u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--resume" {
+            spec.resume = true
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= args.len() {
+            return .Err("missing value for $arg")
+        }
+        apply_harvest_value_flag(arg, args[i + 1u64], mut spec)?
+        i += 2u64
+    }
+    .Ok(spec)
+}
+
+/// Returns a deterministic 16-hex-character FNV-1a hash of a seller account name.
+priv fn hash_account_name(account_name: str) -> str {
+    let hash = vein_overlay.fnv1a_64_bytes(account_name)
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    let shift: u64 = 60u64
+    for _ in 0u64..16u64 {
+        let nib = (hash >> shift) & 0x0Fu64
+        out.push_byte(HARVEST_HEX_DIGITS[nib])
+        if shift >= 4u64 { shift -= 4u64 }
+    }
+    (try out.to_str()).ok() ?? "0000000000000000"
+}
+
+priv fn convert_price_triple(
+    currency: str,
+    amount: f64,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+) -> (Option<f64>, Option<f64>, Option<f64>, f64, f64) {
+    let div_ex = match snapshot {
+        .Some(s) => if std.f64.is_finite(s.divine_to_exalted) && s.divine_to_exalted > 0.0 { s.divine_to_exalted } else { 0.0 }
+        .None => 0.0
+    }
+    let div_ch = match snapshot {
+        .Some(s) => if std.f64.is_finite(s.divine_to_chaos) && s.divine_to_chaos > 0.0 { s.divine_to_chaos } else { 0.0 }
+        .None => 0.0
+    }
+    let price_ex = vein_overlay.currency_to_exalted(currency, amount, snapshot)
+    let price_div: Option<f64> = match price_ex {
+        .Some(ex) if div_ex > 0.0 => .Some(ex / div_ex)
+        _ => .None
+    }
+    let price_ch: Option<f64> = match price_ex {
+        .Some(ex) if div_ex > 0.0 && div_ch > 0.0 => .Some(ex * div_ch / div_ex)
+        _ => .None
+    }
+    (price_ex, price_ch, price_div, div_ex, div_ch)
+}
+
+/// Converts a raw `TradeFetchEntry` into a normalized `HarvestRecord`, or `.None` if unpriced or itemless.
+priv fn harvest_record_from_entry(
+    kind: str,
+    stratum: str,
+    league: str,
+    fetched_at_unix: u64,
+    entry: vein_trade.TradeFetchEntry,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+) -> Option<HarvestRecord> {
+    let .Some(price) = entry.listing.price else { return .None }
+    if !std.f64.is_finite(price.amount) || price.amount <= 0.0 {
+        return .None
+    }
+    if entry.item.is_none() {
+        return .None
+    }
+    let has_buyout = entry.listing.hideout_token.is_some()
+        || entry.listing.fee.is_some()
+        || (entry.listing.method is .Some(m) && m == "securable")
+    let (price_ex, price_ch, price_div, div_ex, div_ch) = convert_price_triple(price.currency, price.amount, snapshot)
+    .Some(HarvestRecord {
+        kind: kind.clone()
+        stratum: stratum.clone()
+        league: league.clone()
+        fetched_at_unix: fetched_at_unix
+        listing_id: entry.id.clone()
+        indexed: entry.listing.indexed.clone()
+        account_hash: hash_account_name(entry.listing.account.name)
+        has_buyout: has_buyout
+        fee: entry.listing.fee
+        price_amount: price.amount
+        price_currency: price.currency.clone()
+        price_exalted: price_ex
+        price_chaos: price_ch
+        price_divine: price_div
+        divine_to_exalted: div_ex
+        divine_to_chaos: div_ch
+        item: entry.item.clone()
+    })
+}
+
+/// Loads previously harvested `listing_id`s from an existing JSONL file (skipping blank/malformed lines).
+priv fn load_seen_listing_ids(path: str) -> Set<str> needs { std.sys.Fs } {
+    let seen = Set.new<str>()
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return seen }
+    let lines = text.split("\n")
+    for i in 0u64..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() { continue }
+        if (try std.json.decode<SeenListingRow>(trimmed)) is .Ok(row) {
+            if !row.listing_id.is_empty() {
+                seen.insert(row.listing_id)
+            }
+        }
+    }
+    seen
+}
+
+priv fn ensure_parent_dir(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    if (try std.path.parent(path)) is .Ok(parent) {
+        if !parent.is_empty() {
+            if (try std.sys.Fs.make_dir_all(parent)) is .Err(err) {
+                return .Err("failed to create dir $parent: ${std.text.show(err)}")
+            }
+        }
+    }
+    .Ok(())
+}
+
+priv fn truncate_output_file(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    ensure_parent_dir(path)?
+    let fd = match try std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreateTrunc) {
+        .Ok(f) => f
+        .Err(err) => return .Err("failed to create $path: ${std.text.show(err)}")
+    }
+    std.sys.Fs.close_quiet(move fd)
+    .Ok(())
+}
+
+priv fn append_output_bytes(path: str, payload: [u8]) -> Result<(), str> needs { std.sys.Fs } {
+    if payload.is_empty() {
+        return .Ok(())
+    }
+    let fd = match try std.sys.Fs.open(path, std.sys.OpenHow.Append) {
+        .Ok(f) => f
+        .Err(err) => return .Err("failed to open $path for append: ${std.text.show(err)}")
+    }
+    let wr = try std.sys.Fs.write_all(fd, payload)
+    std.sys.Fs.close_quiet(move fd)
+    match wr {
+        .Ok(_) => .Ok(())
+        .Err(err) => .Err("failed to append to $path: ${std.text.show(err)}")
+    }
+}
+
+priv fn sleep_ms(ms: u64) needs { std.sys.Clock } {
+    if ms == 0u64 { return }
+    std.sys.Clock.sleep(std.time.Duration { ns: ms.to_i64() * 1_000_000i64 })
+}
+
+priv fn fetch_pace_interval_ms(chunk_len: u64, items_per_hour: u64) -> u64 {
+    if chunk_len == 0u64 || items_per_hour == 0u64 {
+        return 0u64
+    }
+    (chunk_len * 3_600_000u64 + items_per_hour - 1u64) / items_per_hour
+}
+
+priv fn check_rate_limit_safety(snap: vein_core.RateLimitSnapshot) -> Option<str> {
+    if snap.wait_ms > HARVEST_SAFE_MAX_WAIT_MS {
+        let wait_s = (snap.wait_ms + 999u64) / 1000u64
+        return .Some("required wait ${wait_s}s exceeds safe cap ${HARVEST_SAFE_MAX_WAIT_SECS}s")
+    }
+    if snap.window_secs >= HARVEST_LONG_WINDOW_SECS && snap.max > 0u32 {
+        let used_u64 = snap.used.to_u64()
+        let max_u64 = snap.max.to_u64()
+        if used_u64 * 100u64 >= max_u64 * HARVEST_SAFE_LONG_BUCKET_PCT {
+            return .Some("long bucket ${snap.used}/${snap.max} per ${snap.window_secs}s reached ${HARVEST_SAFE_LONG_BUCKET_PCT}% safety cap")
+        }
+    }
+    .None
+}
+
+priv fn is_transient_error(err: vein_trade.TradeError) -> bool {
+    match err {
+        .Network(_) => true
+        .ApiError { status, .. } => status >= 500u16
+        _ => false
+    }
+}
+
+priv fn is_fatal_trade_error(err: vein_trade.TradeError) -> bool {
+    match err {
+        .CloudflareChallenge { .. } | .SessionExpired => true
+        _ => false
+    }
+}
+
+priv fn is_stop_trade_error(err: vein_trade.TradeError) -> bool {
+    match err {
+        .CloudflareChallenge { .. } | .SessionExpired | .RateLimited { .. } => true
+        _ => false
+    }
+}
+
+priv fn preflight_rate_safety(
+    client: vein_trade.TradeClient,
+    endpoint: str,
+    label: str,
+) -> bool needs { std.sys.Clock, std.sys.Stdio } {
+    let now_ms = std.sys.Clock.now() / 1_000_000
+    if client.rate_limit_snapshot(endpoint, now_ms) is .Some(snap) {
+        if check_rate_limit_safety(snap) is .Some(reason) {
+            write_line("$label: SAFETY STOP — $reason (resume later with --resume)")
+            return false
+        }
+        if snap.wait_ms >= 5000u64 {
+            let total_s = (snap.wait_ms + HARVEST_BATCH_CUSHION_MS) / 1000u64
+            write_line("$label: proactive rate-limit wait ${total_s}s (bucket ${snap.used}/${snap.max} per ${snap.window_secs}s)")
+        }
+    }
+    true
+}
+
+priv fn wait_for_fetch_pace(
+    spec: HarvestSpec,
+    chunk_len: u64,
+    mut summary: HarvestSummary,
+) needs { std.sys.Clock } {
+    let now_ms = std.sys.Clock.now() / 1_000_000
+    if summary.next_fetch_ms > now_ms {
+        sleep_ms(summary.next_fetch_ms - now_ms)
+    } else if summary.next_fetch_ms > 0u64 {
+        sleep_ms(spec.delay_ms)
+    }
+    let after_ms = std.sys.Clock.now() / 1_000_000
+    let pace_ms = fetch_pace_interval_ms(chunk_len, spec.items_per_hour)
+    let gap_ms = if pace_ms > spec.delay_ms { pace_ms } else { spec.delay_ms }
+    summary.next_fetch_ms = after_ms + gap_ms
+}
+
+priv fn search_slice_with_retry(
+    mut client: vein_trade.TradeClient,
+    league: str,
+    slice: HarvestSlice,
+) -> Result<vein_trade.TradeSearchResponse, vein_trade.TradeError> needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let net_retries: u64 = 0u64
+    let label = "search ${slice.name}"
+    loop {
+        let attempt = client.search(league, slice.request)
+        match attempt {
+            .Ok(resp) => return .Ok(resp.clone())
+            .Err(err) => {
+                if is_transient_error(err) && net_retries < HARVEST_MAX_TRANSIENT_RETRIES {
+                    net_retries += 1u64
+                    write_line("$label: transient error (${std.text.show(err)}), waiting ${HARVEST_TRANSIENT_SLEEP_MS / 1000u64}s")
+                    sleep_ms(HARVEST_TRANSIENT_SLEEP_MS)
+                    continue
+                }
+                return .Err(err.clone())
+            }
+        }
+    }
+}
+
+priv fn fetch_chunk_with_retry(
+    mut client: vein_trade.TradeClient,
+    league: str,
+    query_id: str,
+    ids: [str],
+    slice_name: str,
+) -> Result<Vec<vein_trade.TradeFetchEntry>, vein_trade.TradeError> needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let net_retries: u64 = 0u64
+    let label = "fetch $slice_name"
+    loop {
+        let attempt = client.fetch_listings(league, query_id, ids)
+        match attempt {
+            .Ok(entries) => return .Ok(entries.clone())
+            .Err(err) => {
+                if is_transient_error(err) && net_retries < HARVEST_MAX_TRANSIENT_RETRIES {
+                    net_retries += 1u64
+                    write_line("$label: transient error (${std.text.show(err)}), waiting ${HARVEST_TRANSIENT_SLEEP_MS / 1000u64}s")
+                    sleep_ms(HARVEST_TRANSIENT_SLEEP_MS)
+                    continue
+                }
+                return .Err(err.clone())
+            }
+        }
+    }
+}
+
+priv fn filter_unseen_ids(
+    ids: [str],
+    seen: Set<str>,
+    limit: u64,
+) -> (Vec<str>, u64) {
+    let picked: Vec<str> = []
+    let skipped_dup: u64 = 0u64
+    for i in 0u64..ids.len() {
+        if picked.len() >= limit { break }
+        if seen.contains(ids[i]) {
+            skipped_dup += 1u64
+        } else {
+            picked.push(ids[i].clone())
+        }
+    }
+    (picked, skipped_dup)
+}
+
+priv fn record_trade_error(
+    prefix: str,
+    err: vein_trade.TradeError,
+    mut summary: HarvestSummary,
+) needs { std.sys.Stdio } {
+    summary.slices_err += 1u64
+    if err is .RateLimited { .. } {
+        write_line("$prefix: SAFETY STOP on HTTP 429 — zero retries to avoid penalty escalation; resume later with --resume (${std.text.show(err)})")
+        summary.safety_stop = true
+        return
+    }
+    write_line("$prefix: ERROR — ${std.text.show(err)}")
+    if is_fatal_trade_error(err) {
+        summary.fatal_stop = true
+    }
+}
+
+priv fn harvest_one_slice(
+    mut client: vein_trade.TradeClient,
+    spec: HarvestSpec,
+    slice: HarvestSlice,
+    slice_idx: u64,
+    total_slices: u64,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+    mut seen: Set<str>,
+    mut summary: HarvestSummary,
+) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let prefix = "[${slice_idx + 1u64}/$total_slices] ${slice.name}"
+    if !preflight_rate_safety(client, "search", "search ${slice.name}") {
+        summary.safety_stop = true
+        return
+    }
+    sleep_ms(spec.delay_ms)
+    let search_resp = match search_slice_with_retry(mut client, spec.league, slice) {
+        .Ok(r) => r
+        .Err(err) => {
+            record_trade_error("$prefix: SEARCH", err, mut summary)
+            return
+        }
+    }
+    let (wanted_ids, skipped_dup) = filter_unseen_ids(search_resp.result.view_of(), seen, spec.per_slice)
+    let buf = std.bytes.Bytes.new()
+    let fetched_count: u64 = 0u64
+    let kept_count: u64 = 0u64
+    let now_unix = vein_trade.now_unix_secs()
+    let start: u64 = 0u64
+    while start < wanted_ids.len() {
+        if !preflight_rate_safety(client, "fetch", "fetch ${slice.name}") {
+            summary.safety_stop = true
+            break
+        }
+        let end = if start + HARVEST_FETCH_CHUNK < wanted_ids.len() {
+            start + HARVEST_FETCH_CHUNK
+        } else {
+            wanted_ids.len()
+        }
+        let chunk = wanted_ids.slice(start, end)
+        wait_for_fetch_pace(spec, chunk.len(), mut summary)
+        let entries = match fetch_chunk_with_retry(mut client, spec.league, search_resp.id, chunk.view_of(), slice.name) {
+            .Ok(e) => e
+            .Err(err) => {
+                record_trade_error("$prefix: FETCH", err, mut summary)
+                if is_stop_trade_error(err) { break }
+                start = end
+                continue
+            }
+        }
+        fetched_count += entries.len()
+        for ei in 0u64..entries.len() {
+            let entry = entries[ei]
+            if seen.contains(entry.id) { continue }
+            if harvest_record_from_entry(slice.kind, slice.name, spec.league, now_unix, entry, snapshot) is .Some(rec) {
+                rec.slice_total = .Some(search_resp.total)
+                seen.insert(rec.listing_id.clone())
+                buf.push_str(std.json.encode(rec))
+                buf.push_byte('\n')
+                kept_count += 1u64
+            }
+        }
+        start = end
+    }
+    if buf.len() > 0u64 {
+        if append_output_bytes(spec.out_path, buf.view_of()) is .Err(msg) {
+            write_line("$prefix: WRITE ERROR — $msg")
+            summary.slices_err += 1u64
+            summary.fatal_stop = true
+            return
+        }
+    }
+    summary.slices_ok += 1u64
+    summary.records_written += kept_count
+    write_line("$prefix: total=${search_resp.total} fetched=$fetched_count kept=$kept_count skipped_dup=$skipped_dup")
+}
+
+priv fn default_harvest_out_path(spec: HarvestSpec) -> Result<str, str> needs { std.sys.Env } {
+    if !spec.out_path.is_empty() {
+        return .Ok(spec.out_path.clone())
+    }
+    let .Some(dir) = vein_trade.default_cache_dir() else {
+        return .Err("could not resolve cache directory (pass --out PATH)")
+    }
+    let slug = vein_trade.league_cache_slug(spec.league)
+    .Ok(std.path.join(std.path.join(dir, "datasets"), "phase1_${slug}_${spec.kind}.jsonl"))
+}
+
+priv fn init_harvest_output(path: str, resume: bool) -> Result<Set<str>, str> needs { std.sys.Fs } {
+    if resume {
+        ensure_parent_dir(path)?
+        return .Ok(load_seen_listing_ids(path))
+    }
+    truncate_output_file(path)?
+    .Ok(Set.new<str>())
+}
+
+/// Runs the resumable, rate-limited headless `trade2` dataset harvester (`vein harvest`).
+priv fn cli_harvest(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.sys.Stdio, http.Client, vein_trade.NativeFs } {
+    let settings = load_settings_or_default()
+    let spec = match parse_harvest_args(args, settings.league) {
+        .Ok(s) => s
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein harvest: $err")
+            return 2u8
+        }
+    }
+    let out_path = match default_harvest_out_path(spec) {
+        .Ok(p) => p
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein harvest: $err")
+            return 1u8
+        }
+    }
+    spec.out_path = out_path.clone()
+    let seen = match init_harvest_output(out_path, spec.resume) {
+        .Ok(s) => s
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein harvest: $err")
+            return 1u8
+        }
+    }
+    let snapshot: Option<vein_trade.EconomySnapshot> = match vein_trade.economy_cache_load_for_league(spec.league) {
+        .Ok(opt) => opt
+        .Err(_) => .None
+    }
+    if snapshot.is_none() {
+        write_line("warning: no cached EconomySnapshot for '${spec.league}' — raw prices only")
+    }
+    let creds = load_credentials_or_default()
+    let client = match vein_trade.TradeClient.new(move creds) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("vein harvest: client init failed: ${std.text.show(err)}")
+            return 1u8
+        }
+    }
+    client.set_auto_retry_429(false)
+    client.set_batch_rate_limit(HARVEST_SAFE_MAX_WAIT_SECS, HARVEST_BATCH_CUSHION_MS)
+    let slices = build_harvest_slices(spec)
+    let summary = HarvestSummary {}
+    write_line("harvesting ${slices.len()} slices (${spec.kind}) in '${spec.league}' -> $out_path (existing_seen=${seen.len()} pace=${spec.items_per_hour}/hr delay=${spec.delay_ms}ms)")
+    for i in 0u64..slices.len() {
+        if summary.fatal_stop || summary.safety_stop { break }
+        harvest_one_slice(mut client, spec, slices[i], i, slices.len(), snapshot, mut seen, mut summary)
+    }
+    write_line("done: slices_ok=${summary.slices_ok} slices_err=${summary.slices_err} records_written=${summary.records_written} safety_stop=${summary.safety_stop} out=$out_path")
+    if !summary.fatal_stop && (summary.records_written > 0u64 || summary.safety_stop) { 0u8 } else { 1u8 }
+}

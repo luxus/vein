@@ -30,24 +30,79 @@ priv enum PseudoKind {
     TabletUsesRemaining
 }
 
-priv fn pseudo_candidate(stat_id: str, text: str, value: f64, preselected: bool, exact_value: bool) -> PseudoModCandidate {
+@derive(Copy)
+priv struct PseudoCandFlags {
+    preselected: bool
+    exact_value: bool
+}
+
+priv fn pseudo_candidate(stat_id: str, text: str, value: f64, cf: PseudoCandFlags) -> PseudoModCandidate {
     PseudoModCandidate {
         stat_id: stat_id.clone()
         text: text.clone()
         value
-        preselected
+        preselected: cf.preselected
         affix_slot: .None
-        exact_value
+        exact_value: cf.exact_value
         hidden: false
     }
 }
 
-priv fn mark_covered(mut covered: Vec<bool>, indices: Vec<u64>) {
+priv fn record_pseudo_coverage(
+    mut covered: Vec<bool>,
+    mut covering_ids: Vec<Option<str>>,
+    indices: [u64],
+    pseudo_id: str,
+    mark_covered_flag: bool,
+) {
     for i in 0..indices.len() {
         let idx = indices[i]
-        if idx < covered.len() {
+        if idx >= covered.len() { continue }
+        if mark_covered_flag {
             covered[idx] = true
+            if idx < covering_ids.len() {
+                covering_ids[idx] = .Some(pseudo_id.clone())
+            }
+        } else if idx < covering_ids.len() && covering_ids[idx].is_none() {
+            covering_ids[idx] = .Some(pseudo_id.clone())
         }
+    }
+}
+
+priv fn is_solo_high_all_ele_res(
+    item: ParsedItem,
+    mod_suffixes: [Option<str>],
+    mod_vals: [f64],
+    tot: PseudoTotals,
+    rules: view SmartRuleSet,
+) -> bool {
+    let max_tier = rules.mod_selection.preserve_solo_all_ele_res_max_tier
+    let min_val = rules.mod_selection.preserve_solo_all_ele_res_min_val
+    if max_tier == 0u32 && min_val <= 0.0 {
+        return false
+    }
+    if tot.all_ele <= 0.0 || tot.fire > 1e-6 || tot.cold > 1e-6 || tot.light > 1e-6 {
+        return false
+    }
+    let count: u64 = 0
+    let sole_idx: u64 = 0
+    for idx in 0..item.modifiers.len() {
+        if item.modifiers[idx].origin == .Rune { continue }
+        if mod_suffixes[idx] == .Some("stat_2901986750") {
+            count += 1
+            sole_idx = idx
+        }
+    }
+    if count != 1u64 {
+        return false
+    }
+    let sole = item.modifiers[sole_idx]
+    if sole.origin == .Implicit || sole.origin == .Rune {
+        return false
+    }
+    match sole.tier {
+        .Some(tier) => max_tier > 0u32 && tier <= max_tier
+        .None => min_val > 0.0 && mod_vals[sole_idx] >= min_val
     }
 }
 
@@ -282,6 +337,13 @@ priv fn step_pseudo_mod(
     if (!acc.has_required_def || is_req) && ok_rune && ok_imp { acc.qual_ok = true }
 }
 
+@derive(Copy)
+priv struct PseudoEvalFlags {
+    preselect: bool
+    cover_on_match: bool
+    exact_on_t1_frac: bool
+}
+
 priv fn eval_pseudo_rule(
     rule: view PseudoRuleDef,
     item: ParsedItem,
@@ -289,12 +351,14 @@ priv fn eval_pseudo_rule(
     mod_vals: [f64],
     mod_mins: [f64],
     mod_maxs: [f64],
-    preselect: bool,
-    cover_on_match: bool,
-    exact_on_t1_frac: bool,
+    flags: PseudoEvalFlags,
     active_groups: [str],
     mut covered: Vec<bool>,
+    mut covering_ids: Vec<Option<str>>,
 ) -> Option<PseudoModCandidate> {
+    let preselect = flags.preselect
+    let cover_on_match = flags.cover_on_match
+    let exact_on_t1_frac = flags.exact_on_t1_frac
     let has_required_def = rule_has_required_source(rule)
     let acc = PseudoEvalAcc { has_required_def, saw_required: !has_required_def }
     for idx in 0..item.modifiers.len() {
@@ -316,24 +380,29 @@ priv fn eval_pseudo_rule(
         .None => false
     }
     let do_exact = rule.exact_value || (exact_on_t1_frac && acc.saw_t1_frac_perfect)
-    let cand = pseudo_candidate(rule.id, format_pseudo_label(rule.label, rounded), rounded, do_preselect, do_exact)
+    let cand = pseudo_candidate(rule.id, format_pseudo_label(rule.label, rounded), rounded, PseudoCandFlags { preselected: do_preselect, exact_value: do_exact })
     cand.hidden = hide_cand
     cand.has_enchant_source = acc.saw_enchant
     if item.has_advanced_mods {
         cand.min_bound = .Some(std.f64.floor(acc.min_total + 1e-9))
         cand.max_bound = .Some(std.f64.ceil(acc.max_total - 1e-9))
     }
-    if do_preselect || cover_on_match {
-        mark_covered(mut covered, acc.indices)
-    }
+    record_pseudo_coverage(mut covered, mut covering_ids, acc.indices.view_of(), rule.id, do_preselect || cover_on_match)
     .Some(cand)
+}
+
+@derive(Copy)
+priv struct PseudoInputFlags {
+    is_armour: bool
+    exclude_runes: bool
 }
 
 priv fn extract_mod_pseudo_inputs(
     item: ParsedItem,
-    is_armour: bool,
-    exclude_runes: bool,
+    pif: PseudoInputFlags,
 ) -> (Vec<Option<str>>, Vec<f64>, Vec<f64>, Vec<f64>, PseudoTotals) {
+    let is_armour = pif.is_armour
+    let exclude_runes = pif.exclude_runes
     let n_mods = item.modifiers.len()
     let mod_suffixes: Vec<Option<str>> = Vec.with_capacity(n_mods)
     let mod_vals: Vec<f64> = Vec.with_capacity(n_mods)
@@ -367,46 +436,69 @@ priv fn try_build_all_ele_res_pseudo(rule: view PseudoRuleDef, tot: PseudoTotals
     let min_fcl = if min_fc < tot.light { min_fc } else { tot.light }
     let min_all = std.f64.round(tot.all_ele + min_fcl)
     if min_all <= 0.0 { return .None }
-    let cand = pseudo_candidate(rule.id, format_pseudo_label(rule.label, min_all), min_all, false, rule.exact_value)
+    let cand = pseudo_candidate(rule.id, format_pseudo_label(rule.label, min_all), min_all, PseudoCandFlags { preselected: false, exact_value: rule.exact_value })
     cand.hidden = rule.hidden_by_default
     .Some(cand)
 }
 
-/// Evaluates declarative `PseudoRuleDef` entries from `smart_rules.json` over a parsed item.
-pub fn build_aggregate_pseudos_with_rules(
+@derive(Copy)
+priv struct PseudoSkipFlags {
+    is_armour: bool
+    only_all_attrs: bool
+}
+
+priv fn should_skip_pseudo_rule(
+    rule: view PseudoRuleDef,
+    item: ParsedItem,
+    sf: PseudoSkipFlags,
+) -> bool {
+    let is_armour = sf.is_armour
+    let only_all_attrs = sf.only_all_attrs
+    if rule.exclude_armour && is_armour { return true }
+    if rule.only_category is .Some(req_cat) && !(item.category is .Some(c) && c == req_cat) { return true }
+    if rule.group == "all_attrs" && !only_all_attrs { return true }
+    (rule.group == "str" || rule.group == "dex" || rule.group == "int") && only_all_attrs
+}
+
+/// Evaluates declarative `PseudoRuleDef` entries from `smart_rules.json` over a parsed item,
+/// returning `(pseudos, covered, covering_pseudo_ids)`.
+pub fn build_aggregate_pseudos_with_coverage(
     item: ParsedItem,
     preselect: bool,
     rules: view SmartRuleSet,
-) -> (Vec<PseudoModCandidate>, Vec<bool>) {
+) -> (Vec<PseudoModCandidate>, Vec<bool>, Vec<Option<str>>) {
     let is_armour = item.category is .Some(c) && cat_is_armour_or_shield(c)
     let cover_on_match = item.rarity is .Some(.Unique)
     let n_mods = item.modifiers.len()
     let covered: Vec<bool> = Vec.with_capacity(n_mods)
-    for _ in 0..n_mods { covered.push(false) }
+    let covering_ids: Vec<Option<str>> = Vec.with_capacity(n_mods)
+    for _ in 0..n_mods {
+        covered.push(false)
+        covering_ids.push(.None)
+    }
 
-    let (mod_suffixes, mod_vals, mod_mins, mod_maxs, tot) = extract_mod_pseudo_inputs(item, is_armour, rules.mod_selection.exclude_runes_from_pseudos)
+    let (mod_suffixes, mod_vals, mod_mins, mod_maxs, tot) = extract_mod_pseudo_inputs(item, PseudoInputFlags { is_armour, exclude_runes: rules.mod_selection.exclude_runes_from_pseudos })
     let only_all_attrs = tot.all_attrs > 0.0
         && f64_abs(tot.str_v - tot.all_attrs) < 1e-6
         && f64_abs(tot.dex_v - tot.all_attrs) < 1e-6
         && f64_abs(tot.int_v - tot.all_attrs) < 1e-6
+    let solo_high_all_ele = is_solo_high_all_ele_res(item, mod_suffixes.view_of(), mod_vals.view_of(), tot, rules)
 
     let active_groups: Vec<str> = []
     let out: Vec<PseudoModCandidate> = []
     for ri in 0..rules.pseudos.len() {
         let rule = rules.pseudos[ri]
-        if rule.exclude_armour && is_armour { continue }
-        if rule.only_category is .Some(req_cat) && !(item.category is .Some(c) && c == req_cat) { continue }
-        if rule.group == "all_attrs" && !only_all_attrs { continue }
-        if (rule.group == "str" || rule.group == "dex" || rule.group == "int") && only_all_attrs { continue }
+        if should_skip_pseudo_rule(rule, item, PseudoSkipFlags { is_armour, only_all_attrs }) { continue }
+        let rule_preselect = if rule.group == "ele_res" && solo_high_all_ele { false } else { preselect }
         let cand_opt = if rule.group == "all_ele_res" {
             try_build_all_ele_res_pseudo(rule, tot)
         } else {
-            eval_pseudo_rule(rule, item, mod_suffixes.view_of(), mod_vals.view_of(), mod_mins.view_of(), mod_maxs.view_of(), preselect, cover_on_match, rules.mod_selection.magic_corrupted_exact_tolerance, active_groups.view_of(), mut covered)
+            eval_pseudo_rule(rule, item, mod_suffixes.view_of(), mod_vals.view_of(), mod_mins.view_of(), mod_maxs.view_of(), PseudoEvalFlags { preselect: rule_preselect, cover_on_match, exact_on_t1_frac: rules.mod_selection.magic_corrupted_exact_tolerance }, active_groups.view_of(), mut covered, mut covering_ids)
         }
         if cand_opt is .Some(cand) {
             out.push(cand)
             active_groups.push(rule.group.clone())
         }
     }
-    (out, covered)
+    (out, covered, covering_ids)
 }

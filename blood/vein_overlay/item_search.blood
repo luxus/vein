@@ -1,6 +1,6 @@
 namespace vein_overlay
 
-pub const ITEM_SEARCH_WIDTH: f32 = 740.0
+pub const ITEM_SEARCH_WIDTH: f32 = 880.0
 pub const ITEM_SEARCH_HEIGHT: f32 = 580.0
 
 pub const ITEM_SEARCH_CATEGORIES: [str; 18] = [
@@ -25,27 +25,77 @@ pub const ITEM_SEARCH_CATEGORIES: [str; 18] = [
 ]
 
 /// Maps raw economy API category identifiers to clean UI display labels.
-pub fn economy_category_label(raw: str) -> str {
-    let lower = vein_core.ascii_lower_str(raw.trim())
-    match lower {
-        "lineagesupportgems" => "Lineage Gems"
-        "uncutgems" => "Uncut Gems"
-        "soulcores" => "Soul Cores"
-        "ritual" => "Omens"
-        "breach" => "Catalysts"
-        "delirium" => "Liquid Emotions"
-        "abyss" => "Abyssal Bones"
-        "precursortablets" => "Precursor Tablets"
-        "uniqueweapons" => "Unique Weapon"
-        "uniquearmours" => "Unique Armour"
-        "uniqueaccessories" => "Unique Accessory"
-        "uniqueflasks" => "Unique Flask"
-        "uniquecharms" => "Unique Charm"
-        "uniquejewels" => "Unique Jewel"
-        "uniquesanctumrelics" => "Unique Relic"
-        "uniquetablets" => "Unique Tablet"
-        _ => raw.clone()
+priv fn economy_category_label_opt(raw: [u8]) -> Option<str> {
+    if vein_core.ascii_eq_ci_bytes(raw, "lineagesupportgems") { return .Some("Lineage Gems") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uncutgems") { return .Some("Uncut Gems") }
+    if vein_core.ascii_eq_ci_bytes(raw, "soulcores") { return .Some("Soul Cores") }
+    if vein_core.ascii_eq_ci_bytes(raw, "ritual") { return .Some("Omens") }
+    if vein_core.ascii_eq_ci_bytes(raw, "breach") { return .Some("Catalysts") }
+    if vein_core.ascii_eq_ci_bytes(raw, "delirium") { return .Some("Liquid Emotions") }
+    if vein_core.ascii_eq_ci_bytes(raw, "abyss") { return .Some("Abyssal Bones") }
+    if vein_core.ascii_eq_ci_bytes(raw, "precursortablets") { return .Some("Precursor Tablets") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniqueweapons") { return .Some("Unique Weapon") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniquearmours") { return .Some("Unique Armour") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniqueaccessories") { return .Some("Unique Accessory") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniqueflasks") { return .Some("Unique Flask") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniquecharms") { return .Some("Unique Charm") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniquejewels") { return .Some("Unique Jewel") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniquesanctumrelics") { return .Some("Unique Relic") }
+    if vein_core.ascii_eq_ci_bytes(raw, "uniquetablets") { return .Some("Unique Tablet") }
+    .None
+}
+
+priv fn trim_ascii_ws_bytes(raw: [u8]) -> [u8] {
+    let lo: u64 = 0
+    let hi: u64 = raw.len()
+    while lo < hi && vein_core.is_ascii_ws(raw[lo]) { lo += 1 }
+    while hi > lo && vein_core.is_ascii_ws(raw[hi - 1]) { hi -= 1 }
+    raw[lo..hi]
+}
+
+priv fn starts_with_ascii_ci_bytes(hay: [u8], prefix: [u8]) -> bool {
+    let plen = prefix.len()
+    if plen > hay.len() { return false }
+    for i in 0..plen {
+        if vein_core.ascii_lower_byte(hay[i]) != vein_core.ascii_lower_byte(prefix[i]) {
+            return false
+        }
     }
+    true
+}
+
+pub fn economy_category_label(raw: str) -> str {
+    let trimmed = trim_ascii_ws_bytes(raw)
+    economy_category_label_opt(trimmed) ?? raw.clone()
+}
+
+/// Column used to sort Economy Search results.
+@derive(Copy, Eq)
+pub enum SearchSortColumn {
+    Price
+    Volume
+    Change
+}
+
+/// Sort direction for Economy Search results.
+@derive(Copy, Eq)
+pub enum SearchSortDir {
+    Desc
+    Asc
+}
+
+/// Formatted "Most Popular" trading pair for an exchange entry.
+pub struct PopularTradeDisplay {
+    pub ratio_text: str
+    pub currency: str
+    pub vs_label: str
+}
+
+/// Formatted trade volume or stash listing count for an economy entry.
+pub struct TradeVolumeDisplay {
+    pub amount_text: str
+    pub currency: Option<str> = .None
+    pub sub_label: str
 }
 
 /// Interactive state for the quick Economy Search popup.
@@ -56,14 +106,31 @@ pub struct ItemSearchState {
     pub primary_currency: str = "exalted"
     pub confirm_refresh: bool = false
     pub confirm_league: bool = false
+    pub sort_col: SearchSortColumn = .Price
+    pub sort_dir: SearchSortDir = .Desc
+    pub favorites_only: bool = false
 }
 
-/// Single-slot memoization cache for `search_economy_entry_indices`,
-/// keyed on `(snapshot_rev, query, category_index)`.
+/// Returns `true` when `name` matches any saved favorite (ASCII case-insensitive).
+pub fn is_search_favorite(favorites: [str], name: str) -> bool {
+    for i in 0..favorites.len() {
+        if favorites[i].eq_ignore_ascii_case(name) {
+            return true
+        }
+    }
+    false
+}
+
+/// Single-slot memoization cache for Economy Search results,
+/// keyed on `(snapshot_rev, query, category_index, sort_col, sort_dir, favorites_only, favorites_rev)`.
 pub struct SearchIndexCache {
     pub snapshot_rev: u64 = 0
     pub query: str = ""
     pub category_index: u64 = 0
+    pub sort_col: SearchSortColumn = .Price
+    pub sort_dir: SearchSortDir = .Desc
+    pub favorites_only: bool = false
+    pub favorites_rev: u64 = 0
     pub valid: bool = false
     pub indices: Vec<u64> = []
 }
@@ -73,8 +140,99 @@ pub fn SearchIndexCache.new() -> SearchIndexCache {
     SearchIndexCache {}
 }
 
-/// Returns cached indices when `(snapshot_rev, query.trim(), category_index)` matches;
-/// otherwise recomputes via `search_economy_entry_indices`.
+/// Borrows the cached index slice without cloning.
+pub fn SearchIndexCache.indices_view(cache: view SearchIndexCache) -> [u64] {
+    cache.indices.view_of()
+}
+
+/// Ensures `cache.indices` matches the given query/filter/sort key without cloning on hit.
+pub fn SearchIndexCache.ensure_filtered(
+    mut cache: SearchIndexCache,
+    snapshot: vein_trade.EconomySnapshot,
+    snapshot_rev: u64,
+    query: str,
+    category_index: u64,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+    favorites: [str],
+    favorites_only: bool,
+    favorites_rev: u64,
+) {
+    let key_query = query.trim()
+    let fav_key_match = (!favorites_only && !cache.favorites_only)
+        || (favorites_only == cache.favorites_only && favorites_rev == cache.favorites_rev)
+    if cache.valid
+        && cache.snapshot_rev == snapshot_rev
+        && cache.category_index == category_index
+        && cache.sort_col == sort_col
+        && cache.sort_dir == sort_dir
+        && fav_key_match
+        && cache.query == key_query
+    {
+        return
+    }
+    cache.snapshot_rev = snapshot_rev
+    cache.category_index = category_index
+    cache.sort_col = sort_col
+    cache.sort_dir = sort_dir
+    cache.favorites_only = favorites_only
+    cache.favorites_rev = favorites_rev
+    cache.query = key_query.clone()
+    cache.indices = search_economy_entry_indices_filtered(
+        snapshot,
+        key_query,
+        category_index,
+        sort_col,
+        sort_dir,
+        favorites,
+        favorites_only,
+    )
+    cache.valid = true
+}
+
+/// Returns cached indices honoring optional favorites filtering.
+pub fn SearchIndexCache.get_or_search_filtered(
+    mut cache: SearchIndexCache,
+    snapshot: vein_trade.EconomySnapshot,
+    snapshot_rev: u64,
+    query: str,
+    category_index: u64,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+    favorites: [str],
+    favorites_only: bool,
+    favorites_rev: u64,
+) -> Vec<u64> {
+    cache.ensure_filtered(
+        snapshot,
+        snapshot_rev,
+        query,
+        category_index,
+        sort_col,
+        sort_dir,
+        favorites,
+        favorites_only,
+        favorites_rev,
+    )
+    cache.indices.clone()
+}
+
+/// Returns cached indices when `(snapshot_rev, query.trim(), category_index, sort_col, sort_dir)` matches;
+/// otherwise recomputes via `search_economy_entry_indices_sorted`.
+pub fn SearchIndexCache.get_or_search_sorted(
+    mut cache: SearchIndexCache,
+    snapshot: vein_trade.EconomySnapshot,
+    snapshot_rev: u64,
+    query: str,
+    category_index: u64,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+) -> Vec<u64> {
+    let empty: [str; 0] = []
+    cache.get_or_search_filtered(snapshot, snapshot_rev, query, category_index, sort_col, sort_dir, empty[0..0], false, 0u64)
+}
+
+/// Returns cached indices for default descending price sort.
 pub fn SearchIndexCache.get_or_search(
     mut cache: SearchIndexCache,
     snapshot: vein_trade.EconomySnapshot,
@@ -82,28 +240,19 @@ pub fn SearchIndexCache.get_or_search(
     query: str,
     category_index: u64,
 ) -> Vec<u64> {
-    let key_query = query.trim()
-    if cache.valid
-        && cache.snapshot_rev == snapshot_rev
-        && cache.category_index == category_index
-        && cache.query == key_query
-    {
-        return cache.indices.clone()
-    }
-    let computed = search_economy_entry_indices(snapshot, key_query, category_index)
-    cache.snapshot_rev = snapshot_rev
-    cache.category_index = category_index
-    cache.query = key_query.clone()
-    cache.indices = computed.clone()
-    cache.valid = true
-    computed
+    cache.get_or_search_sorted(snapshot, snapshot_rev, query, category_index, .Price, .Desc)
 }
 
-priv fn is_unique_entry(entry: vein_trade.EconomyEntry) -> bool {
+/// Returns `true` when `entry` represents a Unique item (`poe2scout` or `unique*` category).
+pub fn is_unique_economy_entry(entry: vein_trade.EconomyEntry) -> bool {
     if entry.source is .Poe2Scout {
         return true
     }
-    vein_core.ascii_lower_str(entry.category).starts_with("unique")
+    starts_with_ascii_ci_bytes(trim_ascii_ws_bytes(entry.category), "unique")
+}
+
+priv fn is_unique_entry(entry: vein_trade.EconomyEntry) -> bool {
+    is_unique_economy_entry(entry)
 }
 
 priv fn matches_category(entry: vein_trade.EconomyEntry, category_index: u64) -> bool {
@@ -111,38 +260,43 @@ priv fn matches_category(entry: vein_trade.EconomyEntry, category_index: u64) ->
         return true
     }
     let target = ITEM_SEARCH_CATEGORIES[category_index]
-    let lower_cat = vein_core.ascii_lower_str(entry.category.trim())
+    let cat_b = trim_ascii_ws_bytes(entry.category)
     match target {
-        "Currency" => lower_cat == "currency" || lower_cat == "vaal"
+        "Currency" => vein_core.ascii_eq_ci_bytes(cat_b, "currency") || vein_core.ascii_eq_ci_bytes(cat_b, "vaal")
         "Uniques" => is_unique_entry(entry)
-        "Fragments" => lower_cat == "fragments"
-        "Abyss" => lower_cat == "abyss"
-        "Uncut Gems" => lower_cat == "uncutgems"
-        "Lineage Gems" => lower_cat == "lineagesupportgems"
-        "Essences" => lower_cat == "essences"
-        "Soul Cores" => lower_cat == "soulcores"
-        "Idols" => lower_cat == "idols"
-        "Runes" => lower_cat == "runes"
-        "Omens" => lower_cat == "ritual" || lower_cat == "omens"
-        "Expedition" => lower_cat == "expedition"
-        "Delirium" => lower_cat == "delirium"
-        "Catalysts" => lower_cat == "breach" || lower_cat == "catalysts"
-        "Verisium" => lower_cat == "verisium"
-        "Forgemarks" => lower_cat == "forgemarks"
-        "Tablets" => lower_cat == "precursortablets" || lower_cat == "uniquetablets" || lower_cat.contains("tablet")
-        _ => entry.category.eq_ignore_ascii_case(target)
+        "Fragments" => vein_core.ascii_eq_ci_bytes(cat_b, "fragments")
+        "Abyss" => vein_core.ascii_eq_ci_bytes(cat_b, "abyss")
+        "Uncut Gems" => vein_core.ascii_eq_ci_bytes(cat_b, "uncutgems")
+        "Lineage Gems" => vein_core.ascii_eq_ci_bytes(cat_b, "lineagesupportgems")
+        "Essences" => vein_core.ascii_eq_ci_bytes(cat_b, "essences")
+        "Soul Cores" => vein_core.ascii_eq_ci_bytes(cat_b, "soulcores")
+        "Idols" => vein_core.ascii_eq_ci_bytes(cat_b, "idols")
+        "Runes" => vein_core.ascii_eq_ci_bytes(cat_b, "runes")
+        "Omens" => vein_core.ascii_eq_ci_bytes(cat_b, "ritual") || vein_core.ascii_eq_ci_bytes(cat_b, "omens")
+        "Expedition" => vein_core.ascii_eq_ci_bytes(cat_b, "expedition")
+        "Delirium" => vein_core.ascii_eq_ci_bytes(cat_b, "delirium")
+        "Catalysts" => vein_core.ascii_eq_ci_bytes(cat_b, "breach") || vein_core.ascii_eq_ci_bytes(cat_b, "catalysts")
+        "Verisium" => vein_core.ascii_eq_ci_bytes(cat_b, "verisium")
+        "Forgemarks" => vein_core.ascii_eq_ci_bytes(cat_b, "forgemarks")
+        "Tablets" => {
+            vein_core.ascii_eq_ci_bytes(cat_b, "precursortablets")
+                || vein_core.ascii_eq_ci_bytes(cat_b, "uniquetablets")
+                || vein_core.contains_ascii_ci(cat_b, "tablet")
+        }
+        _ => vein_core.ascii_eq_ci_bytes(entry.category, target)
     }
 }
 
 /// Returns `(tier, fuzzy_score)` for an economy entry:
 /// `0` = exact name match, `1` = prefix name match, `2` = fuzzy/substring name match,
 /// `3` = fuzzy/substring base_type match, `4` = category/label substring match.
-priv fn match_score(mut matcher: fuzzy.Matcher, entry: vein_trade.EconomyEntry, needle_raw: str, needle_lower: str) -> Option<(u8, i64)> {
-    let name_lower = vein_core.ascii_lower_str(entry.name)
-    if name_lower == needle_lower {
+priv fn match_score(mut matcher: fuzzy.Matcher, entry: vein_trade.EconomyEntry, needle_raw: str) -> Option<(u8, i64)> {
+    let needle_b: [u8] = needle_raw
+    let name_b: [u8] = entry.name
+    if vein_core.ascii_eq_ci_bytes(name_b, needle_b) {
         return .Some((0u8, 1_000_000i64))
     }
-    if name_lower.starts_with(needle_lower) {
+    if starts_with_ascii_ci_bytes(name_b, needle_b) {
         return .Some((1u8, 500_000i64))
     }
     if matcher.score_only(needle_raw, entry.name) is .Some(fs) {
@@ -153,12 +307,331 @@ priv fn match_score(mut matcher: fuzzy.Matcher, entry: vein_trade.EconomyEntry, 
             return .Some((3u8, bs))
         }
     }
-    let cat_lower = vein_core.ascii_lower_str(entry.category)
-    let label_lower = vein_core.ascii_lower_str(economy_category_label(entry.category))
-    if cat_lower.contains(needle_lower) || label_lower.contains(needle_lower) {
+    let cat_b: [u8] = entry.category
+    if vein_core.contains_ascii_ci(cat_b, needle_b) {
         return .Some((4u8, 0i64))
     }
+    if economy_category_label_opt(trim_ascii_ws_bytes(cat_b)) is .Some(lbl) {
+        let lbl_b: [u8] = lbl
+        if vein_core.contains_ascii_ci(lbl_b, needle_b) {
+            return .Some((4u8, 0i64))
+        }
+    }
     .None
+}
+
+priv fn currency_display_name(raw: str) -> str {
+    match vein_core.ascii_lower_str(raw.trim()) {
+        "divine" | "div" => "Divine"
+        "exalted" | "ex" => "Exalted"
+        "chaos" | "c" => "Chaos"
+        "mirror" => "Mirror"
+        "alchemy" | "alch" => "Alchemy"
+        "regal" => "Regal"
+        "vaal" => "Vaal"
+        "annul" => "Annul"
+        _ => raw.trim().clone()
+    }
+}
+
+priv fn format_ratio_qty(v: f64) -> str {
+    if !std.f64.is_finite(v) || v <= 0.0 {
+        return ""
+    }
+    if v >= 1000.0 {
+        format_compact_count(v)
+    } else if v >= 100.0 {
+        format_amount(std.f64.round(v * 10.0) / 10.0)
+    } else {
+        format_amount(v)
+    }
+}
+
+/// Formats `max_volume_currency` and `max_volume_rate` as the item's most popular trade pair.
+pub fn format_popular_trade(entry: vein_trade.EconomyEntry) -> Option<PopularTradeDisplay> {
+    let .Some(raw_cur) = entry.max_volume_currency else { return .None }
+    let cur = raw_cur.trim()
+    if cur.is_empty() {
+        return .None
+    }
+    let vs_label = "vs ${currency_display_name(cur)}"
+    let ratio_text = match entry.max_volume_rate {
+        .Some(rate) if std.f64.is_finite(rate) && rate > 0.0 => {
+            if rate >= 0.995 {
+                "${format_ratio_qty(rate)} ↔ 1"
+            } else {
+                "1 ↔ ${format_ratio_qty(1.0 / rate)}"
+            }
+        }
+        _ => ""
+    }
+    .Some(PopularTradeDisplay {
+        ratio_text
+        currency: cur.clone()
+        vs_label
+    })
+}
+
+priv fn volume_in_divines(vol: f64, vc: str, div_to_ex: f64, div_to_chaos: f64) -> f64 {
+    if !std.f64.is_finite(vol) || vol < 0.0 {
+        return 0.0
+    }
+    let lower = vein_core.ascii_lower_str(vc.trim())
+    if lower == "divine" || lower == "div" {
+        return vol
+    }
+    if (lower == "exalted" || lower == "ex") && std.f64.is_finite(div_to_ex) && div_to_ex > 1e-12 {
+        return vol / div_to_ex
+    }
+    if (lower == "chaos" || lower == "c") && std.f64.is_finite(div_to_chaos) && div_to_chaos > 1e-12 {
+        return vol / div_to_chaos
+    }
+    0.0
+}
+
+priv fn resolve_volume_display_currency(
+    vol: f64,
+    vc: str,
+    vol_div: f64,
+    div_to_ex: f64,
+    div_to_chaos: f64,
+    primary_currency: str,
+) -> (f64, str) {
+    if vol_div >= 1.0 {
+        return (vol_div, "divine")
+    }
+    if vol_div > 0.0 {
+        let ex_ok = std.f64.is_finite(div_to_ex) && div_to_ex > 1e-12
+        let ch_ok = std.f64.is_finite(div_to_chaos) && div_to_chaos > 1e-12
+        if primary_currency == "chaos" && ch_ok && vol_div * div_to_chaos >= 0.1 {
+            return (vol_div * div_to_chaos, "chaos")
+        }
+        if ex_ok && vol_div * div_to_ex >= 0.1 {
+            return (vol_div * div_to_ex, "exalted")
+        }
+        if ch_ok && vol_div * div_to_chaos >= 0.1 {
+            return (vol_div * div_to_chaos, "chaos")
+        }
+    }
+    (vol, vc.trim().clone())
+}
+
+priv fn entry_is_same_currency(name: str, cur: str) -> bool {
+    let n = vein_core.ascii_lower_str(name.trim())
+    match vein_core.ascii_lower_str(cur.trim()) {
+        "divine" | "div" => n == "divine orb"
+        "chaos" | "c" => n == "chaos orb"
+        "exalted" | "ex" => n == "exalted orb"
+        "mirror" => n == "mirror of kalandra"
+        _ => false
+    }
+}
+
+priv fn estimate_unit_volume(entry: vein_trade.EconomyEntry, vol: f64, vc: str, vol_div: f64) -> f64 {
+    if vol_div > 1e-12 && std.f64.is_finite(entry.divine_value) && entry.divine_value > 1e-12 {
+        return vol_div / entry.divine_value
+    }
+    let lower = vein_core.ascii_lower_str(vc.trim())
+    if (lower == "exalted" || lower == "ex") && std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 1e-12 {
+        return vol / entry.exalted_value
+    }
+    if (lower == "chaos" || lower == "c") && std.f64.is_finite(entry.chaos_value) && entry.chaos_value > 1e-12 {
+        return vol / entry.chaos_value
+    }
+    0.0
+}
+
+/// Formats trade volume (auto-scaled with currency orb and hourly item count) or stash listing count.
+pub fn format_trade_volume(
+    entry: vein_trade.EconomyEntry,
+    snapshot: Option<vein_trade.EconomySnapshot>,
+    primary_currency: str,
+) -> TradeVolumeDisplay {
+    let .Some(vol) = entry.volume else {
+        return TradeVolumeDisplay { amount_text: "—", currency: .None, sub_label: "" }
+    }
+    if !std.f64.is_finite(vol) || vol < 0.0 {
+        return TradeVolumeDisplay { amount_text: "—", currency: .None, sub_label: "" }
+    }
+    let .Some(vc) = entry.volume_currency else {
+        return TradeVolumeDisplay {
+            amount_text: format_compact_count(vol)
+            currency: .None
+            sub_label: "listed"
+        }
+    }
+    let (div_to_ex, div_to_chaos): (f64, f64) = match snapshot {
+        .Some(s) => (s.divine_to_exalted, s.divine_to_chaos)
+        .None => (0.0, 0.0)
+    }
+    let vol_div = volume_in_divines(vol, vc, div_to_ex, div_to_chaos)
+    let (disp_val, disp_cur) = resolve_volume_display_currency(vol, vc, vol_div, div_to_ex, div_to_chaos, primary_currency)
+    let unit_vol = estimate_unit_volume(entry, vol, vc, vol_div)
+    let sub_label = if entry_is_same_currency(entry.name, disp_cur) || !std.f64.is_finite(unit_vol) || unit_vol <= 0.0 {
+        "traded/h"
+    } else if unit_vol < 1.0 {
+        "<1 traded/h"
+    } else {
+        "${format_compact_count(unit_vol)} traded/h"
+    }
+    TradeVolumeDisplay {
+        amount_text: format_compact_count(disp_val)
+        currency: .Some(disp_cur)
+        sub_label
+    }
+}
+
+@derive(Copy)
+priv struct RankedSearchEntry {
+    pub tier: u8
+    pub fscore: i64
+    pub price_div: f64
+    pub sort_group: u8
+    pub sort_val: f64
+    pub idx: u64
+}
+
+priv fn volume_sort_key(entry: vein_trade.EconomyEntry, snapshot: vein_trade.EconomySnapshot) -> (u8, f64) {
+    let .Some(vol) = entry.volume else { return (2u8, 0.0) }
+    if !std.f64.is_finite(vol) || vol < 0.0 {
+        return (2u8, 0.0)
+    }
+    let .Some(vc) = entry.volume_currency else { return (1u8, vol) }
+    let in_div = volume_in_divines(vol, vc, snapshot.divine_to_exalted, snapshot.divine_to_chaos)
+    (0u8, if in_div > 0.0 { in_div } else { vol })
+}
+
+priv fn change_sort_key(entry: vein_trade.EconomyEntry) -> (u8, f64) {
+    match entry.change_pct {
+        .Some(pct) if std.f64.is_finite(pct) => (0u8, pct)
+        _ => (1u8, 0.0)
+    }
+}
+
+priv fn compare_f64_dir(a: f64, b: f64, dir: SearchSortDir) -> Ordering {
+    let a_fin = std.f64.is_finite(a)
+    let b_fin = std.f64.is_finite(b)
+    if a_fin && b_fin {
+        if a == b {
+            return .Equal
+        }
+        return if dir is .Desc { b.cmp(a) } else { a.cmp(b) }
+    }
+    if a_fin { .Less } else if b_fin { .Greater } else { .Equal }
+}
+
+priv fn compare_tie_break(entries: [vein_trade.EconomyEntry], a: RankedSearchEntry, b: RankedSearchEntry) -> Ordering {
+    if a.tier != b.tier {
+        return a.tier.cmp(b.tier)
+    }
+    if a.fscore != b.fscore {
+        return b.fscore.cmp(a.fscore)
+    }
+    let p_ord = compare_f64_dir(a.price_div, b.price_div, .Desc)
+    if p_ord != .Equal {
+        return p_ord
+    }
+    entries[a.idx].name.cmp(entries[b.idx].name)
+}
+
+priv fn compare_ranked_entries(
+    entries: [vein_trade.EconomyEntry],
+    a: RankedSearchEntry,
+    b: RankedSearchEntry,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+) -> Ordering {
+    if sort_col is .Price && sort_dir is .Desc {
+        return compare_tie_break(entries, a, b)
+    }
+    if sort_col is .Price {
+        let p_ord = compare_f64_dir(a.price_div, b.price_div, sort_dir)
+        return if p_ord != .Equal { p_ord } else { compare_tie_break(entries, a, b) }
+    }
+    if a.sort_group != b.sort_group {
+        return a.sort_group.cmp(b.sort_group)
+    }
+    let s_ord = compare_f64_dir(a.sort_val, b.sort_val, sort_dir)
+    if s_ord != .Equal { s_ord } else { compare_tie_break(entries, a, b) }
+}
+
+/// Returns all matching entry indices into `snapshot.entries`, with optional favorites filtering.
+pub fn search_economy_entry_indices_filtered(
+    snapshot: vein_trade.EconomySnapshot,
+    query: str,
+    category_index: u64,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+    favorites: [str],
+    favorites_only: bool,
+) -> Vec<u64> {
+    let needle_raw = query.trim()
+    let ex_to_div = if std.f64.is_finite(snapshot.divine_to_exalted) && snapshot.divine_to_exalted > 1e-12 {
+        1.0 / snapshot.divine_to_exalted
+    } else {
+        0.0
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let ranked: Vec<RankedSearchEntry> = Vec.with_capacity(snapshot.entries.len())
+    for i in 0..snapshot.entries.len() {
+        let entry = snapshot.entries[i]
+        if favorites_only && !is_search_favorite(favorites, entry.name) {
+            continue
+        }
+        if !matches_category(entry, category_index) {
+            continue
+        }
+        let (tier, fscore): (u8, i64) = if needle_raw.is_empty() {
+            (0u8, 0i64)
+        } else {
+            let .Some(pair) = match_score(mut matcher, entry, needle_raw) else { continue }
+            pair
+        }
+        let price_div = if std.f64.is_finite(entry.divine_value) && entry.divine_value > 0.0 {
+            entry.divine_value
+        } else if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
+            entry.exalted_value * ex_to_div
+        } else {
+            0.0
+        }
+        let (sort_group, sort_val): (u8, f64) = match sort_col {
+            .Volume => volume_sort_key(entry, snapshot)
+            .Change => change_sort_key(entry)
+            .Price => (0u8, price_div)
+        }
+        ranked.push(RankedSearchEntry {
+            tier
+            fscore
+            price_div
+            sort_group
+            sort_val
+            idx: i
+        })
+    }
+
+    let entries_view = snapshot.entries.view_of()
+    ranked.sort_by { a, b =>
+        compare_ranked_entries(entries_view, a, b, sort_col, sort_dir)
+    }
+
+    let indices: Vec<u64> = Vec.with_capacity(ranked.len())
+    for i in 0..ranked.len() {
+        indices.push(ranked[i].idx)
+    }
+    indices
+}
+
+/// Returns all matching entry indices into `snapshot.entries`, sorted by `sort_col` and `sort_dir`.
+/// Default (`.Price`, `.Desc`) preserves match-tier ranking ahead of descending price.
+pub fn search_economy_entry_indices_sorted(
+    snapshot: vein_trade.EconomySnapshot,
+    query: str,
+    category_index: u64,
+    sort_col: SearchSortColumn,
+    sort_dir: SearchSortDir,
+) -> Vec<u64> {
+    let empty: [str; 0] = []
+    search_economy_entry_indices_filtered(snapshot, query, category_index, sort_col, sort_dir, empty[0..0], false)
 }
 
 /// Returns all matching entry indices into `snapshot.entries`, ranked by match tier (0..4),
@@ -169,62 +642,7 @@ pub fn search_economy_entry_indices(
     query: str,
     category_index: u64,
 ) -> Vec<u64> {
-    let needle_raw = query.trim()
-    let needle_lower = vein_core.ascii_lower_str(needle_raw)
-    let ex_to_div = if std.f64.is_finite(snapshot.divine_to_exalted) && snapshot.divine_to_exalted > 1e-12 {
-        1.0 / snapshot.divine_to_exalted
-    } else {
-        0.0
-    }
-    let matcher = fuzzy.Matcher.new(.Smart)
-    let ranked: Vec<(u8, i64, f64, u64, str)> = Vec.with_capacity(snapshot.entries.len())
-    for i in 0..snapshot.entries.len() {
-        let entry = snapshot.entries[i]
-        if !matches_category(entry, category_index) {
-            continue
-        }
-        let (tier, fscore): (u8, i64) = if needle_raw.is_empty() {
-            (0u8, 0i64)
-        } else {
-            let .Some(pair) = match_score(mut matcher, entry, needle_raw, needle_lower) else { continue }
-            pair
-        }
-        let sort_val = if std.f64.is_finite(entry.divine_value) && entry.divine_value > 0.0 {
-            entry.divine_value
-        } else if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
-            entry.exalted_value * ex_to_div
-        } else {
-            0.0
-        }
-        ranked.push((tier, fscore, sort_val, i, entry.name.clone()))
-    }
-
-    ranked.sort_by { a, b =>
-        if a.0 != b.0 {
-            return a.0.cmp(b.0)
-        }
-        if a.1 != b.1 {
-            return b.1.cmp(a.1)
-        }
-        let a_fin = std.f64.is_finite(a.2)
-        let b_fin = std.f64.is_finite(b.2)
-        if a_fin && b_fin {
-            if a.2 != b.2 {
-                return b.2.cmp(a.2)
-            }
-        } else if a_fin {
-            return .Less
-        } else if b_fin {
-            return .Greater
-        }
-        a.4.cmp(b.4)
-    }
-
-    let indices: Vec<u64> = Vec.with_capacity(ranked.len())
-    for i in 0..ranked.len() {
-        indices.push(ranked[i].3)
-    }
-    indices
+    search_economy_entry_indices_sorted(snapshot, query, category_index, .Price, .Desc)
 }
 
 /// Builds a `trade2` browser URL for an economy entry with `status: "securable"`.

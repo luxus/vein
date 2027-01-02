@@ -398,18 +398,60 @@ void vein_platform_uinput_close(int fd) {
 extern int32_t vein_platform_x11_clip_write(const char *display, const uint8_t *data, size_t len);
 extern int32_t vein_platform_x11_clip_read(const char *display, uint8_t *out_buf, size_t out_cap);
 
+static long elapsed_ms_since(const struct timespec *start) {
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (now.tv_sec - start->tv_sec) * 1000L + (now.tv_nsec - start->tv_nsec) / 1000000L;
+}
+
 static int write_all_clip(int fd, const uint8_t *buf, size_t len) {
     size_t off = 0;
+    struct timespec start;
+    (void)clock_gettime(CLOCK_MONOTONIC, &start);
     while (off < len) {
+        long elapsed_ms = elapsed_ms_since(&start);
+        if (elapsed_ms >= 400L) return -1;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        int pr = poll(&pfd, 1, (int)(400L - elapsed_ms));
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            return -1;
+        }
         ssize_t n = write(fd, buf + off, len - off);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
             return -1;
         }
         if (n == 0) return -1;
         off += (size_t)n;
     }
     return 0;
+}
+
+static int waitpid_bounded_ms(pid_t pid, int *status, long timeout_ms) {
+    struct timespec start;
+    (void)clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        pid_t rc = waitpid(pid, status, WNOHANG);
+        if (rc == pid) return 0;
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (elapsed_ms_since(&start) >= timeout_ms) {
+            (void)kill(pid, SIGKILL);
+            while (waitpid(pid, status, 0) < 0 && errno == EINTR) {
+            }
+            return -1;
+        }
+        struct timespec req = { .tv_sec = 0, .tv_nsec = 5L * 1000000L };
+        (void)nanosleep(&req, NULL);
+    }
 }
 
 int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const char *x11_display) {
@@ -422,6 +464,7 @@ int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const ch
     if (pipe(in_pipe) != 0) return -1;
     set_fd_cloexec(in_pipe[0]);
     set_fd_cloexec(in_pipe[1]);
+    set_fd_nonblock(in_pipe[1]);
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -444,7 +487,7 @@ int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const ch
             char *const argv[] = { (char *)"xclip", (char *)"-selection", (char *)"clipboard", (char *)"-in", NULL };
             execvp("xclip", argv);
         } else {
-            char *const argv[] = { (char *)"wl-copy", NULL };
+            char *const argv[] = { (char *)"wl-copy", (char *)"--type", (char *)"text/plain;charset=utf-8", NULL };
             execvp("wl-copy", argv);
         }
         _exit(127);
@@ -455,10 +498,8 @@ int32_t vein_platform_linux_clip_write(const uint8_t *data, size_t len, const ch
     close(in_pipe[1]);
 
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return -1;
-    }
-    if (wr_rc != 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    int wait_rc = waitpid_bounded_ms(pid, &status, 500L);
+    if (wr_rc != 0 || wait_rc != 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         return -1;
     }
     return 0;

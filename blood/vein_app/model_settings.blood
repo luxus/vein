@@ -183,7 +183,14 @@ priv fn apply_nav_down(mut model: Model) {
         .Popup => apply_nav_down_popup(mut model)
         .Search => {
             if model.economy_snapshot is .Some(snap) {
-                let rows = model.search_cache.get_or_search(snap, model.economy_rev, model.item_search.query, model.item_search.category_index)
+                let rows = model.search_cache.get_or_search_sorted(
+                    snap,
+                    model.economy_rev,
+                    model.item_search.query,
+                    model.item_search.category_index,
+                    model.item_search.sort_col,
+                    model.item_search.sort_dir,
+                )
                 let rendered_cap: u64 = if rows.len() > 60 { 60u64 } else { rows.len() }
                 if rendered_cap > 0 && model.search_row_cursor + 1 < rendered_cap {
                     model.search_row_cursor += 1
@@ -350,7 +357,14 @@ priv fn apply_account_and_wave2_msg(mut model: Model, move msg: Msg) {
         .OpenTradeSite => model.pending_effects.push(.OpenUrl { url: "https://www.pathofexile.com/trade2" })
         .OpenChromeGuide => model.pending_effects.push(.OpenUrl { url: "https://github.com/luxus/vein/tree/main/extensions/chrome-sync#readme" })
         .OpenChromeDownload => model.pending_effects.push(.OpenUrl { url: "https://github.com/luxus/vein/releases/latest" })
-        .SetWaystoneRegex(text) => model.settings.waystone_regex = text
+        .SetWaystoneRegex(text) => {
+            model.settings.set_active_waystone_regex(text)
+            model.pending_effects.push(.SaveSettings)
+        }
+        .SetWaystoneProfile(idx) => {
+            model.settings.waystone_profile = if idx <= 2u8 { idx } else { 0u8 }
+            model.pending_effects.push(.SaveSettings)
+        }
         .ToggleRightClickExcludeMod(on) => {
             model.settings.right_click_exclude_mod = on
             model.pending_effects.push(.SaveSettings)
@@ -380,10 +394,12 @@ priv fn apply_account_and_wave2_msg(mut model: Model, move msg: Msg) {
             model.settings.gamepad_enabled = on
             model.pending_effects.push(.SaveSettings)
         }
-        .SetGamepadDeadzone(text) => {
-            let parsed = (try std.num.parse_f64(text.trim())).ok() ?? 0.28
-            model.settings.gamepad_deadzone = vein_platform.normalize_gamepad_deadzone(parsed.to_f32())
-            model.pending_effects.push(.SaveSettings)
+        .GamepadDeadzoneInput(ev) => {
+            let ch = ui.kit.NumberInput.apply(mut model.num_inputs.gamepad_deadzone, move ev, model.settings.gamepad_deadzone.to_f64(), gamepad_deadzone_spec())
+            if ch is .Commit { after, .. } {
+                model.settings.gamepad_deadzone = vein_platform.normalize_gamepad_deadzone(after.to_f32())
+                model.pending_effects.push(.SaveSettings)
+            }
         }
         .SetGamepadChord(value) => {
             model.settings.gamepad_chord = vein_platform.normalize_gamepad_chord(value)
@@ -518,11 +534,13 @@ pub fn apply_settings_msg(mut model: Model, move msg: Msg) {
 /// Resolves the Trade/Wiki URL of the highlighted Economy Search row, or `""` if none matches.
 pub fn selected_search_entry_url(mut model: Model) -> str {
     let .Some(snap) = model.economy_snapshot else { return "" }
-    let rows = model.search_cache.get_or_search(
+    let rows = model.search_cache.get_or_search_sorted(
         snap,
         model.economy_rev,
         model.item_search.query,
         model.item_search.category_index,
+        model.item_search.sort_col,
+        model.item_search.sort_dir,
     )
     if model.search_row_cursor >= rows.len() {
         return ""
@@ -543,7 +561,7 @@ pub fn selected_search_browser_url(mut model: Model) -> str {
     if !url.is_empty() {
         url
     } else {
-        vein_trade.trade2_browser_url(model.settings.league, .None)
+        vein_trade.trade2_browser_url_with_query(model.settings.league, .None)
     }
 }
 

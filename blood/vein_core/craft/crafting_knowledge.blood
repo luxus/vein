@@ -15,6 +15,17 @@ pub struct CraftPivotBuild {
     pub note: str = ""
 }
 
+pub struct CraftRecipeStep {
+    pub order: u32 = 0
+    pub action: str = ""
+    pub currencies: Vec<str> = []
+    pub omens: Vec<str> = []
+    pub catalysts: Vec<str> = []
+    pub target_mod_ids: Vec<str> = []
+    pub expected_attempts: str = ""
+    pub fallback: str = ""
+}
+
 pub struct CraftRecipe {
     pub id: str = ""
     pub title: str = ""
@@ -30,6 +41,7 @@ pub struct CraftRecipe {
     pub fractured_mod_ids: Vec<str> = []
     pub required_mod_ids: Vec<str> = []
     pub target_mods: Vec<CraftTargetMod> = []
+    pub steps: Vec<CraftRecipeStep> = []
     pub key_cost_drivers: Vec<str> = []
     pub variance: str = ""
     pub budget_tier: str = ""
@@ -41,6 +53,7 @@ pub struct PopularModRule {
     pub stat_id: str = ""
     pub role: str = ""
     pub confirmations: u32 = 0
+    pub pool_source: str = ""
     pub note: str = ""
 }
 
@@ -152,6 +165,32 @@ priv fn parse_recipe_pivots(cur: std.json.Cursor, mut out: Vec<CraftPivotBuild>)
     }
 }
 
+priv fn parse_recipe_step_entry(el: std.json.Cursor, mut st: CraftRecipeStep) {
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("order") {
+            if (try f.value.as_u64()) is .Ok(v) { st.order = v.to_u32() }
+        } else if f.key_eq("action") { json_read_str(f.value, mut st.action) }
+        else if f.key_eq("currencies") { read_nonempty_strs(f.value, mut st.currencies) }
+        else if f.key_eq("omens") { read_nonempty_strs(f.value, mut st.omens) }
+        else if f.key_eq("catalysts") { read_nonempty_strs(f.value, mut st.catalysts) }
+        else if f.key_eq("target_mod_ids") { read_nonempty_strs(f.value, mut st.target_mod_ids) }
+        else if f.key_eq("expected_attempts") { json_read_str(f.value, mut st.expected_attempts) }
+        else if f.key_eq("fallback") { json_read_str(f.value, mut st.fallback) }
+    }
+}
+
+priv fn parse_recipe_steps(cur: std.json.Cursor, mut out: Vec<CraftRecipeStep>) {
+    if !((try cur.kind()) is .Ok(.Array)) { return }
+    let it = cur
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if !((try el.kind()) is .Ok(.Object)) { continue }
+        let st = CraftRecipeStep {}
+        parse_recipe_step_entry(el, mut st)
+        if st.action != "" { out.push(move st) }
+    }
+}
+
 priv fn parse_recipe_field(f: std.json.Field, mut r: CraftRecipe) {
     if f.key_eq("id") { json_read_str(f.value, mut r.id) }
     else if f.key_eq("title") { json_read_str(f.value, mut r.title) }
@@ -163,6 +202,7 @@ priv fn parse_recipe_field(f: std.json.Field, mut r: CraftRecipe) {
     else if f.key_eq("required_socketables") { read_nonempty_strs(f.value, mut r.required_socketables) }
     else if f.key_eq("start_state") { parse_recipe_start(f.value, mut r) }
     else if f.key_eq("target_mods") { parse_recipe_targets(f.value, mut r.target_mods) }
+    else if f.key_eq("steps") { parse_recipe_steps(f.value, mut r.steps) }
     else if f.key_eq("cost_profile") { parse_recipe_cost_profile(f.value, mut r) }
     else if f.key_eq("pivot_builds") { parse_recipe_pivots(f.value, mut r.pivot_builds) }
 }
@@ -196,6 +236,7 @@ priv fn parse_popular_mods_array(cur: std.json.Cursor, mut db: CraftingKnowledge
             if f.key_eq("item_class") { json_read_str(f.value, mut pm.item_class) }
             else if f.key_eq("stat_id") { json_read_str(f.value, mut pm.stat_id) }
             else if f.key_eq("role") { json_read_str(f.value, mut pm.role) }
+            else if f.key_eq("pool_source") { json_read_str(f.value, mut pm.pool_source) }
             else if f.key_eq("note") { json_read_str(f.value, mut pm.note) }
             else if f.key_eq("confirmations") {
                 if (try f.value.as_u64()) is .Ok(v) { pm.confirmations = v.to_u32() }
@@ -272,10 +313,10 @@ priv fn parse_mechanics_array(cur: std.json.Cursor, mut db: CraftingKnowledgeDb)
 }
 
 /// Parses `crafting_knowledge.json` into indexed in-memory lookup tables.
-pub fn load_crafting_knowledge_json(data: [u8]) -> Result<CraftingKnowledgeDb, str> {
+pub fn load_crafting_knowledge_json(data: [u8]) -> Result<CraftingKnowledgeDb, DataLoadError> {
     let root = std.json.Cursor.new(data)
     if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("crafting_knowledge.json: expected JSON object")
+        return .Err(DataLoadError { message: "crafting_knowledge.json: expected JSON object" })
     }
     let db = CraftingKnowledgeDb {}
     let it = root

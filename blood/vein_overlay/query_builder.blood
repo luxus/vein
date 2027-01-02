@@ -81,6 +81,7 @@ pub struct ItemFilterSpec {
     pub waystone_rare_monsters: Option<vein_trade.FilterRange> = .None
     pub collapse_sellers: bool = true
     pub indexed_age: Option<str> = .None
+    pub price_currency: Option<str> = .None
     pub min_roll_tolerance: f64 = 0.9
     pub min_match_count: Option<u64> = .None
     pub gem_level_filter: Option<vein_trade.FilterRange> = .None
@@ -614,10 +615,20 @@ priv fn build_trade_query_filters(
     } else {
         .None
     }
-    if collapse.is_none() && indexed.is_none() {
+    let price: Option<vein_trade.PriceFilterRange> = if filters.price_currency is .Some(cur) {
+        let trimmed = cur.trim()
+        if trimmed.is_empty() {
+            .None
+        } else {
+            .Some(vein_trade.PriceFilterRange { option: .Some(trimmed.clone()) })
+        }
+    } else {
+        .None
+    }
+    if collapse.is_none() && indexed.is_none() && price.is_none() {
         return .None
     }
     .Some(vein_trade.FilterSection {
-        filters: vein_trade.TradeQueryFilters { collapse: collapse, indexed: indexed }
+        filters: vein_trade.TradeQueryFilters { collapse: collapse, indexed: indexed, price: price }
     })
 }

@@ -1,0 +1,40 @@
+namespace promo_video
+
+priv fn build_bench_promo_assets() -> PromoAssets {
+    let bg = Vec.filled(WIDTH * HEIGHT * 4, 24u8)
+    let emblem = svg.Surface {
+        width: 72
+        height: 72
+        pixels: Vec.filled(72 * 72 * 4, 255u8)
+    }
+    let pill = svg.Surface {
+        width: 360
+        height: 72
+        pixels: Vec.filled(360 * 72 * 4, 255u8)
+    }
+    let shots: Vec<image.Image> = []
+    let shot_opaque: Vec<bool> = []
+    for _ in 0..5 {
+        shots.push(image.Image {
+            w: 920u32
+            h: 850u32
+            pixels: Vec.filled(920 * 850 * 4, 255u8)
+        })
+        shot_opaque.push(true)
+    }
+    PromoAssets { bg, emblem, pill, shots, shot_opaque }
+}
+
+pub fn bench_promo_render_frame(mut b: std.perf.Bencher) -> u64 {
+    let assets = build_bench_promo_assets()
+    let scenes = scene_list()
+    let fb = Vec.filled(WIDTH * HEIGHT * 4, 0u8)
+    let frame: u64 = 60
+    let acc: u64 = 0
+    while b.step() {
+        render_frame_into_vec(assets, scenes.view_of(), frame, mut fb)
+        acc = acc.wrapping_add(fb[0].to_u64()).wrapping_add(fb[1920 * 540 * 4].to_u64())
+        frame = (frame + 1) % TOTAL_FRAMES
+    }
+    acc
+}

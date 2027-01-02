@@ -1,8 +1,8 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
 Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.8`** +
-Blood **`v0.0.28`** (`c3b7430d145ebedb7248e0b92a86780d14c8c211`) +
-`grisetio/blood-nix` **`v0.9.0+`** (`06963999ff090ad0bbe278b5c8b381f9b06e3e0e`, adds Linux `perf`)
+Blood **`v0.0.30`** (`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`) +
+`grisetio/blood-nix` **`v0.11.0`** (`099288efcd8903807f3d17ecc854bed8f050d4e5`, offline `Ffi.archives` + in-process `libLLVM` + Linux `perf`)
 (2026-12-31): signature Vein Bloody obsidian-crimson UI, transparent
 click-through startup splash HUD, Awakening ritual + 4-step onboarding wizard,
 Telemetry & Whisper Mini-HUD, Wealth tracker, Linux evdev / Windows XInput
@@ -20,7 +20,7 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
   foreground detection, XInput gamepad (`win_gamepad.blood`), HKCU Native Messaging
   registration, and panel origin control.
 - **Linux/Hyprland uses native `zwlr_layer_shell_v1`.** `FloatingPanel` popups open via
-  `ui.Window.open_layer` (`WaylandLayer.Overlay`, `exclusive_zone: -1`, `keyboard: .Exclusive` for `.Popup` overlays so `Esc` dismisses reliably in PoE 2; `.OnDemand` for Settings)
+  `ui.Window.open_layer` (`WaylandLayer.Overlay`, `exclusive_zone: -1`, `keyboard: .OnDemand`, card-tight `wl_surface_set_input_region` via `WaylandHost.set_input_rect` so clicks outside the card pass straight through to PoE 2 / other apps without closing Vein or stealing keyboard focus, plus a PoE-2-scoped Hyprland Lua `Escape` dismiss bind)
   with Hyprland cursor-anchored margins, daemon hide/show (tray resident by default),
   a click-through `300×340` transparent startup splash HUD (`OverlayHud`), evdev
   gamepad (`linux_gamepad.blood`), and a custom `StatusNotifierItem` tray in
@@ -31,17 +31,17 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
 
 ## Pins and toolchain
 
-- Blood packages use `source: .Blood` (official **`v0.0.28`**, `c3b7430d145ebedb7248e0b92a86780d14c8c211`)
+- Blood packages use `source: .Blood` (official **`v0.0.30`**, `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`)
   in `blood/*/package.blood` and are locked in `blood/package.lock` (21 verified deps,
   including `gpu`, `fuzzy`, `motion`, `color`, `noise`, `html`, `http`, `tls`, `tls.io`, `sql`, `sql.sqlite`, `bsqlite`, `image`, `verify`).
-- Root `Grant` entries in `blood/workspace.blood` declare `source: .Blood` (`tls` promoted to direct `Dep` in `vein_app`, `sql.sqlite`/`bsqlite` include `.Random`). Vein stays on `tls.Unaudited` rather than `tls.awslc` because offline `nix build` / `blood-nix` does not yet prefetch `Ffi.archives` into `v1/pkgs/native/`.
+- Root `Grant` entries in `blood/workspace.blood` declare `source: .Blood` (`tls` direct `Dep` in `vein_app`, `sql.sqlite`/`bsqlite` include `.Random`). Although `blood-nix` `v0.11.0` (`#55`) now supports offline `Ffi.archives`, `vein_app` stays on `tls.Unaudited` because `vein_web_ui` depends on `vein_app` and targets `wasm32-unknown-unknown` (where `tls.awslc` fails closed with no `wasm32-unknown` prebuilt archive; adopting `tls.awslc` on desktop requires splitting a native-only entrypoint or moving shared UI views out of `vein_app`).
 - Nix builds and dev shells use [`github:grisetio/blood-nix`](https://github.com/grisetio/blood-nix)
-  pinned to **`06963999ff090ad0bbe278b5c8b381f9b06e3e0e`** (`v0.9.0+` + Linux `perf`, `blood` `0.0.28`,
-  `CACHE_FORMAT` 47 / `f47`).
+  pinned to **`099288efcd8903807f3d17ecc854bed8f050d4e5`** (`v0.11.0`, `blood` `0.0.30`,
+  `CACHE_FORMAT` 52 / `f52`, offline `Ffi.archives` + in-process `libLLVM`).
 - **Always run inside `nix develop path:.`**: the host `PATH` may carry an older
   `blood` (`0.0.22`/`0.0.23`).
-- `blood/vendor/ui` and `blood/vendor/abi` are synced from `c3b7430d145ebedb7248e0b92a86780d14c8c211`
-  (`v0.0.28`) with our local patches below (upstream `compiler/check/provide/policy.blood`
+- `blood/vendor/ui` and `blood/vendor/abi` are synced from `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`
+  (`v0.0.30`) with our local patches below (upstream `compiler/check/provide/policy.blood`
   still disallows `Cap.Unsafe` for external `.blood/pkgs/*` dependencies, so local
   vendoring remains required).
 - `blood/cc.sh` expands Blood's `@response-file` link invocations for wrapped compilers.
@@ -68,11 +68,12 @@ guardrails, and the `vein.luxus.ai` dual-WASM showcase site.
 | 2026-12-28 | `5e39bf1df33b6f948a10ad29dc8060682bf0233d` (`v0.0.26`) | Upgraded to official `v0.0.26` (1,695 commits since `v0.0.25`) + `grisetio/blood-nix` `39f16cf1`; full `vendor/{ui,abi}` sync (dropped 3 backported patches now upstream); updated `sizeMilli / 64` + `targetPx` across `text_linux.c`, `gles_text_measure.c`, and `site/src/ui-web/render.js`; ported `#5429` shadow masking into `gles_shaders.h`; added Windows `/SUBSYSTEM:WINDOWS` + parent console attach and probe-free `View.on_right_click` / `View.on_input_masked` (`#1604`); removed `caps: [.Fs]` from `promo_video` `audio`/`audio.sfx` (`#7284`) |
 | 2026-12-30 | `635fdfc3b31d20361847ba01d5da6d3fd8193937` (`v0.0.27`) | Upgraded to official `v0.0.27` (1,102 commits since `v0.0.26`) + `grisetio/blood-nix` `v0.8.0` (`06181b23`), `CACHE_FORMAT` 47 (`f47`); migrated official Blood deps & root `Grant`s to `source: .Blood`; wired root `tls.Unaudited` and `sql.sqlite`/BSQLite `.Random`; synced `vendor/{ui,abi}` (`slab/field_stops.blood`, `doc/limit.blood`, `#11044` WebGPU sRGB alpha + Tab select-all, `f8dbf5b5` `wasm32` trap retirement, `#11714` `UI_MAX_IMAGES` = `1024u` in `gles_linux.c`); eliminated HTTP bridge JSON round-trip; wrapped SQLite writes in `sql.tx_write`; replaced hand-rolled SHA-256/hex/ct_eq/ascii_lower/first_chars with `std`; fixed all 4 `bandage` warnings |
 | 2026-12-31 | `c3b7430d145ebedb7248e0b92a86780d14c8c211` (`v0.0.28`) | Upgraded to official `v0.0.28` (82 commits since `v0.0.27`) + `grisetio/blood-nix` `v0.9.0+` (`06963999`, adds Linux `perf` in `mkDevShell`), `CACHE_FORMAT` 47 (`f47`); relocked all 21 official deps; synced `vendor/ui` (`#12326` smooth discrete wheel scrolling with `UI_WHEEL_NOTCH`/`UI_WHEEL_PAGE` and `motion.WheelEase`, `#12455` Unicode punctuation word boundaries; zero upstream changes in `pkg/abi` or `pkg/ui/web`); renamed 4 `BannedKnobName` (`#12433`) `*Ctx` structs; switched `collect_scroll_metrics` to `w.eph.scroll_at(..., w.now_ns).x` for smooth scrollbar thumb tracking; dropped redundant `scroll_metrics.clone()` in Wealth/Widgets views; stayed on `tls.Unaudited` because offline `nix build` / `blood-nix` does not yet prefetch `Ffi.archives` (`tls.awslc`) into `v1/pkgs/native/` |
+| 2027-01-01 | `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` (`v0.0.30`) | Upgraded to official `v0.0.30` (731 commits since `v0.0.28`) + `grisetio/blood-nix` `v0.11.0` (`099288ef`, offline `Ffi.archives` `#55` + in-process `libLLVM` `#54`), `CACHE_FORMAT` 52 (`f52`); relocked all 21 official deps (stayed on `tls.Unaudited` because `vein_web_ui` depends on `vein_app` for `wasm32-unknown-unknown`, where `tls.awslc` has no prebuilt archive); synced `vendor/abi` (4 files) and `vendor/ui` (89 updated, 10 new incl. `cursor.blood`, `kit/{edit,number}.blood`, `slab/editor/*`, Wayland `viewporter` & `fractional-scale-v1`); ported Wayland fractional scaling (`ui_gpu_resize_px` / `resolve_target_px` / `resolve_viewport_pt` + `wl_shm` fractional guard + `reset_wayland_viewport`), `ui_vclip_cover_snap` (`#12289`), and sRGB-correct color emoji atlas (`UI_GLES_COLOR_GLYPH_FS_BODY`, lazy `GL_RGBA8` `color_atlas_tex`, BGRA8→RGBA8 upload, `draw_glyphs` split on negative `color.a`) into GLES3 (`SGPC_APP_VER` bumped to `vein-gles-0.0.30-v1`); dropped `cc.sh`/`ui-cc.sh` overrides in `justfile` + added `NIX_CFLAGS_COMPILE` to `flake.nix` `devShells.default.shellHook` to use `blood-nix`'s `cc.nix` wrapper and in-process `libLLVM` |
 
 To inspect everything new in upstream `anomalyco/blood` since the last sync:
 
 ```bash
-git -C ../blood fetch origin dev && git -C ../blood log --oneline c3b7430d145ebedb7248e0b92a86780d14c8c211..origin/dev -- pkg/ui pkg/abi pkg/http pkg/tls pkg/image pkg/motion pkg/color pkg/fuzzy pkg/noise pkg/verify pkg/toml pkg/regex pkg/svg pkg/audio pkg/timeline pkg/gpu std/
+git -C ../blood fetch origin dev && git -C ../blood log --oneline c28f09053cb2fdabfd3bd6ee6aa8222ad3614309..origin/dev -- pkg/ui pkg/abi pkg/http pkg/tls pkg/image pkg/motion pkg/color pkg/fuzzy pkg/noise pkg/verify pkg/toml pkg/regex pkg/svg pkg/audio pkg/timeline pkg/gpu std/
 ```
 
 ## Local `vendor/ui` patches
@@ -90,7 +91,14 @@ git -C ../blood fetch origin dev && git -C ../blood log --oneline c3b7430d145ebe
   static fallback face (`DejaVu Sans` / `Noto Sans`) with a 16-slot dynamic
   Fontconfig fallback chain (`FC_CHARSET` + `FC_COLOR = FcFalse`) so CJK, Thai,
   and rare symbols render and measure accurately without `NOGLYPH` boxes.
-- **`blood/vendor/ui/linux/wayland_linux.c`**: releases the initial
+- **`blood/vendor/ui/linux/wayland_linux.c`, `wayland.blood`, `wayland_stubs.c`**:
+  adds `WaylandHost.set_input_rect` (`blood_linux_set_input_rect` using `wl_surface_set_input_region`)
+  so the layer-shell canvas restricts pointer hit-testing to the floating card rect (keeping clicks
+  outside the card click-through to PoE 2 or other apps) while preserving `ignores_mouse` empty
+  regions for the startup splash HUD; adds `WaylandHost.set_layer_keyboard`
+  (`blood_linux_set_layer_keyboard`) to dynamically switch between `.None` and `.OnDemand` so
+  Hyprland with `follow_mouse = 1` never sends `wl_keyboard.leave` to PoE 2 on map or hover (while
+  pulsing `EXCLUSIVE -> ON_DEMAND` when promoting for text input or hotkey recording); releases the initial
   `zwlr_layer_surface_v1` probe object in `open_wayland()` when `start_hidden`
   is set so the first `set_visible(true)` creates a fresh layer surface on the
   currently focused output instead of staying pinned to the launch output.
@@ -234,5 +242,5 @@ Also preserved from `v0.0.23` (`f3fc22cb`) + Wave 1/2:
 1. **Upstream `pkg/ui/desktop` on Linux**: `pkg/ui/desktop/desktop_stub.c` still returns `BLOOD_DESKTOP_ERR_UNSUPPORTED` on Linux and Windows. Vein keeps its Linux SNI tray (`vein_platform/linux_tray.c` + `tray.blood`), detached `xdg-open` launcher, and Win32 tray/opener.
 2. **Un-vendoring `vendor/ui`**: still blocked upstream by external-dep `Cap.Unsafe` policy in `compiler/check/provide/policy.blood:52`.
 3. **Live Windows runtime check**: CI compiles against Win32/D3D12, but runtime behavior (`WH_KEYBOARD_LL`, `SendInput`, Named Pipe IPC, XInput gamepad, DPI scaling, Chrome HKCU sync) still warrants interactive desktop verification.
-4. **Blood `v0.0.27` cache housekeeping**: `CACHE_FORMAT` is `47` (`<cache>/v1/ws/<key>/f47/`, with `v1/pkgs/` for locked deps); CI/tooling should avoid assuming `.blood/` or `f43/` is the active cache directory.
+4. **Blood `v0.0.30` cache housekeeping**: `CACHE_FORMAT` is `52` (`<cache>/v1/ws/<key>/f52/`, with `v1/pkgs/` for locked deps); CI/tooling should avoid assuming `.blood/`, `f43/`, or `f47/` is the active cache directory.
 5. **Resolved:** *Mock HTTP tests* (`blood/vein_trade/mock_http_tests.blood`) — **DONE** in Wave 1 (`e81f228`).

@@ -78,12 +78,20 @@ pub fn cat_from_ee2_category(raw: str) -> ItemCat {
     }
 }
 
-priv fn parse_db_kind(ns: str) -> ItemDbKind {
-    match ns {
-        "U" | "UNIQUE" => .Unique
-        "G" | "GEM" => .Gem
-        _ => .Item
+priv fn ascii_lower_into(src: [u8], mut out: std.bytes.Bytes) {
+    out.clear()
+    let (lo, hi) = trim_ascii_ws_range(src)
+    for i in lo..hi {
+        out.push_byte(ascii_lower_byte(src[i]))
     }
+}
+
+priv fn parse_db_kind_bytes(ns: [u8]) -> ItemDbKind {
+    if ns.len() == 1 && ns[0] == 'U' { return .Unique }
+    if ns.len() == 1 && ns[0] == 'G' { return .Gem }
+    if ascii_eq_ci_bytes(ns, "UNIQUE") { return .Unique }
+    if ascii_eq_ci_bytes(ns, "GEM") { return .Gem }
+    .Item
 }
 
 priv fn should_replace_entry(existing: ItemDbEntry, candidate: ItemDbEntry) -> bool {
@@ -116,13 +124,26 @@ priv fn insert_index(
     }
 }
 
+priv fn read_nested_cat_field(cur: std.json.Cursor, key: str, mut scratch: std.bytes.Bytes) -> Option<ItemCat> {
+    let it = cur
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq(key) {
+            if (try f.value.as_str_raw()) is .Ok(raw) {
+                let (lo, hi) = trim_ascii_ws_range(raw)
+                if hi > lo { return .Some(cat_from_ee2_raw_bytes(raw[lo..hi], mut scratch)) }
+            }
+        }
+    }
+    .None
+}
+
 priv fn read_nested_str_field(cur: std.json.Cursor, key: str) -> Option<str> {
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
         if f.key_eq(key) {
-            if (try f.value.as_str()) is .Ok(s) {
-                let t = s.trim()
-                if t != "" { return .Some(t) }
+            if (try f.value.as_str_raw()) is .Ok(raw) {
+                let (lo, hi) = trim_ascii_ws_range(raw)
+                if hi > lo { return .Some(std.text.from_utf8_lossy(raw[lo..hi])) }
             }
         }
     }
@@ -131,63 +152,79 @@ priv fn read_nested_str_field(cur: std.json.Cursor, key: str) -> Option<str> {
 
 priv struct NdjsonItemAcc {
     pub name: str = ""
-    pub ns: str = "I"
-    pub cat_str: str = ""
+    pub kind: ItemDbKind = .Item
+    pub category: ItemCat = .Unknown
     pub unique_base: Option<str> = .None
     pub icon_url: Option<str> = .None
     pub tags: Vec<str> = []
 }
 
-priv fn apply_ndjson_core_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
+priv fn cat_from_ee2_raw_bytes(raw: [u8], mut scratch: std.bytes.Bytes) -> ItemCat {
+    ascii_lower_into(raw, mut scratch)
+    let low = scratch.view_of()
+    if low.len() == 0 { return .Unknown }
+    cat_from_ee2_category(std.text.from_utf8_lossy(low))
+}
+
+priv fn apply_ndjson_core_field(f: std.json.Field, mut acc: NdjsonItemAcc, mut scratch: std.bytes.Bytes) {
     if f.key_eq("n") || f.key_eq("name") {
         json_read_str(f.value, mut acc.name)
     } else if f.key_eq("ns") || f.key_eq("namespace") {
-        json_read_str(f.value, mut acc.ns)
+        if (try f.value.as_str_raw()) is .Ok(raw) {
+            acc.kind = parse_db_kind_bytes(raw)
+        }
     } else if f.key_eq("c") {
-        json_read_str(f.value, mut acc.cat_str)
+        if (try f.value.as_str_raw()) is .Ok(raw) {
+            acc.category = cat_from_ee2_raw_bytes(raw, mut scratch)
+        }
     } else if f.key_eq("craftable") {
-        if read_nested_str_field(f.value, "category") is .Some(s) { acc.cat_str = s }
+        if read_nested_cat_field(f.value, "category", mut scratch) is .Some(cat) {
+            acc.category = cat
+        }
     }
+}
+
+priv fn opt_trimmed_nonempty_raw(cur: std.json.Cursor, skip_sentinel: bool) -> Option<str> {
+    let raw = (try cur.as_str_raw()).ok()?
+    let (lo, hi) = trim_ascii_ws_range(raw)
+    if hi <= lo { return .None }
+    let slice = raw[lo..hi]
+    if skip_sentinel && ascii_eq_ci_bytes(slice, "%NOT_FOUND%") { return .None }
+    .Some(std.text.from_utf8_lossy(slice))
 }
 
 priv fn apply_ndjson_meta_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
     if f.key_eq("u") {
-        if (try f.value.as_str()) is .Ok(s) {
-            let t = s.trim()
-            if t != "" { acc.unique_base = .Some(t) }
-        }
+        if opt_trimmed_nonempty_raw(f.value, false) is .Some(t) { acc.unique_base = .Some(t) }
     } else if f.key_eq("unique") {
         if read_nested_str_field(f.value, "base") is .Some(t) { acc.unique_base = .Some(t) }
     } else if f.key_eq("i") || f.key_eq("icon") {
-        if (try f.value.as_str()) is .Ok(s) {
-            let t = s.trim()
-            if t != "" && t != "%NOT_FOUND%" { acc.icon_url = .Some(t) }
-        }
+        if opt_trimmed_nonempty_raw(f.value, true) is .Some(t) { acc.icon_url = .Some(t) }
     } else if f.key_eq("t") || f.key_eq("tags") {
         read_nonempty_strs(f.value, mut acc.tags)
     }
 }
 
-priv fn apply_ndjson_field(f: std.json.Field, mut acc: NdjsonItemAcc) {
-    apply_ndjson_core_field(f, mut acc)
+priv fn apply_ndjson_field(f: std.json.Field, mut acc: NdjsonItemAcc, mut scratch: std.bytes.Bytes) {
+    apply_ndjson_core_field(f, mut acc, mut scratch)
     apply_ndjson_meta_field(f, mut acc)
 }
 
-priv fn parse_ndjson_line(line: [u8]) -> Option<ItemDbEntry> {
+priv fn parse_ndjson_line(line: [u8], mut scratch: std.bytes.Bytes) -> Option<ItemDbEntry> {
     let root = std.json.Cursor.new(line)
     if !((try root.kind()) is .Ok(.Object)) { return .None }
     let acc = NdjsonItemAcc {}
     let it = root
     while (try it.next_field()) is .Ok(.Some(f)) {
-        apply_ndjson_field(f, mut acc)
+        apply_ndjson_field(f, mut acc, mut scratch)
     }
     let clean_name = acc.name.trim()
     if clean_name == "" { return .None }
     .Some(ItemDbEntry {
         name: clean_name.clone()
         name_lower: ascii_lower_str(clean_name)
-        kind: parse_db_kind(acc.ns)
-        category: if acc.cat_str == "" { .Unknown } else { cat_from_ee2_category(acc.cat_str) }
+        kind: acc.kind
+        category: acc.category
         unique_base: acc.unique_base
         icon_url: acc.icon_url
         tags: acc.tags
@@ -195,12 +232,23 @@ priv fn parse_ndjson_line(line: [u8]) -> Option<ItemDbEntry> {
 }
 
 priv struct ItemDbBuilder {
-    pub entries: Vec<ItemDbEntry> = []
-    pub by_unique: Map<str, u64> = Map.new()
-    pub by_base: Map<str, u64> = Map.new()
-    pub by_gem: Map<str, u64> = Map.new()
-    pub item_indices: Vec<u64> = []
-    pub uniques_by_base: Map<str, Vec<u64>> = Map.new()
+    pub entries: Vec<ItemDbEntry>
+    pub by_unique: Map<str, u64>
+    pub by_base: Map<str, u64>
+    pub by_gem: Map<str, u64>
+    pub item_indices: Vec<u64>
+    pub uniques_by_base: Map<str, Vec<u64>>
+}
+
+priv fn new_item_db_builder() -> ItemDbBuilder {
+    ItemDbBuilder {
+        entries: Vec.with_capacity(4608)
+        by_unique: Map.with_capacity(1024)
+        by_base: Map.with_capacity(4096)
+        by_gem: Map.with_capacity(512)
+        item_indices: Vec.with_capacity(4096)
+        uniques_by_base: Map.with_capacity(1024)
+    }
 }
 
 priv fn insert_ndjson_entry(mut b: ItemDbBuilder, move entry: ItemDbEntry) {
@@ -234,7 +282,8 @@ priv fn insert_ndjson_entry(mut b: ItemDbBuilder, move entry: ItemDbEntry) {
 /// Parses compact or full EE2 `items.ndjson` line-by-line into O(1) lookup tables.
 pub fn load_item_database(ndjson: [u8]) -> Option<ItemDatabase> {
     if ndjson.len() == 0 { return .None }
-    let b = ItemDbBuilder {}
+    let b = new_item_db_builder()
+    let scratch = std.bytes.Bytes.with_capacity(64)
     let start: u64 = 0
     let i: u64 = 0
     while i <= ndjson.len() {
@@ -242,7 +291,7 @@ pub fn load_item_database(ndjson: [u8]) -> Option<ItemDatabase> {
         if at_end || ndjson[i] == '\n' {
             let end = if i > start && ndjson[i - 1] == '\r' { i - 1 } else { i }
             if end > start {
-                if parse_ndjson_line(ndjson[start..end]) is .Some(entry) {
+                if parse_ndjson_line(ndjson[start..end], mut scratch) is .Some(entry) {
                     insert_ndjson_entry(mut b, move entry)
                 }
             }

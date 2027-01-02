@@ -65,13 +65,8 @@ pub fn parse_proc_environ_var(bytes: [u8], key: str) -> Option<str> {
     .None
 }
 
-/// Scans `/proc` for a running PoE 2 process hosted inside any Gamescope compositor.
-pub fn find_running_gamescope_poe2() -> Option<GamescopeInfo> needs { std.sys.Fs } {
-    find_running_gamescope_poe2_in("/proc")
-}
-
-/// Testable variant of `find_running_gamescope_poe2` rooted at `proc_root`.
-pub fn find_running_gamescope_poe2_in(proc_root: str) -> Option<GamescopeInfo> needs { std.sys.Fs } {
+/// Scans `proc_root` (defaults to `"/proc"`) for a running PoE 2 process hosted inside any Gamescope compositor.
+pub fn find_running_gamescope_poe2_in(proc_root: str = "/proc") -> Option<GamescopeInfo> needs { std.sys.Fs } {
     let stats = read_all_proc_stats(proc_root) ?? return .None
     let pids = sorted_stat_pids(stats)
     for i in 0..pids.len() {

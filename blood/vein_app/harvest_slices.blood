@@ -1,0 +1,326 @@
+namespace vein_app
+
+priv const HARVEST_TABLET_BASES: [str; 8] = [
+    "Abyss Tablet",
+    "Breach Tablet",
+    "Delirium Tablet",
+    "Expedition Tablet",
+    "Irradiated Tablet",
+    "Overseer Tablet",
+    "Ritual Tablet",
+    "Temple Tablet",
+]
+
+priv struct HarvestQueryContext {
+    pub status: str
+    pub indexed: str
+}
+
+priv struct WaystoneFilterSpec {
+    pub name: str
+    pub rarity: str
+    pub corrupted: Option<str> = .None
+    pub tier_lo: f64
+    pub tier_hi: f64
+    pub ilvl_min: Option<f64> = .None
+    pub map_filters: vein_trade.MapFilters = vein_trade.MapFilters {}
+}
+
+priv struct CovariateStratum {
+    pub label: str
+    pub rarity: str
+    pub ilvl_min: Option<f64> = .None
+    pub corrupted: Option<str> = .None
+    pub fractured: Option<str> = .None
+    pub unid_tier_min: Option<f64> = .None
+}
+
+priv struct ItemCategorySpec {
+    pub slug: str
+    pub category: str
+    pub kind: str
+}
+
+priv fn opt_range(min_val: Option<f64>, max_val: Option<f64>) -> Option<vein_trade.FilterRange> {
+    if min_val.is_none() && max_val.is_none() {
+        return .None
+    }
+    .Some(vein_trade.FilterRange { min: min_val, max: max_val })
+}
+
+priv fn opt_str_filter(val: Option<str>) -> Option<vein_trade.FilterOption> {
+    match val {
+        .Some(v) => .Some(vein_trade.FilterOption { option: v.clone() })
+        .None => .None
+    }
+}
+
+priv fn build_harvest_trade_filters(
+    indexed: str,
+) -> Option<vein_trade.FilterSection<vein_trade.TradeQueryFilters>> {
+    let clean_base = indexed.trim()
+    let indexed_opt: Option<vein_trade.FilterOption> = if clean_base.is_empty() || clean_base.eq_ignore_ascii_case("any") {
+        .None
+    } else {
+        .Some(vein_trade.FilterOption { option: clean_base.clone() })
+    }
+    .Some(vein_trade.FilterSection {
+        filters: vein_trade.TradeQueryFilters {
+            collapse: .Some(vein_trade.FilterOption { option: "true" })
+            indexed: indexed_opt
+        }
+    })
+}
+
+priv fn build_misc_section(
+    corrupted: Option<str>,
+    fractured: Option<str>,
+    unid_tier_min: Option<f64>,
+) -> Option<vein_trade.FilterSection<vein_trade.MiscFilters>> {
+    if corrupted.is_none() && fractured.is_none() && unid_tier_min.is_none() {
+        return .None
+    }
+    .Some(vein_trade.FilterSection {
+        filters: vein_trade.MiscFilters {
+            corrupted: opt_str_filter(corrupted)
+            fractured_item: opt_str_filter(fractured)
+            unidentified_tier: opt_range(unid_tier_min, .None)
+        }
+    })
+}
+
+priv fn make_waystone_slice(ctx: HarvestQueryContext, spec: WaystoneFilterSpec) -> HarvestSlice {
+    let mf = spec.map_filters.clone()
+    mf.map_tier = opt_range(.Some(spec.tier_lo), .Some(spec.tier_hi))
+    let query = vein_trade.TradeQuery {
+        status: vein_trade.TradeStatusFilter { option: ctx.status.clone() }
+        filters: vein_trade.TradeFilters {
+            type_filters: .Some(vein_trade.FilterSection {
+                filters: vein_trade.TypeFilters {
+                    category: .Some(vein_trade.FilterOption { option: "map.waystone" })
+                    rarity: .Some(vein_trade.FilterOption { option: spec.rarity.clone() })
+                    ilvl: opt_range(spec.ilvl_min, .None)
+                }
+            })
+            map_filters: .Some(vein_trade.FilterSection { filters: mf })
+            misc_filters: build_misc_section(spec.corrupted, .None, .None)
+            trade_filters: build_harvest_trade_filters(ctx.indexed)
+        }
+    }
+    HarvestSlice {
+        name: spec.name.clone()
+        kind: "waystone"
+        request: vein_trade.TradeSearchRequest.by_indexed_desc(move query)
+    }
+}
+
+priv fn make_covariate_slice(
+    ctx: HarvestQueryContext,
+    name: str,
+    kind: str,
+    category: str,
+    base_type: Option<str>,
+    stratum: CovariateStratum,
+) -> HarvestSlice {
+    let query = vein_trade.TradeQuery {
+        status: vein_trade.TradeStatusFilter { option: ctx.status.clone() }
+        item_type: base_type.clone()
+        filters: vein_trade.TradeFilters {
+            type_filters: .Some(vein_trade.FilterSection {
+                filters: vein_trade.TypeFilters {
+                    category: .Some(vein_trade.FilterOption { option: category.clone() })
+                    rarity: .Some(vein_trade.FilterOption { option: stratum.rarity.clone() })
+                    ilvl: opt_range(stratum.ilvl_min, .None)
+                }
+            })
+            misc_filters: build_misc_section(stratum.corrupted, stratum.fractured, stratum.unid_tier_min)
+            trade_filters: build_harvest_trade_filters(ctx.indexed)
+        }
+    }
+    HarvestSlice {
+        name: name.clone()
+        kind: kind.clone()
+        request: vein_trade.TradeSearchRequest.by_indexed_desc(move query)
+    }
+}
+
+/// Builds 25 unbiased covariate-stratified Waystone slices (zero `min_price` truncation).
+priv fn build_waystone_slices(status: str, indexed: str) -> Vec<HarvestSlice> {
+    let ctx = HarvestQueryContext { status: status.clone(), indexed: indexed.clone() }
+    let specs: Vec<WaystoneFilterSpec> = [
+        WaystoneFilterSpec { name: "ws_t1_10_recent", rarity: "nonunique", tier_lo: 1.0, tier_hi: 10.0 },
+        WaystoneFilterSpec { name: "ws_t11_14_recent", rarity: "nonunique", tier_lo: 11.0, tier_hi: 14.0 },
+        WaystoneFilterSpec { name: "ws_t15_normal_recent", rarity: "normal", tier_lo: 15.0, tier_hi: 15.0 },
+        WaystoneFilterSpec { name: "ws_t15_magic_recent", rarity: "magic", tier_lo: 15.0, tier_hi: 15.0 },
+        WaystoneFilterSpec { name: "ws_t15_rare_clean_recent", rarity: "rare", corrupted: .Some("false"), tier_lo: 15.0, tier_hi: 15.0 },
+        WaystoneFilterSpec { name: "ws_t15_rare_corrupt_recent", rarity: "rare", corrupted: .Some("true"), tier_lo: 15.0, tier_hi: 15.0 },
+        WaystoneFilterSpec { name: "ws_t16_recent", rarity: "nonunique", tier_lo: 16.0, tier_hi: 16.0 },
+        WaystoneFilterSpec { name: "ws_t16_clean", rarity: "nonunique", corrupted: .Some("false"), tier_lo: 16.0, tier_hi: 16.0 },
+        WaystoneFilterSpec { name: "ws_t16_corrupt", rarity: "nonunique", corrupted: .Some("true"), tier_lo: 16.0, tier_hi: 16.0 },
+        WaystoneFilterSpec { name: "ws_t15_iir_40", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_iir: opt_range(.Some(40.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_iir_65", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_iir: opt_range(.Some(65.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_iir_80", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_iir: opt_range(.Some(80.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_pack_20", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_packsize: opt_range(.Some(20.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_pack_32", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_packsize: opt_range(.Some(32.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_rare_mobs_35", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_rare_monsters: opt_range(.Some(35.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_rare_mobs_60", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_rare_monsters: opt_range(.Some(60.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_magic_mobs_35", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_magic_monsters: opt_range(.Some(35.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_magic_mobs_60", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_magic_monsters: opt_range(.Some(60.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_bonus_100", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_bonus: opt_range(.Some(100.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_bonus_125", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_bonus: opt_range(.Some(125.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_revives_0", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_revives: opt_range(.None, .Some(0.0)) } },
+        WaystoneFilterSpec { name: "ws_t15_revives_1", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_revives: opt_range(.Some(1.0), .Some(1.0)) } },
+        WaystoneFilterSpec { name: "ws_t15_revives_2p", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, map_filters: vein_trade.MapFilters { map_revives: opt_range(.Some(2.0), .None) } },
+        WaystoneFilterSpec { name: "ws_t15_ilvl_80p", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, ilvl_min: .Some(80.0) },
+        WaystoneFilterSpec { name: "ws_t15_ilvl_81p", rarity: "nonunique", tier_lo: 15.0, tier_hi: 15.0, ilvl_min: .Some(81.0) },
+    ]
+    let slices: Vec<HarvestSlice> = []
+    for i in 0u64..specs.len() {
+        slices.push(make_waystone_slice(ctx, specs[i]))
+    }
+    slices
+}
+
+priv fn tablet_base_strata() -> Vec<CovariateStratum> {
+    [
+        CovariateStratum { label: "magic", rarity: "magic" },
+        CovariateStratum { label: "rare", rarity: "rare" },
+        CovariateStratum { label: "rare_ilvl_80", rarity: "rare", ilvl_min: .Some(80.0) },
+        CovariateStratum { label: "corrupted", rarity: "nonunique", corrupted: .Some("true") },
+    ]
+}
+
+/// Builds 36 unbiased covariate-stratified Precursor Tablet slices (zero `min_price` truncation).
+priv fn build_tablet_slices(status: str, indexed: str) -> Vec<HarvestSlice> {
+    let ctx = HarvestQueryContext { status: status.clone(), indexed: indexed.clone() }
+    let strata = tablet_base_strata()
+    let slices: Vec<HarvestSlice> = []
+    for i in 0u64..HARVEST_TABLET_BASES.len() {
+        let base = HARVEST_TABLET_BASES[i]
+        let slug = vein_trade.league_cache_slug(base)
+        for si in 0u64..strata.len() {
+            let st = strata[si]
+            slices.push(make_covariate_slice(ctx, "tab_${slug}_${st.label}", "tablet", "map.tablet", .Some(base.clone()), st))
+        }
+    }
+    slices.push(make_covariate_slice(ctx, "tab_magic_recent", "tablet", "map.tablet", .None, CovariateStratum { label: "magic_recent", rarity: "magic" }))
+    slices.push(make_covariate_slice(ctx, "tab_rare_recent", "tablet", "map.tablet", .None, CovariateStratum { label: "rare_recent", rarity: "rare" }))
+    slices.push(make_covariate_slice(ctx, "tab_unid_t2p", "tablet", "map.tablet", .None, CovariateStratum { label: "unid_t2p", rarity: "nonunique", unid_tier_min: .Some(2.0) }))
+    slices.push(make_covariate_slice(ctx, "tab_corrupted_recent", "tablet", "map.tablet", .None, CovariateStratum { label: "corrupted_recent", rarity: "nonunique", corrupted: .Some("true") }))
+    slices
+}
+
+priv fn item_covariate_strata() -> Vec<CovariateStratum> {
+    [
+        CovariateStratum { label: "rare_recent", rarity: "rare" },
+        CovariateStratum { label: "rare_ilvl_75", rarity: "rare", ilvl_min: .Some(75.0) },
+        CovariateStratum { label: "rare_ilvl_81", rarity: "rare", ilvl_min: .Some(81.0) },
+        CovariateStratum { label: "rare_corrupt", rarity: "rare", corrupted: .Some("true") },
+        CovariateStratum { label: "rare_fractured", rarity: "rare", fractured: .Some("true") },
+    ]
+}
+
+priv fn push_category_covariate_strata(mut slices: Vec<HarvestSlice>, ctx: HarvestQueryContext, item_cat: ItemCategorySpec) {
+    let strata = item_covariate_strata()
+    for i in 0u64..strata.len() {
+        let st = strata[i]
+        slices.push(make_covariate_slice(
+            ctx,
+            "${item_cat.slug}_${st.label}",
+            item_cat.kind,
+            item_cat.category,
+            .None,
+            st,
+        ))
+    }
+}
+
+priv fn item_categories_for_group(group: str) -> Vec<ItemCategorySpec> {
+    match group {
+        "jewels" => [
+            ItemCategorySpec { slug: "jewel", category: "jewel", kind: "jewel" },
+        ]
+        "jewellery" => [
+            ItemCategorySpec { slug: "amulet", category: "accessory.amulet", kind: "jewellery" },
+            ItemCategorySpec { slug: "ring", category: "accessory.ring", kind: "jewellery" },
+            ItemCategorySpec { slug: "belt", category: "accessory.belt", kind: "jewellery" },
+        ]
+        "armour" => [
+            ItemCategorySpec { slug: "chest", category: "armour.chest", kind: "armour" },
+            ItemCategorySpec { slug: "helmet", category: "armour.helmet", kind: "armour" },
+            ItemCategorySpec { slug: "gloves", category: "armour.gloves", kind: "armour" },
+            ItemCategorySpec { slug: "boots", category: "armour.boots", kind: "armour" },
+            ItemCategorySpec { slug: "focus", category: "armour.focus", kind: "armour" },
+            ItemCategorySpec { slug: "quiver", category: "armour.quiver", kind: "armour" },
+            ItemCategorySpec { slug: "towershield", category: "armour.towershield", kind: "armour" },
+            ItemCategorySpec { slug: "buckler", category: "armour.buckler", kind: "armour" },
+        ]
+        "weapons" => [
+            ItemCategorySpec { slug: "bow", category: "weapon.bow", kind: "weapon" },
+            ItemCategorySpec { slug: "crossbow", category: "weapon.crossbow", kind: "weapon" },
+            ItemCategorySpec { slug: "wand", category: "weapon.wand", kind: "weapon" },
+            ItemCategorySpec { slug: "staff", category: "weapon.staff", kind: "weapon" },
+            ItemCategorySpec { slug: "sceptre", category: "weapon.sceptre", kind: "weapon" },
+            ItemCategorySpec { slug: "warstaff", category: "weapon.warstaff", kind: "weapon" },
+            ItemCategorySpec { slug: "spear", category: "weapon.spear", kind: "weapon" },
+            ItemCategorySpec { slug: "twomace", category: "weapon.twomace", kind: "weapon" },
+            ItemCategorySpec { slug: "talisman", category: "weapon.talisman", kind: "weapon" },
+        ]
+        _ => []
+    }
+}
+
+priv fn push_item_group_slices(mut slices: Vec<HarvestSlice>, ctx: HarvestQueryContext, group: str) {
+    let cats = item_categories_for_group(group)
+    for i in 0u64..cats.len() {
+        push_category_covariate_strata(mut slices, ctx, cats[i])
+    }
+    if group == "jewels" {
+        slices.push(make_covariate_slice(
+            ctx,
+            "jewel_magic_recent",
+            "jewel",
+            "jewel",
+            .None,
+            CovariateStratum { label: "magic_recent", rarity: "magic" },
+        ))
+    }
+}
+
+/// Builds 106 unbiased covariate-stratified Phase 2 item slices across all 21 categories.
+priv fn build_item_slices(status: str, indexed: str) -> Vec<HarvestSlice> {
+    let ctx = HarvestQueryContext { status: status.clone(), indexed: indexed.clone() }
+    let slices: Vec<HarvestSlice> = []
+    push_item_group_slices(mut slices, ctx, "jewels")
+    push_item_group_slices(mut slices, ctx, "jewellery")
+    push_item_group_slices(mut slices, ctx, "armour")
+    push_item_group_slices(mut slices, ctx, "weapons")
+    slices
+}
+
+priv fn push_all_slices(mut dst: Vec<HarvestSlice>, src: Vec<HarvestSlice>) {
+    for i in 0u64..src.len() {
+        dst.push(src[i].clone())
+    }
+}
+
+/// Selects the ordered harvest slices for `spec.kind` and applies `spec.max_slices` when `> 0`.
+priv fn build_harvest_slices(spec: HarvestSpec) -> Vec<HarvestSlice> {
+    let ctx = HarvestQueryContext { status: spec.status.clone(), indexed: spec.indexed.clone() }
+    let out: Vec<HarvestSlice> = []
+    match spec.kind {
+        "waystones" => push_all_slices(mut out, build_waystone_slices(spec.status, spec.indexed))
+        "tablets" => push_all_slices(mut out, build_tablet_slices(spec.status, spec.indexed))
+        "all" => {
+            push_all_slices(mut out, build_waystone_slices(spec.status, spec.indexed))
+            push_all_slices(mut out, build_tablet_slices(spec.status, spec.indexed))
+        }
+        "items" => push_all_slices(mut out, build_item_slices(spec.status, spec.indexed))
+        "jewels" | "jewellery" | "armour" | "weapons" => push_item_group_slices(mut out, ctx, spec.kind)
+        _ => {}
+    }
+    if spec.max_slices > 0u64 && spec.max_slices < out.len() {
+        return out.slice(0u64, spec.max_slices)
+    }
+    out
+}

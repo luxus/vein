@@ -314,6 +314,14 @@ priv fn parse_waystone_prop(line: str, ls: LocaleStrings, mut item: ParsedItem) 
         item.waystone.rare_monsters = parse_first_u32(r)
         return true
     }
+    if strip_label_prefix(line, ls.monster_rarity_labels) is .Some(r) {
+        item.waystone.monster_rarity = parse_first_u32(r)
+        return true
+    }
+    if strip_label_prefix(line, ls.monster_effectiveness_labels) is .Some(r) {
+        item.waystone.monster_effectiveness = parse_first_u32(r)
+        return true
+    }
     if strip_label_prefix(line, ls.item_rarity_labels) is .Some(r) {
         item.waystone.item_rarity = parse_first_u32(r)
         return true
@@ -334,10 +342,7 @@ priv fn parse_misc_prop_line(line: str, ls: LocaleStrings, is_gem: bool, mut ite
         item.charm_slots = parse_first_u32(r)
         return true
     }
-    if strip_label_prefix(line, ls.trial_count_labels) is .Some(_)
-        || strip_label_prefix(line, ls.monster_rarity_labels) is .Some(_)
-        || strip_label_prefix(line, ls.monster_effectiveness_labels) is .Some(_)
-    {
+    if strip_label_prefix(line, ls.trial_count_labels) is .Some(_) {
         return true
     }
     let has_limit_cat = item.category is .Some(.Jewel)

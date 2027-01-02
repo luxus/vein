@@ -2,19 +2,19 @@
 set -euo pipefail
 
 BLOOD_WEB_REPO="${BLOOD_WEB_REPO:-https://github.com/anomalyco/blood-web.git}"
-BLOOD_WEB_REV="${BLOOD_WEB_REV:-3f1b2592314d5529a44578bd515bc5dcc8f164f1}"
+BLOOD_WEB_REV="${BLOOD_WEB_REV:-aaac6b06d773f6c325d56d3e3efe28e17a64129e}"
 BLOOD_DB="${BLOOD_DB:-target/blood-store}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$SCRIPT_DIR"
 
-if [[ ! -d .blood-web/pkg/web ]] || [[ -L .blood-web ]]; then
-    rm -rf .blood-web
+if [[ ! -d .blood-web/pkg/web/build ]] || [[ -L .blood-web ]] || [[ "$(cat .blood-web/.rev 2>/dev/null || true)" != "$BLOOD_WEB_REV" ]]; then
+    rm -rf .blood-web target/blood-store
     if [[ -n "${BLOOD_WEB_DIR:-}" ]]; then
         mkdir -p .blood-web
         cp -a "$BLOOD_WEB_DIR/pkg" "$BLOOD_WEB_DIR/js" .blood-web/
-    elif [[ -d "$REPO_ROOT/../blood-web/pkg/web" ]]; then
+    elif [[ -d "$REPO_ROOT/../blood-web/pkg/web/build" ]]; then
         mkdir -p .blood-web
         cp -a "$REPO_ROOT/../blood-web/pkg" "$REPO_ROOT/../blood-web/js" .blood-web/
     else
@@ -23,6 +23,7 @@ if [[ ! -d .blood-web/pkg/web ]] || [[ -L .blood-web ]]; then
         git -C .blood-web fetch -q --depth 1 origin "$BLOOD_WEB_REV"
         git -C .blood-web checkout -q FETCH_HEAD
     fi
+    printf '%s\n' "$BLOOD_WEB_REV" > .blood-web/.rev
 fi
 
 mkdir -p target
@@ -76,7 +77,7 @@ run_inner() {
     ./target/site-build dist/assets
 }
 
-if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.28"; then
+if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.30"; then
     if [[ -n "${IN_NIX_SHELL:-}" ]]; then
         UNWRAPPED_CLANG="$(ls -d /nix/store/*-clang-21.*/bin/clang 2>/dev/null | grep -v wrapper | head -n 1 || true)"
         run_inner "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh"

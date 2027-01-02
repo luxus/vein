@@ -20,12 +20,12 @@ priv fn render_ai_triage_mode_row(model: Model, p: Palette, mut v: ui.View<Msg>)
 
 priv fn render_ai_endpoint_presets(cur_url: str, p: Palette, mut v: ui.View<Msg>) {
     let cur_norm = vein_trade.resolve_jev_endpoint_url(cur_url)
-    let is_ts = cur_norm == vein_trade.DEFAULT_JEV_ENDPOINT_URL
+    let is_ts = cur_norm == vein_trade.JEV_ENDPOINT_URL
     let is_oc_go = cur_norm == vein_trade.OPENCODE_GO_JEV_URL
     let is_oc_console = cur_norm == vein_trade.OPENCODE_CONSOLE_JEV_URL || cur_norm == vein_trade.OPENCODE_ZEN_JEV_URL
     v.row("r_ai_presets", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 10.0 } }) { mut v =>
         v.text("aip_lbl", "Presets:", text_style(mut v, font_meta(), p.text_faint))
-        filter_chip(mut v, "aip_ts", "TypeSafe", if is_ts { Tone.Accent } else { Tone.Neutral }, !is_ts, p, .PickAiTriagePreset(vein_trade.DEFAULT_JEV_ENDPOINT_URL, vein_trade.DEFAULT_JEV_MODEL))
+        filter_chip(mut v, "aip_ts", "TypeSafe", if is_ts { Tone.Accent } else { Tone.Neutral }, !is_ts, p, .PickAiTriagePreset(vein_trade.JEV_ENDPOINT_URL, vein_trade.JEV_MODEL))
         filter_chip(mut v, "aip_oc_go", "OpenCode Go", if is_oc_go { Tone.Accent } else { Tone.Neutral }, !is_oc_go, p, .PickAiTriagePreset(vein_trade.OPENCODE_GO_JEV_URL, vein_trade.OPENCODE_DEFAULT_JEV_MODEL))
         filter_chip(mut v, "aip_oc_console", "OpenCode Console", if is_oc_console { Tone.Accent } else { Tone.Neutral }, !is_oc_console, p, .PickAiTriagePreset(vein_trade.OPENCODE_CONSOLE_JEV_URL, vein_trade.OPENCODE_DEFAULT_JEV_MODEL))
     }
@@ -101,6 +101,7 @@ priv fn render_mcp_token_row(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 let mask_st = v.style(ui.Style { bg: .Some(p.well_sheet), hover_bg: .Some(p.key_hover), border: .Some(p.well_edge), border_w: 1.0, radius: R_KEY, pad: ui.Insets.xy(9.0, 5.0) })
                 v.row("rmt_mask", ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 28.0 }, align: .Center, style: mask_st }) { mut v =>
                     v.on_click(.ToggleShowMcpToken)
+                    v.cursor(.Pointer)
                     v.text("rmt_mt", mask_secret(model.creds_mcp_token), text_style(mut v, font_mono(), p.text_base))
                 }
             } else {
@@ -122,7 +123,7 @@ priv fn render_mcp_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
         settings_section_header(mut v, "mcph", .Terminal, "MCP Server (HTTP)", model.mcp_status, p)
         v.col("mcp_card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: card_style(mut v, p, 0.0, 10.0) }) { mut v =>
             v.row("r_mcp_en", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-                settings_row_copy(mut v, "rme_c", "Enable HTTP MCP server", "Exposes Vein's 11 tools (stash, characters, builds, recent checks, craft pool & simulator) over Streamable HTTP.", p)
+                settings_row_copy(mut v, "rme_c", "Enable HTTP MCP server", "Exposes Vein's 13 tools (stash, live trade search & price checks, characters, builds, recent checks, craft pool & simulator) over Streamable HTTP.", p)
                 themed_switch(mut v, "sw_mcp_http", s.mcp_http_enabled, p, .ToggleMcpHttp(!s.mcp_http_enabled))
             }
             divider_h(mut v, "d_mcp1", p)
@@ -138,7 +139,16 @@ priv fn render_mcp_section(model: Model, p: Palette, mut v: ui.View<Msg>) {
             v.row("r_mcp_port", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
                 settings_row_copy(mut v, "rmp_c", "HTTP port", "TCP port (1024–65535, default 47311).", p)
                 v.row("rmp_ctrl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.field("fld_mcp_port", "47311", model.mcp_port_draft, ui.FieldSpec { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) }, |move text| .SetMcpPortDraft(move text))
+                    ui.kit.number_field(
+                        mut v,
+                        "fld_mcp_port",
+                        "MCP HTTP port (1024–65535, ↑/↓ step)",
+                        model.num_inputs.mcp_port,
+                        model.settings.mcp_http_port.to_f64(),
+                        mcp_port_spec(),
+                        ui.FieldSpec { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 28.0 }, style: field_style(mut v, p) },
+                        |move ev| .McpPortInput(move ev),
+                    )
                     btn_neutral(mut v, "btn_save_mcp_port", "Apply", p, .SaveMcpHttpPort)
                 }
             }

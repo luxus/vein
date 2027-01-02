@@ -76,6 +76,8 @@ pub struct Ee2ModSelectionRules {
     pub exact_tolerance_max_pct: f64 = 2.0
     pub tablet_relic_exact_tolerance: bool = true
     pub magic_corrupted_exact_tolerance: bool = false
+    pub preserve_solo_all_ele_res_max_tier: u32 = 0
+    pub preserve_solo_all_ele_res_min_val: f64 = 0.0
     pub high_value_anoint_oils: Vec<str> = []
     pub hide_runes_except_names: Vec<str> = []
 }
@@ -525,29 +527,39 @@ priv fn parse_ee2_item_filters(cur: std.json.Cursor, mut out: Ee2ItemFilterRules
     }
 }
 
+priv fn parse_ee2_mod_selection_a(f: std.json.Field, mut out: Ee2ModSelectionRules) {
+    if f.key_eq("exact_explicit_max_tier") { json_read_u32_min(f.value, 0.0, mut out.exact_explicit_max_tier) }
+    else if f.key_eq("exact_fractured_only_on_fractured") { json_read_bool(f.value, mut out.exact_fractured_only_on_fractured) }
+    else if f.key_eq("exact_origin_for_fractured") { json_read_bool(f.value, mut out.exact_origin_for_fractured) }
+    else if f.key_eq("magic_normal_auto_select") { json_read_bool(f.value, mut out.magic_normal_auto_select) }
+    else if f.key_eq("exclude_runes_from_pseudos") { json_read_bool(f.value, mut out.exclude_runes_from_pseudos) }
+    else if f.key_eq("unique_min_roll_percentile") {
+        if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 && v <= 1.0 { out.unique_min_roll_percentile = v }
+    }
+    else if f.key_eq("unique_hide_const_rolls") { json_read_bool(f.value, mut out.unique_hide_const_rolls) }
+    else if f.key_eq("unique_auto_enable_max_visible") { json_read_u64_min(f.value, 0.0, mut out.unique_auto_enable_max_visible) }
+    else if f.key_eq("hide_runes_on_uniques") { json_read_bool(f.value, mut out.hide_runes_on_uniques) }
+    else if f.key_eq("run_pseudos_on_uniques_without_sockets") { json_read_bool(f.value, mut out.run_pseudos_on_uniques_without_sockets) }
+}
+
+priv fn parse_ee2_mod_selection_b(f: std.json.Field, mut out: Ee2ModSelectionRules) {
+    if f.key_eq("hide_skill_grant_below_min") { json_read_bool(f.value, mut out.hide_skill_grant_below_min) }
+    else if f.key_eq("hide_low_value_anoints") { json_read_bool(f.value, mut out.hide_low_value_anoints) }
+    else if f.key_eq("empty_mod_enable_in_exact") { json_read_bool(f.value, mut out.empty_mod_enable_in_exact) }
+    else if f.key_eq("empty_mod_hide_in_pseudo") { json_read_bool(f.value, mut out.empty_mod_hide_in_pseudo) }
+    else if f.key_eq("exact_tolerance_max_pct") { json_read_f64_min(f.value, 0.0, mut out.exact_tolerance_max_pct) }
+    else if f.key_eq("tablet_relic_exact_tolerance") { json_read_bool(f.value, mut out.tablet_relic_exact_tolerance) }
+    else if f.key_eq("magic_corrupted_exact_tolerance") { json_read_bool(f.value, mut out.magic_corrupted_exact_tolerance) }
+    else if f.key_eq("preserve_solo_all_ele_res_max_tier") { json_read_u32_min(f.value, 0.0, mut out.preserve_solo_all_ele_res_max_tier) }
+    else if f.key_eq("preserve_solo_all_ele_res_min_val") { json_read_f64_min(f.value, 0.0, mut out.preserve_solo_all_ele_res_min_val) }
+    else if f.key_eq("high_value_anoint_oils") { out.high_value_anoint_oils = cursor_read_lower_strs(f.value) }
+    else if f.key_eq("hide_runes_except_names") { out.hide_runes_except_names = cursor_read_lower_strs(f.value) }
+}
+
 priv fn parse_ee2_mod_selection(cur: std.json.Cursor, mut out: Ee2ModSelectionRules) {
     let it = cur
     while (try it.next_field()) is .Ok(.Some(f)) {
-        if f.key_eq("exact_explicit_max_tier") { json_read_u32_min(f.value, 0.0, mut out.exact_explicit_max_tier) }
-        else if f.key_eq("exact_fractured_only_on_fractured") { json_read_bool(f.value, mut out.exact_fractured_only_on_fractured) }
-        else if f.key_eq("exact_origin_for_fractured") { json_read_bool(f.value, mut out.exact_origin_for_fractured) }
-        else if f.key_eq("magic_normal_auto_select") { json_read_bool(f.value, mut out.magic_normal_auto_select) }
-        else if f.key_eq("exclude_runes_from_pseudos") { json_read_bool(f.value, mut out.exclude_runes_from_pseudos) }
-        else if f.key_eq("unique_min_roll_percentile") {
-            if (try f.value.as_f64()) is .Ok(v) && v >= 0.0 && v <= 1.0 { out.unique_min_roll_percentile = v }
-        }
-        else if f.key_eq("unique_hide_const_rolls") { json_read_bool(f.value, mut out.unique_hide_const_rolls) }
-        else if f.key_eq("unique_auto_enable_max_visible") { json_read_u64_min(f.value, 0.0, mut out.unique_auto_enable_max_visible) }
-        else if f.key_eq("hide_runes_on_uniques") { json_read_bool(f.value, mut out.hide_runes_on_uniques) }
-        else if f.key_eq("run_pseudos_on_uniques_without_sockets") { json_read_bool(f.value, mut out.run_pseudos_on_uniques_without_sockets) }
-        else if f.key_eq("hide_skill_grant_below_min") { json_read_bool(f.value, mut out.hide_skill_grant_below_min) }
-        else if f.key_eq("hide_low_value_anoints") { json_read_bool(f.value, mut out.hide_low_value_anoints) }
-        else if f.key_eq("empty_mod_enable_in_exact") { json_read_bool(f.value, mut out.empty_mod_enable_in_exact) }
-        else if f.key_eq("empty_mod_hide_in_pseudo") { json_read_bool(f.value, mut out.empty_mod_hide_in_pseudo) }
-        else if f.key_eq("exact_tolerance_max_pct") { json_read_f64_min(f.value, 0.0, mut out.exact_tolerance_max_pct) }
-        else if f.key_eq("tablet_relic_exact_tolerance") { json_read_bool(f.value, mut out.tablet_relic_exact_tolerance) }
-        else if f.key_eq("magic_corrupted_exact_tolerance") { json_read_bool(f.value, mut out.magic_corrupted_exact_tolerance) }
-        else if f.key_eq("high_value_anoint_oils") { out.high_value_anoint_oils = cursor_read_lower_strs(f.value) }
-        else if f.key_eq("hide_runes_except_names") { out.hide_runes_except_names = cursor_read_lower_strs(f.value) }
+        parse_ee2_mod_selection_a(f, mut out)
+        parse_ee2_mod_selection_b(f, mut out)
     }
 }

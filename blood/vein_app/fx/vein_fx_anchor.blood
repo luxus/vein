@@ -1,0 +1,451 @@
+namespace vein_app
+
+/// Duration of the one-shot bloody vein emergence animation at the price-checked item slot.
+pub const ANCHOR_VEIN_GROW_MS: u64 = 620
+/// Logical square extent of the click-through canvas holding the sprouting anchor veins.
+pub const ANCHOR_CANVAS_SIZE: f32 = 120.0
+
+priv const ANCHOR_PRIMARY_SEGS: u64 = 7
+priv const ANCHOR_FORK_SEGS: u64 = 3
+priv const ANCHOR_AURA_SLICES: u64 = 20
+
+priv fn anchor_ease_out(t: f32) -> f32 {
+    let c = clamp01_fx(t)
+    let inv = 1.0 - c
+    1.0 - inv * inv * inv
+}
+
+@overflow(wrap)
+priv fn anchor_hash_signed(seed: u32, salt: u32) -> f32 {
+    let x = (seed ^ salt) * 1664525u32 + 1013904223u32
+    let y = (x ^ (x >> 13u32)) * 2246822519u32
+    let bits = (y ^ (y >> 15u32)) & 0xFFFFu32
+    (bits.to_f32() / 32767.5) - 1.0
+}
+
+/// Normalized `[0.0, 1.0]` growth progress for the item-origin vein anchor.
+pub fn anchor_vein_progress(model: Model, now_ms: u64) -> f32 {
+    if model.item_anchor_pos.is_none() {
+        return 0.0
+    }
+    if effective_reduced_motion(model) {
+        return 1.0
+    }
+    if model.pending_start_anchor_vein {
+        return 0.0
+    }
+    if model.item_anchor_anim_start_ms == 0 {
+        return 1.0
+    }
+    if now_ms <= model.item_anchor_anim_start_ms {
+        return 0.0
+    }
+    clamp01_fx((now_ms - model.item_anchor_anim_start_ms).to_f32() / ANCHOR_VEIN_GROW_MS.to_f32())
+}
+
+/// Returns `true` while the finite one-shot anchor growth animation must keep ticking.
+/// Not gated by `window_focused` because `keyboard: .OnDemand` keeps focus in PoE 2;
+/// drops back to `false` after `ANCHOR_VEIN_GROW_MS` for `0%` idle CPU.
+pub fn has_active_anchor_vein_growth(model: Model, is_visible: bool, now_ms: u64) -> bool {
+    if !is_visible || effective_reduced_motion(model) {
+        return false
+    }
+    if !(model.screen is .Popup) || !(model.phase is .Active { .. }) {
+        return false
+    }
+    if model.item_anchor_pos.is_none() {
+        return false
+    }
+    if model.pending_start_anchor_vein {
+        return true
+    }
+    model.item_anchor_anim_start_ms > 0 && now_ms < model.item_anchor_anim_start_ms + ANCHOR_VEIN_GROW_MS
+}
+
+/// Computes clamped canvas placement `(box_x, box_y, box_w, box_h, local_cx, local_cy)`
+/// so corner/edge anchors never require negative layout padding.
+pub fn anchor_canvas_layout(
+    anchor_x: f32,
+    anchor_y: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> (f32, f32, f32, f32, f32, f32) {
+    let box_w = if canvas_w < ANCHOR_CANVAS_SIZE { canvas_w } else { ANCHOR_CANVAS_SIZE }
+    let box_h = if canvas_h < ANCHOR_CANVAS_SIZE { canvas_h } else { ANCHOR_CANVAS_SIZE }
+    let max_x = if canvas_w > box_w { canvas_w - box_w } else { 0.0 }
+    let max_y = if canvas_h > box_h { canvas_h - box_h } else { 0.0 }
+    let box_x = clamp_axis_f32(anchor_x - box_w * 0.5, 0.0, max_x)
+    let box_y = clamp_axis_f32(anchor_y - box_h * 0.5, 0.0, max_y)
+    (box_x, box_y, box_w, box_h, anchor_x - box_x, anchor_y - box_y)
+}
+
+@derive(Copy)
+priv struct AnchorVeinSpec {
+    pub origin_x: f32
+    pub origin_y: f32
+    pub base_angle: f32
+    pub reach: f32
+    pub root_w: f32
+    pub local_progress: f32
+    pub vein_index: u64
+    pub seed: u32
+}
+
+@derive(Copy)
+priv struct AnchorForkSpec {
+    pub x: f32
+    pub y: f32
+    pub angle: f32
+    pub seg_len: f32
+    pub root_w: f32
+    pub growth: f32
+    pub bend: f32
+    pub base_alpha: f32
+}
+
+priv fn draw_anchor_subsurface_aura(
+    mut canvas: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    progress: f32,
+    seed: u32,
+    reduced_motion: bool,
+) {
+    let ease = anchor_ease_out(progress)
+    let env = clamp01_fx(ease * 1.15)
+    if env <= 0.01 {
+        return
+    }
+    let flash = if reduced_motion {
+        0.0
+    } else {
+        let up = sub_progress(progress, 0.02, 0.16)
+        let down = 1.0 - sub_progress(progress, 0.16, 0.44)
+        up * down
+    }
+    let radius = (18.0 + ease * 10.0 + flash * 8.0)
+    let n_src = noise.Noise { seed: seed + 17u32 }
+    let inner_col = fx_rgb(.InnerGlow, (0.34 + flash * 0.24) * env)
+    let mid_col = fx_rgb(.Oxblood, (0.18 + flash * 0.10) * env)
+    let outer_col = fx_rgb(.Abyss, 0.0)
+    let center_pt = fx_pt(cx, cy)
+    let prev_in = center_pt
+    let prev_out = center_pt
+    let first_in = center_pt
+    let first_out = center_pt
+
+    // 20 slices * 3 tris = 60 tris total (strictly <= 128)
+    for i in 0..=ANCHOR_AURA_SLICES {
+        let ang = (i.to_f32() / ANCHOR_AURA_SLICES.to_f32()) * TWO_PI
+        let ca = std.f32.cos(ang)
+        let sa = std.f32.sin(ang)
+        let warp = 0.80 + 0.24 * n_src.perlin2(ca * 2.3, sa * 2.3).value
+        let r_in = radius * 0.48 * warp
+        let r_out = radius * warp
+        let p_in = fx_pt(cx + ca * r_in, cy + sa * r_in)
+        let p_out = fx_pt(cx + ca * r_out, cy + sa * r_out)
+        if i == 0 {
+            first_in = p_in
+            first_out = p_out
+        } else {
+            let cur_in = if i == ANCHOR_AURA_SLICES { first_in } else { p_in }
+            let cur_out = if i == ANCHOR_AURA_SLICES { first_out } else { p_out }
+            canvas.tri(center_pt, prev_in, cur_in, inner_col, mid_col, mid_col, 0u32)
+            draw_gouraud_quad(mut canvas, prev_in, cur_in, cur_out, prev_out, mid_col, mid_col, outer_col, outer_col)
+            prev_in = cur_in
+            prev_out = cur_out
+            continue
+        }
+        prev_in = p_in
+        prev_out = p_out
+    }
+}
+
+priv fn draw_anchor_capillary_fork(
+    mut canvas: ui.canvas.Ctx,
+    spec: AnchorForkSpec,
+) {
+    let grown = anchor_ease_out(spec.growth) * ANCHOR_FORK_SEGS.to_f32()
+    if grown <= 0.04 {
+        return
+    }
+    let pts_x: [f32; 4] = [spec.x, spec.x, spec.x, spec.x]
+    let pts_y: [f32; 4] = [spec.y, spec.y, spec.y, spec.y]
+    let widths: [f32; 3] = [0.0, 0.0, 0.0]
+    let fades: [f32; 3] = [0.0, 0.0, 0.0]
+    let count: u64 = 0
+    let cur_ang = spec.angle
+    for seg in 0..ANCHOR_FORK_SEGS {
+        let seg_f = seg.to_f32()
+        let frac = clamp01_fx(grown - seg_f)
+        if frac <= 0.01 {
+            break
+        }
+        let u = seg_f / ANCHOR_FORK_SEGS.to_f32()
+        let inv = 1.0 - u
+        fades[seg] = spec.base_alpha * (0.24 + 0.76 * inv * inv)
+        widths[seg] = vascular_murray_width(spec.root_w, inv * inv * 0.80 + 0.12)
+        pts_x[seg + 1] = pts_x[seg] + std.f32.cos(cur_ang) * spec.seg_len * frac
+        pts_y[seg + 1] = pts_y[seg] + std.f32.sin(cur_ang) * spec.seg_len * frac
+        count = seg + 1
+        cur_ang += spec.bend * (1.05 + u * 0.55)
+    }
+    if count == 0 {
+        return
+    }
+    // Pass 1: continuous dark outer silhouette wall
+    for seg in 0..count {
+        let extra: f32 = if seg == 0 { 1.10 } else { 0.70 }
+        let wall_slot: FxColor = if seg == 0 { .Rim } else { .Oxblood }
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(fx_rgb(wall_slot, fades[seg] * 0.82), widths[seg] + extra))
+    }
+    // Pass 2: continuous crimson capillary body
+    for seg in 0..count {
+        let u = seg.to_f32() / ANCHOR_FORK_SEGS.to_f32()
+        let body_col = ui.Color.mix_srgb(fx_rgb(.Arterial, fades[seg] * 0.94), fx_rgb(.VenousDim, fades[seg] * 0.68), u)
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(body_col, widths[seg]))
+    }
+    // Pass 3: subtle continuous ruby lumen at the fork root
+    if widths[0] > 0.60 {
+        canvas.line(fx_pt(pts_x[0], pts_y[0]), fx_pt(pts_x[1], pts_y[1]), fx_stroke(fx_rgb(.Caustic, fades[0] * 0.72), widths[0] * 0.44))
+    }
+}
+
+priv fn draw_anchor_tip_bead(
+    mut canvas: ui.canvas.Ctx,
+    tip_x: f32,
+    tip_y: f32,
+    local_progress: f32,
+) {
+    if local_progress <= 0.04 || local_progress >= 0.97 {
+        return
+    }
+    let alpha = 1.0 - sub_progress(local_progress, 0.78, 0.97)
+    canvas.line(fx_pt(tip_x, tip_y), fx_pt(tip_x, tip_y + 0.1), fx_stroke(fx_rgb(.Caustic, alpha * 0.62), 4.4))
+    canvas.line(fx_pt(tip_x, tip_y), fx_pt(tip_x, tip_y + 0.1), fx_stroke(fx_rgb(.SparkHigh, alpha * 0.94), 1.65))
+}
+
+priv fn draw_anchor_vein_passes(
+    mut canvas: ui.canvas.Ctx,
+    pts_x: [f32; 8],
+    pts_y: [f32; 8],
+    angs: [f32; 7],
+    widths: [f32; 7],
+    alphas: [f32; 7],
+    count: u64,
+) {
+    // Pass 1: continuous dark adventitia silhouette (.Rim)
+    for seg in 0..count {
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(fx_rgb(.Rim, alphas[seg] * 0.94), widths[seg] + 1.85))
+    }
+    // Pass 2: continuous deep oxblood wall
+    for seg in 0..count {
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(fx_rgb(.Oxblood, alphas[seg] * 0.96), widths[seg] + 0.90))
+    }
+    // Pass 3: continuous arterial-to-venous blood body
+    for seg in 0..count {
+        let u = seg.to_f32() / ANCHOR_PRIMARY_SEGS.to_f32()
+        let body_col = ui.Color.mix_srgb(fx_rgb(.Arterial, alphas[seg] * 0.98), fx_rgb(.Venous, alphas[seg] * 0.90), u * 0.62)
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(body_col, widths[seg]))
+    }
+    // Pass 4: continuous glowing inner lumen + subtle wet specular glint
+    for seg in 0..count {
+        let u = seg.to_f32() / ANCHOR_PRIMARY_SEGS.to_f32()
+        let lumen_col = ui.Color.mix_srgb(fx_rgb(.Flare, alphas[seg] * 0.88), fx_rgb(.CoreDim, alphas[seg] * 0.68), u * 0.72)
+        canvas.line(fx_pt(pts_x[seg], pts_y[seg]), fx_pt(pts_x[seg + 1], pts_y[seg + 1]), fx_stroke(lumen_col, widths[seg] * 0.44))
+    }
+    for seg in 0..count {
+        if seg < 4 && widths[seg] > 0.85 {
+            let glint_dx = -std.f32.sin(angs[seg]) * widths[seg] * 0.22
+            let glint_dy = std.f32.cos(angs[seg]) * widths[seg] * 0.22
+            canvas.line(
+                fx_pt(pts_x[seg] + glint_dx, pts_y[seg] + glint_dy),
+                fx_pt(pts_x[seg + 1] + glint_dx, pts_y[seg + 1] + glint_dy),
+                fx_stroke(fx_rgb(.SparkMid, alphas[seg] * 0.50), 0.52),
+            )
+        }
+    }
+}
+
+priv fn maybe_draw_anchor_fork(
+    mut canvas: ui.canvas.Ctx,
+    spec: AnchorVeinSpec,
+    seg: u64,
+    grown_segs: f32,
+    nxt_x: f32,
+    nxt_y: f32,
+    cur_ang: f32,
+    seg_len: f32,
+    seg_w: f32,
+    base_alpha: f32,
+) {
+    let seg_f = seg.to_f32()
+    if (seg != 2 && seg != 4) || grown_segs <= seg_f + 1.05 {
+        return
+    }
+    let fork_dir: f32 = if ((spec.vein_index + seg) % 2) == 0 { 1.0 } else { -1.0 }
+    let fork_growth = clamp01_fx((grown_segs - (seg_f + 1.05)) / 2.2)
+    let fork_len = if seg == 2 { seg_len * 0.96 } else { seg_len * 0.72 }
+    let fork_w = vascular_murray_width(seg_w, if seg == 2 { 0.46 } else { 0.36 })
+    draw_anchor_capillary_fork(mut canvas, AnchorForkSpec {
+        x: nxt_x
+        y: nxt_y
+        angle: cur_ang + fork_dir * (0.58 + anchor_hash_signed(spec.seed, seg.to_u32() * 97u32 + spec.vein_index.to_u32() * 19u32) * 0.16)
+        seg_len: fork_len
+        root_w: fork_w
+        growth: fork_growth
+        bend: fork_dir * 0.22
+        base_alpha: base_alpha * (if seg == 2 { 0.92 } else { 0.74 })
+    })
+}
+
+priv fn draw_anchor_primary_vein(
+    mut canvas: ui.canvas.Ctx,
+    spec: AnchorVeinSpec,
+) {
+    let ease = anchor_ease_out(spec.local_progress)
+    let grown_segs = ease * ANCHOR_PRIMARY_SEGS.to_f32()
+    if grown_segs <= 0.02 {
+        return
+    }
+    let n_src = noise.Noise { seed: spec.seed + spec.vein_index.to_u32() * 37u32 + 11u32 }
+    let seg_len = spec.reach / ANCHOR_PRIMARY_SEGS.to_f32()
+    let pts_x: [f32; 8] = [spec.origin_x, spec.origin_x, spec.origin_x, spec.origin_x, spec.origin_x, spec.origin_x, spec.origin_x, spec.origin_x]
+    let pts_y: [f32; 8] = [spec.origin_y, spec.origin_y, spec.origin_y, spec.origin_y, spec.origin_y, spec.origin_y, spec.origin_y, spec.origin_y]
+    let angs: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let widths: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let alphas: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let count: u64 = 0
+    let cur_ang = spec.base_angle
+    let base_alpha = clamp01_fx(spec.local_progress * 3.0)
+
+    for seg in 0..ANCHOR_PRIMARY_SEGS {
+        let seg_f = seg.to_f32()
+        let frac = clamp01_fx(grown_segs - seg_f)
+        if frac <= 0.01 {
+            break
+        }
+        let u = seg_f / ANCHOR_PRIMARY_SEGS.to_f32()
+        let inv = 1.0 - u
+        let seg_w = vascular_murray_width(spec.root_w, inv * inv * 0.88 + 0.08)
+        let tip_fade = if seg == ANCHOR_PRIMARY_SEGS - 1 { 0.44 } else if seg == ANCHOR_PRIMARY_SEGS - 2 { 0.74 } else { 0.96 }
+        angs[seg] = cur_ang
+        widths[seg] = seg_w
+        alphas[seg] = base_alpha * tip_fade
+        pts_x[seg + 1] = pts_x[seg] + std.f32.cos(cur_ang) * seg_len * frac
+        pts_y[seg + 1] = pts_y[seg] + std.f32.sin(cur_ang) * seg_len * frac
+        count = seg + 1
+        let drift = n_src.perlin2((seg_f + 0.5) * 0.95, 1.7).value * 0.60
+        let wave = std.f32.sin(u * TWO_PI * 1.25 + spec.vein_index.to_f32() * 1.3) * 0.24
+        cur_ang += drift + wave
+    }
+    if count == 0 {
+        return
+    }
+    for seg in 0..count {
+        maybe_draw_anchor_fork(mut canvas, spec, seg, grown_segs, pts_x[seg + 1], pts_y[seg + 1], angs[seg], seg_len, widths[seg], base_alpha)
+    }
+    draw_anchor_vein_passes(mut canvas, pts_x, pts_y, angs, widths, alphas, count)
+    draw_anchor_tip_bead(mut canvas, pts_x[count], pts_y[count], spec.local_progress)
+}
+
+priv fn draw_anchor_puncture_core(
+    mut canvas: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    progress: f32,
+    reduced_motion: bool,
+) {
+    let pop = if reduced_motion { 1.0 } else { ease_crisp(sub_progress(progress, 0.0, 0.14)) }
+    if pop <= 0.02 {
+        return
+    }
+    let flash = if reduced_motion {
+        0.0
+    } else {
+        sub_progress(progress, 0.02, 0.12) * (1.0 - sub_progress(progress, 0.12, 0.36))
+    }
+    let scale = 0.70 + 0.30 * pop + flash * 0.25
+    if flash > 0.02 {
+        canvas.line(fx_pt(cx, cy), fx_pt(cx, cy + 0.1), fx_stroke(fx_rgb(.Caustic, flash * 0.46), 15.0 * (0.75 + flash * 0.65)))
+    }
+    canvas.line(fx_pt(cx, cy), fx_pt(cx, cy + 0.1), fx_stroke(fx_rgb(.Rim, pop * 0.96), 9.2 * scale))
+    canvas.line(fx_pt(cx, cy), fx_pt(cx, cy + 0.1), fx_stroke(fx_rgb(.Oxblood, pop * 0.98), 7.2 * scale))
+    canvas.line(fx_pt(cx, cy), fx_pt(cx, cy + 0.1), fx_stroke(fx_rgb(.Heart, pop * 0.98), 5.2 * scale))
+    canvas.line(fx_pt(cx, cy), fx_pt(cx, cy + 0.1), fx_stroke(fx_rgb(.Flare, pop * 0.95), 3.0 * scale))
+    canvas.line(fx_pt(cx - 1.0, cy - 1.0), fx_pt(cx - 0.9, cy - 0.9), fx_stroke(fx_rgb(.Specular, pop * 0.94), 1.35))
+}
+
+priv fn draw_item_anchor_veins(
+    mut canvas: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    progress: f32,
+    seed: u32,
+    reduced_motion: bool,
+) {
+    let clamped = if reduced_motion { 1.0 } else { clamp01_fx(progress) }
+    if clamped <= 0.005 {
+        return
+    }
+    draw_anchor_subsurface_aura(mut canvas, cx, cy, clamped, seed, reduced_motion)
+
+    let base_angles: [f32; 6] = [-2.78, -1.72, -0.58, 0.34, 1.46, 2.48]
+    let base_reaches: [f32; 6] = [44.0, 34.0, 48.0, 38.0, 46.0, 32.0]
+    let base_widths: [f32; 6] = [2.45, 2.05, 2.60, 2.15, 2.50, 1.95]
+    let start_offsets: [f32; 6] = [0.04, 0.09, 0.05, 0.11, 0.06, 0.10]
+    let end_offsets: [f32; 6] = [0.84, 0.74, 0.90, 0.78, 0.86, 0.72]
+    let seed_rot = (seed % 11u32).to_f32() * 0.57
+
+    for i in 0..6 {
+        let jitter = anchor_hash_signed(seed, i.to_u32() * 53u32 + 7u32) * 0.22
+        let reach_scale = 0.92 + anchor_hash_signed(seed, i.to_u32() * 89u32 + 29u32) * 0.12
+        let local_p = if reduced_motion { 1.0 } else { sub_progress(clamped, start_offsets[i], end_offsets[i]) }
+        draw_anchor_primary_vein(mut canvas, AnchorVeinSpec {
+            origin_x: cx
+            origin_y: cy
+            base_angle: base_angles[i] + seed_rot + jitter
+            reach: base_reaches[i] * reach_scale
+            root_w: base_widths[i]
+            local_progress: local_p
+            vein_index: i
+            seed
+        })
+    }
+
+    draw_anchor_puncture_core(mut canvas, cx, cy, clamped, reduced_motion)
+}
+
+/// Renders the click-through bloody vascular origin marker anchored at `(anchor_x, anchor_y)`
+/// behind the floating popup card on the fullscreen overlay canvas.
+pub fn render_item_anchor_veins(
+    mut v: ui.View<Msg>,
+    anchor_x: f32,
+    anchor_y: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    progress: f32,
+    seed: u32,
+    reduced_motion: bool,
+    p: Palette,
+) {
+    let _ = p
+    if canvas_w <= 2.0 || canvas_h <= 2.0 {
+        return
+    }
+    let (box_x, box_y, box_w, box_h, local_cx, local_cy) = anchor_canvas_layout(anchor_x, anchor_y, canvas_w, canvas_h)
+    let clear_st = v.style(ui.Style {
+        blocks_input: false
+        bg: .Some(ui.Color.clear())
+    })
+    v.col("item_anchor_pos", ui.Box {
+        w: .Fill
+        h: .Fill
+        pad: ui.Insets { left: box_x, top: box_y, right: 0.0, bottom: 0.0 }
+        style: clear_st
+    }) { mut v =>
+        v.canvas_styled("item_anchor_veins", ui.Size { w: box_w, h: box_h }, clear_st) { mut canvas, _t =>
+            draw_item_anchor_veins(mut canvas, local_cx, local_cy, progress, seed, reduced_motion)
+        }
+    }
+}

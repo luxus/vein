@@ -57,8 +57,16 @@ priv fn scan_captured_number(cleaned: str, bytes: [u8], start: u64) -> (u64, Cap
     (next_i, CapturedNumber { raw: raw_slice, mod_value: ModValue { value, min: lo, max: hi, is_decimal } })
 }
 
+priv fn strip_empty_parens(input: str) -> str {
+    if !input.contains("()") && !input.contains("(...)") {
+        return input.clone()
+    }
+    let s1 = if input.contains("()") { str_replace_all(input, "()", "") } else { input.clone() }
+    if s1.contains("(...)") { str_replace_all(s1, "(...)", "") } else { s1 }
+}
+
 pub fn extract_numbers_and_template(input: str) -> (str, Vec<CapturedNumber>) {
-    let cleaned = str_replace_all(str_replace_all(input, "()", ""), "(...)", "")
+    let cleaned = strip_empty_parens(input)
     let bytes: [u8] = cleaned
     let out = std.bytes.Bytes.with_capacity(bytes.len())
     let captured: Vec<CapturedNumber> = []
@@ -95,23 +103,29 @@ priv fn mask_has(mask: u8, idx: u64) -> bool {
     (mask & (1u8 << idx.to_u8())) != 0
 }
 
-pub fn render_candidate_mask(template: str, captured: [CapturedNumber], mask: u8) -> str {
-    let bytes: [u8] = template
-    let out = std.bytes.Bytes.with_capacity(bytes.len() + 8)
+pub fn render_candidate_mask_into(template: [u8], captured: [CapturedNumber], mask: u8, mut out: std.bytes.Bytes) {
+    out.clear()
     let idx: u64 = 0
-    for i in 0..bytes.len() {
-        let b = bytes[i]
-        if b == '#' {
+    let seg_start: u64 = 0
+    for i in 0..template.len() {
+        if template[i] == '#' {
+            if i > seg_start { out.push_bytes(template[seg_start..i]) }
             if mask_has(mask, idx) && idx < captured.len() {
                 out.push_str(captured[idx].raw)
             } else {
                 out.push_byte('#')
             }
             idx += 1
-        } else {
-            out.push_byte(b)
+            seg_start = i + 1
         }
     }
+    if seg_start < template.len() { out.push_bytes(template[seg_start..template.len()]) }
+}
+
+pub fn render_candidate_mask(template: str, captured: [CapturedNumber], mask: u8) -> str {
+    let bytes: [u8] = template
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 8)
+    render_candidate_mask_into(bytes, captured, mask, mut out)
     (try out.to_str()).ok() ?? template.clone()
 }
 
@@ -151,7 +165,7 @@ priv fn qualifier_rank(qualifier: StatQualifier, category: Option<ItemCat>, norm
         .Weapons => cat_bit_flag(is_wep)
         .Armour => cat_bit_flag(is_arm)
         .Jewellery => cat_bit_flag(category is .Some(c) && cat_is_jewellery(c))
-        .None => 1u8
+        .Plain => 1u8
         .Other => 0u8
     }
 }
@@ -192,6 +206,12 @@ priv fn pack_rank(kind_r: u8, direct_r: u8, ctx_r: u8, qual_r: u8) -> u32 {
     (kind_r.to_u32() << 24) | (direct_r.to_u32() << 16) | (ctx_r.to_u32() << 8) | qual_r.to_u32()
 }
 
+priv fn rank_single_entry(e: view IndexedStatEntry, key: str, preferred_kind: str, category: Option<ItemCat>) -> u32 {
+    let kind_r: u8 = if e.kind == preferred_kind { 2u8 } else if e.kind == "explicit" { 1u8 } else { 0u8 }
+    let direct_r: u8 = if !e.is_alias { 1u8 } else { 0u8 }
+    pack_rank(kind_r, direct_r, stat_id_context_rank(e.id, preferred_kind, category), qualifier_rank(e.qualifier, category, key))
+}
+
 priv fn select_best_entry(
     entries: [IndexedStatEntry],
     key: str,
@@ -199,15 +219,10 @@ priv fn select_best_entry(
     category: Option<ItemCat>,
 ) -> (u64, Vec<str>) {
     if entries.len() == 1 { return (0, []) }
-    let ranks: Vec<u32> = Vec.with_capacity(entries.len())
     let best_rank: u32 = 0
     let best_idx: u64 = 0
     for i in 0..entries.len() {
-        let e = entries[i]
-        let kind_r: u8 = if e.kind == preferred_kind { 2u8 } else if e.kind == "explicit" { 1u8 } else { 0u8 }
-        let direct_r: u8 = if !e.is_alias { 1u8 } else { 0u8 }
-        let r = pack_rank(kind_r, direct_r, stat_id_context_rank(e.id, preferred_kind, category), qualifier_rank(e.qualifier, category, key))
-        ranks.push(r)
+        let r = rank_single_entry(entries[i], key, preferred_kind, category)
         if i == 0 || r > best_rank {
             best_rank = r
             best_idx = i
@@ -216,11 +231,52 @@ priv fn select_best_entry(
     let chosen_id = entries[best_idx].id
     let alt_ids: Vec<str> = []
     for i in 0..entries.len() {
-        if ranks[i] == best_rank && entries[i].id != chosen_id && !alt_ids.contains(entries[i].id) {
+        if entries[i].id != chosen_id && rank_single_entry(entries[i], key, preferred_kind, category) == best_rank && !alt_ids.contains(entries[i].id) {
             alt_ids.push(entries[i].id.clone())
         }
     }
     (best_idx, alt_ids)
+}
+
+priv fn select_best_bucket_entry(
+    entries: [IndexedStatEntry],
+    bh: StatBucketHead,
+    nodes: [StatBucketNode],
+    key: str,
+    preferred_kind: str,
+    category: Option<ItemCat>,
+) -> (u64, Vec<str>) {
+    if bh.head == bh.tail {
+        return (nodes[bh.head.to_u64()].entry_idx.to_u64(), [])
+    }
+    let best_rank: u32 = 0
+    let best_eidx: u64 = 0
+    let first = true
+    let cur = bh.head
+    while cur != STAT_NODE_NONE {
+        let node = nodes[cur.to_u64()]
+        let eidx = node.entry_idx.to_u64()
+        let r = rank_single_entry(entries[eidx], key, preferred_kind, category)
+        if first || r > best_rank {
+            best_rank = r
+            best_eidx = eidx
+            first = false
+        }
+        cur = node.next
+    }
+    let chosen_id = entries[best_eidx].id
+    let alt_ids: Vec<str> = []
+    cur = bh.head
+    while cur != STAT_NODE_NONE {
+        let node = nodes[cur.to_u64()]
+        let eidx = node.entry_idx.to_u64()
+        let ent = entries[eidx]
+        if ent.id != chosen_id && rank_single_entry(ent, key, preferred_kind, category) == best_rank && !alt_ids.contains(ent.id) {
+            alt_ids.push(ent.id.clone())
+        }
+        cur = node.next
+    }
+    (best_eidx, alt_ids)
 }
 
 priv fn negate_mod_value(v: ModValue) -> ModValue {
@@ -250,6 +306,27 @@ priv fn build_match_values(captured: [CapturedNumber], mask: u8, chosen: view In
     values
 }
 
+priv fn build_stat_match(
+    chosen: view IndexedStatEntry,
+    move alt_ids: Vec<str>,
+    lower_better: Set<str>,
+    captured: [CapturedNumber],
+    mask: u8,
+    unscalable: bool,
+) -> StatMatch {
+    let lower_is_better = db_is_lower_better_set(lower_better, chosen.id)
+    let values = build_match_values(captured, mask, chosen)
+    StatMatch {
+        id: chosen.id.clone()
+        alt_ids
+        text: chosen.text.clone()
+        template: chosen.text.clone()
+        values
+        unscalable
+        lower_is_better
+    }
+}
+
 pub fn pick_stat_match_from_entries(
     entries: [IndexedStatEntry],
     lower_better: Set<str>,
@@ -262,46 +339,32 @@ pub fn pick_stat_match_from_entries(
 ) -> Option<StatMatch> {
     if entries.len() == 0 { return .None }
     let (best_idx, alt_ids) = select_best_entry(entries, key, preferred_kind, category)
-    let chosen = entries[best_idx]
-    let lower_is_better = db_is_lower_better_set(lower_better, chosen.id)
-    let values = build_match_values(captured, mask, chosen)
-    .Some(StatMatch {
-        id: chosen.id.clone()
-        alt_ids
-        text: chosen.text.clone()
-        template: chosen.text.clone()
-        values
-        unscalable
-        lower_is_better
-    })
+    .Some(build_stat_match(entries[best_idx], move alt_ids, lower_better, captured, mask, unscalable))
 }
 
 pub fn clone_indexed_entry(e: IndexedStatEntry) -> IndexedStatEntry {
     clone_indexed(e)
 }
 
-priv fn pick_stat_match(
+priv fn pick_stat_match_bucket(
+    entries: [IndexedStatEntry],
     index: Map<str, u64>,
-    buckets: Vec<Vec<IndexedStatEntry>>,
+    heads: [StatBucketHead],
+    nodes: [StatBucketNode],
     lower_better: Set<str>,
-    key: str,
+    key_bytes: [u8],
     preferred_kind: str,
     category: Option<ItemCat>,
     captured: [CapturedNumber],
     mask: u8,
     unscalable: bool,
 ) -> Option<StatMatch> {
-    let bidx = index.get_cloned(key)?
-    pick_stat_match_from_entries(
-        buckets[bidx].view_of(),
-        lower_better,
-        key,
-        preferred_kind,
-        category,
-        captured,
-        mask,
-        unscalable,
-    )
+    let bidx = index.lookup_bytes(key_bytes)?
+    let bh = heads[bidx]
+    if bh.head == STAT_NODE_NONE { return .None }
+    let key_str = if bh.head == bh.tail { "" } else { std.text.from_utf8_lossy(key_bytes) }
+    let (best_eidx, alt_ids) = select_best_bucket_entry(entries, bh, nodes, key_str, preferred_kind, category)
+    .Some(build_stat_match(entries[best_eidx], move alt_ids, lower_better, captured, mask, unscalable))
 }
 
 priv fn db_is_lower_better_set(lower_better: Set<str>, stat_id: str) -> bool {
@@ -348,21 +411,48 @@ priv fn lookup_template_passes(
     category: Option<ItemCat>,
     unscalable: bool,
 ) -> Option<StatMatch> {
-    let norm_keys: Vec<str> = Vec.with_capacity(masks.len())
+    let tpl_bytes: [u8] = template
+    let scratch_cand = std.bytes.Bytes.with_capacity(tpl_bytes.len() + 16)
+    let scratch_norm = std.bytes.Bytes.with_capacity(tpl_bytes.len() + 16)
+    let scratch_sing = std.bytes.Bytes.with_capacity(tpl_bytes.len() + 16)
     for i in 0..masks.len() {
         let mask = masks[i]
-        let candidate = render_candidate_mask(template, captured, mask)
-        let key = normalize_template(candidate)
-        if pick_stat_match(db.by_template, db.template_buckets, db.lower_better_suffixes, key, preferred_kind, category, captured, mask, unscalable) is .Some(m) {
+        render_candidate_mask_into(tpl_bytes, captured, mask, mut scratch_cand)
+        normalize_template_into(scratch_cand.view_of(), mut scratch_norm)
+        if pick_stat_match_bucket(
+            db.entries.view_of(),
+            db.by_template,
+            db.template_heads.view_of(),
+            db.template_nodes.view_of(),
+            db.lower_better_suffixes,
+            scratch_norm.view_of(),
+            preferred_kind,
+            category,
+            captured,
+            mask,
+            unscalable,
+        ) is .Some(m) {
             return .Some(m)
         }
-        norm_keys.push(key)
     }
     for i in 0..masks.len() {
         let mask = masks[i]
-        let key = singularize_template(norm_keys[i])
-        if key == norm_keys[i] { continue }
-        if pick_stat_match(db.by_singular, db.singular_buckets, db.lower_better_suffixes, key, preferred_kind, category, captured, mask, unscalable) is .Some(m) {
+        render_candidate_mask_into(tpl_bytes, captured, mask, mut scratch_cand)
+        normalize_template_into(scratch_cand.view_of(), mut scratch_norm)
+        if !singularize_template_into(scratch_norm.view_of(), mut scratch_sing) { continue }
+        if pick_stat_match_bucket(
+            db.entries.view_of(),
+            db.by_singular,
+            db.singular_heads.view_of(),
+            db.singular_nodes.view_of(),
+            db.lower_better_suffixes,
+            scratch_sing.view_of(),
+            preferred_kind,
+            category,
+            captured,
+            mask,
+            unscalable,
+        ) is .Some(m) {
             return .Some(m)
         }
     }

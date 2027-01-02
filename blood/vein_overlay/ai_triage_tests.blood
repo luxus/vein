@@ -250,3 +250,58 @@ test "extra-socket Blueflame Bracers qualifies base EconomyRef, lifts Jev verdic
         _ => assert false
     }
 }
+
+test "apply_ai_mod_picks swaps off covering pseudo for Key mod while preserving Useful and other pseudos" {
+    let check = ActiveCheck {
+        item: vein_core.ParsedItem {
+            item_class: "Rings"
+            category: .Some(.Ring)
+            rarity: .Some(.Rare)
+            item_level: .Some(81u32)
+        }
+        raw_text: "Item Class: Rings\nRarity: Rare\nTest Ring\nAmethyst Ring"
+        league: "Standard"
+        copy_ms: 0
+        item_filters: ItemFilterToggles {}
+        mods: [
+            ModFilterRow {
+                stat_id: .Some(vein_core.PSEUDO_TOTAL_ELE_RES_ID)
+                origin: .Pseudo
+                text: "+80% total Elemental Resistance"
+                mode: .Include
+            }
+            ModFilterRow {
+                stat_id: .Some(vein_core.PSEUDO_TOTAL_LIFE_ID)
+                origin: .Pseudo
+                text: "+91 total maximum Life"
+                mode: .Include
+            }
+            ModFilterRow {
+                stat_id: .Some("explicit.stat_2901986750")
+                origin: .Suffix
+                text: "+15% to all Elemental Resistances"
+                mode: .Off
+                covering_pseudo_id: .Some(vein_core.PSEUDO_TOTAL_ELE_RES_ID)
+                ai_rating: .Some(.Key)
+            }
+            ModFilterRow {
+                stat_id: .Some("explicit.stat_328541901")
+                origin: .Suffix
+                text: "+32 to Intelligence"
+                mode: .Include
+                ai_rating: .Some(.Useful)
+            }
+        ]
+        outcome: .ManualReady { browser_url: "" }
+    }
+    assert check.is_covered_by_active_pseudo(check.mods[2])
+    assert check.has_unapplied_ai_picks()
+    let changed = check.apply_ai_mod_picks()
+    assert changed == 2u64
+    assert check.mods[0].mode is .Off
+    assert check.mods[1].mode is .Include
+    assert check.mods[2].mode is .Include
+    assert check.mods[3].mode is .Include
+    assert !check.is_covered_by_active_pseudo(check.mods[2])
+    assert !check.has_unapplied_ai_picks()
+}

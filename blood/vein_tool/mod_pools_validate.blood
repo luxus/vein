@@ -385,6 +385,168 @@ priv fn check_tooltip_hash_drift(knowledge_path: str, craft_tools_path: str, mut
     compare_verified_tool_hashes(verified, referenced.view_of(), tool_hashes, mut errors)
 }
 
+priv const VALID_POOL_SOURCES: [str; 4] = [
+    "natural",
+    "essence",
+    "socketable",
+    "local_trade2",
+]
+
+priv struct ModPoolIndex {
+    pub classes: Set<str>
+    pub class_stats: Set<str>
+}
+
+priv fn collect_mod_pool_side_stats(
+    cur: std.json.Cursor,
+    cls_low: str,
+    mut idx: ModPoolIndex,
+) {
+    if !cursor_is_array(cur) { return }
+    let git = cur
+    while (try git.next_elem()) is .Ok(.Some(gel)) {
+        if !cursor_is_object(gel) { continue }
+        let fit = gel
+        while (try fit.next_field()) is .Ok(.Some(f)) {
+            if !f.key_eq("stat_ids") || !cursor_is_array(f.value) { continue }
+            let sit = f.value
+            while (try sit.next_elem()) is .Ok(.Some(sel)) {
+                if cursor_read_str(sel) is .Some(sid) && sid.trim() != "" {
+                    let _ = idx.class_stats.insert("$cls_low|$sid")
+                }
+            }
+        }
+    }
+}
+
+priv fn collect_mod_pool_class_stats(
+    cur: std.json.Cursor,
+    cls_low: str,
+    mut idx: ModPoolIndex,
+) {
+    if !cursor_is_object(cur) { return }
+    let sfit = cur
+    while (try sfit.next_field()) is .Ok(.Some(sf)) {
+        if sf.key_eq("prefixes")
+            || sf.key_eq("suffixes")
+            || sf.key_eq("desecrated_prefixes")
+            || sf.key_eq("desecrated_suffixes") {
+            collect_mod_pool_side_stats(sf.value, cls_low, mut idx)
+        }
+    }
+}
+
+priv fn collect_mod_pool_index(path: str) -> ModPoolIndex needs { std.sys.Fs } {
+    let idx = ModPoolIndex { classes: Set.new(), class_stats: Set.new() }
+    let .Some(text) = read_text_opt(path) else { return idx }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) { return idx }
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if !f.key_eq("classes") || !cursor_is_object(f.value) { continue }
+        let cit = f.value
+        while (try cit.next_field()) is .Ok(.Some(cf)) {
+            let cname = (try cf.key_str()).ok() ?? ""
+            let cls_low = std.text.ascii_lower_str(cname.trim())
+            if cls_low == "" { continue }
+            let _ = idx.classes.insert(cls_low.clone())
+            collect_mod_pool_class_stats(cf.value, cls_low, mut idx)
+        }
+    }
+    idx
+}
+
+priv fn check_section_item_classes(
+    cur: std.json.Cursor,
+    section: str,
+    require_non_empty: bool,
+    pool_idx: ModPoolIndex,
+    mut errors: Vec<str>,
+) {
+    if !cursor_is_array(cur) { return }
+    let it = cur
+    let i: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        if cursor_is_object(el) {
+            let cls = ""
+            let fit = el
+            while (try fit.next_field()) is .Ok(.Some(f)) {
+                if f.key_eq("item_class") { cls = cursor_read_str(f.value) ?? "" }
+            }
+            let cls_low = std.text.ascii_lower_str(cls.trim())
+            if (require_non_empty && cls_low == "")
+                || (cls_low != "" && !pool_idx.classes.contains(cls_low)) {
+                errors.push("${section}[$i].item_class: unknown class `$cls` (not in mod_pools.json)")
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn check_single_popular_mod_pool(
+    el: std.json.Cursor,
+    i: u64,
+    pool_idx: ModPoolIndex,
+    mut errors: Vec<str>,
+) {
+    if !cursor_is_object(el) { return }
+    let cls = ""
+    let sid = ""
+    let pool_source = ""
+    let fit = el
+    while (try fit.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("item_class") { cls = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("stat_id") { sid = cursor_read_str(f.value) ?? "" }
+        else if f.key_eq("pool_source") { pool_source = cursor_read_str(f.value) ?? "" }
+    }
+    let cls_low = std.text.ascii_lower_str(cls.trim())
+    if !pool_idx.classes.contains(cls_low) {
+        errors.push("popular_mods[$i].item_class: unknown class `$cls` (not in mod_pools.json)")
+        return
+    }
+    let ps = pool_source.trim()
+    if ps != "" && !is_in_list(ps, VALID_POOL_SOURCES) {
+        errors.push("popular_mods[$i].pool_source: invalid value `$ps`")
+        return
+    }
+    if (ps == "" || ps == "natural") && !pool_idx.class_stats.contains("$cls_low|$sid") {
+        errors.push("popular_mods[$i]: stat_id `$sid` is not in mod_pools.json for class `$cls` (use `prepare_transcript.py lookup --item-class $cls` or declare explicit `pool_source`: essence|socketable|local_trade2)")
+    }
+}
+
+priv fn check_popular_mods_in_pools(
+    cur: std.json.Cursor,
+    pool_idx: ModPoolIndex,
+    mut errors: Vec<str>,
+) {
+    if !cursor_is_array(cur) { return }
+    let it = cur
+    let i: u64 = 0
+    while (try it.next_elem()) is .Ok(.Some(el)) {
+        check_single_popular_mod_pool(el, i, pool_idx, mut errors)
+        i += 1
+    }
+}
+
+priv fn check_knowledge_against_mod_pools(
+    knowledge_path: str,
+    mod_pools_path: str,
+    mut errors: Vec<str>,
+) needs { std.sys.Fs } {
+    if knowledge_path.trim() == "" { return }
+    let pool_idx = collect_mod_pool_index(mod_pools_path)
+    if pool_idx.classes.len() == 0 { return }
+    let .Some(text) = read_text_opt(knowledge_path) else { return }
+    let root = std.json.Cursor.new(text)
+    if !cursor_is_object(root) { return }
+    let it = root
+    while (try it.next_field()) is .Ok(.Some(f)) {
+        if f.key_eq("recipes") { check_section_item_classes(f.value, "recipes", true, pool_idx, mut errors) }
+        else if f.key_eq("anti_patterns") { check_section_item_classes(f.value, "anti_patterns", false, pool_idx, mut errors) }
+        else if f.key_eq("popular_mods") { check_popular_mods_in_pools(f.value, pool_idx, mut errors) }
+    }
+}
+
 /// File paths for Layer 2 crafting asset validation.
 pub struct Layer2DataPaths {
     pub mod_pools: str
@@ -396,7 +558,7 @@ pub struct Layer2DataPaths {
 }
 
 /// Validates Layer 2 crafting assets (`mod_pools.json`, `weights_overrides.json`, `neversink_bases.json`, `craft_tools.json`)
-/// and cross-checks `crafting_knowledge.json`'s `verified_tool_hashes` for tooltip drift.
+/// and cross-checks `crafting_knowledge.json`'s `verified_tool_hashes` and `mod_pools.json` membership.
 pub fn check_layer2_craft_data_at(paths: Layer2DataPaths) -> Vec<str> needs { std.sys.Fs } {
     let stats = match load_canonical_stats(paths.stats) {
         .Ok(s) => s
@@ -408,6 +570,7 @@ pub fn check_layer2_craft_data_at(paths: Layer2DataPaths) -> Vec<str> needs { st
     check_neversink_bases_file(paths.neversink, mut errors)
     check_craft_tools_file(paths.craft_tools, mut errors)
     check_tooltip_hash_drift(paths.knowledge, paths.craft_tools, mut errors)
+    check_knowledge_against_mod_pools(paths.knowledge, paths.mod_pools, mut errors)
     errors
 }
 

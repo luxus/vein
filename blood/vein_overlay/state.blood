@@ -239,6 +239,45 @@ pub fn ActiveCheck.recompute_bounds(mut a: ActiveCheck, tolerance: f64) {
     }
 }
 
+/// Returns `true` when Q20 normalization can meaningfully be toggled on the active item.
+pub fn ActiveCheck.can_toggle_q20(a: ActiveCheck) -> bool {
+    if !a.item.is_modifiable() || (a.item.quality ?? 0) >= 20 {
+        return false
+    }
+    a.item.armour.armour.is_some()
+        || a.item.armour.evasion.is_some()
+        || a.item.armour.energy_shield.is_some()
+        || a.item.weapon.physical_dps().is_some()
+        || vein_core.weapon_total_dps(a.item.weapon).is_some()
+}
+
+priv fn replace_numeric_base(mut field: NumericFilterField, next_base: Option<f64>, tol: f64) {
+    let .Some(val) = next_base else { return }
+    field.base_value = .Some(val)
+    field.apply_tolerance(tol)
+}
+
+/// Toggles Q20 normalization on modifiable items with quality < 20, updating defence/DPS filter bounds.
+pub fn ActiveCheck.toggle_q20_normalized(mut a: ActiveCheck) {
+    if !a.can_toggle_q20() {
+        return
+    }
+    let next_on = !a.item_filters.q20_normalized
+    a.item_filters.q20_normalized = next_on
+    let q = a.item.quality
+    let tol = a.item_filters.min_roll_tolerance
+    let ar: Option<f64> = (if next_on { a.item.armour.armour_q20(q, true) } else { a.item.armour.armour }).map { move v => v.to_f64() }
+    let ev: Option<f64> = (if next_on { a.item.armour.evasion_q20(q, true) } else { a.item.armour.evasion }).map { move v => v.to_f64() }
+    let es: Option<f64> = (if next_on { a.item.armour.energy_shield_q20(q, true) } else { a.item.armour.energy_shield }).map { move v => v.to_f64() }
+    let pdps: Option<f64> = if next_on { a.item.weapon.physical_dps_q20(q, true) } else { a.item.weapon.physical_dps() }
+    let tdps: Option<f64> = if next_on { a.item.weapon.total_dps_q20(q, true) } else { vein_core.weapon_total_dps(a.item.weapon) }
+    replace_numeric_base(mut a.item_filters.armour, ar, tol)
+    replace_numeric_base(mut a.item_filters.evasion, ev, tol)
+    replace_numeric_base(mut a.item_filters.energy_shield, es, tol)
+    replace_numeric_base(mut a.item_filters.phys_dps, pdps, tol)
+    replace_numeric_base(mut a.item_filters.total_dps, tdps, tol)
+}
+
 /// Switches between exact bounds (`exact == true`) and a `±percent%` range, recomputing all bounds.
 pub fn ActiveCheck.set_tolerance(mut a: ActiveCheck, exact: bool, percent: u32) {
     let clamped_pct = if percent > 50 { 50u32 } else { percent }

@@ -365,7 +365,7 @@ priv fn timed_eval_item(
 }
 
 /// Evaluates one JSONL line in `--market-replay` mode.
-pub fn eval_market_replay_line(
+priv fn eval_market_replay_line(
     line: str,
     rules: vein_core.MarketAnalysisRules,
 ) -> Result<MarketReplayOutput, str> {

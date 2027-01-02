@@ -53,7 +53,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let scenes = scene_list()
     let fb: Vec<u8> = Vec.filled(WIDTH * HEIGHT * 4, 0u8)
     for frame in 0..TOTAL_FRAMES {
-        render_frame_into(assets, scenes.view_of(), frame, mut fb.items.slice_mut(0, WIDTH * HEIGHT * 4))
+        render_frame_into_vec(assets, scenes.view_of(), frame, mut fb)
         if (try std.sys.Stdio.write_out(fb.view_of())) is .Err(_) {
             std.sys.Stdio.eprintln("failed writing frame $frame to stdout")
             return 1

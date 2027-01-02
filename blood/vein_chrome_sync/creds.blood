@@ -1,7 +1,7 @@
 namespace vein_chrome_sync
 
 pub const MAX_CREDENTIALS_BYTES: u64 = 16384
-pub const DEFAULT_USER_AGENT: str = "vein/0.3 (+https://github.com/luxus/vein)"
+priv const DEFAULT_USER_AGENT: str = "vein/0.3 (+https://github.com/luxus/vein)"
 
 extern service NativeFs {
     fn mkdir_private(path: std.ffi.CStr) -> i32 = "vein_fs_mkdir_private"
@@ -30,7 +30,7 @@ pub fn has_forbidden_ctl(s: str) -> bool {
     false
 }
 
-pub fn validate_credentials(c: Credentials) -> Result<(), str> {
+priv fn validate_credentials(c: Credentials) -> Result<(), str> {
     if c.poesessid is .Some(s) {
         if has_forbidden_ctl(s) {
             return .Err("POESESSID contains forbidden control characters")
@@ -62,7 +62,7 @@ pub fn validate_credentials(c: Credentials) -> Result<(), str> {
     .Ok(())
 }
 
-pub fn non_empty_opt(raw: Option<str>) -> Option<str> {
+pub fn non_empty_text(raw: Option<str>) -> Option<str> {
     let .Some(s) = raw else { return .None }
     let t = s.trim()
     if t == "" { .None } else { .Some(t) }
@@ -74,15 +74,15 @@ pub fn merge_credentials(
     cf_clearance: Option<str>,
     user_agent: Option<str>,
 ) -> Credentials {
-    let merged_sess = match non_empty_opt(poesessid) {
+    let merged_sess = match non_empty_text(poesessid) {
         .Some(v) => Option<str>.Some(v)
         .None => existing.poesessid.clone()
     }
-    let merged_cf = match non_empty_opt(cf_clearance) {
+    let merged_cf = match non_empty_text(cf_clearance) {
         .Some(v) => Option<str>.Some(v)
         .None => existing.cf_clearance.clone()
     }
-    let merged_ua = match non_empty_opt(user_agent) {
+    let merged_ua = match non_empty_text(user_agent) {
         .Some(v) => v
         .None => {
             if existing.user_agent.trim() == "" { DEFAULT_USER_AGENT } else { existing.user_agent.clone() }
@@ -145,25 +145,25 @@ priv fn json_str_field(v: view std.json.Value, key: str) -> Option<str> {
     }
 }
 
-pub fn parse_credentials_json(raw: str) -> Result<Credentials, str> {
+priv fn parse_credentials_json(raw: str) -> Result<Credentials, str> {
     let doc = match (try std.json.decode_value_bytes(raw, 16)) {
         .Ok(d) => d
         .Err(_) => return .Err("invalid credentials JSON")
     }
     let creds = Credentials {
-        poesessid: non_empty_opt(json_str_field(doc, "poesessid")),
-        cf_clearance: non_empty_opt(json_str_field(doc, "cf_clearance")),
-        user_agent: non_empty_opt(json_str_field(doc, "user_agent")) ?? DEFAULT_USER_AGENT,
-        source: non_empty_opt(json_str_field(doc, "source")),
-        vein_api_token: non_empty_opt(json_str_field(doc, "vein_api_token")),
-        typesafe_api_key: non_empty_opt(json_str_field(doc, "typesafe_api_key")),
-        mcp_auth_token: non_empty_opt(json_str_field(doc, "mcp_auth_token")),
+        poesessid: non_empty_text(json_str_field(doc, "poesessid")),
+        cf_clearance: non_empty_text(json_str_field(doc, "cf_clearance")),
+        user_agent: non_empty_text(json_str_field(doc, "user_agent")) ?? DEFAULT_USER_AGENT,
+        source: non_empty_text(json_str_field(doc, "source")),
+        vein_api_token: non_empty_text(json_str_field(doc, "vein_api_token")),
+        typesafe_api_key: non_empty_text(json_str_field(doc, "typesafe_api_key")),
+        mcp_auth_token: non_empty_text(json_str_field(doc, "mcp_auth_token")),
     }
     validate_credentials(creds)?
     .Ok(creds)
 }
 
-pub fn resolve_state_dir() -> Result<str, str> needs { std.sys.Env } {
+priv fn resolve_state_dir() -> Result<str, str> needs { std.sys.Env } {
     if std.os.target_os() == 2u8 {
         if std.sys.Env.var("APPDATA") is .Some(appdata) {
             let trimmed = appdata.trim()
@@ -192,7 +192,7 @@ pub fn resolve_state_dir() -> Result<str, str> needs { std.sys.Env } {
     .Err("neither XDG_STATE_HOME nor HOME is set")
 }
 
-pub fn load_credentials_private(file_path: str) -> Result<Credentials, str> needs { NativeFs } {
+priv fn load_credentials_private(file_path: str) -> Result<Credentials, str> needs { NativeFs } {
     let buf: Vec<u8> = Vec.filled(MAX_CREDENTIALS_BYTES, 0u8)
     let rc: i32 = provide { std.mem.Arena } {
         let cpath = (try std.ffi.CStr.from_str(file_path)).ok() ?? return .Err("invalid credentials path")
@@ -226,7 +226,7 @@ priv fn backup_existing_credentials_private(dir_path: str, file_path: str) needs
     }
 }
 
-pub fn save_credentials_private(dir_path: str, file_path: str, creds: Credentials) -> Result<(), str> needs { NativeFs } {
+priv fn save_credentials_private(dir_path: str, file_path: str, creds: Credentials) -> Result<(), str> needs { NativeFs } {
     validate_credentials(creds)?
     backup_existing_credentials_private(dir_path, file_path)
     let body = encode_credentials_json(creds)

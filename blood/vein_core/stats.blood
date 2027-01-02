@@ -20,7 +20,7 @@ priv const SUFFIX_MARKERS: [str; 12] = [
 
 @derive(Copy, Eq)
 priv enum StatQualifier {
-    None
+    Plain
     Local
     Global
     Charm
@@ -42,13 +42,34 @@ pub struct IndexedStatEntry {
     is_alias: bool
 }
 
+/// Sentinel index terminating a flat bucket linked chain in `StatDatabase`.
+pub const STAT_NODE_NONE: u32 = 0xFFFF_FFFFu32
+
+/// Head/tail indices of a singly linked bucket chain inside `StatDatabase`.
+@derive(Copy)
+pub struct StatBucketHead {
+    pub head: u32
+    pub tail: u32
+}
+
+/// One node in a flat `StatDatabase` bucket chain referencing `entries[entry_idx]`.
+@derive(Copy)
+pub struct StatBucketNode {
+    pub entry_idx: u32
+    pub next: u32
+}
+
 pub struct StatDatabase {
-    pub by_template: Map<str, u64>
-    pub by_singular: Map<str, u64>
-    pub template_buckets: Vec<Vec<IndexedStatEntry>>
-    pub singular_buckets: Vec<Vec<IndexedStatEntry>>
+    pub entries: Vec<IndexedStatEntry> = []
+    pub by_template: Map<str, u64> = Map.new()
+    pub by_singular: Map<str, u64> = Map.new()
     pub by_suffix: Map<str, u64> = Map.new()
-    pub suffix_buckets: Vec<Vec<IndexedStatEntry>> = []
+    pub template_heads: Vec<StatBucketHead> = []
+    pub template_nodes: Vec<StatBucketNode> = []
+    pub singular_heads: Vec<StatBucketHead> = []
+    pub singular_nodes: Vec<StatBucketNode> = []
+    pub suffix_heads: Vec<StatBucketHead> = []
+    pub suffix_nodes: Vec<StatBucketNode> = []
     pub lower_better_suffixes: Set<str> = Set.new()
 }
 
@@ -56,21 +77,25 @@ pub fn stats_template_count(db: StatDatabase) -> u64 {
     db.by_template.len()
 }
 
-priv fn push_bucket(
+priv fn push_bucket_idx(
     mut index: Map<str, u64>,
-    mut buckets: Vec<Vec<IndexedStatEntry>>,
-    key: str,
-    move entry: IndexedStatEntry,
+    mut heads: Vec<StatBucketHead>,
+    mut nodes: Vec<StatBucketNode>,
+    key_bytes: [u8],
+    entry_idx: u32,
 ) {
-    match index.get_cloned(key) {
-        .Some(idx) => {
-            buckets[idx].push(entry)
+    let node_idx = nodes.len().to_u32()
+    nodes.push(StatBucketNode { entry_idx, next: STAT_NODE_NONE })
+    match index.lookup_bytes(key_bytes) {
+        .Some(bidx) => {
+            let tail = heads[bidx].tail.to_u64()
+            nodes[tail].next = node_idx
+            heads[bidx].tail = node_idx
         }
         .None => {
-            let idx = buckets.len()
-            let v: Vec<IndexedStatEntry> = [entry]
-            buckets.push(move v)
-            index.insert(key.clone(), idx)
+            let bidx = heads.len()
+            heads.push(StatBucketHead { head: node_idx, tail: node_idx })
+            index.insert(std.text.from_utf8_lossy(key_bytes), bidx)
         }
     }
 }
@@ -87,8 +112,31 @@ priv fn clone_indexed(e: IndexedStatEntry) -> IndexedStatEntry {
     }
 }
 
-priv fn extract_stat_qualifier(text: str) -> (str, StatQualifier) {
-    let trimmed = text.trim()
+priv fn bytes_ends_with(hay: [u8], suf: [u8]) -> bool {
+    let n = hay.len()
+    let m = suf.len()
+    if m > n { return false }
+    let off = n - m
+    for i in 0..m {
+        if hay[off + i] != suf[i] { return false }
+    }
+    true
+}
+
+priv fn trim_end_ascii_ws_bytes(raw: [u8]) -> [u8] {
+    let end = raw.len()
+    while end > 0 && is_ascii_ws(raw[end - 1]) {
+        end -= 1
+    }
+    raw[0..end]
+}
+
+priv fn extract_stat_qualifier_bytes(raw: [u8]) -> ([u8], StatQualifier) {
+    let lo: u64 = 0
+    let hi: u64 = raw.len()
+    while lo < hi && is_ascii_ws(raw[lo]) { lo += 1 }
+    while hi > lo && is_ascii_ws(raw[hi - 1]) { hi -= 1 }
+    let trimmed = raw[lo..hi]
     let suffixes: [str; 10] = [
         " (Local)",
         " (Global)",
@@ -106,19 +154,16 @@ priv fn extract_stat_qualifier(text: str) -> (str, StatQualifier) {
         .Weapons, .Armour, .Jewellery, .Other, .Other,
     ]
     for i in 0..suffixes.len() {
-        if str_strip_suffix(trimmed, suffixes[i]) is .Some(prefix) {
-            return (str_trim_end_ws(prefix), quals[i])
+        let sb: [u8] = suffixes[i]
+        if bytes_ends_with(trimmed, sb) {
+            let prefix = trim_end_ascii_ws_bytes(trimmed[0..(trimmed.len() - sb.len())])
+            return (prefix, quals[i])
         }
     }
-    (trimmed, .None)
+    (trimmed, .Plain)
 }
 
-pub fn normalize_template(text: str) -> str {
-    ascii_lower_str(normalize_template_body(text))
-}
-
-priv fn is_singular_word(s: str) -> bool {
-    let raw: [u8] = s
+priv fn is_singular_word_bytes(raw: [u8]) -> bool {
     for i in 0..raw.len() {
         let b = raw[i]
         if !is_ascii_alnum(b) && b != '-' {
@@ -129,8 +174,7 @@ priv fn is_singular_word(s: str) -> bool {
     }
 }
 
-priv fn trim_end_punct(s: str) -> (str, str) {
-    let raw: [u8] = s
+priv fn trim_end_punct_idx(raw: [u8]) -> u64 {
     let end = raw.len()
     while end > 0 {
         let c = raw[end - 1]
@@ -140,49 +184,69 @@ priv fn trim_end_punct(s: str) -> (str, str) {
             break
         }
     }
-    (str_slice_owned(s, 0, end), str_slice_owned(s, end, raw.len()))
+    end
 }
 
-pub fn singularize_template(normalized: str) -> str {
-    let toks = split_ws_tokens(normalized)
-    let out: Vec<str> = Vec.with_capacity(toks.len())
-    for i in 0..toks.len() {
-        let tok = toks[i]
-        let (trimmed, suffix) = trim_end_punct(tok)
-        if !is_singular_word(trimmed) {
-            out.push(tok.clone())
-            continue
-        }
-        let n = trimmed.len()
-        let base = if n >= 5 && trimmed.ends_with("ies") {
-            let stem = str_slice_owned(trimmed, 0, n - 3)
-            "${stem}y"
-        } else if n >= 5
-            && (trimmed.ends_with("ches")
-                || trimmed.ends_with("shes")
-                || trimmed.ends_with("xes")
-                || trimmed.ends_with("zes"))
-        {
-            str_slice_owned(trimmed, 0, n - 2)
-        } else if n >= 4
-            && trimmed.ends_with("s")
-            && !trimmed.ends_with("ss")
-            && !trimmed.ends_with("us")
-            && !trimmed.ends_with("is")
-            && !trimmed.ends_with("os")
-        {
-            str_slice_owned(trimmed, 0, n - 1)
-        } else {
-            out.push(tok.clone())
-            continue
-        }
-        if suffix == "" {
-            out.push(base)
-        } else {
-            out.push("$base$suffix")
+priv fn push_singular_token(tok: [u8], mut out: std.bytes.Bytes) -> bool {
+    let stem_hi = trim_end_punct_idx(tok)
+    let stem = tok[0..stem_hi]
+    if !is_singular_word_bytes(stem) {
+        out.push_bytes(tok)
+        return false
+    }
+    let n = stem.len()
+    let changed = false
+    if n >= 5 && bytes_ends_with(stem, "ies") {
+        out.push_bytes(stem[0..(n - 3)])
+        out.push_byte('y')
+        changed = true
+    } else if n >= 5
+        && (bytes_ends_with(stem, "ches")
+            || bytes_ends_with(stem, "shes")
+            || bytes_ends_with(stem, "xes")
+            || bytes_ends_with(stem, "zes"))
+    {
+        out.push_bytes(stem[0..(n - 2)])
+        changed = true
+    } else if n >= 4
+        && stem[n - 1] == 's'
+        && !bytes_ends_with(stem, "ss")
+        && !bytes_ends_with(stem, "us")
+        && !bytes_ends_with(stem, "is")
+        && !bytes_ends_with(stem, "os")
+    {
+        out.push_bytes(stem[0..(n - 1)])
+        changed = true
+    } else {
+        out.push_bytes(tok)
+        return false
+    }
+    if stem_hi < tok.len() {
+        out.push_bytes(tok[stem_hi..tok.len()])
+    }
+    changed
+}
+
+/// Zero-alloc single-pass template singularizer writing into a reused `Bytes` buffer.
+/// Returns `true` when at least one token was modified.
+pub fn singularize_template_into(norm: [u8], mut out: std.bytes.Bytes) -> bool {
+    out.clear()
+    let any_changed = false
+    let first = true
+    let i: u64 = 0
+    while i < norm.len() {
+        while i < norm.len() && is_ascii_ws(norm[i]) { i += 1 }
+        let start = i
+        while i < norm.len() && !is_ascii_ws(norm[i]) { i += 1 }
+        if i > start {
+            if !first { out.push_byte(' ') }
+            first = false
+            if push_singular_token(norm[start..i], mut out) {
+                any_changed = true
+            }
         }
     }
-    std.text.join(out, " ")
+    any_changed
 }
 
 priv struct AliasRaw {
@@ -218,47 +282,148 @@ priv fn parse_stat_alias_obj(el: std.json.Cursor) -> AliasRaw {
 }
 
 priv struct StatDbBuilder {
-    pub by_template: Map<str, u64> = Map.new()
-    pub by_singular: Map<str, u64> = Map.new()
-    pub by_suffix: Map<str, u64> = Map.new()
-    pub template_buckets: Vec<Vec<IndexedStatEntry>> = []
-    pub singular_buckets: Vec<Vec<IndexedStatEntry>> = []
-    pub suffix_buckets: Vec<Vec<IndexedStatEntry>> = []
+    pub entries: Vec<IndexedStatEntry>
+    pub by_template: Map<str, u64>
+    pub by_singular: Map<str, u64>
+    pub by_suffix: Map<str, u64>
+    pub template_heads: Vec<StatBucketHead>
+    pub template_nodes: Vec<StatBucketNode>
+    pub singular_heads: Vec<StatBucketHead>
+    pub singular_nodes: Vec<StatBucketNode>
+    pub suffix_heads: Vec<StatBucketHead>
+    pub suffix_nodes: Vec<StatBucketNode>
 }
 
-priv fn index_one_alias(mut b: StatDbBuilder, raw: view AliasRaw) {
-    let alias_key = normalize_template(raw.m_text)
-    if alias_key == "" { return }
-    let alias_singular = singularize_template(alias_key)
+priv fn new_stat_db_builder() -> StatDbBuilder {
+    StatDbBuilder {
+        entries: Vec.with_capacity(16384)
+        by_template: Map.with_capacity(16384)
+        by_singular: Map.with_capacity(16384)
+        by_suffix: Map.with_capacity(8192)
+        template_heads: Vec.with_capacity(16384)
+        template_nodes: Vec.with_capacity(32768)
+        singular_heads: Vec.with_capacity(16384)
+        singular_nodes: Vec.with_capacity(32768)
+        suffix_heads: Vec.with_capacity(8192)
+        suffix_nodes: Vec.with_capacity(16384)
+    }
+}
+
+priv fn index_entry_norm_pair(
+    mut b: StatDbBuilder,
+    raw_text: [u8],
+    eidx: u32,
+    mut scratch_norm: std.bytes.Bytes,
+    mut scratch_sing: std.bytes.Bytes,
+) {
+    normalize_template_into(raw_text, mut scratch_norm)
+    let norm_view = scratch_norm.view_of()
+    let sing_changed = singularize_template_into(norm_view, mut scratch_sing)
+    let sing_view = if sing_changed { scratch_sing.view_of() } else { norm_view }
+    push_bucket_idx(mut b.by_template, mut b.template_heads, mut b.template_nodes, norm_view, eidx)
+    push_bucket_idx(mut b.by_singular, mut b.singular_heads, mut b.singular_nodes, sing_view, eidx)
+}
+
+priv fn index_one_alias(
+    mut b: StatDbBuilder,
+    raw: view AliasRaw,
+    mut scratch_norm: std.bytes.Bytes,
+    mut scratch_sing: std.bytes.Bytes,
+) {
+    let m_bytes: [u8] = raw.m_text
+    normalize_template_into(m_bytes, mut scratch_norm)
+    let norm_view = scratch_norm.view_of()
+    if norm_view.len() == 0 { return }
+    let sing_changed = singularize_template_into(norm_view, mut scratch_sing)
+    let sing_view = if sing_changed { scratch_sing.view_of() } else { norm_view }
     for si in 0..raw.suffixes.len() {
-        let .Some(bidx) = b.by_suffix.get_cloned(raw.suffixes[si]) else { continue }
-        let targets = b.suffix_buckets[bidx]
-        for ti in 0..targets.len() {
-            let cloned = clone_indexed(targets[ti])
+        let suf_bytes: [u8] = raw.suffixes[si]
+        let .Some(bidx) = b.by_suffix.lookup_bytes(suf_bytes) else { continue }
+        let cur = b.suffix_heads[bidx].head
+        while cur != STAT_NODE_NONE {
+            let node = b.suffix_nodes[cur.to_u64()]
+            let cloned = clone_indexed(b.entries[node.entry_idx.to_u64()])
             cloned.fixed_value = raw.fixed_v
             cloned.negate = raw.negate
             cloned.is_alias = true
-            let cloned2 = clone_indexed(cloned)
-            push_bucket(mut b.by_template, mut b.template_buckets, alias_key, move cloned)
-            push_bucket(mut b.by_singular, mut b.singular_buckets, alias_singular, move cloned2)
+            let eidx = b.entries.len().to_u32()
+            b.entries.push(move cloned)
+            push_bucket_idx(mut b.by_template, mut b.template_heads, mut b.template_nodes, norm_view, eidx)
+            push_bucket_idx(mut b.by_singular, mut b.singular_heads, mut b.singular_nodes, sing_view, eidx)
+            cur = node.next
         }
     }
 }
 
-priv fn index_stat_aliases(mut b: StatDbBuilder, aliases_json: [u8]) {
+priv fn index_stat_aliases(
+    mut b: StatDbBuilder,
+    aliases_json: [u8],
+    mut scratch_norm: std.bytes.Bytes,
+    mut scratch_sing: std.bytes.Bytes,
+) {
     if aliases_json.len() == 0 { return }
     let root = std.json.Cursor.new(aliases_json)
     if !((try root.kind()) is .Ok(.Array)) { return }
     let it = root
     while (try it.next_elem()) is .Ok(.Some(el)) {
         let raw = parse_stat_alias_obj(el)
-        index_one_alias(mut b, raw)
+        index_one_alias(mut b, raw, mut scratch_norm, mut scratch_sing)
     }
 }
 
-priv fn parse_stat_group_entries(cur: std.json.Cursor) -> Vec<(str, str, str)> {
-    let raw_entries: Vec<(str, str, str)> = []
-    let eit = cur
+priv fn find_dot_index(bytes: [u8]) -> Option<u64> {
+    for i in 0..bytes.len() {
+        if bytes[i] == '.' { return .Some(i) }
+    }
+    .None
+}
+
+priv struct RawStatEntry {
+    pub grp_id: str
+    pub eid: str
+    pub etext: str
+    pub etype: str
+}
+
+priv fn index_stat_group_entry(
+    mut b: StatDbBuilder,
+    move raw: RawStatEntry,
+    mut scratch_norm: std.bytes.Bytes,
+    mut scratch_sing: std.bytes.Bytes,
+) {
+    let kind = if raw.grp_id == "" { raw.etype } else { raw.grp_id.clone() }
+    let eidx = b.entries.len().to_u32()
+    b.entries.push(IndexedStatEntry {
+        id: raw.eid
+        text: raw.etext
+        kind
+        qualifier: .Plain
+        fixed_value: .None
+        negate: false
+        is_alias: false
+    })
+    let (stripped_base, qualifier) = extract_stat_qualifier_bytes(b.entries[eidx.to_u64()].text)
+    b.entries[eidx.to_u64()].qualifier = qualifier
+    if raw.grp_id != "pseudo" {
+        let eid_bytes: [u8] = b.entries[eidx.to_u64()].id
+        if find_dot_index(eid_bytes) is .Some(dot) {
+            push_bucket_idx(mut b.by_suffix, mut b.suffix_heads, mut b.suffix_nodes, eid_bytes[(dot + 1)..eid_bytes.len()], eidx)
+        }
+    }
+    index_entry_norm_pair(mut b, b.entries[eidx.to_u64()].text, eidx, mut scratch_norm, mut scratch_sing)
+    if qualifier != .Plain {
+        index_entry_norm_pair(mut b, stripped_base, eidx, mut scratch_norm, mut scratch_sing)
+    }
+}
+
+priv fn stream_stat_group_entries(
+    mut b: StatDbBuilder,
+    grp_id: str,
+    entries_cur: std.json.Cursor,
+    mut scratch_norm: std.bytes.Bytes,
+    mut scratch_sing: std.bytes.Bytes,
+) {
+    let eit = entries_cur
     while (try eit.next_elem()) is .Ok(.Some(ent)) {
         let eid = ""
         let etext = ""
@@ -269,39 +434,8 @@ priv fn parse_stat_group_entries(cur: std.json.Cursor) -> Vec<(str, str, str)> {
             else if ef.key_eq("text") { etext = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
             else if ef.key_eq("type") { etype = match (try ef.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
         }
-        raw_entries.push((eid, etext, etype))
-    }
-    raw_entries
-}
-
-priv struct StatGroupEntry {
-    pub grp_id: str
-    pub eid: str
-    pub etext: str
-    pub etype: str
-}
-
-priv fn index_stat_group_entry(mut b: StatDbBuilder, entry: StatGroupEntry) {
-    let kind = if entry.grp_id == "" { entry.etype.clone() } else { entry.grp_id.clone() }
-    let (stripped_base, qualifier) = extract_stat_qualifier(entry.etext)
-    let key = normalize_template(entry.etext)
-    let singular_key = singularize_template(key)
-    let indexed = IndexedStatEntry { id: entry.eid.clone(), text: entry.etext.clone(), kind, qualifier, fixed_value: .None, negate: false, is_alias: false }
-    if entry.grp_id != "pseudo" {
-        if str_split_once(entry.eid, ".") is .Some((_, suf)) {
-            push_bucket(mut b.by_suffix, mut b.suffix_buckets, suf, clone_indexed(indexed))
-        }
-    }
-    if qualifier != .None {
-        let base_key = normalize_template(stripped_base)
-        let base_singular = singularize_template(base_key)
-        push_bucket(mut b.by_template, mut b.template_buckets, key, clone_indexed(indexed))
-        push_bucket(mut b.by_singular, mut b.singular_buckets, singular_key, clone_indexed(indexed))
-        push_bucket(mut b.by_template, mut b.template_buckets, base_key, clone_indexed(indexed))
-        push_bucket(mut b.by_singular, mut b.singular_buckets, base_singular, move indexed)
-    } else {
-        push_bucket(mut b.by_template, mut b.template_buckets, key, clone_indexed(indexed))
-        push_bucket(mut b.by_singular, mut b.singular_buckets, singular_key, move indexed)
+        let raw = RawStatEntry { grp_id: grp_id.clone(), eid, etext, etype }
+        index_stat_group_entry(mut b, move raw, mut scratch_norm, mut scratch_sing)
     }
 }
 
@@ -310,30 +444,44 @@ pub fn load_stat_database(stats_json: [u8], aliases_json: [u8]) -> Option<StatDa
     if !((try root.kind()) is .Ok(.Object)) { return .None }
     let .Ok(result_cur) = (try root.field("result")) else { return .None }
     if !((try result_cur.kind()) is .Ok(.Array)) { return .None }
-    let b = StatDbBuilder {}
+    let b = new_stat_db_builder()
+    let scratch_norm = std.bytes.Bytes.with_capacity(256)
+    let scratch_sing = std.bytes.Bytes.with_capacity(256)
     let git = result_cur
     while (try git.next_elem()) is .Ok(.Some(grp)) {
         let grp_id = ""
-        let raw_entries: Vec<(str, str, str)> = []
+        let has_id = false
+        let deferred_entries: Option<std.json.Cursor> = .None
         let gfit = grp
         while (try gfit.next_field()) is .Ok(.Some(gf)) {
-            if gf.key_eq("id") { grp_id = match (try gf.value.as_str()) { .Ok(s) => s, .Err(_) => "" } }
-            else if gf.key_eq("entries") { raw_entries = parse_stat_group_entries(gf.value) }
+            if gf.key_eq("id") {
+                grp_id = match (try gf.value.as_str()) { .Ok(s) => s, .Err(_) => "" }
+                has_id = true
+            } else if gf.key_eq("entries") {
+                if has_id {
+                    stream_stat_group_entries(mut b, grp_id, gf.value, mut scratch_norm, mut scratch_sing)
+                } else {
+                    deferred_entries = .Some(gf.value)
+                }
+            }
         }
-        for ri in 0..raw_entries.len() {
-            let (eid, etext, etype) = raw_entries[ri]
-            index_stat_group_entry(mut b, StatGroupEntry { grp_id: grp_id.clone(), eid: eid.clone(), etext: etext.clone(), etype: etype.clone() })
+        if deferred_entries is .Some(ent_cur) {
+            stream_stat_group_entries(mut b, grp_id, ent_cur, mut scratch_norm, mut scratch_sing)
         }
     }
 
-    index_stat_aliases(mut b, aliases_json)
+    index_stat_aliases(mut b, aliases_json, mut scratch_norm, mut scratch_sing)
     .Some(StatDatabase {
+        entries: b.entries
         by_template: b.by_template
         by_singular: b.by_singular
-        template_buckets: b.template_buckets
-        singular_buckets: b.singular_buckets
         by_suffix: b.by_suffix
-        suffix_buckets: b.suffix_buckets
+        template_heads: b.template_heads
+        template_nodes: b.template_nodes
+        singular_heads: b.singular_heads
+        singular_nodes: b.singular_nodes
+        suffix_heads: b.suffix_heads
+        suffix_nodes: b.suffix_nodes
         lower_better_suffixes: Set.new()
     })
 }

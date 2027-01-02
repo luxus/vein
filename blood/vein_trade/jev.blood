@@ -1,10 +1,10 @@
 namespace vein_trade
 
-pub const DEFAULT_JEV_ENDPOINT_URL: str = "https://api.typesafe.ai/v1/systemone"
+pub const JEV_ENDPOINT_URL: str = "https://api.typesafe.ai/v1/systemone"
 pub const OPENCODE_CONSOLE_JEV_URL: str = "https://opencode.ai/inference/systemone/v1/systemone"
 pub const OPENCODE_GO_JEV_URL: str = "https://opencode.ai/inference/go/systemone/v1/systemone"
 pub const OPENCODE_ZEN_JEV_URL: str = "https://opencode.ai/zen/v1/systemone"
-pub const DEFAULT_JEV_MODEL: str = "jev-latest"
+pub const JEV_MODEL: str = "jev-latest"
 pub const OPENCODE_DEFAULT_JEV_MODEL: str = "jev-1.16"
 priv const MAX_JEV_BYTES: u64 = 131_072
 priv const MAX_JEV_MODS: u64 = 8
@@ -37,7 +37,7 @@ priv fn is_opencode_go_jev_alias(lower: str) -> bool {
 pub fn resolve_jev_endpoint_url(raw: str) -> str {
     let trimmed = trim_trailing_slash(raw.trim())
     if trimmed.is_empty() {
-        return DEFAULT_JEV_ENDPOINT_URL
+        return JEV_ENDPOINT_URL
     }
     let lower = std.text.ascii_lower_str(trimmed)
     if is_opencode_console_jev_alias(lower) {
@@ -289,7 +289,7 @@ priv fn push_archetype_and_craft_questions(mut out: std.bytes.Bytes) {
 
 /// Encodes a TypeSafe AI System One (`POST /v1/systemone`) request body matching OpenAPI 3.1.0.
 pub fn encode_jev_triage_request(model: str, input: JevTriageInput) -> str {
-    let eff_model = if model.trim().is_empty() { DEFAULT_JEV_MODEL } else { model.trim() }
+    let eff_model = if model.trim().is_empty() { JEV_MODEL } else { model.trim() }
     let state = format_jev_item_state(input)
     let out = std.bytes.Bytes.with_capacity(8192)
     out.push_byte('{')
@@ -591,7 +591,7 @@ pub fn JevClient.triage(
         headers: [
             ("Authorization", "Bearer $key"),
             ("Accept", "application/json"),
-            ("User-Agent", DEFAULT_USER_AGENT),
+            ("User-Agent", VEIN_USER_AGENT),
         ]
         body: req_body
         has_body: true

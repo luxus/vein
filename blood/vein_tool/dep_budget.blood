@@ -64,7 +64,7 @@ priv fn is_forbidden_package(name: str) -> bool {
 
 /// Validates a Blood `package.lock` file: non-empty dependency list, no forbidden
 /// WebView/Electron/OpenSSL packages, and only trusted `anomalyco/blood.git` sources.
-pub fn check_blood_lock_text(text: str) -> Result<Vec<str>, str> {
+priv fn check_blood_lock_text(text: str) -> Result<Vec<str>, str> {
     let lines = text.lines()
     let seen_deps: u64 = 0
     let problems: Vec<str> = []
@@ -92,13 +92,13 @@ pub fn check_blood_lock_text(text: str) -> Result<Vec<str>, str> {
     .Ok(move problems)
 }
 
-pub fn run_dep_budget_file(path: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+priv fn run_dep_budget_file(path: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
     let text_opt: Option<str> = try std.sys.Fs.read_text(path)
     let .Some(text) = text_opt else { return .Err("dep-budget check: failed to read lockfile: $path") }
     check_blood_lock_text(text)
 }
 
-pub fn run_dep_budget_repo(repo_root: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+priv fn run_dep_budget_repo(repo_root: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
     let lock_path = std.path.join(repo_root, "blood/package.lock")
     run_dep_budget_file(lock_path)
 }

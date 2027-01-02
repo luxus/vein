@@ -32,7 +32,7 @@ priv fn raw_authority_has_userinfo(raw: str) -> bool {
     false
 }
 
-pub fn validate_url_blood(
+priv fn validate_url_blood(
     raw: str,
     allowed_hosts: Vec<str>,
     allow_loopback_http: bool,

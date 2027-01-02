@@ -183,13 +183,77 @@ pub fn normalize_template_i18n(text: str) -> str {
     utf8_lower_basic(normalize_template_body(normalize_nbsp(text)))
 }
 
-/// Trims, strips leading sign, normalizes `+#`/`-#` and whitespace.
+pub fn trim_ascii_ws_range(src: [u8]) -> (u64, u64) {
+    let lo: u64 = 0
+    let hi: u64 = src.len()
+    while lo < hi && is_ascii_ws(src[lo]) {
+        lo += 1
+    }
+    while hi > lo && is_ascii_ws(src[hi - 1]) {
+        hi -= 1
+    }
+    (lo, hi)
+}
+
+priv fn pop_sign_before_hash(mut out: std.bytes.Bytes) {
+    let n = out.len()
+    if n == 0 { return }
+    let last = out.view_of()[n - 1]
+    if last == '+' {
+        out.truncate(n - 1)
+        let n2 = out.len()
+        if n2 > 0 && out.view_of()[n2 - 1] == '-' {
+            out.truncate(n2 - 1)
+        }
+    } else if last == '-' {
+        out.truncate(n - 1)
+    }
+}
+
+priv fn normalize_template_bytes_into(src: [u8], lower_ascii: bool, mut out: std.bytes.Bytes) {
+    out.clear()
+    let (lo, hi) = trim_ascii_ws_range(src)
+    if lo < hi && (src[lo] == '+' || src[lo] == '-') {
+        lo += 1
+    }
+    let pending_space = false
+    let i = lo
+    while i < hi {
+        let ch = src[i]
+        if is_ascii_ws(ch) {
+            if out.len() > 0 {
+                pending_space = true
+            }
+            i += 1
+            continue
+        }
+        if pending_space {
+            out.push_byte(' ')
+            pending_space = false
+        }
+        if ch == '#' {
+            pop_sign_before_hash(mut out)
+            out.push_byte('#')
+        } else if lower_ascii && ch >= 'A' && ch <= 'Z' {
+            out.push_byte(ch + 32)
+        } else {
+            out.push_byte(ch)
+        }
+        i += 1
+    }
+}
+
+/// Single-pass zero-alloc ASCII template normalizer writing into a reused `Bytes` buffer.
+pub fn normalize_template_into(src: [u8], mut out: std.bytes.Bytes) {
+    normalize_template_bytes_into(src, true, mut out)
+}
+
+/// Trims, strips leading sign, normalizes `+#`/`-#` and whitespace in one pass.
 priv fn normalize_template_body(text: str) -> str {
-    let trimmed = text.trim()
-    let stripped = str_strip_prefix(trimmed, "+") ?? (str_strip_prefix(trimmed, "-") ?? trimmed)
-    let r1 = str_replace_all(stripped, "+#", "#")
-    let r2 = str_replace_all(r1, "-#", "#")
-    std.text.join(split_ws_tokens(r2), " ")
+    let raw: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    normalize_template_bytes_into(raw, false, mut out)
+    out.into_str_lossy()
 }
 
 priv fn detect_lang_header_line(l: str) -> Option<GameLang> {

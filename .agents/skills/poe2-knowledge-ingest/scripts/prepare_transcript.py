@@ -383,6 +383,99 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+VALID_POOL_SOURCES = ("natural", "essence", "socketable", "local_trade2")
+MOD_POOL_SIDES = ("prefixes", "suffixes", "desecrated_prefixes", "desecrated_suffixes")
+
+
+def load_mod_pool_classes(mod_pools_path: pathlib.Path) -> dict[str, Any]:
+    if not mod_pools_path.is_file():
+        return {}
+    data = json.loads(mod_pools_path.read_text(encoding="utf-8"))
+    classes = data.get("classes", {})
+    return classes if isinstance(classes, dict) else {}
+
+
+def lookup_craft_tools(craft_tools_path: pathlib.Path, q: str, limit: int) -> list[dict[str, str]]:
+    matches: list[dict[str, str]] = []
+    if not craft_tools_path.is_file():
+        return matches
+    data = json.loads(craft_tools_path.read_text(encoding="utf-8"))
+    for tool in data.get("tools", []):
+        name = str(tool.get("name", ""))
+        desc = str(tool.get("description", ""))
+        if q in name.lower() or q in desc.lower():
+            matches.append(
+                {
+                    "name": name,
+                    "category": str(tool.get("category", "")),
+                    "desc_sha256": str(tool.get("desc_sha256", "")),
+                    "description": desc,
+                }
+            )
+            if len(matches) >= limit:
+                break
+    return matches
+
+
+def group_t1_min_ilvl(tiers: list[dict[str, Any]]) -> int:
+    if not tiers:
+        return 0
+    t1_levels = [int(t.get("min_ilvl", 0)) for t in tiers if t.get("tier") == 1]
+    if t1_levels:
+        return min(t1_levels)
+    return int(tiers[0].get("min_ilvl", 0))
+
+
+def lookup_pool_mods(
+    mod_pools_path: pathlib.Path,
+    q: str,
+    item_class: str,
+    limit: int,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    classes = load_mod_pool_classes(mod_pools_path)
+    if not classes:
+        return [], []
+    want_cls = item_class.strip().lower()
+    if want_cls:
+        selected = [(cn, cp) for cn, cp in classes.items() if cn.lower() == want_cls]
+        if not selected:
+            return [], sorted(classes.keys())
+    else:
+        selected = list(classes.items())
+
+    matches: list[dict[str, Any]] = []
+    for cname, cp in selected:
+        if not isinstance(cp, dict):
+            continue
+        for side in MOD_POOL_SIDES:
+            for grp in cp.get(side, []):
+                gname = str(grp.get("group", ""))
+                text = str(grp.get("text", ""))
+                stat_ids = [str(s) for s in grp.get("stat_ids", [])]
+                tags = [str(t) for t in grp.get("tags", [])]
+                hit = (
+                    q in text.lower()
+                    or q in gname.lower()
+                    or any(q in s.lower() for s in stat_ids)
+                    or any(q in t.lower() for t in tags)
+                )
+                if hit:
+                    matches.append(
+                        {
+                            "item_class": cname,
+                            "side": side,
+                            "group": gname,
+                            "stat_ids": stat_ids,
+                            "t1_min_ilvl": group_t1_min_ilvl(grp.get("tiers", [])),
+                            "text": text,
+                            "tags": tags,
+                        }
+                    )
+                    if len(matches) >= limit:
+                        return matches, []
+    return matches, []
+
+
 def cmd_lookup(args: argparse.Namespace) -> int:
     q = args.query.strip().lower()
     if not q:
@@ -410,6 +503,11 @@ def cmd_lookup(args: argparse.Namespace) -> int:
                     if len(items_matches) >= args.limit:
                         break
 
+    craft_tools_matches = lookup_craft_tools(pathlib.Path(args.craft_tools), q, args.limit)
+    pool_mods_matches, valid_classes = lookup_pool_mods(
+        pathlib.Path(args.mod_pools), q, args.item_class, args.limit
+    )
+
     stat_matches: list[dict[str, str]] = []
     stats_path = pathlib.Path(args.stats)
     if stats_path.is_file():
@@ -426,8 +524,166 @@ def cmd_lookup(args: argparse.Namespace) -> int:
             if len(stat_matches) >= args.limit:
                 break
 
-    print(json.dumps({"query": args.query, "items": items_matches, "stats": stat_matches}, indent=2, ensure_ascii=False))
+    payload: dict[str, Any] = {
+        "query": args.query,
+        "item_class": args.item_class,
+        "items": items_matches,
+        "craft_tools": craft_tools_matches,
+        "pool_mods": pool_mods_matches,
+        "stats": stat_matches,
+    }
+    if valid_classes:
+        payload["unknown_item_class"] = {
+            "given": args.item_class,
+            "valid_classes": valid_classes,
+        }
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
+
+
+def parse_craft_intel_gated_ids(craft_intel_path: pathlib.Path) -> set[str]:
+    if not craft_intel_path.is_file():
+        return set()
+    src = craft_intel_path.read_text(encoding="utf-8", errors="replace")
+    idx = src.find("fn anti_pattern_matches(")
+    if idx == -1:
+        return set()
+    end = src.find("\npriv fn ", idx + 1)
+    block = src[idx:end] if end != -1 else src[idx:]
+    return set(re.findall(r'"([a-z0-9_]+)"\s*=>', block))
+
+
+def audit_tool_hashes(
+    ck: dict[str, Any],
+    craft_tools_path: pathlib.Path,
+    errors: list[str],
+) -> dict[str, str]:
+    patch: dict[str, str] = {}
+    if not craft_tools_path.is_file():
+        return patch
+    ct_data = json.loads(craft_tools_path.read_text(encoding="utf-8"))
+    tool_hashes = {
+        str(t.get("name", "")): str(t.get("desc_sha256", ""))
+        for t in ct_data.get("tools", [])
+        if t.get("name") and t.get("desc_sha256")
+    }
+    verified = ck.get("verified_tool_hashes", {})
+    if not isinstance(verified, dict):
+        verified = {}
+    for name, expected in verified.items():
+        actual = tool_hashes.get(name)
+        if actual is None:
+            errors.append(f"tooltip drift: `{name}` in verified_tool_hashes is missing from craft_tools.json")
+        elif actual != expected:
+            errors.append(f"tooltip drift: `{name}` desc_sha256 changed ({expected} -> {actual})")
+    referenced: set[str] = set()
+    for section in ("mechanics", "anti_patterns"):
+        for item in ck.get(section, []):
+            for cur in item.get("currencies", []):
+                if isinstance(cur, str) and cur.strip():
+                    referenced.add(cur.strip())
+    for cur in sorted(referenced):
+        if cur in tool_hashes and cur not in verified:
+            errors.append(f"tooltip drift: `{cur}` is referenced in crafting_knowledge.json but missing from verified_tool_hashes")
+            patch[cur] = tool_hashes[cur]
+    return patch
+
+
+def audit_classes_and_pools(
+    ck: dict[str, Any],
+    mod_pools_path: pathlib.Path,
+    errors: list[str],
+) -> None:
+    classes = load_mod_pool_classes(mod_pools_path)
+    if not classes:
+        return
+    class_stats: dict[str, set[str]] = {}
+    for cname, cp in classes.items():
+        s: set[str] = set()
+        if isinstance(cp, dict):
+            for side in MOD_POOL_SIDES:
+                for grp in cp.get(side, []):
+                    for sid in grp.get("stat_ids", []):
+                        s.add(str(sid))
+        class_stats[cname.lower()] = s
+
+    for i, r in enumerate(ck.get("recipes", [])):
+        ic = str(r.get("item_class", "")).strip()
+        if not ic or ic.lower() not in class_stats:
+            errors.append(f"recipes[{i}].item_class: unknown class `{ic}` (not in mod_pools.json)")
+
+    for i, ap in enumerate(ck.get("anti_patterns", [])):
+        ic = str(ap.get("item_class", "")).strip()
+        if ic and ic.lower() not in class_stats:
+            errors.append(f"anti_patterns[{i}].item_class: unknown class `{ic}` (not in mod_pools.json)")
+
+    for i, pm in enumerate(ck.get("popular_mods", [])):
+        ic = str(pm.get("item_class", "")).strip()
+        sid = str(pm.get("stat_id", "")).strip()
+        ps = str(pm.get("pool_source", "")).strip()
+        if ic.lower() not in class_stats:
+            errors.append(f"popular_mods[{i}].item_class: unknown class `{ic}` (not in mod_pools.json)")
+            continue
+        if ps and ps not in VALID_POOL_SOURCES:
+            errors.append(f"popular_mods[{i}].pool_source: invalid value `{ps}` (expected one of {VALID_POOL_SOURCES})")
+            continue
+        if ps in ("", "natural") and sid not in class_stats[ic.lower()]:
+            errors.append(
+                f"popular_mods[{i}]: stat_id `{sid}` is not in mod_pools.json for class `{ic}` "
+                f"(use `lookup --item-class {ic}` or declare explicit `pool_source`: essence|socketable|local_trade2)"
+            )
+
+
+def audit_global_anti_patterns(
+    ck: dict[str, Any],
+    craft_intel_path: pathlib.Path,
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    gated_ids = parse_craft_intel_gated_ids(craft_intel_path)
+    if not gated_ids:
+        warnings.append(f"could not inspect anti_pattern_matches in {craft_intel_path}")
+        return
+    for i, ap in enumerate(ck.get("anti_patterns", [])):
+        apid = str(ap.get("id", "")).strip()
+        ic = str(ap.get("item_class", "")).strip()
+        bases = ap.get("base_types", [])
+        if ic == "" and not bases and apid not in gated_ids:
+            errors.append(
+                f"anti_patterns[{i}] (`{apid}`): unguarded global anti-pattern — "
+                "craft_intel.blood defaults unknown IDs to `_ => true`, which would display on every item popup"
+            )
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    ck_path = pathlib.Path(args.knowledge)
+    if not ck_path.is_file():
+        print(json.dumps({"ok": False, "errors": [f"crafting knowledge file not found: {ck_path}"]}, indent=2))
+        return 1
+    ck = json.loads(ck_path.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    warnings: list[str] = []
+    missing_patch = audit_tool_hashes(ck, pathlib.Path(args.craft_tools), errors)
+    audit_classes_and_pools(ck, pathlib.Path(args.mod_pools), errors)
+    audit_global_anti_patterns(ck, pathlib.Path(args.craft_intel), errors, warnings)
+    report = {
+        "ok": len(errors) == 0,
+        "counts": {
+            "sources": len(ck.get("sources", [])),
+            "recipes": len(ck.get("recipes", [])),
+            "popular_mods": len(ck.get("popular_mods", [])),
+            "special_bases": len(ck.get("special_bases", [])),
+            "anti_patterns": len(ck.get("anti_patterns", [])),
+            "mechanics": len(ck.get("mechanics", [])),
+            "verified_tool_hashes": len(ck.get("verified_tool_hashes", {})),
+            "unresolved": len(ck.get("unresolved", [])),
+        },
+        "errors": errors,
+        "warnings": warnings,
+        "missing_tool_hashes_patch": missing_patch,
+    }
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 1 if args.strict and errors else 0
 
 
 def main() -> int:
@@ -446,12 +702,23 @@ def main() -> int:
     )
     p_prep.set_defaults(func=cmd_prepare)
 
-    p_lk = sub.add_parser("lookup", help="Look up canonical item names and trade2 stat IDs.")
+    p_lk = sub.add_parser("lookup", help="Look up canonical item names, craft tools, mod pools, and trade2 stat IDs.")
     p_lk.add_argument("query", help="Case-insensitive substring query")
+    p_lk.add_argument("--item-class", default="", help="Optional mod_pools.json class filter (e.g. Wand, Dagger, Boots)")
     p_lk.add_argument("--items", default="blood/vein_app/data/items.ndjson")
     p_lk.add_argument("--stats", default="blood/vein_app/data/trade2_stats.json")
+    p_lk.add_argument("--mod-pools", default="blood/vein_app/data/mod_pools.json")
+    p_lk.add_argument("--craft-tools", default="blood/vein_app/data/craft_tools.json")
     p_lk.add_argument("--limit", type=int, default=25)
     p_lk.set_defaults(func=cmd_lookup)
+
+    p_aud = sub.add_parser("audit", help="Audit crafting_knowledge.json against mod_pools, craft_tools, and craft_intel gating.")
+    p_aud.add_argument("--knowledge", default="blood/vein_app/data/crafting_knowledge.json")
+    p_aud.add_argument("--mod-pools", default="blood/vein_app/data/mod_pools.json")
+    p_aud.add_argument("--craft-tools", default="blood/vein_app/data/craft_tools.json")
+    p_aud.add_argument("--craft-intel", default="blood/vein_overlay/craft_intel.blood")
+    p_aud.add_argument("--strict", action="store_true", help="Exit with status 1 if any error is found")
+    p_aud.set_defaults(func=cmd_audit)
 
     args = parser.parse_args()
     return args.func(args)

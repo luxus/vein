@@ -1,17 +1,17 @@
 namespace vein_trade
 
-pub const DEFAULT_POE_NINJA_BASE_URL: str = "https://poe.ninja"
-pub const DEFAULT_POE2SCOUT_ECONOMY_BASE_URL: str = "https://api.poe2scout.com"
+priv const DEFAULT_POE_NINJA_BASE_URL: str = "https://poe.ninja"
+priv const DEFAULT_POE2SCOUT_ECONOMY_BASE_URL: str = "https://api.poe2scout.com"
 priv const MAX_ECONOMY_BYTES: u64 = 4 * 1024 * 1024
 priv const MAX_ECONOMY_CACHE_BYTES: u64 = 16 * 1024 * 1024
 priv const ECONOMY_CONNECT_TIMEOUT_MS: u64 = 5_000
 priv const ECONOMY_TOTAL_TIMEOUT_MS: u64 = 12_000
-priv const ECONOMY_USER_AGENT: str = DEFAULT_USER_AGENT
-pub const DEFAULT_ECONOMY_TTL_SECS: u64 = 86_400
+priv const ECONOMY_USER_AGENT: str = VEIN_USER_AGENT
+pub const ECONOMY_TTL_SECS: u64 = 86_400
 priv const STATS_MAX_CACHE_BYTES: u64 = 16 * 1024 * 1024
 priv const CIRCUIT_BREAKER_THRESHOLD: u64 = 2
 
-pub const ECONOMY_SCHEMA_VERSION: u32 = 2u32
+pub const ECONOMY_SCHEMA_VERSION: u32 = 3u32
 
 pub const POE_NINJA_EXCHANGE_CATEGORIES: [str; 15] = [
     "Currency",
@@ -86,6 +86,8 @@ pub struct EconomyEntry {
     @std.Json(omit_empty: true) pub change_pct: Option<f64> = .None
     @std.Json(omit_empty: true) pub volume: Option<f64> = .None
     @std.Json(omit_empty: true) pub volume_currency: Option<str> = .None
+    @std.Json(omit_empty: true) pub max_volume_currency: Option<str> = .None
+    @std.Json(omit_empty: true) pub max_volume_rate: Option<f64> = .None
     @std.Json(omit_empty: true) pub details_url: Option<str> = .None
     @std.Json(omit_empty: true) pub icon_url: Option<str> = .None
 }
@@ -269,13 +271,9 @@ priv fn is_circuit_breaker_error(err: TradeError) -> bool {
 }
 
 /// Disk-backed cache helpers for per-league `EconomySnapshot` JSON files.
-pub fn economy_cache_dir() -> Option<str> needs { std.sys.Env } {
-    default_cache_dir()
-}
-
 pub fn economy_cache_path_for_league(league: str) -> Option<str> needs { std.sys.Env } {
     let slug = league_cache_slug(league)
-    match economy_cache_dir() {
+    match default_cache_dir() {
         .Some(dir) => .Some(std.path.join(dir, "economy_$slug.json"))
         .None => .None
     }
@@ -354,7 +352,7 @@ pub fn economy_cache_save_to_path(
 
 /// Disk cache helpers for raw GGG `/api/trade2/data/stats` JSON (updated alongside the 24h economy sync).
 pub fn stats_cache_default_path() -> Option<str> needs { std.sys.Env } {
-    match economy_cache_dir() {
+    match default_cache_dir() {
         .Some(dir) => .Some(std.path.join(dir, "trade2_stats.json"))
         .None => .None
     }

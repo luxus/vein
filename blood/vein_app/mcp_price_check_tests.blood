@@ -1,0 +1,66 @@
+namespace vein_app
+
+priv const MCP_TEST_RING_TEXT: str = "Item Class: Rings\nRarity: Rare\nCarrion Finger\nAmethyst Ring\n--------\nItem Level: 81\n--------\n+91 to maximum Life\n+15% to all Elemental Resistances\n+32 to Intelligence"
+
+test "mcp_price_check_item_text supports dry_run, only_stats, include_stats, exclude_stats, exact, and validation" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()), vein_trade.NativeFs } {
+        let missing = mcp_price_check_item_text("{}")
+        assert missing is .Err(_)
+
+        let smart_req = "{\"item_text\":${std.json.encode(MCP_TEST_RING_TEXT)},\"mode\":\"smart\",\"dry_run\":true}"
+        let .Ok(smart_json) = mcp_price_check_item_text(smart_req) else {
+            assert false
+            return
+        }
+        assert smart_json.contains("\"dry_run\":true")
+            && smart_json.contains("Carrion Finger")
+            && smart_json.contains("Amethyst Ring")
+            && smart_json.contains("pathofexile.com/trade2/search")
+
+        let parsed_smart = std.json.decode<std.json.Value>(smart_json) ?? return
+        let .Some(smart_mods) = parsed_smart.get_view("mods") else {
+            assert false
+            return
+        }
+        let saw_all_ele_sel = false
+        let saw_psdo_ele_off = false
+        for i in 0..smart_mods.len() {
+            let .Some(m) = smart_mods.at_view(i) else { continue }
+            let sid = mcp_json_str(m, "stat_id")
+            let is_sel = match m.get_view("selected") { .Some(v) => v.as_bool() ?? false, .None => false }
+            if sid == "explicit.stat_2901986750" && is_sel { saw_all_ele_sel = true }
+            if sid == "pseudo.pseudo_total_elemental_resistance" && !is_sel { saw_psdo_ele_off = true }
+        }
+        assert saw_all_ele_sel && saw_psdo_ele_off
+
+        let only_req = "{\"item_text\":${std.json.encode(MCP_TEST_RING_TEXT)},\"only_stats\":[\"explicit.stat_2901986750\"],\"dry_run\":true}"
+        let .Ok(only_json) = mcp_price_check_item_text(only_req) else {
+            assert false
+            return
+        }
+        let parsed_only = std.json.decode<std.json.Value>(only_json) ?? return
+        let .Some(mods_arr) = parsed_only.get_view("mods") else {
+            assert false
+            return
+        }
+        let selected_count = 0u64
+        let selected_all_ele = false
+        for i in 0..mods_arr.len() {
+            let .Some(m) = mods_arr.at_view(i) else { continue }
+            let is_sel = match m.get_view("selected") { .Some(v) => v.as_bool() ?? false, .None => false }
+            let txt = mcp_json_str(m, "text")
+            if is_sel {
+                selected_count += 1
+                if txt.contains("to all Elemental Resistances") { selected_all_ele = true }
+            }
+        }
+        assert selected_count == 1u64 && selected_all_ele
+
+        let exact_req = "{\"item_text\":${std.json.encode(MCP_TEST_RING_TEXT)},\"mode\":\"exact\",\"ilvl_min\":81,\"include_stats\":[\"Intelligence\"],\"exclude_stats\":[\"total Elemental Resistance\"],\"dry_run\":true}"
+        let .Ok(exact_json) = mcp_price_check_item_text(exact_req) else {
+            assert false
+            return
+        }
+        assert exact_json.contains("\"selected\":true") && exact_json.contains("pathofexile.com/trade2/search")
+    }
+}

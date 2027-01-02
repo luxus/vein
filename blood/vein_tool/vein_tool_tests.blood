@@ -143,7 +143,8 @@ test "view event loop guard blocks fs http net ffi and sleep across ui modules" 
             "blood/vein_app/worker.blood",
             "fn bg() { let _ = std.sys.Fs.read_text(\"ok\") }\n",
         )?
-        let errors = check_view_event_loop_guards(".")
+        let errors: Vec<str> = []
+        check_blood_packages_single_pass_at("blood", ".", mut errors)
         assert errors.len() == 7
     }
 }
@@ -190,7 +191,9 @@ test "private strings detect personal path tailnet and cgnat across repo dirs an
         write_mem("packaging/build.sh", "echo /home/alice/pkg\n")?
         write_mem("packaging/vein.png", "/home/alice/bin")?
         write_mem(".github/workflows/ci.yml", "env: HOST=box.internal.ts.net\n")?
-        let errors = check_private_strings(".")
+        let errors: Vec<str> = []
+        check_blood_packages_single_pass_at("blood", ".", mut errors)
+        check_extra_private_strings(".", mut errors)
         assert errors.len() == 9
     }
 }
@@ -204,7 +207,9 @@ test "blood file size and folder shape limits" {
         for idx in 0..(MAX_DIR_BLOOD_FILES + 1) {
             write_mem("blood/vein_trade/m$idx.blood", "")?
         }
-        assert check_blood_file_sizes(".").len() == 1
+        let size_errors: Vec<str> = []
+        check_blood_packages_single_pass_at("blood", ".", mut size_errors)
+        assert size_errors.len() == 1
         assert check_blood_folder_shapes(".").len() == 1
     }
 }

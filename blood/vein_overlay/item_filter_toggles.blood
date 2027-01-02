@@ -43,6 +43,7 @@ pub struct ItemFilterToggles {
     pub area_level_filter: Option<vein_trade.FilterRange> = .None
     pub collapse_sellers: bool = true
     pub indexed_age: Option<str> = .None
+    pub price_currency: Option<str> = .None
     pub exact_values: bool = false
     pub range_tolerance: f64 = 0.9
     pub min_roll_tolerance: f64 = 0.9
@@ -202,6 +203,16 @@ pub fn ItemFilterToggles.cycle_indexed_age(mut toggles: ItemFilterToggles) {
     }
 }
 
+/// Cycles listing price currency filter (`None -> exalted -> divine -> chaos -> None`).
+pub fn ItemFilterToggles.cycle_price_currency(mut toggles: ItemFilterToggles) {
+    toggles.price_currency = match toggles.price_currency {
+        .None => .Some("exalted")
+        .Some("exalted") => .Some("divine")
+        .Some("divine") => .Some("chaos")
+        .Some(_) => .None
+    }
+}
+
 /// Updates tolerance-respecting numeric chips for a new tolerance multiplier.
 pub fn ItemFilterToggles.apply_tolerance(mut toggles: ItemFilterToggles, tolerance: f64) {
     let tol = clamp_tolerance(tolerance)
@@ -267,6 +278,7 @@ pub fn ItemFilterToggles.to_item_filter_spec(toggles: ItemFilterToggles) -> Item
         area_level_filter: toggles.area_level_filter
         collapse_sellers: toggles.collapse_sellers
         indexed_age: toggles.indexed_age.clone()
+        price_currency: toggles.price_currency.clone()
         min_roll_tolerance: toggles.min_roll_tolerance
     }
 }

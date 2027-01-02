@@ -47,6 +47,19 @@ pub fn build_sorted_mod_rows_with_rules(
     build_sorted_mod_rows_inner(item, plan, tolerance, anointment_db, rules.count_groups.view_of(), dup_prefixes.view_of())
 }
 
+priv fn waystone_mod_tags(
+    text: str,
+    is_waystone: bool,
+) -> (Option<(str, vein_core.WaystoneDanger)>, Option<str>) {
+    if !is_waystone {
+        return (.None, .None)
+    }
+    if vein_core.classify_waystone_mod(text) is .Some((severity, tag)) {
+        return (.Some((tag, severity)), .None)
+    }
+    (.None, vein_core.classify_waystone_good_mod(text))
+}
+
 priv fn build_sorted_mod_rows_inner(
     item: vein_core.ParsedItem,
     plan: vein_core.PreselectPlan,
@@ -68,14 +81,7 @@ priv fn build_sorted_mod_rows_inner(
     for i in 0..item.modifiers.len() {
         let m = item.modifiers[i]
         let selected = i < plan.selected_indices.len() && plan.selected_indices[i]
-        let danger_tag: Option<(str, vein_core.WaystoneDanger)> = if is_waystone {
-            match vein_core.classify_waystone_mod(m.text) {
-                .Some((severity, tag)) => .Some((tag, severity))
-                .None => .None
-            }
-        } else {
-            .None
-        }
+        let (danger_tag, good_tag) = waystone_mod_tags(m.text, is_waystone)
         let anoint_summary = format_anoint_summary(m.text, anointment_db)
         let row = ModFilterRow.from_parsed_with_groups(
             m,
@@ -89,8 +95,10 @@ priv fn build_sorted_mod_rows_inner(
             anoint_summary,
             count_groups,
         )
+        row.good_tag = good_tag
         row.filter_chase = i < plan.chase_mod_indices.len() && plan.chase_mod_indices[i]
         row.hidden = i < plan.hidden_indices.len() && plan.hidden_indices[i]
+        row.covering_pseudo_id = if i < plan.covering_pseudo_ids.len() { plan.covering_pseudo_ids[i].clone() } else { .None }
         if i < plan.exact_origin_indices.len() && plan.exact_origin_indices[i] {
             row.match_exact_origin = true
         }

@@ -132,10 +132,17 @@ priv fn poll_win_trigger_server(
     win_server = .Some(srv)
 }
 
-priv fn watcher_wait_step(is_linux_wake: bool, watcher_wake_tok: u64, has_tailer: bool) needs { std.sys.Clock, vein_platform.LinuxNative } {
-    if is_linux_wake {
-        let wait_ms = if has_tailer { CLIENT_TXT_POLL_MS } else { CLIENT_TXT_RETRY_MS }
-        let _ = vein_platform.wake_wait_ms(watcher_wake_tok, wait_ms)
+@derive(Copy)
+priv struct WatcherWaitSpec {
+    is_linux_wake: bool
+    has_tailer: bool
+    wake_tok: u64
+}
+
+priv fn watcher_wait_step(ws: WatcherWaitSpec) needs { std.sys.Clock, vein_platform.LinuxNative } {
+    if ws.is_linux_wake {
+        let wait_ms = if ws.has_tailer { CLIENT_TXT_POLL_MS } else { CLIENT_TXT_RETRY_MS }
+        let _ = vein_platform.wake_wait_ms(ws.wake_tok, wait_ms)
     } else {
         std.time.sleep(std.time.millis(50))
     }
@@ -189,6 +196,6 @@ pub fn run_watcher_loop(
             poll_tailer_or_attach(mut tailer, active_override, mut active_log_path, ev_tx, worker_wake_tok)
         }
         ticks += 1
-        watcher_wait_step(is_linux_wake, watcher_wake_tok, tailer.is_some() || hypr_mgr.is_some())
+        watcher_wait_step(WatcherWaitSpec { is_linux_wake, has_tailer: tailer.is_some() || hypr_mgr.is_some(), wake_tok: watcher_wake_tok })
     }
 }

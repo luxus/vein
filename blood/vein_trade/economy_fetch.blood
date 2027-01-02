@@ -101,6 +101,8 @@ priv struct NinjaLineDto {
     pub id: str
     @std.Json(rename: "primaryValue") pub primary_value: f64 = 0.0
     @std.Json(rename: "volumePrimaryValue", omit_empty: true) pub volume_primary_value: Option<f64> = .None
+    @std.Json(rename: "maxVolumeCurrency", omit_empty: true) pub max_volume_currency: Option<str> = .None
+    @std.Json(rename: "maxVolumeRate", omit_empty: true) pub max_volume_rate: Option<f64> = .None
     @std.Json(omit_empty: true) pub sparkline: Option<NinjaSparklineDto> = .None
 }
 
@@ -130,6 +132,13 @@ priv fn ninja_rate(core: NinjaCoreDto, currency: str) -> f64 {
 priv fn finite_opt_f64(val: Option<f64>) -> Option<f64> {
     match val {
         .Some(v) if std.f64.is_finite(v) => .Some(v)
+        _ => .None
+    }
+}
+
+priv fn finite_pos_opt_f64(val: Option<f64>) -> Option<f64> {
+    match val {
+        .Some(v) if std.f64.is_finite(v) && v > 0.0 => .Some(v)
         _ => .None
     }
 }
@@ -230,6 +239,8 @@ pub fn parse_ninja_exchange_overview(
             change_pct: change_pct
             volume: finite_opt_f64(line.volume_primary_value)
             volume_currency: volume_currency.clone()
+            max_volume_currency: non_empty_text(line.max_volume_currency)
+            max_volume_rate: finite_pos_opt_f64(line.max_volume_rate)
             details_url: details_url
             icon_url: icon_url
         })
@@ -364,7 +375,7 @@ pub fn parse_ninja_stash_item_overview(
         let (sparkline, change_pct, sparkline_days) = extract_sparkline(line.sparkline)
         entries.push(EconomyEntry {
             name: display_name
-            base_type: non_empty_opt(line.base_type)
+            base_type: non_empty_text(line.base_type)
             category: category_type.clone()
             source: .PoeNinja
             chaos_value: chaos_value

@@ -41,5 +41,37 @@ test "MCP query_craft_pool and simulate_craft work against live game data" {
         let trav_req = "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_pool\",\"arguments\":{\"item_class\":\"Amulet\",\"ilvl\":82,\"data_dir\":\"vein_app/data/../../etc\"}}}"
         let trav_rep = handle_mcp_request_line(trav_req) ?? ""
         assert trav_rep.contains("\"isError\":true") && trav_rep.contains("outside allowed Vein data directories")
+
+        let k_wand = "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_knowledge\",\"arguments\":{\"item_class\":\"Wand\",\"data_dir\":\"vein_app/data\"}}}"
+        let kw_rep = handle_mcp_request_line(k_wand) ?? ""
+        assert !kw_rep.contains("\"isError\":true")
+        assert kw_rep.contains("explicit.stat_2886964002")
+        assert kw_rep.contains("Dueling Wand")
+        assert kw_rep.contains("slot_ilvl_breakpoints_1_0")
+
+        let k_belt = "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_knowledge\",\"arguments\":{\"item_text\":\"Item Class: Belts\\nRarity: Normal\\nUtility Belt\\n--------\\nItem Level: 72\",\"data_dir\":\"vein_app/data\"}}}"
+        let kb_rep = handle_mcp_request_line(k_belt) ?? ""
+        assert !kb_rep.contains("\"isError\":true")
+        assert kb_rep.contains("Mageblood")
+        assert kb_rep.contains("chancing_target")
+
+        let k_ammy = "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_knowledge\",\"arguments\":{\"item_class\":\"Amulet\",\"data_dir\":\"vein_app/data\"}}}"
+        let ka_rep = handle_mcp_request_line(k_ammy) ?? ""
+        assert !ka_rep.contains("\"isError\":true")
+        assert ka_rep.contains("amulet_melee_4_rarity_res")
+        assert ka_rep.contains("\\\"steps\\\":")
+        assert ka_rep.contains("Lament Amulet")
+        assert ka_rep.contains("no_lament_amulet_base")
+
+        let k_bad = "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"query_craft_knowledge\",\"arguments\":{\"item_class\":\"Amulet\",\"data_dir\":\"/etc\"}}}"
+        let kbad_rep = handle_mcp_request_line(k_bad) ?? ""
+        assert kbad_rep.contains("\"isError\":true") && kbad_rep.contains("outside allowed Vein data directories")
+
+        let adv_ring_req = "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"simulate_craft\",\"arguments\":{\"data_dir\":\"vein_app/data\",\"item_text\":\"Item Class: Rings\\nRarity: Magic\\nElectrocuting Gold Ring of the Furnace\\n--------\\nItem Level: 79\\n--------\\n{ Prefix Modifier \\\"Electrocuting\\\" (Tier: 1) — Damage, Elemental, Lightning, Attack }\\nAdds 2(1-4) to 70(60-71) Lightning damage to Attacks\\n{ Suffix Modifier \\\"of the Furnace\\\" (Tier: 4) — Elemental, Fire, Resistance }\\n+30(26-30)% to Fire Resistance\",\"steps\":[{\"action\":\"greater_essence\",\"currency\":\"Greater Essence of Opulence\",\"target_stat_id\":\"explicit.stat_3917489142\",\"target_side\":\"suffix\"},{\"action\":\"exalt\",\"currency\":\"Greater Exalted Orb\",\"target_stat_id\":\"explicit.stat_3917489142\",\"target_side\":\"prefix\"}]}}}"
+        let adv_rep = handle_mcp_request_line(adv_ring_req) ?? ""
+        assert !adv_rep.contains("\"isError\":true")
+        assert adv_rep.contains("\\\"overall_legal\\\":true")
+        assert adv_rep.contains("\\\"final_prefixes\\\":2")
+        assert adv_rep.contains("\\\"final_suffixes\\\":2")
     }
 }

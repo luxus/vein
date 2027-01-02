@@ -30,6 +30,7 @@ pub fn render_widgets_button(model: Model, p: Palette, mut v: ui.View<Msg>) {
     })
     v.row("btn_widgets_hub", ui.Box { w: .Hug, h: .Fixed { pt: 29.0 }, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(.Widget(.ToggleModal))
+        v.cursor(.Pointer)
         v.describe(if active { ui.SELECTED } else { ui.SELECTABLE }, "Widgets Hub (Shift+Space / F7)")
         if running {
             v.text("lbl", "Tools", text_style(mut v, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), ink))
@@ -75,6 +76,7 @@ pub fn render_widgets_link(model: Model, p: Palette, mut v: ui.View<Msg>) {
     })
     v.row("hdr_widgets_link", ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(.Widget(.ToggleModal))
+        v.cursor(.Pointer)
         v.describe(if active { ui.SELECTED } else { ui.SELECTABLE }, "Widgets Hub (Shift+Space / F7)")
         v.text("lbl", label, text_style(mut v, font, ink))
     }
@@ -515,13 +517,24 @@ priv fn render_notepad_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
             v.text("len", "${notes.len()} / ${vein_platform.MAX_NOTES_BYTES} B", text_style(mut v, font_meta(), p.text_faint))
             btn_primary(mut v, "nt_save", "Save Now", p, .Widget(.SaveNotesNow))
         }
-        v.field(
-            "nt_field",
-            "Jot down craft goals, farming targets, or trade reminders… (auto-saves after 1s)",
-            notes,
-            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 42.0 }, style: field_style(mut v, p) },
-            |move t| .Widget(.SetNotesText(move t)),
-        )
+        if model.widgets.notes_doc is .Some(doc) && model.widgets.notes_pane is .Some(pane) {
+            v.editor(
+                "nt_editor",
+                "Jot down craft goals, farming targets, or trade reminders… (Enter for new line, auto-saves after 1s)",
+                doc,
+                pane,
+                ui.EditorSpec { w: .Fill, h: .Fixed { pt: 180.0 }, style: editor_style(mut v, p) },
+                |move ch| .Widget(.NotesEditorChange(move ch)),
+            )
+        } else {
+            v.field(
+                "nt_field",
+                "Jot down craft goals, farming targets, or trade reminders… (auto-saves after 1s)",
+                notes,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 42.0 }, style: field_style(mut v, p) },
+                |move t| .Widget(.SetNotesText(move t)),
+            )
+        }
         v.text_box(
             "nt_hint",
             "Stored locally in your private Vein config directory (mode 0600, atomic write, UTF-8 capped at 32 KiB).",
@@ -588,11 +601,6 @@ priv fn render_telemetry_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
     } else {
         model.current_zone.clone() ?? "No zone detected yet"
     }
-    let override_str = if model.settings.char_level_override > 0u32 {
-        "${model.settings.char_level_override}"
-    } else {
-        ""
-    }
 
     v.col("xp_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_style(mut v, p, 14.0, 14.0) }) { mut v =>
         v.row("xp_hdr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -653,12 +661,15 @@ priv fn render_telemetry_tab(model: Model, p: Palette, mut v: ui.View<Msg>) {
                 "0 = auto from synced PoE 2 characters (1–100 overrides).",
                 p,
             )
-            v.field(
+            ui.kit.number_field(
+                mut v,
                 "fld_clvl",
-                "0",
-                override_str,
+                "Char level override (0 = auto, 1–100, ↑/↓ step)",
+                model.widgets.char_level_input,
+                model.settings.char_level_override.to_f64(),
+                char_level_spec(),
                 ui.FieldSpec { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 28.0 }, style: bound_field_style(mut v, p) },
-                |move t| .Widget(.SetCharLevelOverride(move t)),
+                |move ev| .Widget(.CharLevelInput(move ev)),
             )
         }
     }

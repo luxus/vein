@@ -11,7 +11,7 @@ priv fn json_err(msg: str) -> str {
 priv fn msg_str(doc: view std.json.Value, key: str) -> Option<str> {
     let .Some(fv) = doc.get_view(key) else { return .None }
     match fv {
-        std.json.Value.Str { value } => non_empty_opt(.Some(value.clone()))
+        std.json.Value.Str { value } => non_empty_text(.Some(value.clone()))
         _ => .None
     }
 }

@@ -70,7 +70,7 @@ priv fn empty_recent_response(db_path: str, note: str) -> str {
 }
 
 /// Read-only query over `recent_checks` inside an already-open `sql.Db` connection.
-pub fn mcp_recent_checks_query_db(
+priv fn mcp_recent_checks_query_db(
     league: str,
     search: str,
     rarity: str,
@@ -152,7 +152,7 @@ priv fn mcp_allowed_db_roots() -> Vec<str> needs { std.sys.Env } {
 }
 
 /// Reads persisted price-check history restricted to `allowed_roots`, redacting full host paths.
-pub fn mcp_get_recent_checks_in_roots(
+priv fn mcp_get_recent_checks_in_roots(
     league: str,
     search: str,
     rarity: str,
@@ -190,7 +190,7 @@ pub fn mcp_get_recent_checks_in_roots(
 }
 
 /// Reads persisted price-check history from `stash.sqlite` without creating or modifying the database.
-pub fn mcp_get_recent_checks_text(
+priv fn mcp_get_recent_checks_text(
     league: str,
     search: str,
     rarity: str,

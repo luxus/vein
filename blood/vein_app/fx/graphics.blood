@@ -27,6 +27,7 @@ pub enum IconKind {
     ChevronRight
     ChevronDown
     Trash
+    Eye
 }
 
 priv fn pt(x: f32, y: f32, s: f32) -> ui.canvas.Pt {
@@ -225,6 +226,11 @@ pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, kind: IconKind, size: f32, 
                 c.line(pt(4.8, 13.4, s), pt(11.2, 13.4, s), st)
                 c.line(pt(6.8, 6.6, s), pt(7.0, 11.2, s), thin)
                 c.line(pt(9.2, 6.6, s), pt(9.0, 11.2, s), thin)
+            }
+            .Eye => {
+                c.quad_bezier(pt(1.8, 8.0, s), pt(8.0, 2.2, s), pt(14.2, 8.0, s), st)
+                c.quad_bezier(pt(1.8, 8.0, s), pt(8.0, 13.8, s), pt(14.2, 8.0, s), st)
+                c.arc(pt(8.0, 8.0, s), 2.1 * s, 0.0, tau, thin)
             }
         }
     }

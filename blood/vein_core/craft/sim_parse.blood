@@ -77,6 +77,18 @@ priv fn sim_lookup_mod_in_pool(
     .None
 }
 
+priv fn sim_prefer_side(m: ParsedModifier) -> str {
+    match m.affix_slot {
+        .Some(.Prefix) => "prefix"
+        .Some(.Suffix) => "suffix"
+        .None => match m.origin {
+            .Prefix => "prefix"
+            .Suffix => "suffix"
+            _ => ""
+        }
+    }
+}
+
 /// Converts parsed explicit/fractured/desecrated/crafted modifiers on `item` into `SimMod` rows.
 pub fn resolve_parsed_mods_for_sim(item: ParsedItem, mod_pools: Option<ModPoolDb>) -> Vec<SimMod> {
     let out: Vec<SimMod> = []
@@ -87,7 +99,7 @@ pub fn resolve_parsed_mods_for_sim(item: ParsedItem, mod_pools: Option<ModPoolDb
     for i in 0..item.modifiers.len() {
         let m = item.modifiers[i]
         let keep = match m.origin {
-            .Explicit | .Fractured | .Desecrated | .Crafted => true
+            .Explicit | .Prefix | .Suffix | .Fractured | .Desecrated | .Crafted => true
             _ => false
         }
         if !keep { continue }
@@ -97,11 +109,7 @@ pub fn resolve_parsed_mods_for_sim(item: ParsedItem, mod_pools: Option<ModPoolDb
         }
         let is_frac = m.origin is .Fractured
         let is_des = m.origin is .Desecrated
-        let prefer_side = match m.affix_slot {
-            .Some(.Prefix) => "prefix"
-            .Some(.Suffix) => "suffix"
-            .None => ""
-        }
+        let prefer_side = sim_prefer_side(m)
         let grp = ""
         let resolved_side = prefer_side.clone()
         let min_lvl: u32 = 1u32

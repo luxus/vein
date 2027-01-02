@@ -115,10 +115,10 @@ priv fn parse_class_pool(cur: std.json.Cursor) -> ModClassPool {
 }
 
 /// Loads structural mod pools from `mod_pools.json`.
-pub fn load_mod_pools_json(data: [u8]) -> Result<ModPoolDb, str> {
+pub fn load_mod_pools_json(data: [u8]) -> Result<ModPoolDb, DataLoadError> {
     let root = std.json.Cursor.new(data)
     if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("mod_pools.json: expected JSON object")
+        return .Err(DataLoadError { message: "mod_pools.json: expected JSON object" })
     }
     let db = ModPoolDb {}
     let it = root
@@ -223,10 +223,10 @@ priv fn parse_single_weight_override(el: std.json.Cursor) -> Option<WeightOverri
 
 /// Applies community spawn-weight overrides (`weights_overrides.json`) onto `db`.
 /// Overrides always win over uniform RePoE defaults.
-pub fn apply_weight_overrides_json(mut db: ModPoolDb, data: [u8]) -> Result<u64, str> {
+pub fn apply_weight_overrides_json(mut db: ModPoolDb, data: [u8]) -> Result<u64, DataLoadError> {
     let root = std.json.Cursor.new(data)
     if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("weights_overrides.json: expected JSON object")
+        return .Err(DataLoadError { message: "weights_overrides.json: expected JSON object" })
     }
     let applied: u64 = 0
     let it = root

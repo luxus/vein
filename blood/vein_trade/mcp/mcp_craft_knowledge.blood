@@ -1,0 +1,383 @@
+namespace vein_trade
+
+// Local read-only MCP crafting knowledge tool (`query_craft_knowledge`).
+
+@derive(std.Json)
+priv struct McpSpecialBaseOut {
+    pub base_type: str
+    pub kind: str
+    pub target_unique: str
+    pub currency: str
+    pub min_ilvl: u32
+    pub reason: str
+    @std.Json(omit_empty: true) pub target_price_exalted: Option<f64> = .None
+    @std.Json(omit_empty: true) pub currency_price_exalted: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct McpPopularModOut {
+    pub item_class: str
+    pub stat_id: str
+    pub text: str
+    pub role: str
+    pub confirmations: u32
+    pub pool_source: str
+    pub note: str
+}
+
+@derive(std.Json)
+priv struct McpRecipeDriverOut {
+    pub name: str
+    @std.Json(omit_empty: true) pub price_exalted: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct McpRecipeTargetOut {
+    pub stat_id: str
+    pub priority: str
+    pub min_tier: u32
+}
+
+@derive(std.Json)
+priv struct McpRecipeStepOut {
+    pub order: u32
+    pub action: str
+    pub currencies: Vec<str>
+    pub omens: Vec<str>
+    pub catalysts: Vec<str>
+    pub target_mod_ids: Vec<str>
+    pub expected_attempts: str
+    pub fallback: str
+}
+
+@derive(std.Json)
+priv struct McpRecipePivotOut {
+    pub archetype: str
+    pub mod_ids: Vec<str>
+    pub note: str
+}
+
+@derive(std.Json)
+priv struct McpRecipeOut {
+    pub id: str
+    pub title: str
+    pub item_class: str
+    pub archetypes: Vec<str>
+    pub base_types: Vec<str>
+    pub excluded_base_types: Vec<str>
+    pub required_socketables: Vec<str>
+    pub min_ilvl: u32
+    pub recommended_ilvl: u32
+    pub min_sockets: u32
+    pub fractured_mod_ids: Vec<str>
+    pub required_mod_ids: Vec<str>
+    pub target_mods: Vec<McpRecipeTargetOut>
+    pub steps: Vec<McpRecipeStepOut>
+    pub variance: str
+    pub budget_tier: str
+    pub key_cost_drivers: Vec<McpRecipeDriverOut>
+    pub pivot_builds: Vec<McpRecipePivotOut>
+}
+
+@derive(std.Json)
+priv struct McpAntiPatternOut {
+    pub id: str
+    pub rule_type: str
+    pub item_class: str
+    pub base_types: Vec<str>
+    pub currencies: Vec<str>
+    pub summary: str
+}
+
+@derive(std.Json)
+priv struct McpCraftKnowledgeOut {
+    pub patch: str
+    pub updated_at: str
+    pub item_class: str
+    pub base_type: str
+    @std.Json(omit_empty: true) pub item_level: Option<u32> = .None
+    @std.Json(omit_empty: true) pub divine_to_exalted: Option<f64> = .None
+    pub special_bases: Vec<McpSpecialBaseOut>
+    pub popular_mods: Vec<McpPopularModOut>
+    pub recipes: Vec<McpRecipeOut>
+    pub anti_patterns: Vec<McpAntiPatternOut>
+    pub mechanics: Vec<McpMechanicOut>
+}
+
+priv fn mcp_list_contains_ci(items: [str], needle_lc: str) -> bool {
+    for i in 0..items.len() {
+        if std.text.ascii_lower_str(items[i].trim()) == needle_lc {
+            return true
+        }
+    }
+    false
+}
+
+priv fn mcp_class_matches_text(class_lc: str, hay_lc: str) -> bool {
+    if class_lc == "" { return true }
+    if hay_lc.contains(class_lc) { return true }
+    if class_lc == "bodyarmour" && (hay_lc.contains("armour") || hay_lc.contains("cuirass") || hay_lc.contains("body")) {
+        return true
+    }
+    if class_lc == "helmet" && (hay_lc.contains("helmet") || hay_lc.contains("mask") || hay_lc.contains("cap")) {
+        return true
+    }
+    false
+}
+
+priv fn mcp_find_text_in_groups(groups: [vein_core.ModGroupPool], sid: str) -> Option<str> {
+    for i in 0..groups.len() {
+        if groups[i].stat_ids.contains(sid) && groups[i].text != "" {
+            return .Some(groups[i].text.clone())
+        }
+    }
+    .None
+}
+
+priv fn mcp_lookup_pool_mod_text(mp_opt: Option<vein_core.ModPoolDb>, item_class: str, sid: str) -> str {
+    let .Some(mp) = mp_opt else { return "" }
+    let key = std.text.ascii_lower_str(item_class.trim())
+    let .Some(cp) = mp.classes.get_view(key) else { return "" }
+    mcp_find_text_in_groups(cp.prefixes.view_of(), sid)
+        ?? mcp_find_text_in_groups(cp.suffixes.view_of(), sid)
+        ?? mcp_find_text_in_groups(cp.desecrated_prefixes.view_of(), sid)
+        ?? mcp_find_text_in_groups(cp.desecrated_suffixes.view_of(), sid)
+        ?? ""
+}
+
+priv fn mcp_filter_special_bases(
+    ck: vein_core.CraftingKnowledgeDb,
+    base_lc: str,
+    class_lc: str,
+    search_lc: str,
+    econ: Option<EconomySnapshot>,
+) -> Vec<McpSpecialBaseOut> {
+    let out: Vec<McpSpecialBaseOut> = []
+    for i in 0..ck.special_bases.len() {
+        let sb = ck.special_bases[i]
+        let bt_lc = std.text.ascii_lower_str(sb.base_type)
+        if base_lc != "" {
+            if bt_lc != base_lc { continue }
+        } else if class_lc != "" {
+            let hay = "$bt_lc ${std.text.ascii_lower_str(sb.reason)}"
+            if !mcp_class_matches_text(class_lc, hay) { continue }
+        }
+        if search_lc != "" {
+            let s_hay = "$bt_lc ${std.text.ascii_lower_str(sb.target_unique)} ${std.text.ascii_lower_str(sb.reason)} ${std.text.ascii_lower_str(sb.kind)}"
+            if !s_hay.contains(search_lc) { continue }
+        }
+        let t_price: Option<f64> = if sb.target_unique != "" { mcp_lookup_econ_price(econ, sb.target_unique) } else { .None }
+        let c_price: Option<f64> = if sb.currency != "" { mcp_lookup_econ_price(econ, sb.currency) } else { .None }
+        out.push(McpSpecialBaseOut {
+            base_type: sb.base_type.clone()
+            kind: sb.kind.clone()
+            target_unique: sb.target_unique.clone()
+            currency: sb.currency.clone()
+            min_ilvl: sb.min_ilvl
+            reason: sb.reason.clone()
+            target_price_exalted: t_price
+            currency_price_exalted: c_price
+        })
+    }
+    out
+}
+
+priv fn mcp_filter_popular_mods(
+    ck: vein_core.CraftingKnowledgeDb,
+    mp_opt: Option<vein_core.ModPoolDb>,
+    class_lc: str,
+    search_lc: str,
+) -> Vec<McpPopularModOut> {
+    let out: Vec<McpPopularModOut> = []
+    for i in 0..ck.popular_mods.len() {
+        let pm = ck.popular_mods[i]
+        let ic_lc = std.text.ascii_lower_str(pm.item_class)
+        if class_lc != "" && ic_lc != class_lc { continue }
+        let text = mcp_lookup_pool_mod_text(mp_opt, pm.item_class, pm.stat_id)
+        if search_lc != "" {
+            let hay = "$ic_lc ${std.text.ascii_lower_str(pm.stat_id)} ${std.text.ascii_lower_str(text)} ${std.text.ascii_lower_str(pm.role)} ${std.text.ascii_lower_str(pm.note)}"
+            if !hay.contains(search_lc) { continue }
+        }
+        out.push(McpPopularModOut {
+            item_class: pm.item_class.clone()
+            stat_id: pm.stat_id.clone()
+            text
+            role: pm.role.clone()
+            confirmations: pm.confirmations
+            pool_source: pm.pool_source.clone()
+            note: pm.note.clone()
+        })
+    }
+    out
+}
+
+priv fn mcp_map_recipe_out(r: vein_core.CraftRecipe, econ: Option<EconomySnapshot>) -> McpRecipeOut {
+    let targets: Vec<McpRecipeTargetOut> = []
+    for i in 0..r.target_mods.len() {
+        let tm = r.target_mods[i]
+        targets.push(McpRecipeTargetOut { stat_id: tm.stat_id.clone(), priority: tm.priority.clone(), min_tier: tm.min_tier })
+    }
+    let steps: Vec<McpRecipeStepOut> = []
+    for i in 0..r.steps.len() {
+        let st = r.steps[i]
+        steps.push(McpRecipeStepOut {
+            order: st.order
+            action: st.action.clone()
+            currencies: st.currencies.clone()
+            omens: st.omens.clone()
+            catalysts: st.catalysts.clone()
+            target_mod_ids: st.target_mod_ids.clone()
+            expected_attempts: st.expected_attempts.clone()
+            fallback: st.fallback.clone()
+        })
+    }
+    let drivers: Vec<McpRecipeDriverOut> = []
+    for i in 0..r.key_cost_drivers.len() {
+        let d = r.key_cost_drivers[i]
+        drivers.push(McpRecipeDriverOut { name: d.clone(), price_exalted: mcp_lookup_econ_price(econ, d) })
+    }
+    let pivots: Vec<McpRecipePivotOut> = []
+    for i in 0..r.pivot_builds.len() {
+        let pv = r.pivot_builds[i]
+        pivots.push(McpRecipePivotOut { archetype: pv.archetype.clone(), mod_ids: pv.mod_ids.clone(), note: pv.note.clone() })
+    }
+    McpRecipeOut {
+        id: r.id.clone()
+        title: r.title.clone()
+        item_class: r.item_class.clone()
+        archetypes: r.archetypes.clone()
+        base_types: r.base_types.clone()
+        excluded_base_types: r.excluded_base_types.clone()
+        required_socketables: r.required_socketables.clone()
+        min_ilvl: r.min_ilvl
+        recommended_ilvl: r.recommended_ilvl
+        min_sockets: r.min_sockets
+        fractured_mod_ids: r.fractured_mod_ids.clone()
+        required_mod_ids: r.required_mod_ids.clone()
+        target_mods: targets
+        steps
+        variance: r.variance.clone()
+        budget_tier: r.budget_tier.clone()
+        key_cost_drivers: drivers
+        pivot_builds: pivots
+    }
+}
+
+priv fn mcp_filter_recipes(
+    ck: vein_core.CraftingKnowledgeDb,
+    class_lc: str,
+    search_lc: str,
+    econ: Option<EconomySnapshot>,
+) -> Vec<McpRecipeOut> {
+    let out: Vec<McpRecipeOut> = []
+    for i in 0..ck.recipes.len() {
+        let r = ck.recipes[i]
+        let ic_lc = std.text.ascii_lower_str(r.item_class)
+        if class_lc != "" && ic_lc != class_lc { continue }
+        if search_lc != "" {
+            let hay = "${std.text.ascii_lower_str(r.id)} ${std.text.ascii_lower_str(r.title)} $ic_lc"
+            if !hay.contains(search_lc) { continue }
+        }
+        out.push(mcp_map_recipe_out(r, econ))
+    }
+    out
+}
+
+priv fn mcp_filter_anti_patterns(
+    ck: vein_core.CraftingKnowledgeDb,
+    class_lc: str,
+    base_lc: str,
+    search_lc: str,
+) -> Vec<McpAntiPatternOut> {
+    let out: Vec<McpAntiPatternOut> = []
+    for i in 0..ck.anti_patterns.len() {
+        let ap = ck.anti_patterns[i]
+        let ic_lc = std.text.ascii_lower_str(ap.item_class)
+        if class_lc != "" && ic_lc != "" && ic_lc != class_lc { continue }
+        if base_lc != "" && !ap.base_types.is_empty() && !mcp_list_contains_ci(ap.base_types.view_of(), base_lc) {
+            continue
+        }
+        if search_lc != "" {
+            let hay = "${std.text.ascii_lower_str(ap.id)} ${std.text.ascii_lower_str(ap.rule_type)} ${std.text.ascii_lower_str(ap.summary)}"
+            if !hay.contains(search_lc) { continue }
+        }
+        out.push(McpAntiPatternOut {
+            id: ap.id.clone()
+            rule_type: ap.rule_type.clone()
+            item_class: ap.item_class.clone()
+            base_types: ap.base_types.clone()
+            currencies: ap.currencies.clone()
+            summary: ap.summary.clone()
+        })
+    }
+    out
+}
+
+priv fn mcp_filter_mechanics(ck: vein_core.CraftingKnowledgeDb, search_lc: str) -> Vec<McpMechanicOut> {
+    let out: Vec<McpMechanicOut> = []
+    for i in 0..ck.mechanics.len() {
+        let m = ck.mechanics[i]
+        if search_lc != "" {
+            let hay = "${std.text.ascii_lower_str(m.id)} ${std.text.ascii_lower_str(m.title)} ${std.text.ascii_lower_str(m.summary)}"
+            if !hay.contains(search_lc) { continue }
+        }
+        out.push(McpMechanicOut {
+            id: m.id.clone()
+            title: m.title.clone()
+            summary: m.summary.clone()
+            currencies: m.currencies.clone()
+        })
+    }
+    out
+}
+
+/// Executes the local `query_craft_knowledge` MCP tool.
+priv fn mcp_query_craft_knowledge_text(args_opt: Option<view std.json.Value>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))?
+    let bundle = mcp_load_craft_data(dir)
+    let .Some(ck) = bundle.knowledge else {
+        return .Err("crafting_knowledge.json not found in $dir")
+    }
+    let eff_class = mcp_opt_str_arg(args_opt, "item_class", "").trim().clone()
+    let eff_base = mcp_opt_str_arg(args_opt, "base_type", "").trim().clone()
+    let eff_ilvl: Option<u32> = .None
+    let item_text = mcp_opt_str_arg(args_opt, "item_text", "")
+    if item_text.trim() != "" {
+        let .Some(sdb) = mcp_load_stat_db(dir) else {
+            return .Err("failed to initialize stat database")
+        }
+        let .Ok(parsed) = vein_core.parse_item(item_text, sdb) else {
+            return .Err("failed to parse PoE 2 item_text")
+        }
+        if eff_class == "" {
+            eff_class = match parsed.category {
+                .Some(c) => vein_core.cat_serde_name(c)
+                .None => parsed.item_class.trim().clone()
+            }
+        }
+        if eff_base == "" { eff_base = (parsed.base_type ?? "").trim().clone() }
+        eff_ilvl = parsed.item_level
+    }
+    let search_lc = std.text.ascii_lower_str(mcp_opt_str_arg(args_opt, "search", "").trim())
+    let class_lc = std.text.ascii_lower_str(eff_class)
+    let base_lc = std.text.ascii_lower_str(eff_base)
+    let league = mcp_opt_str_arg(args_opt, "league", mcp_default_league())
+    let econ: Option<EconomySnapshot> = economy_cache_load_for_league(league).ok() ?? .None
+    let div_rate: Option<f64> = match econ {
+        .Some(snap) if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 1.0 => .Some(snap.divine_to_exalted)
+        _ => .None
+    }
+    .Ok(std.json.encode(McpCraftKnowledgeOut {
+        patch: ck.patch.clone()
+        updated_at: ck.updated_at.clone()
+        item_class: eff_class
+        base_type: eff_base
+        item_level: eff_ilvl
+        divine_to_exalted: div_rate
+        special_bases: mcp_filter_special_bases(ck, base_lc, class_lc, search_lc, econ)
+        popular_mods: mcp_filter_popular_mods(ck, bundle.mod_pools, class_lc, search_lc)
+        recipes: mcp_filter_recipes(ck, class_lc, search_lc, econ)
+        anti_patterns: mcp_filter_anti_patterns(ck, class_lc, base_lc, search_lc)
+        mechanics: mcp_filter_mechanics(ck, search_lc)
+    }))
+}

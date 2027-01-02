@@ -1,0 +1,416 @@
+namespace vein_overlay
+
+priv const TABLET_BASE_COUNT: u64 = 8u64
+priv const LOCAL_ML_MIN_LOO_LOG_DELTA: f32 = 0.08f32
+priv const LOCAL_ML_MAX_LOO_ITEMS: u64 = 3u64
+
+@derive(std.Json)
+priv struct MrwtVocabJson {
+    pub trained_at: str = ""
+    pub target_unit: str = "exalted"
+    pub train_divine_to_exalted: f64 = 0.0
+    pub stat_ids: Vec<str> = []
+    pub short_labels: Vec<str> = []
+    pub min_vals: Vec<f32> = []
+    pub max_vals: Vec<f32> = []
+}
+
+/// Loaded local `MRWT` model paired with its `stat_id` vocabulary and roll-range bounds.
+pub struct LocalMlModel {
+    pub model: MrwtModel
+    pub stat_to_id: Map<str, u32>
+    pub suffix_to_id: Map<str, u32>
+    pub short_labels: Vec<str>
+    pub min_vals: Vec<f32>
+    pub max_vals: Vec<f32>
+    pub trained_at: str
+    pub target_unit: str
+    pub train_divine_to_exalted: f64
+}
+
+/// Bundle of optional local Phase 1 price-estimation models.
+pub struct LocalMlBundle {
+    pub waystone: Option<LocalMlModel> = .None
+    pub tablet: Option<LocalMlModel> = .None
+}
+
+/// Returns `true` when at least one local ML model is loaded.
+pub fn LocalMlBundle.has_any(bundle: LocalMlBundle) -> bool {
+    bundle.waystone.is_some() || bundle.tablet.is_some()
+}
+
+priv fn normalize_ml_stat_id(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.starts_with("stat.") {
+        vein_core.str_slice_owned(trimmed, 5u64, trimmed.len())
+    } else {
+        trimmed.clone()
+    }
+}
+
+/// Loads an `MRWT` checkpoint and matching vocabulary JSON from raw bytes (`caps: []`).
+pub fn load_local_ml_model(mrwt_bytes: [u8], vocab_bytes: [u8]) -> Result<LocalMlModel, MrwtError> {
+    let model = decode_mrwt_modset(mrwt_bytes)?
+    let vocab_text = std.text.from_utf8_lossy(vocab_bytes)
+    let vocab = match try std.json.decode<MrwtVocabJson>(vocab_text) {
+        .Ok(v) => v
+        .Err(_) => return .Err(.InvalidVocab)
+    }
+    if vocab.stat_ids.len() == 0u64 {
+        return .Err(.InvalidVocab)
+    }
+    let stat_to_id = Map.new<str, u32>()
+    let suffix_to_id = Map.new<str, u32>()
+    for i in 1u64..vocab.stat_ids.len() {
+        let norm = normalize_ml_stat_id(vocab.stat_ids[i])
+        if norm.is_empty() { continue }
+        let id = i.to_u32()
+        stat_to_id.insert(norm.clone(), id)
+        let suffix = vein_core.stat_id_suffix_view(norm)
+        if !suffix.is_empty() && !suffix_to_id.contains(suffix) {
+            suffix_to_id.insert(suffix.to_owned(), id)
+        }
+    }
+    .Ok(LocalMlModel {
+        model
+        stat_to_id
+        suffix_to_id
+        short_labels: vocab.short_labels
+        min_vals: vocab.min_vals
+        max_vals: vocab.max_vals
+        trained_at: vocab.trained_at
+        target_unit: if vocab.target_unit.is_empty() { "exalted" } else { vocab.target_unit }
+        train_divine_to_exalted: vocab.train_divine_to_exalted
+    })
+}
+
+priv fn rarity_feature_code(rarity: Option<vein_core.Rarity>) -> f32 {
+    match rarity {
+        .Some(.Magic) => 1.0f32
+        .Some(.Rare) => 2.0f32
+        _ => 0.0f32
+    }
+}
+
+priv fn tablet_base_index(base_type: str) -> i64 {
+    let low = vein_core.ascii_lower_str(base_type.trim())
+    if low.contains("abyss") { 0i64 }
+    else if low.contains("breach") { 1i64 }
+    else if low.contains("delirium") { 2i64 }
+    else if low.contains("expedition") { 3i64 }
+    else if low.contains("irradiated") { 4i64 }
+    else if low.contains("overseer") { 5i64 }
+    else if low.contains("ritual") { 6i64 }
+    else if low.contains("temple") { 7i64 }
+    else { -1i64 }
+}
+
+priv fn tablet_implicit_hash(base_idx: i64) -> str {
+    match base_idx {
+        0i64 => "implicit.stat_2369421690"
+        1i64 => "implicit.stat_3685075083"
+        2i64 => "implicit.stat_3879011313"
+        3i64 => "implicit.stat_1714888636"
+        4i64 => "implicit.stat_4041853756"
+        5i64 => "implicit.stat_1423639565"
+        6i64 => "implicit.stat_3166002380"
+        7i64 => "implicit.stat_108620046"
+        _ => ""
+    }
+}
+
+priv fn lookup_mod_vocab_id(local: LocalMlModel, raw_stat_id: str) -> u32 {
+    let norm = normalize_ml_stat_id(raw_stat_id)
+    if local.stat_to_id.lookup(norm) is .Some(id) {
+        return id
+    }
+    let suffix = vein_core.stat_id_suffix_view(norm)
+    if local.suffix_to_id.lookup(suffix) is .Some(id) {
+        return id
+    }
+    0u32
+}
+
+priv fn compute_mod_val_pair(local: LocalMlModel, vocab_id: u32, m: vein_core.ParsedModifier) -> (f64, f64) {
+    let raw_val: f64 = 1.0
+    let lo_opt: Option<f64> = .None
+    let hi_opt: Option<f64> = .None
+    if vein_core.mod_effective_value(m.values.view_of()) is .Some(eff) {
+        raw_val = eff.value
+        lo_opt = eff.min
+        hi_opt = eff.max
+    }
+    let roll_pct: f64 = match (lo_opt, hi_opt) {
+        (.Some(lo), .Some(hi)) if hi > lo => (raw_val - lo) / (hi - lo)
+        _ => {
+            let idx = vocab_id.to_u64()
+            if idx > 0u64 && idx < local.min_vals.len() && idx < local.max_vals.len() {
+                let vlo = local.min_vals[idx].to_f64()
+                let vhi = local.max_vals[idx].to_f64()
+                if vhi > vlo { (raw_val - vlo) / (vhi - vlo) } else { 1.0 }
+            } else {
+                1.0
+            }
+        }
+    }
+    let clamped = if roll_pct < 0.0 { 0.0 } else if roll_pct > 1.0 { 1.0 } else { roll_pct }
+    (raw_val, clamped)
+}
+
+priv fn push_mod_features(
+    local: LocalMlModel,
+    vocab_id: u32,
+    raw_val: f64,
+    roll_pct: f64,
+    origin: vein_core.ModOrigin,
+    mut mod_ids: Vec<u32>,
+    mut mod_vals: Vec<f32>,
+) {
+    mod_ids.push(vocab_id)
+    if local.model.shape.mod_val_dim == 6u64 {
+        let sign: f64 = if raw_val < 0.0 { -1.0 } else { 1.0 }
+        let abs_v = if raw_val < 0.0 { -raw_val } else { raw_val }
+        let slog = (sign * std.f64.ln(1.0 + abs_v) / 5.0).to_f32()
+        mod_vals.push(slog)
+        mod_vals.push(roll_pct.to_f32())
+        mod_vals.push(if origin is .Implicit { 1.0f32 } else { 0.0f32 })
+        mod_vals.push(if origin is .Fractured { 1.0f32 } else { 0.0f32 })
+        mod_vals.push(if origin is .Desecrated { 1.0f32 } else { 0.0f32 })
+        mod_vals.push(if origin is .Crafted { 1.0f32 } else { 0.0f32 })
+    } else {
+        mod_vals.push((raw_val / 100.0).to_f32())
+        mod_vals.push(roll_pct.to_f32())
+    }
+}
+
+priv fn is_explicit_ml_origin(origin: vein_core.ModOrigin) -> bool {
+    match origin {
+        .Explicit | .Prefix | .Suffix | .Crafted | .Mutated | .Desecrated | .Fractured => true
+        _ => false
+    }
+}
+
+priv fn extract_waystone_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let max_mods = local.model.shape.max_mods
+    let mod_ids: Vec<u32> = []
+    let mod_vals: Vec<f32> = []
+    for i in 0u64..item.modifiers.len() {
+        if mod_ids.len() >= max_mods { break }
+        let m = item.modifiers[i]
+        if !is_explicit_ml_origin(m.origin) { continue }
+        let sid = match m.stat_id {
+            .Some(s) => s
+            .None => continue
+        }
+        let id = lookup_mod_vocab_id(local, sid)
+        let (rv, rp) = compute_mod_val_pair(local, id, m)
+        push_mod_features(local, id, rv, rp, m.origin, mut mod_ids, mut mod_vals)
+    }
+    let tier = (item.waystone.tier ?? 0u32).to_f32()
+    let ilvl = (item.item_level ?? 0u32).to_f32()
+    let mlvl = (item.waystone.monster_level ?? 0u32).to_f32()
+    let revives = match item.waystone.revives {
+        .Some(r) => r.to_f32()
+        .None => -1.0f32
+    }
+    let drop_ch = (item.waystone.waystone_drop_chance ?? 0u32).to_f32()
+    let iir = (item.waystone.item_rarity ?? 0u32).to_f32()
+    let pack = (item.waystone.pack_size ?? 0u32).to_f32()
+    let m_eff = (item.waystone.monster_effectiveness ?? 0u32).to_f32()
+    let m_rar = (item.waystone.monster_rarity ?? 0u32).to_f32()
+    let rcode = rarity_feature_code(item.rarity)
+    let corrupt = if item.flags.corrupted { 1.0f32 } else { 0.0f32 }
+    let identified = if item.flags.unidentified { 0.0f32 } else { 1.0f32 }
+    let n_mods = mod_ids.len().to_f32()
+    let juice = iir + pack + m_rar
+    let num: Vec<f32> = [tier, ilvl, mlvl, revives, drop_ch, iir, pack, m_eff, m_rar, rcode, corrupt, identified, n_mods, juice]
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn extract_tablet_remaining_uses(item: vein_core.ParsedItem) -> f32 {
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        let lower = vein_core.ascii_lower_str(m.text)
+        if lower.contains("use remaining") || lower.contains("uses remaining") {
+            if m.values.len() > 0u64 {
+                return m.values[0].value.to_f32()
+            }
+        }
+    }
+    0.0f32
+}
+
+priv fn push_tablet_implicit_mod(
+    item: vein_core.ParsedItem,
+    local: LocalMlModel,
+    base_idx: i64,
+    rem_uses: f32,
+    mut mod_ids: Vec<u32>,
+    mut mod_vals: Vec<f32>,
+) {
+    let max_mods = local.model.shape.max_mods
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        if !(m.origin is .Implicit) { continue }
+        let .Some(sid) = m.stat_id else { continue }
+        let id = lookup_mod_vocab_id(local, sid)
+        if id == 0u32 || mod_ids.len() >= max_mods { continue }
+        let (rv, rp) = compute_mod_val_pair(local, id, m)
+        push_mod_features(local, id, rv, rp, .Implicit, mut mod_ids, mut mod_vals)
+        return
+    }
+    if base_idx < 0i64 || mod_ids.len() >= max_mods { return }
+    let imp_hash = tablet_implicit_hash(base_idx)
+    if imp_hash.is_empty() { return }
+    let imp_id = lookup_mod_vocab_id(local, imp_hash)
+    if imp_id > 0u32 {
+        push_mod_features(local, imp_id, rem_uses.to_f64(), 1.0, .Implicit, mut mod_ids, mut mod_vals)
+    }
+}
+
+priv fn extract_tablet_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let max_mods = local.model.shape.max_mods
+    let rem_uses = extract_tablet_remaining_uses(item)
+    let base_idx = tablet_base_index(item.base_type ?? "")
+    let mod_ids: Vec<u32> = []
+    let mod_vals: Vec<f32> = []
+    push_tablet_implicit_mod(item, local, base_idx, rem_uses, mut mod_ids, mut mod_vals)
+    let exp_count: u64 = 0u64
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        if !is_explicit_ml_origin(m.origin) { continue }
+        exp_count += 1u64
+        if mod_ids.len() >= max_mods { continue }
+        let .Some(sid) = m.stat_id else { continue }
+        let id = lookup_mod_vocab_id(local, sid)
+        let (rv, rp) = compute_mod_val_pair(local, id, m)
+        push_mod_features(local, id, rv, rp, m.origin, mut mod_ids, mut mod_vals)
+    }
+    let ilvl = (item.item_level ?? 0u32).to_f32()
+    let rcode = rarity_feature_code(item.rarity)
+    let corrupt = if item.flags.corrupted { 1.0f32 } else { 0.0f32 }
+    let identified = if item.flags.unidentified { 0.0f32 } else { 1.0f32 }
+    let unid_tier = (item.unidentified_tier ?? 0u32).to_f32()
+    let safe_bid = if base_idx >= 0i64 { base_idx.to_f32() } else { 0.0f32 }
+    let num: Vec<f32> = [rem_uses, ilvl, rcode, corrupt, identified, exp_count.to_f32(), unid_tier, safe_bid]
+    for b in 0u64..TABLET_BASE_COUNT {
+        num.push(if b.to_i64() == base_idx { 1.0f32 } else { 0.0f32 })
+    }
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn format_impact_mult(mult: f32) -> str {
+    let val = if std.f32.is_finite(mult) && mult > 0.0f32 { mult.to_f64() } else { 1.0 }
+    let scaled = std.f64.round(val * 100.0).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    let pad = if frac < 10u64 { "0" } else { "" }
+    "×$whole.$pad$frac"
+}
+
+priv fn abs_f32(v: f32) -> f32 {
+    if v < 0.0f32 { -v } else { v }
+}
+
+priv fn format_loo_summary(local: LocalMlModel, impacts: [MrwtModImpact]) -> str {
+    let used = Vec.filled(impacts.len(), false)
+    let parts: Vec<str> = []
+    for _ in 0u64..LOCAL_ML_MAX_LOO_ITEMS {
+        let best_idx: u64 = 0u64
+        let best_abs: f32 = 0.0f32
+        let found = false
+        for j in 0u64..impacts.len() {
+            if used[j] { continue }
+            let ad = abs_f32(impacts[j].log_delta)
+            if ad >= LOCAL_ML_MIN_LOO_LOG_DELTA && ad > best_abs {
+                best_abs = ad
+                best_idx = j
+                found = true
+            }
+        }
+        if !found { break }
+        used[best_idx] = true
+        let imp = impacts[best_idx]
+        let vid = imp.mod_id.to_u64()
+        let lbl = if vid > 0u64 && vid < local.short_labels.len() && !local.short_labels[vid].is_empty() {
+            local.short_labels[vid].clone()
+        } else {
+            continue
+        }
+        parts.push("${format_impact_mult(imp.price_multiplier)} $lbl")
+    }
+    if parts.is_empty() {
+        return ""
+    }
+    "Impact: ${std.text.join(parts, " · ")}"
+}
+
+priv fn reliability_bucket_label(rel: MrwtReliability) -> str {
+    match rel {
+        .High => "High"
+        .Moderate => "Moderate"
+        .Low => "Low"
+    }
+}
+
+priv fn extract_fx_rates(economy: Option<vein_trade.EconomySnapshot>) -> (f64, f64) {
+    let .Some(snap) = economy else { return (0.0, 0.0) }
+    let div_ex = if std.f64.is_finite(snap.divine_to_exalted) && snap.divine_to_exalted > 0.0 {
+        snap.divine_to_exalted
+    } else {
+        0.0
+    }
+    let ch_ex = if div_ex > 0.0 && std.f64.is_finite(snap.divine_to_chaos) && snap.divine_to_chaos > 0.0 {
+        div_ex / snap.divine_to_chaos
+    } else {
+        0.0
+    }
+    (div_ex, ch_ex)
+}
+
+/// Evaluates the local Marrow `MRWT` model for supported Waystone and Tablet checks (`caps: []`).
+pub fn evaluate_local_ml_estimate(
+    check: ActiveCheck,
+    bundle: LocalMlBundle,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> Option<vein_trade.MlEstimate> {
+    let allowed_rarity = match check.item.rarity {
+        .Some(.Normal) | .Some(.Magic) | .Some(.Rare) => true
+        _ => false
+    }
+    if !allowed_rarity { return .None }
+    let is_waystone = match check.item.category {
+        .Some(.Waystone) => true
+        .Some(.Tablet) => false
+        _ => return .None
+    }
+    let .Some(local) = (if is_waystone { bundle.waystone } else { bundle.tablet }) else { return .None }
+    let (num_x, mod_ids, mod_vals) = if is_waystone {
+        extract_waystone_features(check.item, local)
+    } else {
+        extract_tablet_features(check.item, local)
+    }
+    let (pred, impacts) = (local.model.predict_with_loo(num_x, mod_ids, mod_vals)).ok()?
+    let (div_ex, ch_ex) = extract_fx_rates(economy)
+    let unit_scale: f64 = if local.target_unit == "divine" {
+        if div_ex > 0.0 { div_ex }
+        else if local.train_divine_to_exalted > 0.0 { local.train_divine_to_exalted }
+        else { 1.0 }
+    } else {
+        1.0
+    }
+    let model_ver = if local.model.shape.use_film || local.model.shape.use_cls_skip { "marrow-modset-v2" } else { "marrow-modset-v1" }
+    .Some(vein_trade.MlEstimate {
+        league_label: check.league.clone()
+        predicted_exalts: std.f64.exp(pred.q_mid.to_f64()) * unit_scale
+        bucket: reliability_bucket_label(pred.reliability)
+        bucket_low_exalts: .Some(std.f64.exp(pred.q_lo.to_f64()) * unit_scale)
+        bucket_high_exalts: .Some(std.f64.exp(pred.q_hi.to_f64()) * unit_scale)
+        divine_to_exalt: div_ex
+        chaos_to_exalt: ch_ex
+        knn_note: format_loo_summary(local, impacts)
+        training_data_as_of: local.trained_at.clone()
+        model_version: model_ver
+        source_label: "Vein ML"
+    })
+}

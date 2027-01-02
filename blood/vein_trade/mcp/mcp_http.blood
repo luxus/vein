@@ -8,7 +8,7 @@ priv const MCP_ROUTE_DELETE_MCP: u32 = 5u32
 priv const MCP_ROUTE_OPTIONS_MCP: u32 = 6u32
 priv const MCP_ROUTE_OPTIONS_ROOT: u32 = 7u32
 
-priv const MCP_HEALTH_JSON: str = "{\"ok\":true,\"service\":\"vein-mcp\",\"protocol\":\"streamable-http\",\"tools\":11}"
+priv const MCP_HEALTH_JSON: str = "{\"ok\":true,\"service\":\"vein-mcp\",\"protocol\":\"streamable-http\",\"tools\":14}"
 priv const MCP_ORIGIN_DENIED_JSON: str = "{\"error\":\"Origin header rejected\"}"
 priv const MCP_UNAUTH_JSON: str = "{\"error\":\"Unauthorized\"}"
 priv const MCP_TOO_LARGE_JSON: str = "{\"error\":\"Payload too large\"}"
@@ -49,12 +49,18 @@ pub fn detect_tailscale_ipv4() -> Option<std.sys.Ipv4Addr> needs { std.sys.Net }
     .None
 }
 
+/// Error returned by HTTP MCP server startup, auth, and overlay hooks.
+@derive(Eq, Show)
+pub struct McpError {
+    pub message: str
+}
+
 /// Resolves `"loopback"`, `"tailscale"`, or `"all"` to a socket bind address and display URL.
-pub fn resolve_mcp_bind_target(bind_mode: str, port: u16) -> Result<McpBindTarget, str> needs { std.sys.Net } {
+pub fn resolve_mcp_bind_target(bind_mode: str, port: u16) -> Result<McpBindTarget, McpError> needs { std.sys.Net } {
     let mode = std.text.ascii_lower_str(bind_mode.trim())
     if mode == "tailscale" {
         let .Some(ts_ip) = detect_tailscale_ipv4() else {
-            return .Err("No Tailscale IPv4 interface found")
+            return .Err(McpError { message: "No Tailscale IPv4 interface found" })
         }
         let ip_str = format_ipv4(ts_ip)
         return .Ok(McpBindTarget {
@@ -82,10 +88,10 @@ pub fn resolve_mcp_bind_target(bind_mode: str, port: u16) -> Result<McpBindTarge
 }
 
 /// Generates a random Bearer token prefixed with `vein_mcp_` (24 bytes of entropy, 48 hex chars).
-pub fn generate_mcp_auth_token() -> Result<str, str> needs { std.sys.Random } {
+pub fn generate_mcp_auth_token() -> Result<str, McpError> needs { std.sys.Random } {
     let raw = match try std.sys.Random.bytes(24u64) {
         .Ok(b) => b
-        .Err(_) => return .Err("failed to generate random bytes for MCP token")
+        .Err(_) => return .Err(McpError { message: "failed to generate random bytes for MCP token" })
     }
     .Ok("vein_mcp_${std.enc.hex_str(raw.view_of())}")
 }
@@ -97,19 +103,19 @@ pub fn mcp_bind_requires_auth(bind_mode: str) -> bool {
 }
 
 /// Fails closed when a non-loopback MCP bind mode is requested without a non-empty Bearer token.
-pub fn validate_mcp_server_auth(bind_mode: str, auth_token: Option<str>) -> Result<(), str> {
+pub fn validate_mcp_server_auth(bind_mode: str, auth_token: Option<str>) -> Result<(), McpError> {
     if !mcp_bind_requires_auth(bind_mode) {
         return .Ok(())
     }
     match auth_token {
         .Some(tok) => {
             if tok.trim().is_empty() {
-                .Err("Bearer token required for non-loopback MCP binding")
+                .Err(McpError { message: "Bearer token required for non-loopback MCP binding" })
             } else {
                 .Ok(())
             }
         }
-        .None => .Err("Bearer token required for non-loopback MCP binding")
+        .None => .Err(McpError { message: "Bearer token required for non-loopback MCP binding" })
     }
 }
 
@@ -213,6 +219,18 @@ priv fn mcp_http_precheck(
     .Err(mcp_json_resp(404u16, MCP_NOT_FOUND_JSON, "Cache-Control: no-store\r\n"))
 }
 
+/// App-level overlay hook providing `price_check_item` inside the live HTTP MCP server.
+pub service McpOverlay default McpOverlay.None {
+    fn price_check_item(args_json: str) -> Result<str, McpError>
+}
+
+/// Default no-op `McpOverlay` layer used when `vein_trade` runs without `vein_app`.
+pub layer vein_trade.McpOverlay.None: McpOverlay {
+    fn price_check_item(_args_json: str) -> Result<str, McpError> {
+        .Err(McpError { message: "price_check_item requires live Vein HTTP MCP mode" })
+    }
+}
+
 priv fn mcp_http_dispatch_live(
     route_id: u32,
     match_status: u16,
@@ -222,7 +240,7 @@ priv fn mcp_http_dispatch_live(
     body: [u8],
     auth_token: Option<str>,
     require_auth: bool,
-) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs, McpOverlay } {
     let line = match mcp_http_precheck(route_id, match_status, allow, origin, auth_header, body, auth_token, require_auth) {
         .Ok(s) => s
         .Err(resp) => return resp
@@ -233,7 +251,7 @@ priv fn mcp_http_dispatch_live(
     }
 }
 
-priv layer McpHttpApp(auth_token: Option<str>, require_auth: bool): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+priv layer McpHttpApp(auth_token: Option<str>, require_auth: bool): http.App needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs, McpOverlay } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/health", MCP_ROUTE_HEALTH)?
         b.add(.Post, "/mcp", MCP_ROUTE_POST_MCP)?
@@ -259,7 +277,7 @@ pub fn serve_mcp_http_on(
     auth_token: Option<str>,
     tick_ms: u64,
     on_tick: u64 -> http.TickAction,
-) -> Result<(), str> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+) -> Result<(), McpError> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs, McpOverlay } {
     let require_auth = addr != http.LOOPBACK
     if require_auth {
         validate_mcp_server_auth("all", auth_token)?
@@ -274,8 +292,8 @@ pub fn serve_mcp_http_on(
             http.serve_on(listener, options, on_tick)?
             .Ok(())
         } catch {
-            std.sys.IoError { .. } => .Err("MCP HTTP server stopped with I/O error")
-            _ => .Err("MCP HTTP server route error")
+            std.sys.IoError { .. } => .Err(McpError { message: "MCP HTTP server stopped with I/O error" })
+            _ => .Err(McpError { message: "MCP HTTP server route error" })
         }
     }
 }

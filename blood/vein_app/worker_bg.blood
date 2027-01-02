@@ -77,7 +77,7 @@ priv fn bg_refresh_economy(
     }
     if !force {
         if vein_trade.economy_cache_load_for_league(league) is .Ok(.Some(cached)) {
-            if !cached.is_stale(now, vein_trade.DEFAULT_ECONOMY_TTL_SECS) {
+            if !cached.is_stale(now, vein_trade.ECONOMY_TTL_SECS) {
                 let status = format_economy_status(cached, now)
                 let _ = emit_worker_event(ev_tx, wake_tok, .EconomyLoaded { snapshot: cached, status })
                 return
@@ -379,7 +379,7 @@ priv fn bg_sync_account_listings(
         rates
     }
     let cached_by_id = vein_trade.stash_db_load_listings_map(league)
-    match vein_trade.sync_account_listings(mut client, league, clean_account, vein_trade.DEFAULT_ACCOUNT_SYNC_MAX_ITEMS, cached_by_id) {
+    match vein_trade.sync_account_listings(mut client, league, clean_account, vein_trade.ACCOUNT_SYNC_MAX_ITEMS, cached_by_id) {
         .Ok(res) => bg_persist_and_upload_listings(creds, league, res, eff_rates, ev_tx, wake_tok)
         .Err(err) => {
             let msg = std.text.show(err)
@@ -625,7 +625,7 @@ priv fn bg_generate_mcp_token(
     let tok = match vein_trade.generate_mcp_auth_token() {
         .Ok(t) => t
         .Err(err) => {
-            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP token generation failed: $err" })
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP token generation failed: ${err.message}" })
             let _ = emit_worker_event(ev_tx, wake_tok, .Toast { text: "MCP token generation failed" })
             return
         }

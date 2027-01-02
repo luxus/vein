@@ -63,24 +63,29 @@ priv fn mcp_emit_status(
     })
 }
 
+@derive(Copy)
+priv struct McpDrainState {
+    saw_cmd: bool = false
+    should_exit: bool = false
+}
+
 priv fn mcp_drain_pending_cmds(
     mcp_rx: std.sync.Channel<McpWorkerCmd>,
     mut cfg: McpServerConfig,
-    mut saw_cmd: bool,
-    mut should_exit: bool,
+    mut ds: McpDrainState,
 ) -> http.TickAction {
     while true {
         match mcp_rx.try_recv() {
             .Err(_) => break
             .Ok(c) => {
-                saw_cmd = true
+                ds.saw_cmd = true
                 if mcp_apply_cmd(move c, mut cfg) {
-                    should_exit = true
+                    ds.should_exit = true
                 }
             }
         }
     }
-    if saw_cmd { .Stop } else { .Continue }
+    if ds.saw_cmd { .Stop } else { .Continue }
 }
 
 priv fn mcp_serve_one_round(
@@ -88,21 +93,21 @@ priv fn mcp_serve_one_round(
     ev_tx: std.sync.Sink<WorkerEvent>,
     wake_tok: u64,
     mut cfg: McpServerConfig,
-) -> bool needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) -> bool needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     if !cfg.enabled {
         mcp_emit_status(ev_tx, wake_tok, false, "", "Stopped", "")
         return mcp_wait_next_cmd(mcp_rx, mut cfg)
     }
     if vein_trade.validate_mcp_server_auth(cfg.bind, cfg.auth_token) is .Err(err) {
-        mcp_emit_status(ev_tx, wake_tok, false, "", "Auth required", err)
-        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server refused to start: $err" })
+        mcp_emit_status(ev_tx, wake_tok, false, "", "Auth required", err.message)
+        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server refused to start: ${err.message}" })
         return mcp_wait_next_cmd(mcp_rx, mut cfg)
     }
     let target = match vein_trade.resolve_mcp_bind_target(cfg.bind, cfg.port) {
         .Ok(t) => t
         .Err(err) => {
-            mcp_emit_status(ev_tx, wake_tok, false, "", "Not bound", err)
-            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server not bound: $err" })
+            mcp_emit_status(ev_tx, wake_tok, false, "", "Not bound", err.message)
+            let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server not bound: ${err.message}" })
             return mcp_wait_next_cmd(mcp_rx, mut cfg)
         }
     }
@@ -117,21 +122,24 @@ priv fn mcp_serve_one_round(
     }
     mcp_emit_status(ev_tx, wake_tok, true, target.display_url, "Running · ${target.bind_label}", "")
     let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP HTTP server listening on ${target.bind_label} (${target.display_url})" })
-    let saw_cmd = false
-    let should_exit = false
-    let serve_res = vein_trade.serve_mcp_http_on(
-        listener,
-        target.addr,
-        cfg.auth_token.clone(),
-        150u64,
-        { _ms => mcp_drain_pending_cmds(mcp_rx, mut cfg, mut saw_cmd, mut should_exit) },
-    )
+    let ds = McpDrainState {}
+    let serve_res = provide { LiveMcpOverlay } {
+        vein_trade.serve_mcp_http_on(
+            listener,
+            target.addr,
+            cfg.auth_token.clone(),
+            150u64,
+            { _ms => mcp_drain_pending_cmds(mcp_rx, mut cfg, mut ds) },
+        )
+    }
+    let saw_cmd = ds.saw_cmd
+    let should_exit = ds.should_exit
     if (try std.sys.Net.close(move listener)) is .Err(close_err) {
         let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: "MCP listener close failed: ${std.text.show(close_err)}" })
     }
     if serve_res is .Err(err) {
-        mcp_emit_status(ev_tx, wake_tok, false, "", "Error", err)
-        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: err })
+        mcp_emit_status(ev_tx, wake_tok, false, "", "Error", err.message)
+        let _ = emit_worker_event(ev_tx, wake_tok, .DiagLog { line: err.message })
     } else if !saw_cmd && !should_exit {
         mcp_emit_status(ev_tx, wake_tok, false, "", "Stopped", "")
     }
@@ -149,7 +157,7 @@ pub fn run_mcp_worker_loop(
     init_bind: str,
     init_port: u16,
     init_token: Option<str>,
-) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
+) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, vein_platform.LinuxNative, vein_trade.NativeFs } {
     let cfg = McpServerConfig {
         enabled: init_enabled
         bind: init_bind.clone()

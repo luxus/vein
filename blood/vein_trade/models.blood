@@ -256,6 +256,7 @@ pub struct TradeListing {
     pub indexed: Option<str>
     pub listed_times: u64
     @std.Json(omit_empty: true) pub hideout_token: Option<str> = .None
+    @std.Json(omit_empty: true) pub fee: Option<u64> = .None
     pub has_buyout: bool = false
     @std.Json(omit_empty: true) pub item: Option<ListingItemPreview> = .None
 }
@@ -304,16 +305,18 @@ pub fn TradeSearchRequest.by_price_asc(move query: TradeQuery) -> TradeSearchReq
     TradeSearchRequest { query, sort }
 }
 
-/// Builds the browser fallback URL for a `trade2` search.
-pub fn trade2_browser_url(league: str, query_id: Option<str>) -> str {
-    trade2_browser_url_with_query(league, query_id, .None)
+/// Builds a `trade2` search request sorted newest-indexed first (unbiased recent sample).
+pub fn TradeSearchRequest.by_indexed_desc(move query: TradeQuery) -> TradeSearchRequest {
+    let sort = Map.new<str, str>()
+    sort.insert("indexed", "desc")
+    TradeSearchRequest { query, sort }
 }
 
 /// Builds the browser fallback URL for a `trade2` search, optionally appending a `?q=` payload.
 pub fn trade2_browser_url_with_query(
     league: str,
     query_id: Option<str>,
-    request: Option<TradeSearchRequest>,
+    request: Option<TradeSearchRequest> = .None,
 ) -> str {
     let encoded: Option<str> = match request {
         .Some(req) => .Some(std.json.encode(req))

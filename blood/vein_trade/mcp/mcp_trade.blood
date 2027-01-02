@@ -1,0 +1,562 @@
+namespace vein_trade
+
+// Live HTTP MCP `search_trade` tool: resolves readable stat filters against `trade2_stats.json`,
+// builds a `TradeSearchRequest`, and optionally executes it through `TradeClient`.
+
+@derive(std.Json)
+priv struct McpResolvedStatOut {
+    pub query: str
+    pub stat_id: str
+    pub text: str
+    pub group: str
+    @std.Json(omit_empty: true) pub min: Option<f64> = .None
+    @std.Json(omit_empty: true) pub max: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct McpTradeListingOut {
+    pub amount: f64
+    pub currency: str
+    pub account: str
+    @std.Json(omit_empty: true) pub indexed: Option<str> = .None
+    pub listed_times: u64
+    pub buyout: bool
+    @std.Json(omit_empty: true) pub item: Option<ListingItemPreview> = .None
+}
+
+@derive(std.Json)
+priv struct McpSearchTradeOut {
+    pub league: str
+    pub dry_run: bool
+    pub total: u64
+    pub query_id: str
+    pub browser_url: str
+    pub session_authenticated: bool
+    pub resolved_stats: Vec<McpResolvedStatOut>
+    @std.Json(omit_empty: true) pub request_json: Option<str> = .None
+    @std.Json(omit_empty: true) pub distribution: Option<PriceDistribution> = .None
+    pub listings: Vec<McpTradeListingOut>
+}
+
+priv struct McpTradeSearchPlan {
+    pub league: str
+    pub request: TradeSearchRequest
+    pub resolved_stats: Vec<McpResolvedStatOut>
+    pub max_fetch: u64
+    pub preferred_currency: Option<str>
+    pub dry_run: bool
+}
+
+priv struct McpStatSpec {
+    pub id_raw: str
+    pub query_raw: str
+    pub kind_filter: str
+    pub min: Option<f64>
+    pub max: Option<f64>
+    pub exclude: bool
+}
+
+priv fn mcp_opt_f64_some(args_opt: Option<view std.json.Value>, key: str) -> Option<f64> {
+    let .Some(args) = args_opt else { return .None }
+    let .Some(val) = args.get_view(key) else { return .None }
+    if val.as_f64() is .Some(num) && std.f64.is_finite(num) {
+        .Some(num)
+    } else if val.as_i64() is .Some(int_val) {
+        .Some(int_val.to_f64())
+    } else {
+        .None
+    }
+}
+
+priv fn mcp_opt_bool_some(args_opt: Option<view std.json.Value>, key: str) -> Option<bool> {
+    let .Some(args) = args_opt else { return .None }
+    let .Some(val) = args.get_view(key) else { return .None }
+    val.as_bool()
+}
+
+priv fn mcp_load_trade_stat_db(dir: str) -> Option<vein_core.StatDatabase> needs { std.sys.Env, std.sys.Fs } {
+    let aliases_bytes = (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "stat_aliases.json"), 4 * 1024 * 1024)).ok()
+        ?? std.bytes.Bytes.from_vec(std.bytes.of_str("[]"))
+    let polarity_bytes = (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "lower_better_stats.json"), 512 * 1024)).ok()
+        ?? std.bytes.Bytes.new()
+    if stats_cache_load_default() is .Ok(.Some((cached_json, _age))) {
+        if cached_json.len() > 32 {
+            let cached_bytes = std.bytes.of_str(cached_json)
+            if vein_core.load_stat_database_with_polarity(cached_bytes.view_of(), aliases_bytes.view_of(), polarity_bytes.view_of()) is .Some(db) {
+                return .Some(db)
+            }
+        }
+    }
+    if (try std.sys.Fs.read_regular_bounded(std.path.join(dir, "trade2_stats.json"), 16 * 1024 * 1024)) is .Ok(raw_bytes) {
+        return vein_core.load_stat_database_with_polarity(raw_bytes.view_of(), aliases_bytes.view_of(), polarity_bytes.view_of())
+    }
+    .None
+}
+
+priv fn mcp_stat_kind_rank(kind: str, kind_filter: str, prefer_pseudo: bool) -> u64 {
+    let lower = std.text.ascii_lower_str(kind)
+    if !kind_filter.is_empty() {
+        return if lower == kind_filter { 0u64 } else { 99u64 }
+    }
+    if prefer_pseudo {
+        return match lower {
+            "pseudo" => 0u64
+            "explicit" => 1u64
+            "implicit" => 2u64
+            "fractured" => 3u64
+            "desecrated" => 4u64
+            "enchant" => 5u64
+            "rune" => 6u64
+            _ => 7u64
+        }
+    }
+    match lower {
+        "explicit" => 0u64
+        "pseudo" => 1u64
+        "implicit" => 2u64
+        "fractured" => 3u64
+        "desecrated" => 4u64
+        "enchant" => 5u64
+        "rune" => 6u64
+        _ => 7u64
+    }
+}
+
+priv fn mcp_tokenize_lower(raw: str) -> Vec<str> {
+    let lower = std.text.ascii_lower_str(raw.trim())
+    let parts = lower.split(" ")
+    let tokens: Vec<str> = []
+    for i in 0..parts.len() {
+        let trimmed = parts[i].trim()
+        if !trimmed.is_empty() {
+            tokens.push(trimmed.clone())
+        }
+    }
+    tokens
+}
+
+priv fn mcp_contains_all_tokens(haystack_lower: str, tokens: [str]) -> bool {
+    for i in 0..tokens.len() {
+        if !haystack_lower.contains(tokens[i]) {
+            return false
+        }
+    }
+    !tokens.is_empty()
+}
+
+priv fn mcp_pick_bucket_chain_entry(
+    database: view vein_core.StatDatabase,
+    bh: vein_core.StatBucketHead,
+    nodes: [vein_core.StatBucketNode],
+    kind_filter: str,
+    prefer_pseudo: bool,
+) -> Option<(str, str)> {
+    let best_rank = 100u64
+    let best_len = 999999u64
+    let best_id = ""
+    let best_text = ""
+    let cur = bh.head
+    while cur != vein_core.STAT_NODE_NONE {
+        let node = nodes[cur.to_u64()]
+        let entry = database.entries[node.entry_idx.to_u64()]
+        let rank = mcp_stat_kind_rank(entry.kind, kind_filter, prefer_pseudo)
+        if rank < 99u64 {
+            let text_len = entry.text.len()
+            if rank < best_rank || (rank == best_rank && text_len < best_len) {
+                best_rank = rank
+                best_len = text_len
+                best_id = entry.id.clone()
+                best_text = entry.text.clone()
+            }
+        }
+        cur = node.next
+    }
+    if best_id.is_empty() { .None } else { .Some((best_id, best_text)) }
+}
+
+priv fn mcp_scan_stat_buckets(
+    database: view vein_core.StatDatabase,
+    tokens: [str],
+    kind_filter: str,
+    prefer_pseudo: bool,
+) -> Option<(str, str)> {
+    let best_rank = 100u64
+    let best_len = 999999u64
+    let best_id = ""
+    let best_text = ""
+    for ei in 0..database.entries.len() {
+        let entry = database.entries[ei]
+        let rank = mcp_stat_kind_rank(entry.kind, kind_filter, prefer_pseudo)
+        if rank >= 99u64 {
+            continue
+        }
+        let text_len = entry.text.len()
+        if rank > best_rank || (rank == best_rank && text_len >= best_len) {
+            continue
+        }
+        let text_lower = std.text.ascii_lower_str(entry.text)
+        if mcp_contains_all_tokens(text_lower, tokens) {
+            best_rank = rank
+            best_len = text_len
+            best_id = entry.id.clone()
+            best_text = entry.text.clone()
+        }
+    }
+    if best_id.is_empty() {
+        .None
+    } else {
+        .Some((best_id, best_text))
+    }
+}
+
+priv fn mcp_lookup_stat_exact(
+    database: view vein_core.StatDatabase,
+    candidate: str,
+    kind_filter: str,
+    prefer_pseudo: bool,
+) -> Option<(str, str)> {
+    let cand_bytes: [u8] = candidate
+    let norm_buf = std.bytes.Bytes.with_capacity(cand_bytes.len() + 8)
+    vein_core.normalize_template_into(cand_bytes, mut norm_buf)
+    if database.by_template.lookup_bytes(norm_buf.view_of()) is .Some(bidx) && bidx < database.template_heads.len() {
+        if mcp_pick_bucket_chain_entry(database, database.template_heads[bidx], database.template_nodes.view_of(), kind_filter, prefer_pseudo) is .Some(hit) {
+            return .Some(hit)
+        }
+    }
+    let sing_buf = std.bytes.Bytes.with_capacity(norm_buf.len() + 8)
+    if vein_core.singularize_template_into(norm_buf.view_of(), mut sing_buf) {
+        if database.by_singular.lookup_bytes(sing_buf.view_of()) is .Some(sidx) && sidx < database.singular_heads.len() {
+            if mcp_pick_bucket_chain_entry(database, database.singular_heads[sidx], database.singular_nodes.view_of(), kind_filter, prefer_pseudo) is .Some(hit) {
+                return .Some(hit)
+            }
+        }
+    }
+    .None
+}
+
+priv fn mcp_resolve_trade_stat(
+    spec: McpStatSpec,
+    database: view vein_core.StatDatabase,
+) -> Result<(str, str), str> {
+    let id_trimmed = spec.id_raw.trim()
+    if !id_trimmed.is_empty() {
+        if !id_trimmed.contains(".") {
+            return .Err("invalid stat id (expected group.id): $id_trimmed")
+        }
+        return .Ok((id_trimmed.clone(), if spec.query_raw.trim().is_empty() { id_trimmed.clone() } else { spec.query_raw.trim().clone() }))
+    }
+    let query = spec.query_raw.trim()
+    if query.is_empty() {
+        return .Err("stat entry requires id, search, or text")
+    }
+    let lower_query = std.text.ascii_lower_str(query)
+    let prefer_pseudo = lower_query.contains("total ") || lower_query.contains("empty ")
+    let kind_filter = std.text.ascii_lower_str(spec.kind_filter.trim())
+    let candidates: [str; 5] = [query.clone(), "+#% $query", "+# $query", "#% $query", "# $query"]
+    for ci in 0..candidates.len() {
+        if mcp_lookup_stat_exact(database, candidates[ci], kind_filter, prefer_pseudo) is .Some(hit) {
+            return .Ok(hit)
+        }
+    }
+    let tokens = mcp_tokenize_lower(query)
+    if mcp_scan_stat_buckets(database, tokens.view_of(), kind_filter, prefer_pseudo) is .Some(hit) {
+        return .Ok(hit)
+    }
+    .Err("could not resolve stat: $query")
+}
+
+priv fn mcp_normalize_trade_category(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if lower.contains(".") {
+        return .Some(lower)
+    }
+    if lower == "shield" {
+        return .Some("armour.shield")
+    }
+    if lower == "chest" || lower == "body" {
+        return .Some("armour.chest")
+    }
+    vein_core.cat_from_item_class(trimmed).trade_category_id()
+}
+
+priv fn mcp_normalize_trade_rarity(raw: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(raw.trim())
+    match lower {
+        "normal" | "magic" | "rare" | "unique" | "nonunique" => .Some(lower)
+        _ => .None
+    }
+}
+
+priv fn mcp_normalize_trade_status(raw: str) -> str {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "available" => "available"
+        "online" => "online"
+        "onlineleague" => "onlineleague"
+        "any" => "any"
+        _ => "securable"
+    }
+}
+
+priv fn mcp_parse_stat_spec(elem: view std.json.Value) -> McpStatSpec {
+    let query_search = mcp_opt_str_arg(.Some(elem), "search", "")
+    let query_raw = if !query_search.trim().is_empty() {
+        query_search
+    } else {
+        mcp_opt_str_arg(.Some(elem), "text", "")
+    }
+    let kind_type = mcp_opt_str_arg(.Some(elem), "type", "")
+    let kind_filter = if !kind_type.trim().is_empty() {
+        kind_type
+    } else {
+        mcp_opt_str_arg(.Some(elem), "kind", "")
+    }
+    McpStatSpec {
+        id_raw: mcp_opt_str_arg(.Some(elem), "id", "")
+        query_raw
+        kind_filter
+        min: mcp_opt_f64_some(.Some(elem), "min")
+        max: mcp_opt_f64_some(.Some(elem), "max")
+        exclude: mcp_opt_bool_arg(.Some(elem), "exclude", false)
+    }
+}
+
+priv fn mcp_collect_stat_groups(
+    args_opt: Option<view std.json.Value>,
+    database: Option<view vein_core.StatDatabase>,
+    min_count_opt: Option<u64>,
+) -> Result<(Vec<TradeStatGroup>, Vec<McpResolvedStatOut>), str> {
+    let groups: Vec<TradeStatGroup> = []
+    let resolved: Vec<McpResolvedStatOut> = []
+    let .Some(args) = args_opt else { return .Ok((groups, resolved)) }
+    let .Some(arr) = args.get_view("stats") else { return .Ok((groups, resolved)) }
+    if !arr.is_array() || arr.len() == 0 {
+        return .Ok((groups, resolved))
+    }
+    let .Some(db_view) = database else {
+        return .Err("stat database unavailable (trade2_stats.json not found)")
+    }
+    let positive_filters: Vec<TradeStatFilter> = []
+    let excluded_filters: Vec<TradeStatFilter> = []
+    let pos_group = match min_count_opt {
+        .Some(c) if c > 0 => "count"
+        _ => "and"
+    }
+    for i in 0..arr.len() {
+        let .Some(elem) = arr.at_view(i) else { continue }
+        let spec = mcp_parse_stat_spec(elem)
+        let (stat_id, stat_text) = mcp_resolve_trade_stat(spec, db_view)?
+        let range: Option<FilterRange> = if spec.min.is_some() || spec.max.is_some() {
+            .Some(FilterRange { min: spec.min, max: spec.max })
+        } else {
+            .None
+        }
+        let filter = TradeStatFilter { id: stat_id.clone(), value: range, disabled: false }
+        let group_name = if spec.exclude {
+            excluded_filters.push(filter)
+            "not"
+        } else {
+            positive_filters.push(filter)
+            pos_group.clone()
+        }
+        let display_query = if !spec.query_raw.trim().is_empty() { spec.query_raw.trim().clone() } else { spec.id_raw.trim().clone() }
+        resolved.push(McpResolvedStatOut { query: display_query, stat_id, text: stat_text, group: group_name, min: spec.min, max: spec.max })
+    }
+    if !positive_filters.is_empty() {
+        let count_val: Option<FilterRange> = match min_count_opt {
+            .Some(c) if c > 0 => .Some(FilterRange { min: .Some(c.to_f64()), max: .None })
+            _ => .None
+        }
+        groups.push(TradeStatGroup { group_type: pos_group, value: count_val, filters: positive_filters, disabled: false })
+    }
+    if !excluded_filters.is_empty() {
+        groups.push(TradeStatGroup { group_type: "not", value: .None, filters: excluded_filters, disabled: false })
+    }
+    .Ok((groups, resolved))
+}
+
+priv fn mcp_build_trade_filters(args_opt: Option<view std.json.Value>) -> (TradeFilters, bool) {
+    let filters = TradeFilters {}
+    let has_cat_or_rarity = false
+    let cat_opt = mcp_normalize_trade_category(mcp_opt_str_arg(args_opt, "category", ""))
+    let rarity_opt = mcp_normalize_trade_rarity(mcp_opt_str_arg(args_opt, "rarity", ""))
+    let ilvl_min = mcp_opt_u64_some(args_opt, "ilvl_min").map { move v => v.to_f64() }
+    let ilvl_max = mcp_opt_u64_some(args_opt, "ilvl_max").map { move v => v.to_f64() }
+    let quality_min = mcp_opt_u64_some(args_opt, "quality_min").map { move v => v.to_f64() }
+    if cat_opt.is_some() || rarity_opt.is_some() {
+        has_cat_or_rarity = true
+    }
+    if cat_opt.is_some() || rarity_opt.is_some() || ilvl_min.is_some() || ilvl_max.is_some() || quality_min.is_some() {
+        filters.type_filters = .Some(FilterSection {
+            filters: TypeFilters {
+                category: cat_opt.map { move c => FilterOption { option: c } }
+                rarity: rarity_opt.map { move r => FilterOption { option: r } }
+                ilvl: if ilvl_min.is_some() || ilvl_max.is_some() { .Some(FilterRange { min: ilvl_min, max: ilvl_max }) } else { .None }
+                quality: quality_min.map { move q => FilterRange { min: .Some(q), max: .None } }
+            }
+        })
+    }
+    if mcp_opt_u64_some(args_opt, "sockets_min") is .Some(sockets_min) {
+        filters.equipment_filters = .Some(FilterSection {
+            filters: EquipmentFilters { rune_sockets: .Some(FilterRange { min: .Some(sockets_min.to_f64()), max: .None }) }
+        })
+    }
+    let corrupted_opt = mcp_opt_bool_some(args_opt, "corrupted")
+    let fractured_opt = mcp_opt_bool_some(args_opt, "fractured")
+    if corrupted_opt.is_some() || fractured_opt.is_some() {
+        filters.misc_filters = .Some(FilterSection {
+            filters: MiscFilters {
+                corrupted: corrupted_opt.map { move b => FilterOption { option: if b { "true" } else { "false" } } }
+                fractured_item: fractured_opt.map { move b => FilterOption { option: if b { "true" } else { "false" } } }
+            }
+        })
+    }
+    let collapse = mcp_opt_bool_arg(args_opt, "collapse_sellers", true)
+    let price_max = mcp_opt_f64_some(args_opt, "price_max")
+    let price_cur = mcp_opt_str_arg(args_opt, "price_currency", "")
+    let price_opt: Option<PriceFilterRange> = price_max.map { move mx =>
+        PriceFilterRange {
+            min: .None
+            max: .Some(mx)
+            option: if !price_cur.trim().is_empty() { .Some(std.text.ascii_lower_str(price_cur.trim())) } else { .None }
+        }
+    }
+    filters.trade_filters = .Some(FilterSection {
+        filters: TradeQueryFilters {
+            collapse: if collapse { .Some(FilterOption { option: "true" }) } else { .None }
+            price: price_opt
+        }
+    })
+    (filters, has_cat_or_rarity)
+}
+
+priv fn mcp_clamp_max_fetch(raw: u64) -> u64 {
+    if raw < 1u64 { 1u64 } else if raw > 20u64 { 20u64 } else { raw }
+}
+
+/// Pure builder converting MCP `search_trade` arguments into a `TradeSearchRequest` plan.
+priv fn mcp_build_trade_search_plan(
+    args_opt: Option<view std.json.Value>,
+    database: Option<view vein_core.StatDatabase>,
+) -> Result<McpTradeSearchPlan, str> needs { std.sys.Env, std.sys.Fs } {
+    let league_raw = mcp_opt_str_arg(args_opt, "league", "")
+    let league = if !league_raw.trim().is_empty() { league_raw.trim().clone() } else { mcp_default_league() }
+    let name_raw = mcp_opt_str_arg(args_opt, "name", "")
+    let base_raw = mcp_opt_str_arg(args_opt, "base_type", "")
+    let name_opt: Option<str> = if !name_raw.trim().is_empty() { .Some(name_raw.trim().clone()) } else { .None }
+    let base_opt: Option<str> = if !base_raw.trim().is_empty() { .Some(base_raw.trim().clone()) } else { .None }
+    let min_count_opt = mcp_opt_u64_some(args_opt, "min_count")
+    let (stats, resolved_stats) = mcp_collect_stat_groups(args_opt, database, min_count_opt)?
+    let (filters, has_cat_or_rarity) = mcp_build_trade_filters(args_opt)
+    if name_opt.is_none() && base_opt.is_none() && !has_cat_or_rarity && stats.is_empty() {
+        return .Err("search_trade requires at least one of: name, base_type, category, rarity, or stats")
+    }
+    let query = TradeQuery {
+        status: TradeStatusFilter { option: mcp_normalize_trade_status(mcp_opt_str_arg(args_opt, "status", "securable")) }
+        name: name_opt
+        item_type: base_opt
+        stats
+        filters
+    }
+    let currency_raw = mcp_opt_str_arg(args_opt, "currency", "")
+    let preferred_currency: Option<str> = if !currency_raw.trim().is_empty() {
+        .Some(std.text.ascii_lower_str(currency_raw.trim()))
+    } else {
+        .None
+    }
+    .Ok(McpTradeSearchPlan {
+        league
+        request: TradeSearchRequest.by_price_asc(move query)
+        resolved_stats
+        max_fetch: mcp_clamp_max_fetch(mcp_opt_u64_arg(args_opt, "max_fetch", 10u64))
+        preferred_currency
+        dry_run: mcp_opt_bool_arg(args_opt, "dry_run", false)
+    })
+}
+
+priv fn mcp_listings_out(listings: [TradeListing]) -> Vec<McpTradeListingOut> {
+    let out: Vec<McpTradeListingOut> = Vec.with_capacity(listings.len())
+    for i in 0..listings.len() {
+        let entry = listings[i]
+        out.push(McpTradeListingOut {
+            amount: entry.amount
+            currency: entry.currency.clone()
+            account: entry.account_name.clone()
+            indexed: entry.indexed.clone()
+            listed_times: entry.listed_times
+            buyout: entry.has_buyout
+            item: entry.item.clone()
+        })
+    }
+    out
+}
+
+priv fn mcp_dry_run_trade_out(plan: McpTradeSearchPlan) -> str {
+    let browser_url = trade2_browser_url_with_query(plan.league, .None, .Some(plan.request.clone()))
+    let req_json = std.json.encode(plan.request)
+    std.json.encode(McpSearchTradeOut {
+        league: plan.league.clone()
+        dry_run: true
+        total: 0u64
+        query_id: ""
+        browser_url
+        session_authenticated: false
+        resolved_stats: plan.resolved_stats.clone()
+        request_json: .Some(req_json)
+        distribution: .None
+        listings: []
+    })
+}
+
+priv fn mcp_search_trade_with_client(
+    mut client: TradeClient,
+    plan: McpTradeSearchPlan,
+) -> Result<str, str> needs { http.Client, std.sys.Clock } {
+    if plan.dry_run {
+        return .Ok(mcp_dry_run_trade_out(plan))
+    }
+    let result = match client.search_and_fetch_with_currency(plan.league, plan.request, plan.max_fetch, plan.preferred_currency) {
+        .Ok(r) => r
+        .Err(err) => return .Err("trade search failed: ${std.text.show(err)}")
+    }
+    .Ok(std.json.encode(McpSearchTradeOut {
+        league: plan.league.clone()
+        dry_run: false
+        total: result.total
+        query_id: result.query_id
+        browser_url: result.browser_url
+        session_authenticated: result.session_authenticated
+        resolved_stats: plan.resolved_stats.clone()
+        request_json: .None
+        distribution: result.distribution
+        listings: mcp_listings_out(result.listings.view_of())
+    }))
+}
+
+/// Executes the live HTTP MCP `search_trade` tool against GGG `trade2`.
+priv fn mcp_search_trade_text(
+    args_opt: Option<view std.json.Value>,
+) -> Result<str, str> needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, NativeFs } {
+    let data_dir = mcp_craft_data_dir(mcp_opt_str_arg(args_opt, "data_dir", ""))?
+    let database = mcp_load_trade_stat_db(data_dir)
+    let plan = match database {
+        .Some(db) => mcp_build_trade_search_plan(args_opt, .Some(db))?
+        .None => mcp_build_trade_search_plan(args_opt, .None)?
+    }
+    if plan.dry_run {
+        return .Ok(mcp_dry_run_trade_out(plan))
+    }
+    let creds = match load_default() {
+        .Ok(.Some(c)) => c
+        .Ok(.None) => TradeCredentials {}
+        .Err(err) => return .Err("failed loading credentials: ${std.text.show(err)}")
+    }
+    let client = match TradeClient.new(creds) {
+        .Ok(c) => c
+        .Err(err) => return .Err("failed creating trade client: ${std.text.show(err)}")
+    }
+    mcp_search_trade_with_client(mut client, plan)
+}

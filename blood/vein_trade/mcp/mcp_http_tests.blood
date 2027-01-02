@@ -39,7 +39,7 @@ test "mcp_http_dispatch_core handles health, initialize negotiation, ping, tools
     provide { std.sys.Host } {
         let health = mcp_http_dispatch_core(MCP_ROUTE_HEALTH, 200u16, "", .None, .None, b"", .None, false)
         assert health.status == 200u16
-        assert health.body is .Text(t) && t.contains("vein-mcp") && t.contains("streamable-http") && t.contains("\"tools\":11")
+        assert health.body is .Text(t) && t.contains("vein-mcp") && t.contains("streamable-http") && t.contains("\"tools\":14")
 
         let init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}"
         let init_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, init_req, .None, false)
@@ -59,7 +59,7 @@ test "mcp_http_dispatch_core handles health, initialize negotiation, ping, tools
         let list_req = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}"
         let list_resp = mcp_http_dispatch_core(MCP_ROUTE_POST_MCP, 200u16, "", .None, .None, list_req, .None, false)
         assert list_resp.status == 200u16
-        assert list_resp.body is .Text(t) && t.contains("get_recent_checks") && t.contains("list_build_guides")
+        assert list_resp.body is .Text(t) && t.contains("get_recent_checks") && t.contains("list_build_guides") && t.contains("query_craft_knowledge") && t.contains("search_trade") && t.contains("price_check_item")
     }
 }
 

@@ -327,3 +327,101 @@ Show # %D7 $$type->chancing $$tier->chancea !itemproperty_achancing
     let uniques = idb.uniques_for_base("Heavy Belt")
     assert uniques.len() == 1 && uniques[0] == "Headhunter"
 }
+
+priv fn make_ele_res_ring(implicit_text: str, implicit_stat: str, ele_val: f64, ele_tier: u32, extra_fire: Option<f64>) -> ParsedItem {
+    let mods: Vec<ParsedModifier> = [
+        ParsedModifier {
+            origin: .Implicit
+            text: implicit_text.clone()
+            stat_id: .Some(implicit_stat.clone())
+            values: [ModValue { value: 11.0 }]
+        }
+        ParsedModifier {
+            origin: .Prefix
+            affix_slot: .Some(.Prefix)
+            tier: .Some(3u32)
+            text: "+91 to maximum Life"
+            stat_id: .Some("explicit.stat_3299347043")
+            values: [ModValue { value: 91.0, min: .Some(80.0), max: .Some(99.0) }]
+        }
+        ParsedModifier {
+            origin: .Suffix
+            affix_slot: .Some(.Suffix)
+            tier: .Some(ele_tier)
+            text: "+${ele_val.to_i32()}% to all Elemental Resistances"
+            stat_id: .Some("explicit.stat_2901986750")
+            values: [ModValue { value: ele_val, min: .Some(ele_val), max: .Some(ele_val + 1.0) }]
+        }
+        ParsedModifier {
+            origin: .Suffix
+            affix_slot: .Some(.Suffix)
+            tier: .Some(1u32)
+            text: "+32 to Intelligence"
+            stat_id: .Some("explicit.stat_328541901")
+            values: [ModValue { value: 32.0, min: .Some(31.0), max: .Some(33.0) }]
+        }
+    ]
+    if extra_fire is .Some(fv) {
+        mods.push(ParsedModifier {
+            origin: .Suffix
+            affix_slot: .Some(.Suffix)
+            tier: .Some(2u32)
+            text: "+${fv.to_i32()}% to Fire Resistance"
+            stat_id: .Some("explicit.stat_3372524247")
+            values: [ModValue { value: fv }]
+        })
+    }
+    ParsedItem {
+        item_class: "Rings"
+        category: .Some(.Ring)
+        rarity: .Some(.Rare)
+        item_level: .Some(81u32)
+        modifiers: mods
+    }
+}
+
+priv fn pseudo_is_preselected(pseudos: [PseudoModCandidate], id: str) -> bool {
+    for i in 0..pseudos.len() {
+        if pseudos[i].stat_id == id { return pseudos[i].preselected }
+    }
+    false
+}
+
+test "solo high-tier all elemental resistances stays explicit in default smart rules" {
+    let smart = SmartRuleSet.default_rules()
+    assert SmartRuleSet.ee2_parity_rules().mod_selection.preserve_solo_all_ele_res_max_tier == 0u32
+
+    // Solo T1 on Amethyst Ring (Chaos implicit): preserve explicit All Ele Res and track covering pseudo ID.
+    let t1_ring = make_ele_res_ring("+11% to Chaos Resistance", "implicit.stat_2923486259", 15.0, 1u32, .None)
+    let (p1, c1, ids1) = build_aggregate_pseudos_with_coverage(t1_ring, true, smart)
+    assert !pseudo_is_preselected(p1.view_of(), PSEUDO_TOTAL_ELE_RES_ID)
+    assert !c1[2]
+    assert ids1[2] == .Some(PSEUDO_TOTAL_ELE_RES_ID)
+    let plan_t1 = build_preselect_plan_with_rules(t1_ring, .Smart, PreselectOverrides {}, smart, .None)
+    assert plan_t1.selected_indices[2]
+    assert plan_t1.covering_pseudo_ids[2] == .Some(PSEUDO_TOTAL_ELE_RES_ID)
+
+    // Solo T2 also stays explicit.
+    let t2_ring = make_ele_res_ring("+11% to Chaos Resistance", "implicit.stat_2923486259", 13.0, 2u32, .None)
+    let (p2, c2, _) = build_aggregate_pseudos_with_coverage(t2_ring, true, smart)
+    assert !pseudo_is_preselected(p2.view_of(), PSEUDO_TOTAL_ELE_RES_ID)
+    assert !c2[2]
+
+    // Solo T4 still folds into total Elemental Resistance pseudo.
+    let t4_ring = make_ele_res_ring("+11% to Chaos Resistance", "implicit.stat_2923486259", 8.0, 4u32, .None)
+    let (p4, c4, _) = build_aggregate_pseudos_with_coverage(t4_ring, true, smart)
+    assert pseudo_is_preselected(p4.view_of(), PSEUDO_TOTAL_ELE_RES_ID)
+    assert c4[2]
+
+    // Multi-res ring still folds into total Elemental Resistance pseudo.
+    let multi_ring = make_ele_res_ring("+11% to Chaos Resistance", "implicit.stat_2923486259", 15.0, 1u32, .Some(35.0))
+    let (pm, cm, _) = build_aggregate_pseudos_with_coverage(multi_ring, true, smart)
+    assert pseudo_is_preselected(pm.view_of(), PSEUDO_TOTAL_ELE_RES_ID)
+    assert cm[2]
+
+    // Prismatic ring (All Ele Res implicit + explicit) still folds into total Elemental Resistance pseudo.
+    let prism_ring = make_ele_res_ring("+10% to all Elemental Resistances", "implicit.stat_2901986750", 15.0, 1u32, .None)
+    let (pp, cp, _) = build_aggregate_pseudos_with_coverage(prism_ring, true, smart)
+    assert pseudo_is_preselected(pp.view_of(), PSEUDO_TOTAL_ELE_RES_ID)
+    assert cp[2]
+}

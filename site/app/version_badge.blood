@@ -1,22 +1,18 @@
 namespace vein_site_app
 
 pub struct VerState {
-    pub tag: str
+    pub tag: str = "v0.9.8"
+    pub req_id: Option<web.RequestId> = .None
 }
 
-@derive(Copy)
+impl std.Default for VerState {
+    fn default() -> Self {
+        VerState {}
+    }
+}
+
 pub enum VerMsg {
-    Noop
-}
-
-pub fn ver_new(init: str) -> VerState {
-    let trimmed = init.trim()
-    let tag = if trimmed.is_empty() { "v0.9.8" } else { trimmed.clone() }
-    VerState { tag }
-}
-
-pub fn ver_init(_s: VerState, mut _cmds: web.Cmds<VerMsg>) {
-    ()
+    Fetched(Result<web.Response, web.NetError>)
 }
 
 pub fn ver_draw(s: VerState, mut v: web.View<VerMsg>) {
@@ -26,37 +22,48 @@ pub fn ver_draw(s: VerState, mut v: web.View<VerMsg>) {
     }
 }
 
-pub fn ver_on(mut _s: VerState, move _msg: VerMsg, _ev: web.Event, mut _cmds: web.Cmds<VerMsg>) -> bool {
-    false
+priv fn ver_on_mount(mut s: VerState, _env: web.Env, mut cmds: web.Cmds<VerMsg>) {
+    s.req_id = .Some(cmds.fetch(web.Request.get("/api/latest-release")))
 }
 
-priv fn split_topic(payload: str) -> (str, str) {
-    for i in 0..payload.len() {
-        if payload.byte(i) == '\n' {
-            return (payload[0u64..i].clone(), payload[(i + 1u64)..payload.len()].clone())
+priv fn ver_listen(s: VerState, mut sub: web.Subs<VerMsg>) {
+    if s.req_id is .Some(id) {
+        sub.response(id) { move res => .Fetched(move res) }
+    }
+}
+
+pub fn parse_release_tag(body: str) -> Option<str> {
+    let doc = match (try std.json.decode_value_bytes(body, 16)) {
+        .Ok(d) => d
+        .Err(_) => return .None
+    }
+    match doc.get_view("tag") {
+        .Some(std.json.Value.Str { value }) => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+        }
+        _ => .None
+    }
+}
+
+priv fn ver_on(mut s: VerState, move msg: VerMsg, mut _cmds: web.Cmds<VerMsg>) {
+    match move msg {
+        .Fetched(.Ok(resp)) => {
+            s.req_id = .None
+            if resp.status < 200u16 || resp.status >= 300u16 { return }
+            let body = std.text.from_utf8_lossy(resp.body.view_of())
+            if parse_release_tag(body) is .Some(next) && next != s.tag {
+                s.tag = next
+            }
+        }
+        .Fetched(.Err(_)) => {
+            s.req_id = .None
         }
     }
-    (payload.clone(), "")
 }
 
-pub fn ver_notify(
-    mut s: VerState,
-    kind: u32,
-    _req_id: u32,
-    payload: str,
-    mut _cmds: web.Cmds<VerMsg>,
-) -> bool {
-    if kind != web.HOST_CUSTOM.to_u32() {
-        return false
-    }
-    let (topic, data) = split_topic(payload)
-    if topic != "release_tag" {
-        return false
-    }
-    let trimmed = data.trim()
-    if trimmed.is_empty() || trimmed == s.tag {
-        return false
-    }
-    s.tag = trimmed.clone()
-    true
+pub fn ver_badge_app() -> web.App<VerState, VerMsg, ()> {
+    web.App.new<VerState, VerMsg>("ver_badge", ver_draw, ver_on)
+        .on_mount(ver_on_mount)
+        .listen(ver_listen)
 }

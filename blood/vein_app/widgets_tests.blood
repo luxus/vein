@@ -201,6 +201,80 @@ test "cheat sheets, pinned images, notes debounce, and history reopen work witho
     assert m.pending_effects[0] is .SaveNotes { .. }
     m.pending_effects.clear()
 
+    // Multi-line SharedDocument editor supports newline insertion, undo, and 32 KiB cap.
+    m = apply(move m, .Widget(.SetNotesText("Line 1")))
+    let .Some(doc) = m.widgets.notes_doc else {
+        assert false
+        return
+    }
+    let .Some(pane) = m.widgets.notes_pane else {
+        assert false
+        return
+    }
+    let .Some(right) = doc.lifetimes.right(pane.key) else {
+        assert false
+        return
+    }
+    let ins_nl = ui.EditorChange {
+        document: doc.owner
+        target: right.target
+        change: ui.FieldChange {
+            operation: .Type
+            selection: ui.doc.Selection { anchor: 6u64, caret: 6u64 }
+            text: "\nLine 2"
+            time_ns: 0u64
+            basis: .Some(doc.rev())
+        }
+    }
+    m = apply(move m, .Widget(.NotesEditorChange(move ins_nl)))
+    assert m.widgets.notes_text == "Line 1\nLine 2"
+    assert m.widgets.notes_dirty
+    assert m.widgets.pending_notes_delta is .Some(_)
+    let huge = std.text.repeat("a", vein_platform.MAX_NOTES_BYTES + 16u64)
+    let .Some(doc2) = m.widgets.notes_doc else {
+        assert false
+        return
+    }
+    let .Some(right2) = doc2.lifetimes.right(pane.key) else {
+        assert false
+        return
+    }
+    let ins_huge = ui.EditorChange {
+        document: doc2.owner
+        target: right2.target
+        change: ui.FieldChange {
+            operation: .Paste
+            selection: ui.doc.Selection { anchor: doc2.len(), caret: doc2.len() }
+            text: move huge
+            time_ns: 0u64
+            basis: .Some(doc2.rev())
+        }
+    }
+    m = apply(move m, .Widget(.NotesEditorChange(move ins_huge)))
+    assert m.widgets.notes_text == "Line 1\nLine 2"
+    assert m.widgets.notes_status == "Limit reached (32 KiB)"
+    let .Some(doc3) = m.widgets.notes_doc else {
+        assert false
+        return
+    }
+    let .Some(right3) = doc3.lifetimes.right(pane.key) else {
+        assert false
+        return
+    }
+    let undo_nl = ui.EditorChange {
+        document: doc3.owner
+        target: right3.target
+        change: ui.FieldChange {
+            operation: .Undo
+            selection: ui.doc.Selection {}
+            text: ""
+            time_ns: 0u64
+            basis: .Some(doc3.rev())
+        }
+    }
+    m = apply(move m, .Widget(.NotesEditorChange(move undo_nl)))
+    assert m.widgets.notes_text == "Line 1"
+
     // History reopen restores check into Popup and closes Widget Hub modal.
     let chk = make_dummy_check("raw1", "Storm Stride", "Wrapped Boots")
     record_check_history(mut m, chk)

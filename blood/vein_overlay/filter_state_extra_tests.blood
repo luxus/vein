@@ -515,12 +515,7 @@ priv fn chase_test_db() -> vein_core.StatDatabase {
 """
     let .Some(db) = vein_core.load_stat_database_with_polarity(json, "", "[\"stat_396200591\"]") else {
         assert false
-        return vein_core.StatDatabase {
-            by_template: Map.new()
-            by_singular: Map.new()
-            template_buckets: []
-            singular_buckets: []
-        }
+        return vein_core.StatDatabase {}
     }
     db
 }

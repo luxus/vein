@@ -54,6 +54,7 @@ pub enum Effect {
     ScrollByDelta { key: u64, delta_y: f32 }
     PasteClipboardItem
     MoveWindowDelta { dx: f32, dy: f32 }
+    ApplyUiScale { pct: u32 }
     DispatchHotkey(u32)
     CloseApp
 }
@@ -84,6 +85,12 @@ pub enum HotkeyTarget {
     Regex(u64)
 }
 
+/// Interactive `ui.kit.NumberInput` state for numeric settings fields.
+pub struct NumericInputs {
+    pub gamepad_deadzone: ui.kit.NumberInput = ui.kit.NumberInput.new()
+    pub mcp_port: ui.kit.NumberInput = ui.kit.NumberInput.new()
+}
+
 /// Complete UI model kept between frames in a hot box.
 pub struct Model {
     pub screen: Screen = .Popup
@@ -108,6 +115,7 @@ pub struct Model {
     pub creds_mcp_token: str = ""
     pub show_mcp_token: bool = false
     pub mcp_port_draft: str = "47311"
+    pub num_inputs: NumericInputs = NumericInputs {}
     pub mcp_running: bool = false
     pub mcp_url: str = ""
     pub mcp_status: str = "Stopped"
@@ -140,6 +148,7 @@ pub struct Model {
     pub market_rules: vein_core.MarketAnalysisRules = vein_core.MarketAnalysisRules {}
     pub crafting_knowledge: Option<vein_core.CraftingKnowledgeDb> = .None
     pub mod_pools: Option<vein_core.ModPoolDb> = .None
+    pub local_ml: vein_overlay.LocalMlBundle = vein_overlay.LocalMlBundle {}
     pub craft_tools: Option<vein_core.CraftToolsDb> = .None
     pub item_db: Option<vein_core.ItemDatabase> = .None
     pub check_history: Vec<CheckHistoryEntry> = []
@@ -186,6 +195,8 @@ pub struct Model {
     pub gamepad_connected: bool = false
     pub last_toast_text: str = ""
     pub economy_rev: u64 = 1
+    pub favorites_rev: u64 = 0
+    pub trade_rate_limit: Option<vein_core.RateLimitSnapshot> = .None
     pub market_cache: vein_overlay.MarketAnalysisCache = vein_overlay.MarketAnalysisCache.new()
     pub search_cache: vein_overlay.SearchIndexCache = vein_overlay.SearchIndexCache.new()
     pub item_history: Map<str, (Vec<f64>, Vec<f64>)> = Map.new()
@@ -211,6 +222,12 @@ pub struct Model {
     pub card_h: f32 = 330.0
     pub drag_start_card_x: f32 = 0.0
     pub drag_start_card_y: f32 = 0.0
+    pub item_anchor_pos: Option<(f32, f32)> = .None
+    pub item_anchor_anim_start_ms: u64 = 0
+    pub pending_start_anchor_vein: bool = false
+    pub item_anchor_seed: u32 = 1
+    pub pending_trigger_cursor: Option<vein_platform.CursorPos> = .None
+    pub pending_anchor_from_trigger: bool = false
     pub pending_effects: Vec<Effect> = []
 }
 
@@ -294,6 +311,8 @@ pub enum Msg {
     CycleListingStatus
     ToggleCollapseSellers
     CycleIndexedAge
+    CyclePriceCurrency
+    ToggleQ20Normalized
     TravelHideout(u64)
     TravelSelectedListing
     HoverPopupListing(Option<u64>)
@@ -307,6 +326,9 @@ pub enum Msg {
     // Item search
     SetSearchQuery(str)
     SetSearchCategory(u64)
+    ToggleSearchSort(vein_overlay.SearchSortColumn)
+    ToggleSearchFavorite(str)
+    ToggleSearchFavoritesOnly
     ClearSearchQuery
     RefreshEconomyNow
     ClickSearchRefresh
@@ -328,6 +350,7 @@ pub enum Msg {
     ToggleMcpHttp(bool)
     SetMcpHttpBind(str)
     SetMcpPortDraft(str)
+    McpPortInput(ui.kit.NumberInput.Event)
     SaveMcpHttpPort
     SetCredsMcpToken(str)
     ToggleShowMcpToken
@@ -345,6 +368,7 @@ pub enum Msg {
     SetCurrency(str)
     ToggleRestore(bool)
     ToggleReducedMotion(bool)
+    SetUiScalePct(u32)
     ToggleStartupSplash(bool)
     ToggleWiki(bool)
     TogglePoe2db(bool)
@@ -423,12 +447,13 @@ pub enum Msg {
     ToggleStashScroll(bool)
     ToggleStashScrollReverse(bool)
     SetWaystoneRegex(str)
+    SetWaystoneProfile(u8)
     ToggleCompactListings(bool)
     ToggleCompactPopupDefault(bool)
     ToggleDevInspector(bool)
     TogglePopupDetails
     ToggleGamepad(bool)
-    SetGamepadDeadzone(str)
+    GamepadDeadzoneInput(ui.kit.NumberInput.Event)
     SetGamepadChord(str)
     ToggleTelemetryHud(bool)
     ToggleWhisperHud(bool)
@@ -445,6 +470,13 @@ pub enum Msg {
     Widget(WidgetMsg)
 }
 
+
+/// Clears the bloody item-origin anchor state (e.g. when hiding, pasting, or switching to history).
+pub fn clear_item_anchor(mut model: Model) {
+    model.item_anchor_pos = .None
+    model.item_anchor_anim_start_ms = 0
+    model.pending_start_anchor_vein = false
+}
 
 priv const MAX_CHECK_HISTORY: u64 = 15
 

@@ -191,7 +191,7 @@ test "decode_pob_share_code round-trips zlib and raw deflate with sanitization" 
     assert decoded_raw.contains("Beast Pile")
 
     assert decode_pob_share_code("   ").is_err()
-    assert mcp_character_items_from_code("https://pobb.in/abc123", "", false, true).is_err()
+    assert mcp_character_items_from_code("https://pobb.in/abc123", "", CharItemFlags { include_unequipped: false, include_skills: true }).is_err()
 }
 
 test "mcp PoB2 scanners enforce allowlisted roots, reject traversal, and redact full paths" {
@@ -214,7 +214,7 @@ test "mcp PoB2 scanners enforce allowlisted roots, reject traversal, and redact 
                     && s.contains("3922")
                     && !s.contains(dir.path())
 
-                let items_res = mcp_get_character_items_in_roots("stormweaver", "", "weapon", false, false, dir.path(), roots)
+                let items_res = mcp_get_character_items_in_roots("stormweaver", "", "weapon", CharItemFlags {}, dir.path(), roots)
                 assert items_res is .Ok(s)
                     && s.contains("Beast Pile")
                     && !s.contains("Ventor")
@@ -222,8 +222,8 @@ test "mcp PoB2 scanners enforce allowlisted roots, reject traversal, and redact 
                     && !s.contains(dir.path())
 
                 // Traversal and outside-root direct XML paths must be denied.
-                assert mcp_get_character_items_in_roots("../escape.xml", "", "", false, false, "${dir.path()}/../other", roots).is_err()
-                assert mcp_get_character_items_in_roots("does-not-exist", "", "", false, false, dir.path(), roots).is_err()
+                assert mcp_get_character_items_in_roots("../escape.xml", "", "", CharItemFlags {}, "${dir.path()}/../other", roots).is_err()
+                assert mcp_get_character_items_in_roots("does-not-exist", "", "", CharItemFlags {}, dir.path(), roots).is_err()
 
                 let xml_bytes = std.bytes.of_str(sample_pob2_xml())
                 let raw_bytes = std.compress.deflate.deflate_zlib(xml_bytes.view_of())

@@ -1,13 +1,16 @@
 Workspace {
+    toolchain: "0.0.30"
     members: [
         ".blood-web/pkg/web",
-        ".blood-web/pkg/web_build",
+        ".blood-web/pkg/web/runtime",
+        ".blood-web/pkg/web/build",
         "app",
         "builder",
     ]
     default: [
         ".blood-web/pkg/web",
-        ".blood-web/pkg/web_build",
+        ".blood-web/pkg/web/runtime",
+        ".blood-web/pkg/web/build",
         "app",
         "builder",
     ]

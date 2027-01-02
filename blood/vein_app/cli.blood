@@ -25,6 +25,10 @@ pub fn maybe_run_cli() -> Option<u8> needs {
             vein_platform.win_attach_parent_console()
             .Some(cli_search(args))
         }
+        "harvest" => {
+            vein_platform.win_attach_parent_console()
+            .Some(cli_harvest(args))
+        }
         "triage" => {
             vein_platform.win_attach_parent_console()
             .Some(cli_triage(args))
@@ -66,6 +70,7 @@ priv fn cli_help() -> u8 needs { std.sys.Stdio } {
     write_line("  vein parse [--file PATH]")
     write_line("  vein eval [--rules smart|ee2|both] [--league <NAME>] [--tolerance <PCT>] [--listing-status <STATUS>] [--market-replay]")
     write_line("  vein search --league <NAME> [--file PATH]")
+    write_line("  vein harvest [--kind waystones|tablets|all|items|jewels|jewellery|armour|weapons] [--league <NAME>] [--out PATH] [--per-slice N] [--max-slices N] [--indexed AGE] [--status STATUS] [--delay-ms MS] [--items-per-hour N] [--resume]")
     write_line("  vein triage [--demo | --file PATH] [--url URL] [--model MODEL] [--json]")
     write_line("  vein import-curl [--file PATH]")
     write_line("  vein install-chrome-host [--extension-id ID] [--binary PATH]")
@@ -109,7 +114,7 @@ priv fn cli_probe() -> u8 needs { std.sys.Host, vein_platform.LinuxNative, vein_
         write_line("uinput writable: $uinput_ok")
         let evdev_count = vein_platform.check_evdev_keyboards_readable()
         write_line("evdev keyboards: $evdev_count")
-        if vein_platform.find_running_gamescope_poe2() is .Some(gs) {
+        if vein_platform.find_running_gamescope_poe2_in() is .Some(gs) {
             write_line("gamescope poe2: pid=${gs.poe2_pid} display=${gs.inner_display} wayland=${gs.wayland_display} libei=${gs.libei_socket} headless=${gs.headless}")
         } else {
             write_line("gamescope poe2: not detected")

@@ -231,13 +231,19 @@ pub fn WindowsHotkeyListener.set_paused(listener: WindowsHotkeyListener, paused:
     }
 }
 
+@derive(Copy)
+priv struct StashScrollSetting {
+    enabled: bool
+    reverse: bool
+}
+
 /// Configures `WH_MOUSE_LL` `Ctrl+MWheel` stash tab scrolling (suppresses PoE 2 zoom when enabled).
-priv fn WindowsHotkeyListener.set_stash_scroll(listener: WindowsHotkeyListener, enabled: bool, reverse: bool) needs { WindowsNative } {
+priv fn WindowsHotkeyListener.set_stash_scroll(listener: WindowsHotkeyListener, scroll: StashScrollSetting) needs { WindowsNative } {
     if listener.handle != 0 {
         WindowsNative.hotkey_set_stash_scroll(
             listener.handle,
-            if enabled { 1 } else { 0 },
-            if reverse { 1 } else { 0 },
+            if scroll.enabled { 1 } else { 0 },
+            if scroll.reverse { 1 } else { 0 },
         )
     }
 }
@@ -263,7 +269,7 @@ pub fn WindowsHotkeyListener.add_extra_bindings(listener: WindowsHotkeyListener,
     if !settings.hotkey_stopwatch_reset.trim().is_empty() {
         let _ = listener.add_binding(HOTKEY_ID_STOPWATCH_RESET, .Some(settings.hotkey_stopwatch_reset.clone()), WIN_HOTKEY_SCOPE_POE2_OR_SELF)
     }
-    listener.set_stash_scroll(settings.stash_scroll_enabled, settings.stash_scroll_reverse)
+    listener.set_stash_scroll(StashScrollSetting { enabled: settings.stash_scroll_enabled, reverse: settings.stash_scroll_reverse })
 }
 
 pub fn WindowsHotkeyListener.poll_event(listener: WindowsHotkeyListener) -> Option<WindowsHotkeyEvent> needs { WindowsNative } {
@@ -392,8 +398,27 @@ pub fn windows_send_advanced_copy(
     restore_modifiers: bool,
 ) -> Result<(), PlatformError> needs { WindowsNative, std.sys.Clock } {
     let (release, ctrl) = plan_win_injection(held_modifiers)
-    let actions = build_advanced_copy_sequence_with_ctrl(release.view_of(), ctrl, restore_modifiers)
-    emit_win_actions(actions.view_of(), release.len(), ctrl, timing)
+    let actions = build_advanced_copy_sequence_with_ctrl(release.view_of(), ctrl, false)
+    emit_win_actions(actions.view_of(), release.len(), ctrl, timing)?
+    if restore_modifiers && !release.is_empty() {
+        let still_down = current_down_win_modifiers()
+        let restore: Vec<KeyAction> = []
+        for i in 0..release.len() {
+            if still_down.contains(release[i]) {
+                restore.push(KeyAction { key: .Modifier(release[i]), pressed: true })
+            }
+        }
+        if !restore.is_empty() {
+            emit_win_actions(restore.view_of(), 0, ctrl, CopyTiming {
+                pre_release_ms: 0
+                modifier_settle_ms: 0
+                key_hold_ms: 0
+                post_key_ms: 0
+                post_release_ms: 0
+            })?
+        }
+    }
+    .Ok(())
 }
 
 pub fn windows_send_paste(

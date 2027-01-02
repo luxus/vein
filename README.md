@@ -3,7 +3,7 @@
 **Vein — PoE 2 Price Checker written in Blood.**
 
 A native GPU overlay for **Linux** (Wayland / Hyprland) and **Windows**,
-written in [Blood](https://github.com/anomalyco/blood) (`v0.0.28`) with the
+written in [Blood](https://github.com/anomalyco/blood) (`v0.0.30`) with the
 `pkg/ui` retained-mode toolkit. No Electron, no WebView, no .NET, no automated
 trading.
 

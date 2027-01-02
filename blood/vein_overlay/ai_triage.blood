@@ -28,7 +28,7 @@ priv fn triage_rarity_label(rarity: Option<vein_core.Rarity>) -> str {
 
 priv fn format_triage_stats_summary(item: vein_core.ParsedItem) -> str {
     let parts: Vec<str> = []
-    if item.weapon.total_dps() is .Some(dps) && dps > 0.0 {
+    if vein_core.weapon_total_dps(item.weapon) is .Some(dps) && dps > 0.0 {
         parts.push("DPS ${format_amount(dps)}")
     }
     if item.weapon.physical_dps() is .Some(pdps) && pdps > 0.0 {
@@ -362,7 +362,36 @@ pub fn ActiveCheck.apply_ai_triage(mut a: ActiveCheck, state: AiTriageState) {
     }
 }
 
-/// Selects `.Key` modifiers and deselects `.Dead` modifiers without touching `.Exclude` or unmatched rows.
+/// Returns `true` when `row` is `.Off` while its covering `Pseudo` row is currently `.Include`.
+pub fn ActiveCheck.is_covered_by_active_pseudo(a: ActiveCheck, row: ModFilterRow) -> bool {
+    if !(row.mode is .Off) { return false }
+    let .Some(pseudo_id) = row.covering_pseudo_id else { return false }
+    has_active_pseudo_id(a, pseudo_id)
+}
+
+priv fn has_active_pseudo_id(a: ActiveCheck, pseudo_id: str) -> bool {
+    for i in 0..a.mods.len() {
+        let candidate = a.mods[i]
+        if candidate.origin is .Pseudo && candidate.mode is .Include && candidate.stat_id == .Some(pseudo_id.clone()) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn disable_covering_pseudo(mut a: ActiveCheck, pseudo_id: str) -> u64 {
+    let disabled: u64 = 0
+    for i in 0..a.mods.len() {
+        if a.mods[i].origin is .Pseudo && a.mods[i].mode is .Include && a.mods[i].stat_id == .Some(pseudo_id.clone()) {
+            a.mods[i].mode = .Off
+            disabled += 1
+        }
+    }
+    disabled
+}
+
+/// Selects `.Key` modifiers (swapping off any covering pseudo to avoid double-filtering)
+/// and deselects `.Dead` modifiers without touching `.Exclude`, `.Useful`, other pseudos, or unmatched rows.
 pub fn ActiveCheck.apply_ai_mod_picks(mut a: ActiveCheck) -> u64 {
     if a.item.rarity is .Some(.Normal) {
         return 0
@@ -375,10 +404,15 @@ pub fn ActiveCheck.apply_ai_mod_picks(mut a: ActiveCheck) -> u64 {
         }
         match m.ai_rating {
             .Some(.Key) => {
-                if !(m.mode is .Include) {
+                let is_inc = m.mode is .Include
+                let covering_pid = m.covering_pseudo_id.clone()
+                if !is_inc {
                     a.mods[i].mode = .Include
                     a.mods[i].hidden = false
                     changed += 1
+                }
+                if covering_pid is .Some(pid) {
+                    changed += disable_covering_pseudo(mut a, pid)
                 }
             }
             .Some(.Dead) => {
@@ -500,10 +534,102 @@ pub fn ActiveCheck.has_unapplied_ai_picks(a: ActiveCheck) -> bool {
             continue
         }
         match m.ai_rating {
-            .Some(.Key) => if !(m.mode is .Include) { return true }
+            .Some(.Key) => {
+                if !(m.mode is .Include) { return true }
+                if m.covering_pseudo_id is .Some(pid) && has_active_pseudo_id(a, pid) {
+                    return true
+                }
+            }
             .Some(.Dead) => if !(m.mode is .Off) { return true }
             _ => {}
         }
     }
     false
+}
+
+/// Structured explainability summary derived strictly from real Jev outputs + economy anchors.
+pub struct JevExplainSummary {
+    pub value_band: str = ""
+    pub synergy_label: str = ""
+    pub drivers_pos: Vec<str> = []
+    pub drivers_neg: Vec<str> = []
+}
+
+priv fn jev_value_band_label(value_score: f64, div_rate: f64) -> str {
+    if !std.f64.is_finite(value_score) || value_score <= 0.0 {
+        return ""
+    }
+    let has_div = std.f64.is_finite(div_rate) && div_rate > 1.0
+    if value_score < 0.7 {
+        "< 5 ex"
+    } else if value_score < 1.5 {
+        "5–30 ex"
+    } else if value_score < 2.5 {
+        if has_div { "30 ex – 1 div" } else { "30–100 ex" }
+    } else if value_score < 3.5 {
+        "1–10 div"
+    } else {
+        "10+ div"
+    }
+}
+
+priv fn pick_top_mod_drivers(
+    check: ActiveCheck,
+    triage: vein_trade.JevTriageResult,
+    want_key: bool,
+) -> Vec<str> {
+    let best_a_idx: Option<u64> = .None
+    let best_a_conf: f64 = -1.0
+    let best_b_idx: Option<u64> = .None
+    let best_b_conf: f64 = -1.0
+    for i in 0..triage.mod_ratings.len() {
+        let r = triage.mod_ratings[i]
+        let matched = if want_key { r.verdict is .Key } else { r.verdict is .Dead }
+        if !matched || r.row_index >= check.mods.len() { continue }
+        let conf = if std.f64.is_finite(r.confidence) { r.confidence } else { 0.0 }
+        if conf > best_a_conf {
+            best_b_idx = best_a_idx
+            best_b_conf = best_a_conf
+            best_a_idx = .Some(r.row_index)
+            best_a_conf = conf
+        } else if conf > best_b_conf {
+            best_b_idx = .Some(r.row_index)
+            best_b_conf = conf
+        }
+    }
+    let out: Vec<str> = []
+    if best_a_idx is .Some(idx) {
+        out.push(clip_line(strip_roll_range_parens(check.mods[idx].text.trim()), 24))
+    }
+    if best_b_idx is .Some(idx) {
+        out.push(clip_line(strip_roll_range_parens(check.mods[idx].text.trim()), 24))
+    }
+    out
+}
+
+/// Builds a concise, grounded explainability summary from a Jev triage result.
+pub fn build_jev_explain_summary(
+    check: ActiveCheck,
+    triage: vein_trade.JevTriageResult,
+    economy: Option<vein_trade.EconomySnapshot>,
+) -> JevExplainSummary {
+    let div_rate = econ_div_rate(economy)
+    let value_band = jev_value_band_label(triage.value_score, div_rate)
+    let synergy_label = if std.f64.is_finite(triage.synergy_score) && triage.synergy_score > 0.0 {
+        if triage.synergy_score >= 2.2 {
+            "Synergy High"
+        } else if triage.synergy_score >= 1.2 {
+            "Synergy Mid"
+        } else {
+            "Synergy Low"
+        }
+    } else {
+        ""
+    }
+    JevExplainSummary {
+        value_band
+        synergy_label
+        drivers_pos: pick_top_mod_drivers(check, triage, true)
+        drivers_neg: pick_top_mod_drivers(check, triage, false)
+    }
 }

@@ -24,7 +24,7 @@ priv fn mcp_load_rates_for_league(league: str) -> ListingCurrencyRates needs { s
 
 /// Triggers a live public Trade 2 stash listing sync, persists SQLite + wealth snapshot,
 /// and returns a compact JSON summary for MCP clients.
-pub fn mcp_sync_stash_listings_text(
+priv fn mcp_sync_stash_listings_text(
     league: str,
     account_name: str,
     max_items: u64,
@@ -112,8 +112,8 @@ pub fn mcp_sync_stash_listings_text(
     }))
 }
 
-/// Live HTTP MCP dispatcher adding `sync_stash_listings` on top of `handle_mcp_request_line`.
-pub fn handle_mcp_request_line_live(line: str) -> Option<str> needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs } {
+/// Live HTTP MCP dispatcher adding `sync_stash_listings`, `search_trade`, and `price_check_item` on top of `handle_mcp_request_line`.
+pub fn handle_mcp_request_line_live(line: str) -> Option<str> needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, NativeFs, McpOverlay } {
     let trimmed = line.trim()
     if trimmed.is_empty() {
         return .None
@@ -122,12 +122,31 @@ pub fn handle_mcp_request_line_live(line: str) -> Option<str> needs { http.Clien
         let method = mcp_root_method(root)
         let params_opt = root.get_view("params")
         let args_opt = mcp_params_args(params_opt)
-        if method == "tools/call" && mcp_opt_str_arg(params_opt, "name", "") == "sync_stash_listings" {
-            let .Some(id_json) = mcp_extract_id(root) else { return .None }
-            let league = mcp_opt_str_arg(args_opt, "league", "")
-            let account_name = mcp_opt_str_arg(args_opt, "account_name", "")
-            let max_items = mcp_opt_u64_arg(args_opt, "max_items", DEFAULT_ACCOUNT_SYNC_MAX_ITEMS)
-            return mcp_result_reply(id_json, mcp_sync_stash_listings_text(league, account_name, max_items))
+        if method == "tools/call" {
+            let tool_name = mcp_opt_str_arg(params_opt, "name", "")
+            if tool_name == "sync_stash_listings" {
+                let .Some(id_json) = mcp_extract_id(root) else { return .None }
+                let league = mcp_opt_str_arg(args_opt, "league", "")
+                let account_name = mcp_opt_str_arg(args_opt, "account_name", "")
+                let max_items = mcp_opt_u64_arg(args_opt, "max_items", ACCOUNT_SYNC_MAX_ITEMS)
+                return mcp_result_reply(id_json, mcp_sync_stash_listings_text(league, account_name, max_items))
+            }
+            if tool_name == "search_trade" {
+                let .Some(id_json) = mcp_extract_id(root) else { return .None }
+                return mcp_result_reply(id_json, mcp_search_trade_text(args_opt))
+            }
+            if tool_name == "price_check_item" {
+                let .Some(id_json) = mcp_extract_id(root) else { return .None }
+                let args_json = match args_opt {
+                    .Some(v) => std.json.encode(v)
+                    .None => "{}"
+                }
+                let res: Result<str, str> = match McpOverlay.price_check_item(args_json) {
+                    .Ok(s) => .Ok(s)
+                    .Err(e) => .Err(e.message)
+                }
+                return mcp_result_reply(id_json, res)
+            }
         }
     }
     handle_mcp_request_line(line)

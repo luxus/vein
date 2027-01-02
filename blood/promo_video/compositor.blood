@@ -19,6 +19,16 @@ pub struct PromoAssets {
     pub emblem: svg.Surface
     pub pill: svg.Surface
     pub shots: Vec<image.Image>
+    pub shot_opaque: Vec<bool>
+}
+
+priv fn image_is_fully_opaque(px: [u8]) -> bool {
+    let i: u64 = 3
+    while i < px.len() {
+        if px[i] != 255u8 { return false }
+        i += 4
+    }
+    true
 }
 
 pub fn scene_list() -> Vec<SceneMeta> {
@@ -114,18 +124,109 @@ pub fn load_assets(screenshots_dir: str) -> PromoAssets needs { std.sys.Fs } fai
         "settings.png",
     ]
     let shots: Vec<image.Image> = []
+    let shot_opaque: Vec<bool> = []
     for i in 0..names.len() {
         let path = std.path.join(screenshots_dir, names[i])
         let bytes = std.sys.Fs.read(path)?
         let raw = image.decode(bytes.view_of(), image.Caps.default())?
         let (tw, th) = fit_size(raw.w, raw.h, 920u32, 850u32)
         let scaled = image.resize(raw, tw, th)?
+        shot_opaque.push(image_is_fully_opaque(scaled.pixels.view_of()))
         shots.push(scaled)
     }
     let emblem = svg.render(EMBLEM_SVG, 72, 72)?
     let pill = svg.render(PILL_FRAME_SVG, 360, 72)?
     let bg = build_background(WIDTH, HEIGHT)
-    PromoAssets { bg, emblem, pill, shots }
+    PromoAssets { bg, emblem, pill, shots, shot_opaque }
+}
+
+priv fn div255(x: u32) -> u8 {
+    let t = x + 128u32
+    ((t + (t >> 8)) >> 8).to_u8()
+}
+
+priv fn opacity_to_u8(opacity: f32) -> u32 {
+    if !(opacity > 0.001) { return 0u32 }
+    if opacity >= 0.999 { return 255u32 }
+    let v = (opacity * 255.0 + 0.5).to_u32()
+    if v > 255u32 { 255u32 } else { v }
+}
+
+priv fn clip_rect_bounds(
+    dst_x: i64,
+    dst_y: i64,
+    rw: u64,
+    rh: u64,
+    fb_w: u64,
+    fb_h: u64,
+) -> Option<(u64, u64, u64, u64, u64, u64)> {
+    if rw == 0 || rh == 0 { return .None }
+    let xe_i = dst_x + rw.to_i64()
+    let ye_i = dst_y + rh.to_i64()
+    if xe_i <= 0 || ye_i <= 0 { return .None }
+    let sx_off: u64 = if dst_x < 0 { (-dst_x).to_u64() } else { 0u64 }
+    let sy_off: u64 = if dst_y < 0 { (-dst_y).to_u64() } else { 0u64 }
+    let dx0: u64 = if dst_x < 0 { 0u64 } else { dst_x.to_u64() }
+    let dy0: u64 = if dst_y < 0 { 0u64 } else { dst_y.to_u64() }
+    let dx1: u64 = if xe_i.to_u64() > fb_w { fb_w } else { xe_i.to_u64() }
+    let dy1: u64 = if ye_i.to_u64() > fb_h { fb_h } else { ye_i.to_u64() }
+    if dx0 >= dx1 || dy0 >= dy1 { return .None }
+    .Some((dx0, dy0, dx1, dy1, sx_off, sy_off))
+}
+
+priv fn blend_pixel_rgba_a(mut fb: [u8], di: u64, src: [u8], si: u64, a: u32) {
+    let inv = 255u32 - a
+    fb[di] = div255(fb[di].to_u32() * inv + src[si].to_u32() * a)
+    fb[di + 1] = div255(fb[di + 1].to_u32() * inv + src[si + 1].to_u32() * a)
+    fb[di + 2] = div255(fb[di + 2].to_u32() * inv + src[si + 2].to_u32() * a)
+    fb[di + 3] = 255
+}
+
+priv fn blit_rgba_alpha_row_opaque(
+    mut fb: [u8],
+    fb_row: u64,
+    src: [u8],
+    src_row: u64,
+    dx0: u64,
+    sx0: u64,
+    cols: u64,
+) {
+    let c: u64 = 0
+    while c < cols {
+        let si = src_row + (sx0 + c) * 4
+        let sa = src[si + 3]
+        if sa == 0 {
+            c += 1
+            continue
+        }
+        let di = fb_row + (dx0 + c) * 4
+        if sa == 255 {
+            fb[di] = src[si]
+            fb[di + 1] = src[si + 1]
+            fb[di + 2] = src[si + 2]
+            fb[di + 3] = 255
+        } else {
+            blend_pixel_rgba_a(mut fb, di, src, si, sa.to_u32())
+        }
+        c += 1
+    }
+}
+
+@derive(Copy)
+priv struct BlitSpan {
+    dx0: u64
+    dy0: u64
+    sx0: u64
+    sy0: u64
+    cols: u64
+    rows: u64
+    fb_stride: u64
+    src_stride: u64
+}
+
+priv fn compute_blit_span(dst_x: i64, dst_y: i64, src_w: u64, src_h: u64, fb_w: u64, fb_h: u64) -> Option<BlitSpan> {
+    let (dx0, dy0, dx1, dy1, sx0, sy0) = clip_rect_bounds(dst_x, dst_y, src_w, src_h, fb_w, fb_h)?
+    .Some(BlitSpan { dx0, dy0, sx0, sy0, cols: dx1 - dx0, rows: dy1 - dy0, fb_stride: fb_w * 4, src_stride: src_w * 4 })
 }
 
 priv fn blit_rgba_alpha(
@@ -139,35 +240,26 @@ priv fn blit_rgba_alpha(
     dst_y: i64,
     opacity: f32,
 ) {
-    if !(opacity > 0.001) { return }
-    let op = if opacity > 1.0 { 1.0 } else { opacity }
-    let op_scale = op / 255.0
-    for sy in 0..src_h {
-        let py = dst_y + sy.to_i64()
-        if py < 0 || py >= fb_h.to_i64() { continue }
-        let fb_row = py.to_u64() * fb_w * 4
-        let src_row = sy * src_w * 4
-        for sx in 0..src_w {
-            let px = dst_x + sx.to_i64()
-            if px < 0 || px >= fb_w.to_i64() { continue }
-            let si = src_row + sx * 4
+    let op_a = opacity_to_u8(opacity)
+    if op_a == 0u32 { return }
+    let .Some(sp) = compute_blit_span(dst_x, dst_y, src_w, src_h, fb_w, fb_h) else { return }
+    if op_a == 255u32 {
+        for r in 0..sp.rows {
+            blit_rgba_alpha_row_opaque(mut fb, (sp.dy0 + r) * sp.fb_stride, src, (sp.sy0 + r) * sp.src_stride, sp.dx0, sp.sx0, sp.cols)
+        }
+        return
+    }
+    for r in 0..sp.rows {
+        let fb_row = (sp.dy0 + r) * sp.fb_stride
+        let src_row = (sp.sy0 + r) * sp.src_stride
+        for c in 0..sp.cols {
+            let si = src_row + (sp.sx0 + c) * 4
             let sa_raw = src[si + 3]
             if sa_raw == 0 { continue }
-            let sa = sa_raw.to_f32() * op_scale
-            if sa <= 0.001 { continue }
-            let di = fb_row + px.to_u64() * 4
-            if sa >= 0.999 {
-                fb[di] = src[si]
-                fb[di + 1] = src[si + 1]
-                fb[di + 2] = src[si + 2]
-                fb[di + 3] = 255
-            } else {
-                let inv = 1.0 - sa
-                fb[di] = (fb[di].to_f32() * inv + src[si].to_f32() * sa).to_u8()
-                fb[di + 1] = (fb[di + 1].to_f32() * inv + src[si + 1].to_f32() * sa).to_u8()
-                fb[di + 2] = (fb[di + 2].to_f32() * inv + src[si + 2].to_f32() * sa).to_u8()
-                fb[di + 3] = 255
-            }
+            let sa = (sa_raw.to_u32() * op_a + 128u32) >> 8
+            if sa == 0u32 { continue }
+            let di = fb_row + (sp.dx0 + c) * 4
+            blend_pixel_rgba_a(mut fb, di, src, si, sa)
         }
     }
 }
@@ -185,27 +277,34 @@ priv fn fill_rect_alpha(
     b: u8,
     alpha: f32,
 ) {
-    if !(alpha > 0.001) { return }
-    let a = if alpha > 1.0 { 1.0 } else { alpha }
-    let inv = 1.0 - a
-    let rf = r.to_f32() * a
-    let gf = g.to_f32() * a
-    let bf = b.to_f32() * a
-    let xs = if x0 < 0 { 0u64 } else { x0.to_u64() }
-    let ys = if y0 < 0 { 0u64 } else { y0.to_u64() }
-    let xe_i = x0 + rw.to_i64()
-    let ye_i = y0 + rh.to_i64()
-    if xe_i <= 0 || ye_i <= 0 { return }
-    let xe = if xe_i.to_u64() > fb_w { fb_w } else { xe_i.to_u64() }
-    let ye = if ye_i.to_u64() > fb_h { fb_h } else { ye_i.to_u64() }
-    if xs >= xe || ys >= ye { return }
-    for py in ys..ye {
-        let row = py * fb_w * 4
-        for px in xs..xe {
+    let a = opacity_to_u8(alpha)
+    if a == 0u32 { return }
+    let .Some((dx0, dy0, dx1, dy1, _, _)) = clip_rect_bounds(x0, y0, rw, rh, fb_w, fb_h) else { return }
+    let fb_stride = fb_w * 4
+    if a == 255u32 {
+        for py in dy0..dy1 {
+            let row = py * fb_stride
+            for px in dx0..dx1 {
+                let i = row + px * 4
+                fb[i] = r
+                fb[i + 1] = g
+                fb[i + 2] = b
+                fb[i + 3] = 255
+            }
+        }
+        return
+    }
+    let inv = 255u32 - a
+    let rf = r.to_u32() * a
+    let gf = g.to_u32() * a
+    let bf = b.to_u32() * a
+    for py in dy0..dy1 {
+        let row = py * fb_stride
+        for px in dx0..dx1 {
             let i = row + px * 4
-            fb[i] = (fb[i].to_f32() * inv + rf).to_u8()
-            fb[i + 1] = (fb[i + 1].to_f32() * inv + gf).to_u8()
-            fb[i + 2] = (fb[i + 2].to_f32() * inv + bf).to_u8()
+            fb[i] = div255(fb[i].to_u32() * inv + rf)
+            fb[i + 1] = div255(fb[i + 1].to_u32() * inv + gf)
+            fb[i + 2] = div255(fb[i + 2].to_u32() * inv + bf)
             fb[i + 3] = 255
         }
     }
@@ -227,28 +326,123 @@ priv fn active_scene_index(scenes: [SceneMeta], t_ns: u64) -> u64 {
     scenes.len() - 1
 }
 
-pub fn render_frame_into(
+priv fn fill_rect_alpha_black_ring(
+    mut fb: [u8],
+    x0: i64,
+    y0: i64,
+    rw: u64,
+    rh: u64,
+    hx: i64,
+    hy: i64,
+    hw: u64,
+    hh: u64,
+    alpha: f32,
+) {
+    let rx1 = x0 + rw.to_i64()
+    let ry1 = y0 + rh.to_i64()
+    let hx1 = hx + hw.to_i64()
+    let hy1 = hy + hh.to_i64()
+    if hy > y0 {
+        fill_rect_alpha(mut fb, WIDTH, HEIGHT, x0, y0, rw, (hy - y0).to_u64(), 0, 0, 0, alpha)
+    }
+    if ry1 > hy1 {
+        fill_rect_alpha(mut fb, WIDTH, HEIGHT, x0, hy1, rw, (ry1 - hy1).to_u64(), 0, 0, 0, alpha)
+    }
+    let mid_y = if hy > y0 { hy } else { y0 }
+    let mid_y1 = if hy1 < ry1 { hy1 } else { ry1 }
+    if mid_y1 > mid_y {
+        let mid_h = (mid_y1 - mid_y).to_u64()
+        if hx > x0 {
+            fill_rect_alpha(mut fb, WIDTH, HEIGHT, x0, mid_y, (hx - x0).to_u64(), mid_h, 0, 0, 0, alpha)
+        }
+        if rx1 > hx1 {
+            fill_rect_alpha(mut fb, WIDTH, HEIGHT, hx1, mid_y, (rx1 - hx1).to_u64(), mid_h, 0, 0, 0, alpha)
+        }
+    }
+}
+
+priv fn blit_opaque_vec_runs(
+    mut fb_vec: Vec<u8>,
+    fb_w: u64,
+    fb_h: u64,
+    src: [u8],
+    src_w: u64,
+    src_h: u64,
+    dst_x: i64,
+    dst_y: i64,
+    known_opaque: bool,
+) {
+    let .Some(sp) = compute_blit_span(dst_x, dst_y, src_w, src_h, fb_w, fb_h) else { return }
+    if known_opaque {
+        let row_bytes = sp.cols * 4
+        for r in 0..sp.rows {
+            std.Vec.copy_from_slice(mut fb_vec, (sp.dy0 + r) * sp.fb_stride + sp.dx0 * 4, src, (sp.sy0 + r) * sp.src_stride + sp.sx0 * 4, row_bytes)
+        }
+        return
+    }
+    for r in 0..sp.rows {
+        let fb_row = (sp.dy0 + r) * sp.fb_stride
+        let src_row = (sp.sy0 + r) * sp.src_stride
+        let run_start: u64 = 0
+        let c: u64 = 0
+        while c < sp.cols {
+            if src[src_row + (sp.sx0 + c) * 4 + 3] == 255 {
+                c += 1
+                continue
+            }
+            if c > run_start {
+                std.Vec.copy_from_slice(mut fb_vec, fb_row + (sp.dx0 + run_start) * 4, src, src_row + (sp.sx0 + run_start) * 4, (c - run_start) * 4)
+            }
+            let sa = src[src_row + (sp.sx0 + c) * 4 + 3]
+            if sa != 0 {
+                let si = src_row + (sp.sx0 + c) * 4
+                let di = fb_row + (sp.dx0 + c) * 4
+                let a = sa.to_u32()
+                let inv = 255u32 - a
+                fb_vec[di] = div255(fb_vec[di].to_u32() * inv + src[si].to_u32() * a)
+                fb_vec[di + 1] = div255(fb_vec[di + 1].to_u32() * inv + src[si + 1].to_u32() * a)
+                fb_vec[di + 2] = div255(fb_vec[di + 2].to_u32() * inv + src[si + 2].to_u32() * a)
+                fb_vec[di + 3] = 255
+            }
+            c += 1
+            run_start = c
+        }
+        if sp.cols > run_start {
+            std.Vec.copy_from_slice(mut fb_vec, fb_row + (sp.dx0 + run_start) * 4, src, src_row + (sp.sx0 + run_start) * 4, (sp.cols - run_start) * 4)
+        }
+    }
+}
+
+pub fn render_frame_into_vec(
     assets: view PromoAssets,
     scenes: [SceneMeta],
     frame: u64,
-    mut fb: [u8],
+    mut fb_vec: Vec<u8>,
 ) {
+    let n = assets.bg.len()
+    std.Vec.copy_from_slice(mut fb_vec, 0, assets.bg.view_of(), 0, n)
+    render_frame_overlays(assets, scenes, frame, mut fb_vec, true)
+}
+
+@derive(Copy)
+priv struct FrameMotion {
+    idx: u64
+    t_ns: u64
+    alpha: f32
+    enter_x: f32
+    drift_u: f32
+}
+
+priv fn compute_frame_motion(scenes: [SceneMeta], frame: u64) -> FrameMotion {
     let t_ns = timeline.frame_to_ns(frame, timeline.Fps(FPS.to_u32()))
     let cuts: [u64; 4] = [timeline.ms(2200), timeline.ms(4400), timeline.ms(6200), timeline.ms(8100)]
     let shot = timeline.ShotWindow.at(cuts, t_ns)
     let _clamped_ns = shot.pose_ns(t_ns, timeline.Fps(FPS.to_u32()))
     let idx = active_scene_index(scenes, t_ns)
     let sc = scenes[idx]
-
-    // Copy precomputed obsidian-gold background into reused framebuffer.
-    for i in 0..assets.bg.len() {
-        fb[i] = assets.bg[i]
-    }
-
     let local_ns = if t_ns >= sc.start_ns { t_ns - sc.start_ns } else { 0 }
     let dur_ns = if sc.end_ns > sc.start_ns { sc.end_ns - sc.start_ns } else { 1 }
-    let local_s = local_ns.to_f64() / 1_000_000_000.0
-    let enter_pose = motion.sample(motion.POP.enter, 0.0, 0.0, 1.0, local_s.to_f32())
+    let enter_pose = motion.sample(motion.POP.enter, 0.0, 0.0, 1.0, (local_ns.to_f64() / 1_000_000_000.0).to_f32())
     let drift_u = timeline.ease_window(t_ns, sc.start_ns, dur_ns)
     let fade_in = timeline.ease_window(t_ns, sc.start_ns, timeline.ms(240))
     let fade_out_start = if sc.end_ns > timeline.ms(220) { sc.end_ns - timeline.ms(220) } else { sc.start_ns }
@@ -258,6 +452,58 @@ pub fn render_frame_into(
         1.0 - timeline.ease_window(t_ns, timeline.ms(9650), timeline.ms(350))
     }
     let alpha = if fade_in < fade_out { fade_in } else { fade_out }
+    FrameMotion { idx, t_ns, alpha, enter_x: enter_pose.x, drift_u }
+}
+
+@derive(Copy, Eq)
+priv enum ShotDrawMode {
+    DrawAlpha
+    OccludeShadowOnly
+    UnoccludedExternal
+}
+
+priv fn render_frame_overlays(
+    assets: view PromoAssets,
+    scenes: [SceneMeta],
+    frame: u64,
+    mut fb_vec: Vec<u8>,
+    use_vec_blit: bool,
+) {
+    let fm = compute_frame_motion(scenes, frame)
+    let img = assets.shots[fm.idx]
+    let iw = img.w.to_u64()
+    let ih = img.h.to_u64()
+    let sx = 1310 - (iw / 2).to_i64()
+    let sy = 532 - (ih / 2).to_i64() + ((1.0 - fm.enter_x) * 64.0).to_i64() + ((0.5 - fm.drift_u) * 14.0).to_i64()
+    let opaque_shot = use_vec_blit && opacity_to_u8(fm.alpha) == 255u32
+    let shot_is_opaque = fm.idx < assets.shot_opaque.len() && assets.shot_opaque[fm.idx]
+    let shot_mode: ShotDrawMode = if !opaque_shot {
+        .DrawAlpha
+    } else if shot_is_opaque {
+        .OccludeShadowOnly
+    } else {
+        .UnoccludedExternal
+    }
+    render_frame_body(assets, scenes, fm, frame, mut fb_vec.items.slice_mut(0, WIDTH * HEIGHT * 4), shot_mode)
+    if opaque_shot {
+        blit_opaque_vec_runs(mut fb_vec, WIDTH, HEIGHT, img.pixels.view_of(), iw, ih, sx, sy, shot_is_opaque)
+    }
+}
+
+priv fn render_frame_body(
+    assets: view PromoAssets,
+    scenes: [SceneMeta],
+    fm: FrameMotion,
+    frame: u64,
+    mut fb: [u8],
+    shot_mode: ShotDrawMode,
+) {
+    let idx = fm.idx
+    let t_ns = fm.t_ns
+    let sc = scenes[idx]
+    let alpha = fm.alpha
+    let enter_x = fm.enter_x
+    let drift_u = fm.drift_u
 
     // Left hero branding (persistent across all 5 shots).
     let brand_alpha = timeline.ease_window(t_ns, 0, timeline.ms(350))
@@ -266,7 +512,7 @@ pub fn render_frame_into(
     fill_rect_alpha(mut fb, WIDTH, HEIGHT, 120, 226, 540, 2, 229, 35, 56, brand_alpha * 0.75)
 
     // Scene pill + keycap / tag via SVG surface.
-    let text_shift = ((1.0 - enter_pose.x) * 28.0).to_i64()
+    let text_shift = ((1.0 - enter_x) * 28.0).to_i64()
     blit_rgba_alpha(mut fb, WIDTH, HEIGHT, assets.pill.pixels.view_of(), assets.pill.width, assets.pill.height, 120, 326 + text_shift, alpha)
     let pw = text_pixel_width(sc.pill, 4)
     let pill_tx = 120 + ((360 - pw) / 2).to_i64()
@@ -296,15 +542,22 @@ pub fn render_frame_into(
     let ih = img.h.to_u64()
     let base_x = 1310 - (iw / 2).to_i64()
     let base_y = 532 - (ih / 2).to_i64()
-    let pop_dy = ((1.0 - enter_pose.x) * 64.0).to_i64()
+    let pop_dy = ((1.0 - enter_x) * 64.0).to_i64()
     let drift_dy = ((0.5 - drift_u) * 14.0).to_i64()
     let sx = base_x
     let sy = base_y + pop_dy + drift_dy
 
-    // Layered soft drop shadow behind screenshot card.
-    fill_rect_alpha(mut fb, WIDTH, HEIGHT, sx - 18, sy - 8, iw + 36, ih + 38, 0, 0, 0, alpha * 0.22)
-    fill_rect_alpha(mut fb, WIDTH, HEIGHT, sx - 10, sy + 2, iw + 20, ih + 22, 0, 0, 0, alpha * 0.36)
-    blit_rgba_alpha(mut fb, WIDTH, HEIGHT, img.pixels.view_of(), iw, ih, sx, sy, alpha)
+    // Layered soft drop shadow behind screenshot card (skip interior occluded by opaque shot).
+    if shot_mode is .OccludeShadowOnly {
+        fill_rect_alpha_black_ring(mut fb, sx - 18, sy - 8, iw + 36, ih + 38, sx, sy, iw, ih, alpha * 0.22)
+        fill_rect_alpha_black_ring(mut fb, sx - 10, sy + 2, iw + 20, ih + 22, sx, sy, iw, ih, alpha * 0.36)
+    } else {
+        fill_rect_alpha(mut fb, WIDTH, HEIGHT, sx - 18, sy - 8, iw + 36, ih + 38, 0, 0, 0, alpha * 0.22)
+        fill_rect_alpha(mut fb, WIDTH, HEIGHT, sx - 10, sy + 2, iw + 20, ih + 22, 0, 0, 0, alpha * 0.36)
+    }
+    if shot_mode is .DrawAlpha {
+        blit_rgba_alpha(mut fb, WIDTH, HEIGHT, img.pixels.view_of(), iw, ih, sx, sy, alpha)
+    }
     draw_card_border(mut fb, sx, sy, iw, ih, alpha)
 
     // Bottom hairline progress bar across entire 10s film.

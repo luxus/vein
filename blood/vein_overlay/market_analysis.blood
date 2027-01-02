@@ -327,16 +327,23 @@ priv struct MarketEvalResult {
     pub valid_count: u64 = 0
 }
 
+@derive(Copy)
+priv struct MarketEvalFlags {
+    use_normalized: bool
+    can_detect_fixers: bool
+}
+
 priv fn evaluate_market_listings(
     listings: [vein_trade.TradeListing],
     ex_vals: [Option<f64>],
     dom_cur: str,
-    use_normalized: bool,
-    can_detect_fixers: bool,
+    mf: MarketEvalFlags,
     ref_price: f64,
     now_unix: u64,
     rules: vein_core.MarketAnalysisRules,
 ) -> MarketEvalResult {
+    let use_normalized = mf.use_normalized
+    let can_detect_fixers = mf.can_detect_fixers
     let n = listings.len()
     let eval = MarketEvalResult {
         per_listing: Vec.with_capacity(n)
@@ -428,8 +435,7 @@ pub fn analyze_market(
         result.listings.view_of(),
         ex_vals.view_of(),
         dom_cur,
-        use_normalized,
-        can_detect_fixers,
+        MarketEvalFlags { use_normalized, can_detect_fixers },
         ref_price,
         now_unix,
         rules,
@@ -440,8 +446,7 @@ pub fn analyze_market(
             result.listings.view_of(),
             ex_vals.view_of(),
             dom_cur,
-            use_normalized,
-            false,
+            MarketEvalFlags { use_normalized, can_detect_fixers: false },
             ref_price,
             now_unix,
             rules,

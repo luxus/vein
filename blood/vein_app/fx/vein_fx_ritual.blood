@@ -475,16 +475,18 @@ pub fn render_startup_splash(s: StartupSplashState, p: Palette, mut v: ui.View<M
             render_heart_in_stone_emblem(
                 mut v,
                 "sp_logo_box",
-                logo_size,
-                s.logos.logo,
-                s.logos.logo_glow,
-                s.logos.logo_glow_core,
-                s.logos.logo_glow_mid,
-                s.logos.logo_glow_outer,
-                e_ms,
-                env,
-                entry_scale,
-                reduced,
+                EmblemSpec {
+                    size: logo_size
+                    logo: s.logos.logo
+                    logo_glow: s.logos.logo_glow
+                    logo_glow_core: s.logos.logo_glow_core
+                    logo_glow_mid: s.logos.logo_glow_mid
+                    logo_glow_outer: s.logos.logo_glow_outer
+                    elapsed_ms: e_ms
+                    env
+                    entry_scale
+                    reduced_motion: reduced
+                },
                 p,
             )
         }

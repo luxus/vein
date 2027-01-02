@@ -1,6 +1,14 @@
 namespace vein_core
 
 @derive(Copy, Eq)
+pub struct RateLimitSnapshot {
+    pub used: u32 = 0
+    pub max: u32 = 0
+    pub window_secs: u64 = 0
+    pub wait_ms: u64 = 0
+}
+
+@derive(Copy, Eq)
 pub struct RateRuleSpec {
     pub max_hits: u32
     pub window_secs: u64
@@ -182,6 +190,75 @@ pub fn RateLimiter.wait_duration_ms(mut limiter: RateLimiter, policy: str, now_m
         if w > wait { wait = w }
     }
     wait
+}
+
+priv fn count_active_hits_ms(timestamps: [u64], window_ms: u64, now_ms: u64) -> u32 {
+    let active: u64 = 0
+    for i in 0..timestamps.len() {
+        let ts = timestamps[i]
+        let elapsed = if now_ms >= ts { now_ms - ts } else { 0 }
+        if elapsed < window_ms {
+            active += 1
+        }
+    }
+    if active > std.u32.MAX.to_u64() { std.u32.MAX } else { active.to_u32() }
+}
+
+priv fn snapshot_for_policy_state(st: PolicyState, now_ms: u64) -> Option<RateLimitSnapshot> {
+    if st.buckets.is_empty() {
+        if st.blocked_until_ms > now_ms {
+            return .Some(RateLimitSnapshot { wait_ms: st.blocked_until_ms - now_ms })
+        }
+        return .None
+    }
+    let blocked_wait = if st.blocked_until_ms > now_ms { st.blocked_until_ms - now_ms } else { 0 }
+    let best: Option<RateLimitSnapshot> = .None
+    let best_ratio: f64 = -1.0
+    for i in 0..st.buckets.len() {
+        let b = st.buckets[i]
+        let max_hits = b.spec.max_hits
+        if max_hits == 0u32 { continue }
+        let window_ms = b.spec.window_secs.saturating_mul(1000)
+        let used = count_active_hits_ms(b.timestamps_ms.view_of(), window_ms, now_ms)
+        let b_wait = window_wait_ms(max_hits, window_ms, 0, b.timestamps_ms.view_of(), now_ms)
+        let wait_ms = if blocked_wait > b_wait { blocked_wait } else { b_wait }
+        let ratio = used.to_f64() / max_hits.to_f64()
+        let pick = match best {
+            .None => true
+            .Some(prev) => (wait_ms > prev.wait_ms) || (wait_ms == prev.wait_ms && ratio > best_ratio)
+        }
+        if pick {
+            best = .Some(RateLimitSnapshot { used, max: max_hits, window_secs: b.spec.window_secs, wait_ms })
+            best_ratio = ratio
+        }
+    }
+    best
+}
+
+/// Returns the tightest active rate-limit bucket snapshot for `policy` at `now_ms`.
+pub fn RateLimiter.policy_snapshot(limiter: RateLimiter, policy: str, now_ms: u64) -> Option<RateLimitSnapshot> {
+    if !policy.is_empty() {
+        if limiter.policies.get_view(policy) is .Some(st) {
+            return snapshot_for_policy_state(st, now_ms)
+        }
+    }
+    let keys = limiter.policies.keys_view()
+    let best: Option<RateLimitSnapshot> = .None
+    let best_ratio: f64 = -1.0
+    for i in 0..keys.len() {
+        let .Some(st) = limiter.policies.get_view(keys[i]) else { continue }
+        let .Some(snap) = snapshot_for_policy_state(st, now_ms) else { continue }
+        let ratio = if snap.max > 0u32 { snap.used.to_f64() / snap.max.to_f64() } else { 0.0 }
+        let pick = match best {
+            .None => true
+            .Some(prev) => (snap.wait_ms > prev.wait_ms) || (snap.wait_ms == prev.wait_ms && ratio > best_ratio)
+        }
+        if pick {
+            best = .Some(snap)
+            best_ratio = ratio
+        }
+    }
+    best
 }
 
 pub fn RateLimiter.record_request(mut limiter: RateLimiter, policy: str, now_ms: u64) {

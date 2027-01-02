@@ -99,16 +99,65 @@ priv fn handle_overlay_poll_closed(
         rt.mini_toast_deadline_ms = .None
         sh.set_visible(false)
         rt.is_visible = false
+        ts.last_cursor = .Default
         return false
     }
     true
+}
+
+priv struct EventLoopStartup {
+    settings: vein_platform.AppSettings
+    pending_missing_urls: Vec<str>
+    init_update_mode: str
+}
+
+@derive(Copy)
+priv struct PostPollViewFlags {
+    was_visible: bool
+    scroll_dragged: bool
+    worker_changed: bool
+    now_ms_tick: u64
+}
+
+@derive(Copy)
+priv struct PostPollTickFlags {
+    handle: u64
+    worker_wake_tok: u64
+    was_visible: bool
+    focus_redraw: bool
+    focus_lost: bool
+}
+
+@derive(Copy)
+priv struct InitialModelCaps {
+    has_win_hook: bool
+    init_gp_connected: bool
+}
+
+@derive(Copy)
+priv struct TickPollFlags {
+    active: bool
+    has_worker_wake: bool
+    gamepad_held: bool
+}
+
+@derive(Copy)
+priv struct MistFrameFlags {
+    is_visible: bool
+    window_focused: bool
+}
+
+@derive(Copy)
+priv struct SceneStepFlags {
+    is_visible: bool
+    pending_snapshot_suspend: bool
 }
 
 priv fn run_event_loop_iters(
     handle: u64,
     mut sh: ui.Window,
     mut scene: ui.Scene<Msg>,
-    settings: vein_platform.AppSettings,
+    startup: EventLoopStartup,
     ch: LoopChannels,
     mut handles: LoopHostHandles,
     mut rt: LoopRuntime,
@@ -116,11 +165,11 @@ priv fn run_event_loop_iters(
     mut splash: StartupSplashHolder,
     mut worker_wake: Option<ui.FdWake>,
     worker_wake_tok: u64,
-    pending_missing_urls: Vec<str>,
-    init_update_mode: str,
 ) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
+    let settings = startup.settings
+    let init_update_mode = startup.init_update_mode
     let bg_jobs_dispatched = false
-    let pending_urls = pending_missing_urls.clone()
+    let pending_urls = startup.pending_missing_urls.clone()
     let text_sys = ui.OutlineText {}
     let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let ev_buf = std.buf.filled<ui.engine.HostEvent>(32u64, empty_ev)
@@ -129,9 +178,9 @@ priv fn run_event_loop_iters(
     loop {
         let was_visible = rt.is_visible
         let now_ns = std.sys.Clock.now()
-        if step_idle_power_trim(mut power, rt.is_visible, scene.wants_frame(), now_ns) { scene.invalidate() }
+        if step_idle_power_trim(mut power, PowerTrimFlags { is_visible: rt.is_visible, anim_active: scene.wants_frame() }, now_ns) { scene.invalidate() }
         let state = AppState { model: handle }
-        let kind = step_visible_scene(rt.is_visible, power.pending_snapshot_suspend, state, handle, mut sh, mut scene)
+        let kind = step_visible_scene(SceneStepFlags { is_visible: rt.is_visible, pending_snapshot_suspend: power.pending_snapshot_suspend }, state, handle, mut sh, mut scene)
         let active = scene.wants_frame() && rt.is_visible && power.window_focused
         let can_present = power.pending_snapshot_suspend || (!power.gpu_suspended && rt.is_visible)
         if can_present && (!(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active)) {
@@ -145,7 +194,7 @@ priv fn run_event_loop_iters(
         splash_tick(mut splash, handle, settings, mut hud_ev_buf)
         clear_event_buf_kinds(mut ev_buf)
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
-        let eff_wait_ms = compute_tick_poll_wait_ms(handle, active, rt, worker_wake.is_some(), splash, ts.gamepad_held, power, now_ns)
+        let eff_wait_ms = compute_tick_poll_wait_ms(handle, TickPollFlags { active, has_worker_wake: worker_wake.is_some(), gamepad_held: ts.gamepad_held }, rt, splash, power, now_ns)
         if !sh.poll_inputs_with(eff_wait_ms, mut into, mut scene, mut state, text_sys, draw_live, on_live) {
             if handle_overlay_poll_closed(handle, mut sh, mut scene, mut handles, mut rt, mut ts, mut worker_wake, worker_wake_tok) {
                 break
@@ -153,11 +202,17 @@ priv fn run_event_loop_iters(
             continue
         }
         let poll_now_ns = std.sys.Clock.now()
+        let was_focused = power.window_focused
         let focus_redraw = observe_polled_focus(mut power, ev_buf, poll_now_ns)
-        let click_sel_redraw = apply_field_multiclick_selection(mut scene, ev_buf, mut ts.field_clicks, poll_now_ns)
+        let focus_lost = was_focused && !power.window_focused
+        let next_cur = scene.cursor()
+        if rt.is_visible && sh.is_open() && next_cur != ts.last_cursor {
+            ts.last_cursor = next_cur
+            let _ = sh.set_cursor(next_cur)
+        }
         vein_platform.wake_drain(worker_wake_tok)
         if worker_wake is .Some(w) { let _ = w.rearm() }
-        if run_post_poll_tick(handle, mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, mut worker_wake, worker_wake_tok, was_visible, focus_redraw || click_sel_redraw) {
+        if run_post_poll_tick(mut sh, mut scene, ch, mut handles, mut rt, mut ts, mut splash, mut power, mut worker_wake, PostPollTickFlags { handle, worker_wake_tok, was_visible, focus_redraw, focus_lost }) {
             break
         }
     }
@@ -179,6 +234,7 @@ priv fn run_app() -> u8 needs {
     if !sh.is_open() { return 2u8 }
     defer sh.close()
     let use_canvas = sh.uses_layer_shell()
+    let _ = sh.set_ui_scale(vein_platform.normalize_ui_scale_pct(settings.ui_scale_pct).to_u64() * 10u64)
     let ui_assets_loaded = !start_hidden
     if ui_assets_loaded { fonts_install(mut sh) }
     if !use_canvas {
@@ -200,7 +256,7 @@ priv fn run_app() -> u8 needs {
     }
     let cached_economy: Option<vein_trade.EconomySnapshot> = if !start_hidden && (screen is .Search || screen is .Popup) { vein_trade.economy_cache_load_for_league(settings.league).ok() ?? .None } else { .None }
     let init_gp = match handles.linux_gamepad { .Some(gp) => gp.device_count() > 0, .None => false }
-    let model = build_initial_app_model(screen, settings, creds, cached_economy, handles.win_hotkeys is .Some(_), init_gp, vein_trade.now_unix_secs(), std.sys.Clock.now() / 1_000_000)
+    let model = build_initial_app_model(screen, settings, creds, cached_economy, InitialModelCaps { has_win_hook: handles.win_hotkeys is .Some(_), init_gp_connected: init_gp }, vein_trade.now_unix_secs(), std.sys.Clock.now() / 1_000_000)
     cleanup_stale_update_binary()
     let startup_urls: Vec<str> = match cached_economy.clone() { .Some(snap) => collect_economy_icon_urls(snap), .None => [] }
     if ui_assets_loaded {
@@ -218,6 +274,8 @@ priv fn run_app() -> u8 needs {
     let .Ok(handle) = std.hot.try_box_new<Model>(move model) else { return 1u8 }
     let cmd_ch: std.sync.Channel<WorkerCmd> = std.sync.Channel.new(64)
     let cmd_tx = cmd_ch.sink()
+    let trade_ch: std.sync.Channel<TradeWorkerCmd> = std.sync.Channel.new(32)
+    let trade_tx = trade_ch.sink()
     let bg_ch: std.sync.Channel<BgWorkerCmd> = std.sync.Channel.new(64)
     let bg_tx = bg_ch.sink()
     let ai_ch: std.sync.Channel<AiWorkerCmd> = std.sync.Channel.new(32)
@@ -226,6 +284,7 @@ priv fn run_app() -> u8 needs {
     let mcp_tx = mcp_ch.sink()
     let ev_ch: std.sync.Channel<WorkerEvent> = std.sync.Channel.new(256)
     let ev_tx = ev_ch.sink()
+    let trade_ev_tx = ev_tx.share()
     let bg_ev_tx = ev_tx.share()
     let ai_ev_tx = ev_tx.share()
     let mcp_ev_tx = ev_tx.share()
@@ -238,7 +297,8 @@ priv fn run_app() -> u8 needs {
 
     provide { std.sys.Env.Snapshot } {
         scope {
-            let worker_task = fork { run_worker_loop(cmd_ch, ev_tx, worker_wake_tok, creds.clone(), cached_economy, startup_dbs) }
+            let worker_task = fork { run_worker_loop(cmd_ch, ev_tx, worker_wake_tok, cached_economy, startup_dbs) }
+            let trade_worker_task = fork { run_trade_worker_loop(trade_ch, trade_ev_tx, worker_wake_tok, creds.clone()) }
             let bg_worker_task = fork { run_bg_worker_loop(bg_ch, bg_ev_tx, hotkey_tx, worker_wake_tok, watcher_wake_tok, creds.clone(), init_preset) }
             let ai_worker_task = fork { run_ai_worker_loop(ai_ch, ai_ev_tx, worker_wake_tok, creds.typesafe_api_key.clone()) }
             let mcp_worker_task = fork {
@@ -255,8 +315,8 @@ priv fn run_app() -> u8 needs {
             let watcher_task = fork { run_watcher_loop(stop_ch, hotkey_ch, watcher_ev_tx, worker_wake_tok, watcher_wake_tok, settings.clone()) }
             let scene = ui.Scene.open<Msg>(1024u64, canvas_w, canvas_h)
             let rt = LoopRuntime { is_resident, is_visible: !start_hidden }
-            let ch = LoopChannels { ev_ch, cmd_tx, bg_tx, ai_tx, mcp_tx }
-            run_event_loop_iters(handle, mut sh, mut scene, settings, ch, mut handles, mut rt, mut ts, mut splash, mut worker_wake, worker_wake_tok, missing_startup_urls, init_update_mode)
+            let ch = LoopChannels { ev_ch, cmd_tx, trade_tx, bg_tx, ai_tx, mcp_tx }
+            run_event_loop_iters(handle, mut sh, mut scene, EventLoopStartup { settings: settings.clone(), pending_missing_urls: missing_startup_urls, init_update_mode }, ch, mut handles, mut rt, mut ts, mut splash, mut worker_wake, worker_wake_tok)
             let _ = stop_tx.try_send(true)
             vein_platform.wake_signal(watcher_wake_tok)
             std.sync.Sink.release(move stop_tx)
@@ -278,6 +338,11 @@ priv fn run_app() -> u8 needs {
             let _ = bg_worker_task.join()
             std.sync.Sink.release(move bg_ev_tx)
             std.sync.Channel.release(move bg_ch)
+            let _ = ch.trade_tx.try_send(.Shutdown)
+            std.sync.Sink.release(move ch.trade_tx)
+            let _ = trade_worker_task.join()
+            std.sync.Sink.release(move trade_ev_tx)
+            std.sync.Channel.release(move trade_ch)
             let _ = ch.cmd_tx.try_send(.Shutdown)
             std.sync.Sink.release(move ch.cmd_tx)
             let _ = worker_task.join()

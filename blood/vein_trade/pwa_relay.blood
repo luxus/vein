@@ -30,7 +30,7 @@ priv fn pwa_auth_headers(client: StashSageClient) -> Result<Vec<(str, str)>, Tra
     }
     validate_header_value("Authorization", tok)?
     .Ok([
-        ("User-Agent", DEFAULT_USER_AGENT),
+        ("User-Agent", VEIN_USER_AGENT),
         ("Accept", "application/json"),
         ("Authorization", "Bearer $tok"),
     ])

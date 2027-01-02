@@ -41,6 +41,10 @@ pub struct WidgetsState {
     pub notes_dirty: bool = false
     pub notes_last_edit_ms: u64 = 0
     pub notes_status: str = "Saved"
+    pub notes_doc: Option<ui.SharedDocument> = .None
+    pub notes_pane: Option<ui.authority.Owner> = .None
+    pub pending_notes_delta: Option<ui.doc.EditDelta> = .None
+    pub char_level_input: ui.kit.NumberInput = ui.kit.NumberInput.new()
     pub pin_image_input: str = ""
     pub last_zone_seen: str = ""
     pub last_zone_was_boss: bool = false
@@ -77,9 +81,11 @@ pub enum WidgetMsg {
     AddPinnedImage
     RemovePinnedImage(u64)
     SetNotesText(str)
+    NotesEditorChange(ui.EditorChange)
     SaveNotesNow
     ReopenHistory(u64)
     SetCharLevelOverride(str)
+    CharLevelInput(ui.kit.NumberInput.Event)
 }
 
 /// Resolves the effective PoE 2 character level for XP penalty calculations.
@@ -270,12 +276,16 @@ pub fn apply_widget_msg(mut model: Model, move msg: WidgetMsg) {
         .ToggleModal => {
             model.widgets_open = !model.widgets_open
             if model.widgets_open {
+                ensure_notes_doc(mut model.widgets, 1u64)
                 model.widgets.stopwatch.auto_split_on_zone = model.settings.stopwatch_auto_split
                 model.listing_dropdown_open = false
             }
         }
         .CloseModal => model.widgets_open = false
-        .SetTab(tab) => model.widgets.active_tab = tab
+        .SetTab(tab) => {
+            model.widgets.active_tab = tab
+            if tab is .Notepad { ensure_notes_doc(mut model.widgets, 1u64) }
+        }
         .StopwatchToggle => {
             model.widgets.stopwatch.auto_split_on_zone = model.settings.stopwatch_auto_split
             model.widgets.stopwatch.toggle(model.now_unix)
@@ -301,11 +311,13 @@ pub fn apply_widget_msg(mut model: Model, move msg: WidgetMsg) {
         .AddPinnedImage => add_pinned_cheat_sheet_image(mut model)
         .RemovePinnedImage(idx) => remove_pinned_cheat_sheet_image(mut model, idx)
         .SetNotesText(text) => {
-            model.widgets.notes_text = text
+            model.widgets.notes_text = text.clone()
+            sync_notes_doc_text(mut model.widgets, text, 1u64)
             model.widgets.notes_dirty = true
             model.widgets.notes_last_edit_ms = model.anim_now_ms
             model.widgets.notes_status = "Unsaved"
         }
+        .NotesEditorChange(change) => apply_notes_editor_change(mut model, move change)
         .SaveNotesNow => {
             model.widgets.notes_dirty = false
             model.widgets.notes_status = "Saving…"
@@ -321,6 +333,16 @@ pub fn apply_widget_msg(mut model: Model, move msg: WidgetMsg) {
                 let clamped = if v > 100u64 { 100u64 } else { v }
                 model.settings.char_level_override = clamped.to_u32()
                 model.pending_effects.push(.SaveSettings)
+            }
+        }
+        .CharLevelInput(ev) => {
+            let ch = ui.kit.NumberInput.apply(mut model.widgets.char_level_input, move ev, model.settings.char_level_override.to_f64(), char_level_spec())
+            if ch is .Commit { after, .. } {
+                let next = after.to_u32()
+                if next != model.settings.char_level_override {
+                    model.settings.char_level_override = next
+                    model.pending_effects.push(.SaveSettings)
+                }
             }
         }
         other => apply_widget_regex_msg(mut model, move other)
@@ -396,4 +418,64 @@ priv fn toggle_term_in_vec(mut vec: Vec<str>, term: str) {
         }
     }
     vec.push(term.trim().clone())
+}
+
+/// `NumberInput.Spec` for the optional PoE 2 character level override (`0..=100`, step `1`).
+pub fn char_level_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec { min: .Some(0.0), max: .Some(100.0), step: 1.0, decimals: 0u8 }
+}
+
+/// Ensures the Notepad `ui.SharedDocument` and its mounted pane handle exist for `window_id`.
+pub fn ensure_notes_doc(mut w: WidgetsState, window_id: u64) {
+    if w.notes_doc.is_some() && w.notes_pane.is_some() { return }
+    sync_notes_doc_text(mut w, w.notes_text.clone(), window_id)
+}
+
+/// Rebuilds the Notepad `ui.SharedDocument` with `text` mounted on `window_id`.
+pub fn sync_notes_doc_text(mut w: WidgetsState, move text: str, window_id: u64) {
+    let limit = ui.doc.HistoryLimit { edits: 64u64, bytes: 262_144u64 }
+    let doc_id = ui.key("vein_notepad_doc")
+    let pane_id = ui.key("vein_notepad_pane")
+    if ui.SharedDocument.new(doc_id, move text, limit, 2u64) is .Some(doc) {
+        let pane = doc.mount(pane_id, window_id)
+        w.notes_doc = .Some(move doc)
+        w.notes_pane = pane
+        w.pending_notes_delta = .None
+    } else {
+        w.notes_doc = .None
+        w.notes_pane = .None
+        w.pending_notes_delta = .None
+    }
+}
+
+priv fn apply_notes_editor_change(mut model: Model, move change: ui.EditorChange) {
+    let .Some(doc) = std.mem.replace(mut model.widgets.notes_doc, .None) else { return }
+    let target = change.target
+    let doc_owner = change.document
+    let delta_opt = doc.apply_change(change)
+    if delta_opt is .Some(delta) {
+        if doc.len() > vein_platform.MAX_NOTES_BYTES {
+            let undo_ch = ui.EditorChange {
+                document: doc_owner
+                target
+                change: ui.FieldChange {
+                    operation: .Undo
+                    selection: ui.doc.Selection {}
+                    text: ""
+                    time_ns: 0u64
+                    basis: .Some(doc.rev())
+                }
+            }
+            let _ = doc.apply_change(undo_ch)
+            model.widgets.notes_status = "Limit reached (32 KiB)"
+            model.widgets.notes_doc = .Some(move doc)
+            return
+        }
+        model.widgets.notes_text = doc.text().to_owned()
+        model.widgets.notes_dirty = true
+        model.widgets.notes_last_edit_ms = model.anim_now_ms
+        model.widgets.notes_status = "Unsaved"
+        model.widgets.pending_notes_delta = .Some(delta)
+    }
+    model.widgets.notes_doc = .Some(move doc)
 }

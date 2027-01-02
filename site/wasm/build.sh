@@ -14,7 +14,7 @@ cp "$REPO_ROOT/blood/vein_app/data/lower_better_stats.json" "$SCRIPT_DIR/../publ
 build_all() {
     local wasm_cc="$1"
     local host_cc_wrapper="$2"
-    echo "==> checking and testing vein_web (blood 0.0.28)"
+    echo "==> checking and testing vein_web (blood 0.0.30)"
     (cd "$SCRIPT_DIR" && BLOOD_HOST_CC="${BLOOD_HOST_CC:-clang}" BLOOD_CC="$host_cc_wrapper" blood check . && BLOOD_HOST_CC="${BLOOD_HOST_CC:-clang}" BLOOD_CC="$host_cc_wrapper" blood test .)
 
     echo "==> building vein-web.wasm with BLOOD_CC=$wasm_cc"
@@ -24,7 +24,7 @@ build_all() {
     (cd "$REPO_ROOT/blood" && blood pkg fetch >/dev/null && BLOOD_CC="$wasm_cc" blood build vein_web_ui --emit cdylib --target wasm32-unknown-unknown -o "$OUT_UI_WASM")
 }
 
-if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.28"; then
+if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.30"; then
     if [[ -n "${IN_NIX_SHELL:-}" ]]; then
         UNWRAPPED_CLANG="$(ls -d /nix/store/*-clang-21.*/bin/clang 2>/dev/null | grep -v wrapper | head -n 1 || true)"
         build_all "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh"
@@ -44,7 +44,7 @@ else
         wasm_cc="$3"
         out_wasm="$4"
         out_ui_wasm="$5"
-        echo "==> checking and testing vein_web inside nix develop (blood 0.0.28)"
+        echo "==> checking and testing vein_web inside nix develop (blood 0.0.30)"
         (cd "$script_dir" && BLOOD_HOST_CC=clang BLOOD_CC="$repo_root/blood/cc.sh" blood check . && BLOOD_HOST_CC=clang BLOOD_CC="$repo_root/blood/cc.sh" blood test .)
         echo "==> building vein-web.wasm with BLOOD_CC=$wasm_cc"
         (cd "$script_dir" && BLOOD_CC="$wasm_cc" blood build . --emit cdylib --target wasm32-unknown-unknown -o "$out_wasm")

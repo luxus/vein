@@ -158,6 +158,6 @@ pub fn build_llm_craft_prompt(
     prompt_append_pool_facts(check, mod_pools, mut out)
     prompt_append_economy(economy, mut out)
     prompt_append_tools(check, tools, mut out)
-    out.push_str("\n## Question\n1. Why is this item valuable (or not)?\n2. What is the cheapest legal PoE 2 crafting or selling path using the live prices above?\n3. What traps/risks should I avoid? (Be honest if selling as-is beats crafting.)\n4. If Vein MCP tools are connected, verify any step sequence with `simulate_craft` and check mod pools with `query_craft_pool` before recommending it.\n")
+    out.push_str("\n## Question\n1. Why is this item valuable (or not)?\n2. What is the cheapest legal PoE 2 crafting or selling path using the live prices above?\n3. What traps/risks should I avoid? (Be honest if selling as-is beats crafting.)\n4. If Vein MCP tools are connected, call `query_craft_knowledge`, verify any step sequence with `simulate_craft`, and check mod pools with `query_craft_pool` before recommending it.\n")
     (try out.to_str()).ok() ?? ""
 }

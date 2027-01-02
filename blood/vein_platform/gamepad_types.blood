@@ -1,7 +1,7 @@
 namespace vein_platform
 
 /// Default analog stick engage deadzone (release hysteresis is 0.08 lower -> 0.20).
-pub const DEFAULT_GAMEPAD_DEADZONE: f32 = 0.28
+priv const DEFAULT_GAMEPAD_DEADZONE: f32 = 0.28
 /// Hysteresis gap between stick engage and release thresholds.
 pub const GAMEPAD_DEADZONE_HYSTERESIS: f32 = 0.08
 /// Trigger press threshold (0..1 normalized).

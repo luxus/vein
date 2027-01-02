@@ -190,16 +190,104 @@ pub fn select_monitor_for_pos(
     .None
 }
 
-/// Resolves the active Hyprland target monitor, logical canvas size, and card origin `(name, canvas_w, canvas_h, card_x, card_y)`.
-pub fn resolve_hypr_target_monitor(
-    hypr_client: Option<vein_platform.HyprlandClient>,
-    screen: Screen,
+/// Horizontal gap between the hovered quad-tab item anchor and the floating popup card.
+pub const ANCHOR_CARD_GAP_PT: f32 = 38.0
+/// Vertical lift placing the card slightly above the hovered anchor point.
+pub const ANCHOR_CARD_TOP_LIFT_PT: f32 = 44.0
+
+/// Resolved Hyprland monitor layout, card placement, and optional monitor-local item anchor.
+pub struct HyprPlacement {
+    pub monitor_name: str
+    pub canvas_w: f32
+    pub canvas_h: f32
+    pub card_x: f32
+    pub card_y: f32
+    pub anchor_pos: Option<(f32, f32)> = .None
+}
+
+/// Positions a popup card beside `(anchor_x, anchor_y)` with `ANCHOR_CARD_GAP_PT` clearance so
+/// the hovered item and its bloody vein anchor stay visible instead of buried under the card.
+pub fn popup_card_origin_beside_anchor(
+    anchor_x: f32,
+    anchor_y: f32,
     want_w: f32,
     want_h: f32,
-) -> Option<(str, f32, f32, f32, f32)> needs { vein_platform.LinuxNative } {
+    canvas_w: f32,
+    canvas_h: f32,
+) -> (f32, f32) {
+    let margin = 8.0
+    let right_x = anchor_x + ANCHOR_CARD_GAP_PT
+    let left_x = anchor_x - ANCHOR_CARD_GAP_PT - want_w
+    let raw_x = if right_x + want_w <= canvas_w - margin {
+        right_x
+    } else if left_x >= margin {
+        left_x
+    } else if (canvas_w - margin - anchor_x) >= (anchor_x - margin) {
+        right_x
+    } else {
+        left_x
+    }
+    let raw_y = anchor_y - ANCHOR_CARD_TOP_LIFT_PT
+    clamp_card_origin(raw_x, raw_y, want_w, want_h, canvas_w, canvas_h)
+}
+
+/// Computes the resized popup card origin while keeping the card clear of `anchor` when present.
+pub fn resize_canvas_card_origin(
+    cur_x: f32,
+    cur_y: f32,
+    old_w: f32,
+    want_w: f32,
+    want_h: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    results_position: str,
+    anchor: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let margin = 8.0
+    let pos = vein_platform.normalize_results_position(results_position)
+    let next_x = match anchor {
+        .Some((ax, _)) => {
+            if cur_x + old_w <= ax + 4.0 {
+                cur_x - (want_w - old_w)
+            } else if cur_x >= ax - 4.0 {
+                let left_flip = ax - ANCHOR_CARD_GAP_PT - want_w
+                if cur_x + want_w <= canvas_w - margin {
+                    cur_x
+                } else if left_flip >= margin {
+                    left_flip
+                } else {
+                    cur_x
+                }
+            } else if pos == "left" {
+                cur_x - (want_w - old_w)
+            } else {
+                cur_x
+            }
+        }
+        .None => if pos == "left" { cur_x - (want_w - old_w) } else { cur_x }
+    }
+    clamp_card_origin(next_x, cur_y, want_w, want_h, canvas_w, canvas_h)
+}
+
+priv fn clamp_axis_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Resolves the active Hyprland target monitor, logical canvas size, card origin beside the
+/// cursor (using `cursor_override` when captured at trigger time), and monitor-local anchor point.
+pub fn resolve_hypr_target_monitor_anchored(
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    screen: Screen,
+    cursor_override: Option<vein_platform.CursorPos>,
+    want_w: f32,
+    want_h: f32,
+) -> Option<HyprPlacement> needs { vein_platform.LinuxNative } {
     let .Some(client) = hypr_client else { return .None }
     let .Ok(mons) = client.monitors() else { return .None }
-    let cursor_opt = client.cursor_pos().ok()
+    let cursor_opt: Option<vein_platform.CursorPos> = match cursor_override {
+        .Some(pos) => .Some(pos)
+        .None => client.cursor_pos().ok()
+    }
     let mon_opt = match cursor_opt {
         .Some(pos) => select_monitor_for_pos(mons.view_of(), .None, pos.x, pos.y)
         .None => select_monitor_for_pos(mons.view_of(), .None, -1.0e9, -1.0e9)
@@ -207,14 +295,118 @@ pub fn resolve_hypr_target_monitor(
     let .Some(mon) = mon_opt else { return .None }
     let (mw, mh) = mon.logical_size()
     if mw <= 100.0 || mh <= 100.0 { return .None }
-    let (cx, cy) = match cursor_opt {
+    let (cx, cy, anchor_pos) = match cursor_opt {
         .Some(pos) if screen is .Popup => {
             let rect = vein_platform.translate_to_output(pos.x, pos.y, mon.x.to_f32(), mon.y.to_f32(), want_w, want_h)
-            clamp_card_origin(rect.x, rect.y, want_w, want_h, mw, mh)
+            let ax = clamp_axis_f32(rect.x, 0.0, mw)
+            let ay = clamp_axis_f32(rect.y, 0.0, mh)
+            let (px, py) = popup_card_origin_beside_anchor(ax, ay, want_w, want_h, mw, mh)
+            (px, py, Option<(f32, f32)>.Some((ax, ay)))
         }
-        _ => centered_card_origin(want_w, want_h, mw, mh)
+        _ => {
+            let (mx, my) = centered_card_origin(want_w, want_h, mw, mh)
+            (mx, my, Option<(f32, f32)>.None)
+        }
     }
-    .Some((mon.name.clone(), mw, mh, cx, cy))
+    .Some(HyprPlacement {
+        monitor_name: mon.name.clone()
+        canvas_w: mw
+        canvas_h: mh
+        card_x: cx
+        card_y: cy
+        anchor_pos
+    })
+}
+
+/// Resolves the active Hyprland target monitor, logical canvas size, and card origin `(name, canvas_w, canvas_h, card_x, card_y)`.
+pub fn resolve_hypr_target_monitor(
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    screen: Screen,
+    want_w: f32,
+    want_h: f32,
+) -> Option<(str, f32, f32, f32, f32)> needs { vein_platform.LinuxNative } {
+    let .Some(place) = resolve_hypr_target_monitor_anchored(hypr_client, screen, .None, want_w, want_h) else {
+        return .None
+    }
+    .Some((place.monitor_name, place.canvas_w, place.canvas_h, place.card_x, place.card_y))
+}
+
+priv fn sync_canvas_viewport_clamp(mut cur: Model, scene: ui.Scene<Msg>, use_canvas: bool) {
+    if !use_canvas { return }
+    let vw = scene.slab.v.vw
+    let vh = scene.slab.v.vh
+    if vw > 100.0 && vh > 100.0 && (vw != cur.canvas_w || vh != cur.canvas_h) {
+        cur.canvas_w = vw
+        cur.canvas_h = vh
+        let (nx, ny) = clamp_card_origin(cur.card_x, cur.card_y, cur.card_w, cur.card_h, vw, vh)
+        cur.card_x = nx
+        cur.card_y = ny
+    }
+}
+
+@derive(Copy)
+priv struct CanvasInputFlags {
+    use_canvas: bool
+    is_visible: bool
+}
+
+priv fn sync_canvas_input_rect(
+    cur: Model,
+    sh: ui.Window,
+    cf: CanvasInputFlags,
+) needs { ui.WaylandHost } {
+    if !cf.use_canvas || !cf.is_visible { return }
+    let (cx, cy) = clamp_card_origin(cur.card_x, cur.card_y, cur.card_w, cur.card_h, cur.canvas_w, cur.canvas_h)
+    let ix = std.f32.round(cx).to_i32()
+    let iy = std.f32.round(cy).to_i32()
+    let iw = std.f32.round(cur.card_w).to_i32()
+    let ih = std.f32.round(cur.card_h).to_i32()
+    if iw > 0 && ih > 0 {
+        sh.set_input_rect(ix, iy, iw, ih)
+    }
+}
+
+/// Returns the Wayland layer keyboard interactivity needed for `cur`.
+/// Stays `.None` on `.Popup`/`.Settings`/`.Wealth` unless actively typing in a text field
+/// or recording a hotkey so Hyprland (`follow_mouse = 1`) never steals keyboard focus from
+/// PoE 2 on map or pointer hover.
+pub fn desired_layer_keyboard(cur: Model) -> ui.WaylandKeyboard {
+    if cur.screen is .Search || cur.typing_field || cur.recording_hotkey is .Some(_) {
+        .OnDemand
+    } else {
+        .None
+    }
+}
+
+priv fn sync_canvas_layer_keyboard(
+    cur: Model,
+    sh: ui.Window,
+    use_canvas: bool,
+) needs { ui.WaylandHost } {
+    if !use_canvas { return }
+    sh.set_layer_keyboard(desired_layer_keyboard(cur))
+}
+
+/// Returns `true` when bare Popup action shortcuts (`S`, `B`, `F`, `T`, `D`) should be
+/// intercepted on Hyprland while the Popup stays focus-passive (`keyboard: .None`).
+pub fn wants_hypr_popup_keys(cur: Model, is_visible: bool) -> bool {
+    is_visible && cur.screen is .Popup && cur.phase is .Active { .. }
+        && !cur.typing_field && cur.recording_hotkey is .None
+        && !cur.widgets_open && cur.pending_delete is .None
+}
+
+priv fn sync_hypr_popup_keys(
+    hypr_client: Option<vein_platform.HyprlandClient>,
+    cur: Model,
+    is_visible: bool,
+    mut last_active: bool,
+) needs { vein_platform.LinuxNative } {
+    let want = wants_hypr_popup_keys(cur, is_visible)
+    if want == last_active { return }
+    last_active = want
+    if hypr_client is .Some(client) {
+        client.set_popup_keys_active(want)
+    }
 }
 
 /// Queues background fetches for up to 60 visible economy search icons not yet loaded or queued.

@@ -16,6 +16,9 @@ test "dispatch_mcp_request_line handles initialize and tools/list" {
         && s.contains("get_recent_checks")
         && s.contains("list_build_guides")
         && s.contains("get_build_guide")
+        && s.contains("query_craft_knowledge")
+        && s.contains("search_trade")
+        && s.contains("price_check_item")
 
     let notif = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", empty_wf)
     assert notif.is_none()
@@ -76,6 +79,12 @@ test "dispatch_mcp_request_line lists tabs, filters items, and diffs sold listin
 
     let sync_err = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"sync_stash_listings\",\"arguments\":{}}}", wf.clone())
     assert sync_err is .Some(s) && s.contains("\"isError\":true")
+
+    let search_err = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"search_trade\",\"arguments\":{}}}", wf.clone())
+    assert search_err is .Some(s) && s.contains("\"isError\":true")
+
+    let pc_err = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"price_check_item\",\"arguments\":{\"item_text\":\"test\"}}}", wf.clone())
+    assert pc_err is .Some(s) && s.contains("\"isError\":true")
 
     let sold_reply = dispatch_mcp_request_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_sold_items\",\"arguments\":{}}}", wf.clone())
     assert sold_reply is .Some(s) && s.contains("Headhunter")

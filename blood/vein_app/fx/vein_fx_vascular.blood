@@ -104,23 +104,38 @@ pub fn vascular_dilation_factor(wave: f32, pulse: f32) -> f32 {
     if extra > 0.70 { 1.70 } else { 1.0 + extra }
 }
 
+/// Geometry and animation style for `draw_vascular_trunk` and `draw_vascular_branches`.
+@derive(Copy)
+priv struct VascularStyle {
+    start_x: f32
+    span_w: f32
+    base_y: f32
+    surge_u: f32
+    pulse: f32
+    fill_frac: f32
+    halo_h: f32
+    meander_amp: f32
+    alpha: f32
+    reduced_motion: bool
+    seed: u32
+    symmetric_burst: bool
+}
+
 /// Renders a smooth organic meandering blood vessel with traveling `lub-dub` radial dilation
 /// and a pure venous-oxblood-to-arterial-crimson palette (`VASC_SEGS * 4 = 88` tris, strictly `<= 128`).
-priv fn draw_vascular_trunk(
-    mut c: ui.canvas.Ctx,
-    start_x: f32,
-    span_w: f32,
-    base_y: f32,
-    surge_u: f32,
-    pulse: f32,
-    fill_frac: f32,
-    halo_h: f32,
-    meander_amp: f32,
-    alpha: f32,
-    reduced_motion: bool,
-    seed: u32,
-    symmetric_burst: bool,
-) {
+priv fn draw_vascular_trunk(mut c: ui.canvas.Ctx, vs: VascularStyle) {
+    let start_x = vs.start_x
+    let span_w = vs.span_w
+    let base_y = vs.base_y
+    let surge_u = vs.surge_u
+    let pulse = vs.pulse
+    let fill_frac = vs.fill_frac
+    let halo_h = vs.halo_h
+    let meander_amp = vs.meander_amp
+    let alpha = vs.alpha
+    let reduced_motion = vs.reduced_motion
+    let seed = vs.seed
+    let symmetric_burst = vs.symmetric_burst
     let fill = clamp01_v(fill_frac)
     if fill <= 0.005 || alpha <= 0.005 || span_w <= 2.0 {
         return
@@ -278,20 +293,18 @@ priv fn draw_single_vascular_branch(
 /// Renders 7 curved 3-segment acute-angle (`28°-45°`) tapering Murray's-Law capillary branches
 /// springing off the main meandering vessel. The `lub-dub` dilation wave ripples into each branch
 /// with a progressive phase delay (0 tris).
-priv fn draw_vascular_branches(
-    mut c: ui.canvas.Ctx,
-    start_x: f32,
-    span_w: f32,
-    base_y: f32,
-    surge_u: f32,
-    pulse: f32,
-    fill_frac: f32,
-    meander_amp: f32,
-    alpha: f32,
-    reduced_motion: bool,
-    seed: u32,
-    symmetric_burst: bool,
-) {
+priv fn draw_vascular_branches(mut c: ui.canvas.Ctx, vs: VascularStyle) {
+    let start_x = vs.start_x
+    let span_w = vs.span_w
+    let base_y = vs.base_y
+    let surge_u = vs.surge_u
+    let pulse = vs.pulse
+    let fill_frac = vs.fill_frac
+    let meander_amp = vs.meander_amp
+    let alpha = vs.alpha
+    let reduced_motion = vs.reduced_motion
+    let seed = vs.seed
+    let symmetric_burst = vs.symmetric_burst
     let fill = clamp01_v(fill_frac)
     if fill <= 0.14 || alpha <= 0.02 || span_w <= 24.0 { return }
     let n_src = noise.Noise { seed }
@@ -491,24 +504,35 @@ priv fn draw_stone_channel_bevels(
     }
 }
 
-priv fn draw_single_stone_crack(
-    mut c: ui.canvas.Ctx,
-    start_x: f32,
-    start_y: f32,
-    ang_in: f32,
-    crack_turn: f32,
-    dy_sign: f32,
-    seg_l: f32,
-    x_scale: f32,
-    flood: f32,
-    c_wave: f32,
-    c_dil: f32,
-    p_val: f32,
-    e_cl: f32,
-) {
-    let cur_x = start_x
-    let cur_y = start_y
-    let ang = ang_in
+@derive(Copy)
+priv struct StoneCrackSpec {
+    start_x: f32
+    start_y: f32
+    ang_in: f32
+    crack_turn: f32
+    dy_sign: f32
+    seg_l: f32
+    x_scale: f32
+    flood: f32
+    c_wave: f32
+    c_dil: f32
+    p_val: f32
+    e_cl: f32
+}
+
+priv fn draw_single_stone_crack(mut c: ui.canvas.Ctx, sp: StoneCrackSpec) {
+    let cur_x = sp.start_x
+    let cur_y = sp.start_y
+    let ang = sp.ang_in
+    let crack_turn = sp.crack_turn
+    let dy_sign = sp.dy_sign
+    let seg_l = sp.seg_l
+    let x_scale = sp.x_scale
+    let flood = sp.flood
+    let c_wave = sp.c_wave
+    let c_dil = sp.c_dil
+    let p_val = sp.p_val
+    let e_cl = sp.e_cl
     let root_w = vascular_murray_width(1.75, 0.28)
     for s in 0..3 {
         let nx = cur_x + std.f32.cos(ang) * seg_l * x_scale
@@ -556,7 +580,7 @@ priv fn draw_stone_channel_cracks(
         let x_scale: f32 = if ci % 2 == 0 { 1.0 } else { 0.85 }
         let cx = start_x + span_w * cu
         let cy_at = stone_channel_y(n_src, cy, cu, me_amp)
-        draw_single_stone_crack(mut c, cx, cy_at, crack_ang[ci], crack_turn[ci], crack_dy[ci], crack_len[ci] / 3.0, x_scale, flood, c_wave, c_dil, p_val, e_cl)
+        draw_single_stone_crack(mut c, StoneCrackSpec { start_x: cx, start_y: cy_at, ang_in: crack_ang[ci], crack_turn: crack_turn[ci], dy_sign: crack_dy[ci], seg_l: crack_len[ci] / 3.0, x_scale, flood, c_wave, c_dil, p_val, e_cl })
     }
 }
 

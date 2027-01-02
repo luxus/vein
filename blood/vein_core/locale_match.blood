@@ -46,7 +46,13 @@ pub fn LocaleStrings.match_flag(ls: LocaleStrings, line: str, mut item: ParsedIt
     false
 }
 
-priv fn classify_mod_origin(head: str, ls: LocaleStrings, is_pre: bool, is_suf: bool) -> ModOrigin {
+@derive(Copy)
+priv struct AffixOriginHint {
+    is_pre: bool
+    is_suf: bool
+}
+
+priv fn classify_mod_origin(head: str, ls: LocaleStrings, hint: AffixOriginHint) -> ModOrigin {
     if contains_any(head, ls.mod_fractured_tokens) || head.contains("Fractured") { return .Fractured }
     if contains_any(head, ls.mod_desecrated_tokens) || head.contains("Desecrated") { return .Desecrated }
     if contains_any(head, ls.mod_rune_tokens) || head.contains("Rune") { return .Rune }
@@ -54,8 +60,8 @@ priv fn classify_mod_origin(head: str, ls: LocaleStrings, is_pre: bool, is_suf: 
     if contains_any(head, ls.mod_corrupted_tokens) || head.contains("Corrupted") || head.contains("Corruption") { return .Corrupted }
     if contains_any(head, ls.mod_enchant_tokens) || head.contains("Enchant") { return .Enchant }
     if contains_any(head, ls.mod_crafted_tokens) || head.contains("Crafted") { return .Crafted }
-    if is_pre { return .Prefix }
-    if is_suf { return .Suffix }
+    if hint.is_pre { return .Prefix }
+    if hint.is_suf { return .Suffix }
     .Explicit
 }
 
@@ -79,7 +85,7 @@ pub fn LocaleStrings.parse_mod_info(ls: LocaleStrings, line: str) -> (ModOrigin,
     }
     let is_pre = contains_any(head, ls.mod_prefix_tokens) || head.contains("Prefix")
     let is_suf = contains_any(head, ls.mod_suffix_tokens) || head.contains("Suffix")
-    let origin = classify_mod_origin(head, ls, is_pre, is_suf)
+    let origin = classify_mod_origin(head, ls, AffixOriginHint { is_pre, is_suf })
     let affix_slot: Option<AffixSlot> = if origin == .Implicit || origin == .Rune || origin == .Enchant || origin == .Corrupted {
         .None
     } else if is_pre {
@@ -358,14 +364,17 @@ pub fn LocaleDb.match_mod(
         for li in 0..loc_entries.len() {
             let le = loc_entries[li]
             for si in 0..le.suffixes.len() {
-                let .Some(sbidx) = en_stats.by_suffix.get_cloned(le.suffixes[si]) else { continue }
-                let targets = en_stats.suffix_buckets[sbidx]
-                for ti in 0..targets.len() {
-                    let cloned = clone_indexed_entry(targets[ti])
+                let suf_bytes: [u8] = le.suffixes[si]
+                let .Some(sbidx) = en_stats.by_suffix.lookup_bytes(suf_bytes) else { continue }
+                let cur = en_stats.suffix_heads[sbidx].head
+                while cur != STAT_NODE_NONE {
+                    let node = en_stats.suffix_nodes[cur.to_u64()]
+                    let cloned = clone_indexed_entry(en_stats.entries[node.entry_idx.to_u64()])
                     cloned.fixed_value = le.fixed_value
                     cloned.negate = le.negate
                     cloned.is_alias = true
                     resolved.push(move cloned)
+                    cur = node.next
                 }
             }
         }

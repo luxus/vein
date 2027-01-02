@@ -91,15 +91,6 @@ priv fn bind_shell_untyped_keys(screen: Screen, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn dismiss_on_left_click(mut v: ui.View<Msg>) {
-    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
-        match ev.kind {
-            .Down { button, .. } => if button is .Left { .Send(.DismissPopup) } else { .Pass }
-            _ => .Pass
-        }
-    }
-}
-
 /// Top-level `ui.View<Msg>` entry point for the `vein` overlay shell.
 /// Navigation lives inside each screen's headline (`nav_switcher`) — no separate topbar.
 pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
@@ -114,23 +105,28 @@ pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
         let cw = model.card_w
         let ch = model.card_h
         let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
-        v.col("overlay_canvas", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: clear_st }) { mut v =>
-            v.rect("outside_top", ui.Box { w: .Fill, h: .Fixed { pt: cy }, style: clear_st })
-            dismiss_on_left_click(mut v)
-            v.row("overlay_mid", ui.Box { w: .Fill, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
-                v.rect("outside_left", ui.Box { w: .Fixed { pt: cx }, h: .Fill, style: clear_st })
-                dismiss_on_left_click(mut v)
-                v.col("floating_card_slot", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
-                    render_shell_card(mut model, p, is_settings, is_modal_screen, is_mini_toast, mut v)
+        let anchor_progress = anchor_vein_progress(model, model.anim_now_ms)
+        let show_anchor = model.screen is .Popup && model.phase is .Active { .. }
+        v.stack("overlay_canvas_stack", ui.Box { w: .Fill, h: .Fill, style: clear_st }) { mut v =>
+            if show_anchor {
+                if model.item_anchor_pos is .Some((ax, ay)) {
+                    render_item_anchor_veins(mut v, ax, ay, model.canvas_w, model.canvas_h, anchor_progress, model.item_anchor_seed, effective_reduced_motion(model), p)
                 }
-                v.rect("outside_right", ui.Box { w: .Fill, h: .Fill, style: clear_st })
-                dismiss_on_left_click(mut v)
             }
-            v.rect("outside_bottom", ui.Box { w: .Fill, h: .Fill, style: clear_st })
-            dismiss_on_left_click(mut v)
+            v.col("overlay_canvas", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: clear_st }) { mut v =>
+                v.rect("outside_top", ui.Box { w: .Fill, h: .Fixed { pt: cy }, style: clear_st })
+                v.row("overlay_mid", ui.Box { w: .Fill, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
+                    v.rect("outside_left", ui.Box { w: .Fixed { pt: cx }, h: .Fill, style: clear_st })
+                    v.col("floating_card_slot", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, gap: 0.0 }) { mut v =>
+                        render_shell_card(mut model, p, ShellKindFlags { is_settings, is_modal_screen, is_mini_toast }, mut v)
+                    }
+                    v.rect("outside_right", ui.Box { w: .Fill, h: .Fill, style: clear_st })
+                }
+                v.rect("outside_bottom", ui.Box { w: .Fill, h: .Fill, style: clear_st })
+            }
         }
     } else {
-        render_shell_card(mut model, p, is_settings, is_modal_screen, is_mini_toast, mut v)
+        render_shell_card(mut model, p, ShellKindFlags { is_settings, is_modal_screen, is_mini_toast }, mut v)
     }
 
     if model.recording_hotkey is .Some(_) {
@@ -141,11 +137,18 @@ pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
     model
 }
 
-priv fn shell_root_style(mut v: ui.View<Msg>, model: Model, p: Palette, is_settings: bool, is_modal_screen: bool, is_mini_toast: bool) -> ui.StyleId {
-    if is_mini_toast {
+@derive(Copy)
+priv struct ShellKindFlags {
+    is_settings: bool
+    is_modal_screen: bool
+    is_mini_toast: bool
+}
+
+priv fn shell_root_style(mut v: ui.View<Msg>, model: Model, p: Palette, sf: ShellKindFlags) -> ui.StyleId {
+    if sf.is_mini_toast {
         return v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(p.text_base) })
     }
-    if (is_settings || is_modal_screen) && !model.canvas_overlay {
+    if (sf.is_settings || sf.is_modal_screen) && !model.canvas_overlay {
         return v.style(ui.Style {
             bg: .Some(p.bg_deep)
             clip_children: true
@@ -225,12 +228,11 @@ priv fn render_shell_crimson_backdrop(model: Model, p: Palette, is_mini_toast: b
 priv fn render_shell_card(
     mut model: Model,
     p: Palette,
-    is_settings: bool,
-    is_modal_screen: bool,
-    is_mini_toast: bool,
+    sf: ShellKindFlags,
     mut v: ui.View<Msg>,
 ) {
-    let root_st = shell_root_style(mut v, model, p, is_settings, is_modal_screen, is_mini_toast)
+    let root_st = shell_root_style(mut v, model, p, sf)
+    let is_mini_toast = sf.is_mini_toast
     let searching_now = is_popup_searching(model)
     let reduced = effective_reduced_motion(model)
     let search_elapsed = if model.search_anim_start_ms > 0 && model.anim_now_ms >= model.search_anim_start_ms {

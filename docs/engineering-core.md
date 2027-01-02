@@ -1,6 +1,6 @@
 # Engineering Core (`Strict` Profile)
 
-`vein` follows the **`Strict`** profile on Blood **`v0.0.28`** (run inside
+`vein` follows the **`Strict`** profile on Blood **`v0.0.30`** (run inside
 `nix develop path:.`). Its primary external bottlenecks are GGG trade API rate
 limits, Cloudflare, the Wayland compositor, and input injection, while local
 hot paths (item parsing, rate-limit checks, numeric formatting, animation
@@ -47,8 +47,12 @@ strictly lean and zero-allocation where practical.
    behavior is configurable and reusable. Keep engine code strictly for general
    invariants (e.g. never overwriting `always_ignore` or pseudo-covered mods)
    and rule interpretation.
+8. **Fix root causes; reject crutches.** Do not mask slow code with caches,
+   timeouts, limits, or caps. Treat them strictly as temporary safety rails
+   until the underlying path is fast, and remove or avoid them whenever the real
+   cost can be eliminated at the source.
 
-## Blood `v0.0.28` Performance & Memory Discipline
+## Blood `v0.0.30` Performance & Memory Discipline
 
 - **Zero-allocation hot paths.** Guard tight pure helpers with
   `@budget(max_heap_allocs: 0)` test wrappers (see
@@ -58,8 +62,11 @@ strictly lean and zero-allocation where practical.
   strict lint findings using `[u8]` / `view str` / `get_view` borrows,
   `Bytes`, and `@derive(Copy)` on small value structs. Use O(1) circular/bounded
   eviction for rolling buffers (e.g. `telemetry.blood`).
-- **Measure before optimizing further.** Use `blood profile` and `blood bench`
-  inside `nix develop path:.` when investigating CPU or allocation regressions.
+- **Push hot paths toward hardware limits; keep cold fixes simple.** On hot
+  paths and scale, never accept the first working result. Compute the hardware
+  limit in bandwidth, cycles/byte, cores, or frame time, iterate with
+  `blood bench --hw` and `blood profile` inside `nix develop path:.` until near
+  it, and keep only measured gains. Leave cold bugfixes simple.
 - **No floating-point drift on periodic FX.** Drive looping animations with
   integer modulo arithmetic rather than accumulating `f32` phase deltas.
 - **C-shim hardening.** Every native C shim (`fs_private.c`, `unix_ipc.c`,

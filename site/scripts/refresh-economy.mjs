@@ -18,7 +18,7 @@ const POE2SCOUT_BASE = "https://api.poe2scout.com";
 const POE_CDN_BASE = "https://web.poecdn.com";
 const USER_AGENT = "vein-site-refresh/0.7 (+https://vein.luxus.ai)";
 
-const ECONOMY_SCHEMA_VERSION = 2;
+const ECONOMY_SCHEMA_VERSION = 3;
 
 const POE_NINJA_CATEGORIES = [
   "Currency",
@@ -235,6 +235,12 @@ function parseNinjaOverview(dto, fallbackCategory, slug) {
     }
     if (typeof core.primary === "string" && core.primary.length > 0) {
       entry.volume_currency = core.primary;
+    }
+    if (typeof line?.maxVolumeCurrency === "string" && line.maxVolumeCurrency.trim().length > 0) {
+      entry.max_volume_currency = line.maxVolumeCurrency.trim();
+    }
+    if (typeof line?.maxVolumeRate === "number" && Number.isFinite(line.maxVolumeRate) && line.maxVolumeRate > 0) {
+      entry.max_volume_rate = roundNum(line.maxVolumeRate);
     }
     if (typeof meta?.detailsId === "string" && meta.detailsId.length > 0) {
       entry.details_url = `${POE_NINJA_BASE}/poe2/economy/${slug}/${meta.detailsId}`;

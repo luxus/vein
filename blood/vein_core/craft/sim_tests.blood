@@ -226,3 +226,94 @@ test "query_craft_pool_summary matches human-readable text and desecrated pool" 
     assert sim_mods[0].group == "IncreasedLife" && sim_mods[0].side == "prefix" && sim_mods[0].min_ilvl == 60u32
     assert sim_mods[1].group == "FireResistance" && sim_mods[1].side == "suffix" && sim_mods[1].fractured && sim_mods[1].min_ilvl == 82u32
 }
+
+test "simulate_craft_plan supports Magic to Rare upgrades and double Rarity on rings" {
+    let ring_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "classes": {
+    "Ring": {
+      "prefixes": [
+        { "group": "LightningDamage", "stat_ids": ["explicit.stat_1754445556"], "text": "Adds # to # Lightning damage to Attacks", "tags": ["lightning"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 75, "weight": 1000 } ] },
+        { "group": "ItemFoundRarityIncreasePrefix", "stat_ids": ["explicit.stat_3917489142"], "text": "#% increased Rarity of Items found", "tags": [], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 47, "weight": 1000 } ] }
+      ],
+      "suffixes": [
+        { "group": "FireResistance", "stat_ids": ["explicit.stat_3372524247"], "text": "+#% to Fire Resistance", "tags": ["fire"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 82, "weight": 1000 } ] },
+        { "group": "ItemFoundRarityIncrease", "stat_ids": ["explicit.stat_3917489142"], "text": "#% increased Rarity of Items found", "tags": [], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 40, "weight": 1000 } ] }
+      ]
+    }
+  }
+}
+"""
+    let .Ok(mp) = load_mod_pools_json(std.bytes.of_str(ring_json)) else {
+        assert false
+        return
+    }
+    let magic_ring = SimItemState {
+        item_class: "Ring"
+        base_type: "Gold Ring"
+        rarity: "Magic"
+        item_level: 79u32
+        mods: [
+            SimMod { stat_id: "explicit.stat_1754445556", group: "LightningDamage", side: "prefix", tier: 1u32, min_ilvl: 75u32 },
+            SimMod { stat_id: "explicit.stat_3372524247", group: "FireResistance", side: "suffix", tier: 4u32, min_ilvl: 44u32 },
+        ]
+    }
+    let steps: Vec<SimStep> = [
+        SimStep { action: "greater_essence", currency: "Greater Essence of Opulence", target_stat_id: "explicit.stat_3917489142", target_side: "suffix" },
+        SimStep { action: "exalt", currency: "Greater Exalted Orb", target_stat_id: "explicit.stat_3917489142", target_side: "prefix" },
+    ]
+    let rep = simulate_craft_plan(magic_ring, steps.view_of(), .Some(mp.clone()), .None)
+    assert rep.overall_legal
+    assert rep.steps[0].deterministic
+    assert rep.final_prefixes == 2u32 && rep.final_suffixes == 2u32
+
+    let regal_steps: Vec<SimStep> = [
+        SimStep { action: "regal", currency: "Regal Orb", target_side: "suffix" },
+    ]
+    let regal_rep = simulate_craft_plan(magic_ring, regal_steps.view_of(), .Some(mp), .None)
+    assert regal_rep.overall_legal
+    assert !regal_rep.steps[0].deterministic
+    assert regal_rep.final_prefixes == 1u32 && regal_rep.final_suffixes == 2u32
+}
+
+test "resolve_parsed_mods_for_sim keeps Ctrl+Alt+C Prefix and Suffix origins" {
+    let ring_json = """
+{
+  "schema_version": 1,
+  "patch": "1.0",
+  "repoe_version": "1.0.1.2.2",
+  "classes": {
+    "Ring": {
+      "prefixes": [
+        { "group": "LightningDamage", "stat_ids": ["explicit.stat_1754445556"], "text": "Adds # to # Lightning damage to Attacks", "tags": ["lightning"], "weight_source": "uniform", "tiers": [ { "tier": 1, "min_ilvl": 75, "weight": 1000 } ] }
+      ],
+      "suffixes": [
+        { "group": "FireResistance", "stat_ids": ["explicit.stat_3372524247"], "text": "+#% to Fire Resistance", "tags": ["fire"], "weight_source": "uniform", "tiers": [ { "tier": 4, "min_ilvl": 44, "weight": 1000 } ] }
+      ]
+    }
+  }
+}
+"""
+    let .Ok(mp) = load_mod_pools_json(std.bytes.of_str(ring_json)) else {
+        assert false
+        return
+    }
+    let adv_ring = ParsedItem {
+        item_class: "Rings"
+        category: .Some(.Ring)
+        rarity: .Some(.Magic)
+        item_level: .Some(79u32)
+        modifiers: [
+            ParsedModifier { origin: .Implicit, stat_id: .Some("implicit.stat_3917489142") },
+            ParsedModifier { origin: .Prefix, affix_slot: .Some(.Prefix), stat_id: .Some("explicit.stat_1754445556"), tier: .Some(1u32) },
+            ParsedModifier { origin: .Suffix, stat_id: .Some("explicit.stat_3372524247"), tier: .Some(4u32) },
+        ]
+    }
+    let sim_mods = resolve_parsed_mods_for_sim(adv_ring, .Some(mp))
+    assert sim_mods.len() == 2
+    assert sim_mods[0].side == "prefix" && sim_mods[0].group == "LightningDamage" && sim_mods[0].tier == 1u32 && sim_mods[0].min_ilvl == 75u32
+    assert sim_mods[1].side == "suffix" && sim_mods[1].group == "FireResistance" && sim_mods[1].tier == 4u32 && sim_mods[1].min_ilvl == 44u32
+}

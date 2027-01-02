@@ -29,7 +29,7 @@ test "serializes count group value and omits when none" {
 }
 
 test "encodes browser url and summarizes listings" {
-    assert trade2_browser_url("Dawn of the Hunt", .Some("abc123"))
+    assert trade2_browser_url_with_query("Dawn of the Hunt", .Some("abc123"))
         == "https://www.pathofexile.com/trade2/search/poe2/Dawn%20of%20the%20Hunt/abc123"
     let status: TradeStatusFilter = std.Default.default()
     assert status.option == "securable"

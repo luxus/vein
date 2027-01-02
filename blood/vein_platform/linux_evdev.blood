@@ -8,6 +8,30 @@ pub fn check_evdev_keyboards_readable() -> bool needs { LinuxNative } {
     LinuxNative.evdev_count_keyboards() > 0
 }
 
+/// Decodes a bitmask from `vein_platform_evdev_held_modifiers` into `ModifierKey` values.
+pub fn modifiers_from_evdev_mask(mask: i32) -> Vec<ModifierKey> {
+    let out: Vec<ModifierKey> = []
+    if (mask & 1) != 0 { out.push(.LeftCtrl) }
+    if (mask & 2) != 0 { out.push(.RightCtrl) }
+    if (mask & 4) != 0 { out.push(.LeftShift) }
+    if (mask & 8) != 0 { out.push(.RightShift) }
+    if (mask & 16) != 0 { out.push(.LeftAlt) }
+    if (mask & 32) != 0 { out.push(.RightAlt) }
+    if (mask & 64) != 0 { out.push(.LeftMeta) }
+    if (mask & 128) != 0 { out.push(.RightMeta) }
+    out
+}
+
+/// Queries physically held modifier keys across readable non-vein keyboard `/dev/input/event*` devices.
+/// Returns `None` when no keyboard device is readable.
+pub fn linux_held_modifiers() -> Option<Vec<ModifierKey>> needs { LinuxNative } {
+    let mask = LinuxNative.evdev_held_modifiers()
+    if mask < 0 {
+        return .None
+    }
+    .Some(modifiers_from_evdev_mask(mask))
+}
+
 /// Maps a Linux evdev `KEY_*` code (`<linux/input-event-codes.h>`) to a `HotkeyInput`.
 pub fn evdev_to_hotkey_input(code: u16) -> Option<HotkeyInput> {
     match code {

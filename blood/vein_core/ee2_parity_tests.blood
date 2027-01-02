@@ -192,7 +192,7 @@ test "ee2 hides rune-only chaos res pseudo and respects exclude_runes_from_pseud
             }
         ]
     }
-    let (pseudos_with_rune, _) = build_aggregate_pseudos_with_rules(item, true, rules)
+    let (pseudos_with_rune, _, _) = build_aggregate_pseudos_with_coverage(item, true, rules)
     let saw_hidden_chaos = false
     for i in 0..pseudos_with_rune.len() {
         if pseudos_with_rune[i].stat_id == PSEUDO_TOTAL_CHAOS_RES_ID {
@@ -206,7 +206,7 @@ test "ee2 hides rune-only chaos res pseudo and respects exclude_runes_from_pseud
     // Rule-driven toggle: enabling exclude_runes_from_pseudos omits rune values completely.
     let drop_runes = rules
     drop_runes.mod_selection.exclude_runes_from_pseudos = true
-    let (pseudos, _) = build_aggregate_pseudos_with_rules(item, true, drop_runes)
+    let (pseudos, _, _) = build_aggregate_pseudos_with_coverage(item, true, drop_runes)
     for i in 0..pseudos.len() {
         assert pseudos[i].stat_id != PSEUDO_TOTAL_CHAOS_RES_ID
     }
@@ -399,7 +399,7 @@ test "ee2 advanced pseudos carry min/max bounds and astramentis auto-enables all
             }
         ]
     }
-    let (r_pseudos, _) = build_aggregate_pseudos_with_rules(ring, true, rules)
+    let (r_pseudos, _, _) = build_aggregate_pseudos_with_coverage(ring, true, rules)
     let saw_bound = false
     for i in 0..r_pseudos.len() {
         if r_pseudos[i].stat_id == PSEUDO_TOTAL_ELE_RES_ID {
@@ -454,7 +454,7 @@ test "wave3: negated lower_is_better, option stats, enchant pseudos, unique weap
             id: "explicit.stat_3639275092"
             kind: "explicit"
             text: "#% increased Attribute Requirements"
-            qualifier: .None
+            qualifier: .Plain
             is_alias: true
             negate: true
             fixed_value: .None
@@ -569,12 +569,7 @@ test "wave3: negated lower_is_better, option stats, enchant pseudos, unique weap
     }
     assert !should_use_ee2_exact_preset(u_tab)
 
-    let stat_db = StatDatabase {
-        by_template: Map.new()
-        by_singular: Map.new()
-        template_buckets: []
-        singular_buckets: []
-    }
+    let stat_db = StatDatabase {}
     let .Ok(gem) = parse_item("Item Class: Skill Gems\nRarity: Gem\nHerald of Ice\n--------\nSockets: G G G G\n--------\nLevel: 19", stat_db) else {
         assert false
         return
@@ -625,12 +620,7 @@ test "wave4: item_overrides JSON parsing, merge, catalyst roll_incr, charm vs co
     }
     assert should_use_ee2_exact_preset(coin)
 
-    let stat_db = StatDatabase {
-        by_template: Map.new()
-        by_singular: Map.new()
-        template_buckets: []
-        singular_buckets: []
-    }
+    let stat_db = StatDatabase {}
     let cat_raw = "Item Class: Belts\nRarity: Rare\nGloom Lash\nUtility Belt\n--------\n{ Suffix Modifier \"of the Maelstrom\" (Tier: 3) — Elemental, Lightning, Resistance — 22% Increased }\n+33(31-35)% to Lightning Resistance\n{ Suffix Modifier \"of the Furnace\" (Tier: 4) — Elemental, Fire, Resistance — 22% Increased }\n+29(26-30)% to Fire Resistance"
     let .Ok(cat_item) = parse_item(cat_raw, stat_db) else {
         assert false

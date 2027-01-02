@@ -61,24 +61,31 @@ priv fn blend_pixel_rect(
     px0: i64,
     py0: i64,
     scale: u64,
-    rf: f32,
-    gf: f32,
-    bf: f32,
-    inv: f32,
+    rf: u32,
+    gf: u32,
+    bf: u32,
+    inv: u32,
 ) {
-    let fw = fb_w.to_i64()
-    let fh = fb_h.to_i64()
-    for dy in 0..scale {
-        let py = py0 + dy.to_i64()
-        if py < 0 || py >= fh { continue }
-        let row_off = py.to_u64() * fb_w * 4
-        for dx in 0..scale {
-            let px = px0 + dx.to_i64()
-            if px < 0 || px >= fw { continue }
-            let idx = row_off + px.to_u64() * 4
-            fb[idx] = (fb[idx].to_f32() * inv + rf).to_u8()
-            fb[idx + 1] = (fb[idx + 1].to_f32() * inv + gf).to_u8()
-            fb[idx + 2] = (fb[idx + 2].to_f32() * inv + bf).to_u8()
+    if scale == 0 { return }
+    let xe_i = px0 + scale.to_i64()
+    let ye_i = py0 + scale.to_i64()
+    if xe_i <= 0 || ye_i <= 0 { return }
+    let xs: u64 = if px0 < 0 { 0u64 } else { px0.to_u64() }
+    let ys: u64 = if py0 < 0 { 0u64 } else { py0.to_u64() }
+    let xe: u64 = if xe_i.to_u64() > fb_w { fb_w } else { xe_i.to_u64() }
+    let ye: u64 = if ye_i.to_u64() > fb_h { fb_h } else { ye_i.to_u64() }
+    if xs >= xe || ys >= ye { return }
+    let stride = fb_w * 4
+    for py in ys..ye {
+        let row_off = py * stride
+        for px in xs..xe {
+            let idx = row_off + px * 4
+            let tr = fb[idx].to_u32() * inv + rf + 128u32
+            let tg = fb[idx + 1].to_u32() * inv + gf + 128u32
+            let tb = fb[idx + 2].to_u32() * inv + bf + 128u32
+            fb[idx] = ((tr + (tr >> 8)) >> 8).to_u8()
+            fb[idx + 1] = ((tg + (tg >> 8)) >> 8).to_u8()
+            fb[idx + 2] = ((tb + (tb >> 8)) >> 8).to_u8()
             fb[idx + 3] = 255
         }
     }
@@ -92,10 +99,10 @@ priv fn draw_glyph_rgba(
     gx: i64,
     y0: i64,
     scale: u64,
-    rf: f32,
-    gf: f32,
-    bf: f32,
-    inv: f32,
+    rf: u32,
+    gf: u32,
+    bf: u32,
+    inv: u32,
 ) {
     let upper = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }
     let rows = glyph_rows(upper)
@@ -126,11 +133,12 @@ pub fn draw_text_rgba(
     alpha: f32,
 ) {
     if !(alpha > 0.0) || scale == 0 { return }
-    let a_clamped = if alpha > 1.0 { 1.0 } else { alpha }
-    let inv = 1.0 - a_clamped
-    let rf = r.to_f32() * a_clamped
-    let gf = g.to_f32() * a_clamped
-    let bf = b.to_f32() * a_clamped
+    let a: u32 = if alpha >= 1.0 { 255u32 } else { (alpha * 255.0 + 0.5).to_u32() }
+    if a == 0u32 { return }
+    let inv = 255u32 - a
+    let rf = r.to_u32() * a
+    let gf = g.to_u32() * a
+    let bf = b.to_u32() * a
     let raw: [u8] = text
     for ci in 0..raw.len() {
         let gx = x0 + (ci * 6 * scale).to_i64()

@@ -278,6 +278,8 @@ pub struct WaystoneStats {
     pub pack_size: Option<u32> = .None
     pub magic_monsters: Option<u32> = .None
     pub rare_monsters: Option<u32> = .None
+    pub monster_rarity: Option<u32> = .None
+    pub monster_effectiveness: Option<u32> = .None
     pub item_rarity: Option<u32> = .None
     pub item_quantity: Option<u32> = .None
     pub waystone_drop_chance: Option<u32> = .None
@@ -461,6 +463,7 @@ pub struct PreselectPlan {
     pub chase_mod_indices: Vec<bool> = []
     pub hidden_indices: Vec<bool> = []
     pub exact_origin_indices: Vec<bool> = []
+    pub covering_pseudo_ids: Vec<Option<str>> = []
     pub use_exact_mode: bool = false
 }
 

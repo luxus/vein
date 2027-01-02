@@ -211,10 +211,11 @@ test "parser never traps and unmatched mods land in unparsed property" {
 }
 
 test "singularize and suggest min value parity" {
-    assert singularize_template("enemies in area") == "enemy in area"
-    assert singularize_template("breaches open") == "breach open"
-    assert singularize_template("has # charm slots") == "has # charm slot"
-    assert singularize_template("glass status radius chaos") == "glass status radius chaos"
+    let buf = std.bytes.Bytes.with_capacity(64)
+    assert singularize_template_into("enemies in area", mut buf) && std.text.from_utf8_lossy(buf.view_of()) == "enemy in area"
+    assert singularize_template_into("breaches open", mut buf) && std.text.from_utf8_lossy(buf.view_of()) == "breach open"
+    assert singularize_template_into("has # charm slots", mut buf) && std.text.from_utf8_lossy(buf.view_of()) == "has # charm slot"
+    assert !singularize_template_into("glass status radius chaos", mut buf) && std.text.from_utf8_lossy(buf.view_of()) == "glass status radius chaos"
     assert f64_abs(suggest_min_value(87.0, 0.9) - 78.0) < 1e-6
     assert f64_abs(suggest_unique_min_value(58.0, 0.9, .Some(40.0), .Some(60.0)) - 56.0) < 1e-6
     assert f64_abs(suggest_unique_min_value(8.8, 0.9, .Some(7.0), .Some(12.0)) - 8.3) < 1e-6

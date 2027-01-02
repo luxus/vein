@@ -1,0 +1,141 @@
+namespace vein_overlay
+
+test "decode_mrwt_modset rejects bad magic, truncated data, and checksum bit flips" {
+    assert decode_mrwt_modset([]) is .Err(.Truncated)
+    let bad: [u8; 20] = [0u8; 20]
+    assert decode_mrwt_modset(bad) is .Err(.BadMagic)
+
+    provide { std.sys.SystemFs } {
+        if (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1.mrwt", 2 * 1024 * 1024)) is .Ok(raw) {
+            assert decode_mrwt_modset(raw.view_of()) is .Ok(_)
+            let flipped = raw.clone()
+            flipped.set(12u64, flipped.byte(12u64) ^ 1u8)
+            assert decode_mrwt_modset(flipped.view_of()) is .Err(.ChecksumMismatch)
+        }
+    }
+}
+
+test "local_ml evaluates bundled waystone and tablet models with LOO attributions" {
+    let loaded = provide { std.sys.SystemFs } {
+        let ws_mrwt = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1.mrwt", 2 * 1024 * 1024)).ok()
+        let ws_vocab = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1_vocab.json", 512 * 1024)).ok()
+        let tab_mrwt = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/tablet_phase1.mrwt", 2 * 1024 * 1024)).ok()
+        let tab_vocab = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/tablet_phase1_vocab.json", 512 * 1024)).ok()
+        (ws_mrwt, ws_vocab, tab_mrwt, tab_vocab)
+    }
+    let (.Some(ws_mrwt), .Some(ws_vocab), .Some(tab_mrwt), .Some(tab_vocab)) = loaded else {
+        assert false
+        return
+    }
+
+    let .Ok(ws_model) = load_local_ml_model(ws_mrwt.view_of(), ws_vocab.view_of()) else {
+        assert false
+        return
+    }
+    let .Ok(tab_model) = load_local_ml_model(tab_mrwt.view_of(), tab_vocab.view_of()) else {
+        assert false
+        return
+    }
+    let bundle = LocalMlBundle { waystone: .Some(ws_model), tablet: .Some(tab_model) }
+    assert bundle.has_any()
+
+    let econ = vein_trade.EconomySnapshot {
+        league: "Conquerors of Wraeclast"
+        updated_at_unix: 0u64
+        divine_to_exalted: 344.5
+        divine_to_chaos: 19.23
+        ninja_count: 0u64
+        scout_count: 0u64
+    }
+
+    let ws_item = vein_core.ParsedItem {
+        item_class: "Waystones"
+        category: .Some(.Waystone)
+        rarity: .Some(.Rare)
+        base_type: .Some("Waystone (Tier 15)")
+        item_level: .Some(82u32)
+        waystone: vein_core.WaystoneStats {
+            tier: .Some(15u32)
+            monster_level: .Some(79u32)
+            revives: .Some(2u32)
+            pack_size: .Some(28u32)
+            item_rarity: .Some(55u32)
+            monster_rarity: .Some(34u32)
+            monster_effectiveness: .Some(22u32)
+            waystone_drop_chance: .Some(110u32)
+        }
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                stat_id: .Some("explicit.stat_95249895")
+                text: "11% more Monster Life"
+                values: [vein_core.ModValue { value: 11.0 }]
+            },
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                stat_id: .Some("explicit.stat_2753083623")
+                text: "Monsters have 117% increased Critical Hit Chance"
+                values: [vein_core.ModValue { value: 117.0 }]
+            },
+        ]
+    }
+    let ws_check = ActiveCheck.new(ws_item, "", "Conquerors of Wraeclast", 0, 0.85, "securable", "exalted", .Smart, vein_core.PreselectOverrides {}, .None, .None)
+    let .Some(ws_est) = evaluate_local_ml_estimate(ws_check, bundle, .Some(econ.clone())) else {
+        assert false
+        return
+    }
+    assert ws_est.source_label == "Vein ML"
+    assert ws_est.predicted_exalts > 0.0
+    assert (ws_est.bucket_low_exalts ?? 0.0) <= ws_est.predicted_exalts
+    assert ws_est.predicted_exalts <= (ws_est.bucket_high_exalts ?? 0.0)
+    assert ws_est.bucket == "High" || ws_est.bucket == "Moderate" || ws_est.bucket == "Low"
+
+    let tab_item = vein_core.ParsedItem {
+        item_class: "Tablets"
+        category: .Some(.Tablet)
+        rarity: .Some(.Rare)
+        base_type: .Some("Ritual Tablet")
+        item_level: .Some(81u32)
+        modifiers: [
+            vein_core.ParsedModifier {
+                origin: .Implicit
+                text: "Adds Ritual Altars to a Map\n10 uses remaining"
+                values: [vein_core.ModValue { value: 10.0 }]
+            },
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                stat_id: .Some("explicit.stat_4219853180")
+                text: "Ritual Favours in Map have 40% increased chance to be Omens"
+                values: [vein_core.ModValue { value: 40.0 }]
+            },
+            vein_core.ParsedModifier {
+                origin: .Explicit
+                stat_id: .Some("explicit.stat_159726667")
+                text: "Monsters Sacrificed at Ritual Altars in Map grant 22% increased Tribute"
+                values: [vein_core.ModValue { value: 22.0 }]
+            },
+        ]
+    }
+    let tab_check = ActiveCheck.new(tab_item, "", "Conquerors of Wraeclast", 0, 0.85, "securable", "exalted", .Smart, vein_core.PreselectOverrides {}, .None, .None)
+    let .Some(tab_est) = evaluate_local_ml_estimate(tab_check, bundle, .Some(econ)) else {
+        assert false
+        return
+    }
+    assert tab_est.source_label == "Vein ML"
+    assert tab_est.predicted_exalts > 0.0
+    assert (tab_est.bucket_low_exalts ?? 0.0) <= tab_est.predicted_exalts
+    assert tab_est.predicted_exalts <= (tab_est.bucket_high_exalts ?? 0.0)
+    assert !tab_est.knn_note.is_empty()
+}
+
+test "mrwt_f16_to_f32 decodes normal, subnormal, signed, and zero IEEE-754 half values" {
+    assert mrwt_f16_to_f32(0x0000u16) == 0.0f32
+    assert mrwt_f16_to_f32(0x3C00u16) == 1.0f32
+    assert mrwt_f16_to_f32(0xC000u16) == -2.0f32
+    assert mrwt_f16_to_f32(0x3800u16) == 0.5f32
+    let sub = mrwt_f16_to_f32(0x0200u16)
+    assert sub > 0.0f32 && sub < 1.0e-4f32
+    let (lo_s, hi_s) = mrwt_apply_calibrator(MrwtCalibrator { alpha: 0.4f32, q_hat: 0.25f32, sample_count: 10u64, scaled: true, min_spread: 0.05f32 }, 0.8f32, 1.0f32, 1.2f32)
+    assert std.f32.abs(lo_s - 0.7f32) < 1.0e-5f32
+    assert std.f32.abs(hi_s - 1.3f32) < 1.0e-5f32
+}

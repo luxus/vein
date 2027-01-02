@@ -1,0 +1,41 @@
+namespace vein_tool
+
+priv fn build_bench_blood_source() -> str {
+    let chunk = """
+// Sample comment with ui.Color.from_rgb(1, 2, 3) and std.sys.Fs.read_text("x")
+pub fn example(items: [u64], label: str) -> u64 {
+    let acc: u64 = 0
+    let msg = "alpha; beta; $${items.len()}"
+    let raw = r#"gamma; delta"#
+    let ch = ';'
+    for i in 0..items.len() {
+        acc = acc.wrapping_add(items[i])
+    }
+    if msg.len() > 0 && raw.len() > 0 && ch == ';' && label.len() > 0 {
+        acc
+    } else {
+        0
+    }
+}
+"""
+    let out = std.bytes.Bytes.with_capacity(chunk.len() * 64)
+    for _ in 0..64 {
+        out.push_str(chunk)
+    }
+    out.into_str_lossy()
+}
+
+pub fn bench_strip_blood_source_into(mut b: std.perf.Bencher) -> u64 {
+    let src = build_bench_blood_source()
+    let raw: [u8] = src
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let errors: Vec<str> = []
+    let acc: u64 = 0
+    while b.step() {
+        errors.clear()
+        strip_blood_source_into(raw, mut out)
+        find_packed_semicolons_in_stripped("bench.blood", out.view_of(), mut errors)
+        acc = acc.wrapping_add(out.len()).wrapping_add(errors.len())
+    }
+    acc
+}

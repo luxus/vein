@@ -381,6 +381,110 @@ test "vein_fx pulse curve, burst progress, and expiry behave smoothly" {
     assert refresh_vein_progress(1000, 1000 + REFRESH_VEIN_DURATION_MS).is_none()
 }
 
+@budget(max_heap_allocs: 0)
+priv fn sample_anchor_placement_zero_alloc(
+    ax: f32,
+    ay: f32,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
+    let (px, py) = popup_card_origin_beside_anchor(ax, ay, w, h, cw, ch)
+    let (bx, by, bw, bh, lcx, lcy) = anchor_canvas_layout(ax, ay, cw, ch)
+    (px, py, bx, by, bw, bh, lcx, lcy)
+}
+
+test "popup_card_origin_beside_anchor clears the hovered slot and flips cleanly near edges" {
+    // Left-side quad tab opens popup to the right with exact gap clearance.
+    let (rx, ry, _, _, _, _, _, _) = sample_anchor_placement_zero_alloc(190.0, 210.0, 620.0, 580.0, 1920.0, 1080.0)
+    assert rx == 190.0 + ANCHOR_CARD_GAP_PT
+    assert ry == 210.0 - ANCHOR_CARD_TOP_LIFT_PT
+
+    // Right-side inventory flips popup to the left so veins stay uncovered.
+    let (lx, ly) = popup_card_origin_beside_anchor(1700.0, 300.0, 620.0, 580.0, 1920.0, 1080.0)
+    assert lx == 1700.0 - ANCHOR_CARD_GAP_PT - 620.0
+    assert ly == 300.0 - ANCHOR_CARD_TOP_LIFT_PT
+
+    // Near top-left corner clamps inside the 8pt margin.
+    let (cx, cy) = popup_card_origin_beside_anchor(12.0, 10.0, 620.0, 580.0, 1920.0, 1080.0)
+    assert cx == 12.0 + ANCHOR_CARD_GAP_PT && cy == 8.0
+}
+
+test "resize_canvas_card_origin keeps expanded popup clear of item anchor" {
+    // Card sitting left of anchor keeps its right edge pinned beside the anchor.
+    let start_lx = 1700.0 - ANCHOR_CARD_GAP_PT - 620.0
+    let (lx, _) = resize_canvas_card_origin(start_lx, 160.0, 620.0, 1000.0, 600.0, 1920.0, 1080.0, "right", .Some((1700.0, 300.0)))
+    assert lx == start_lx - 380.0
+    assert lx + 1000.0 <= 1700.0 - ANCHOR_CARD_GAP_PT + 1.0
+
+    // Card sitting right of anchor keeps its left edge when it fits.
+    let start_rx = 190.0 + ANCHOR_CARD_GAP_PT
+    let (rx_fit, _) = resize_canvas_card_origin(start_rx, 160.0, 620.0, 1000.0, 600.0, 1920.0, 1080.0, "right", .Some((190.0, 210.0)))
+    assert rx_fit == start_rx
+
+    // Card sitting right of anchor flips left if expansion would overflow the right screen edge.
+    let start_flip = 1100.0 + ANCHOR_CARD_GAP_PT
+    let (rx_flip, _) = resize_canvas_card_origin(start_flip, 160.0, 620.0, 1000.0, 600.0, 1920.0, 1080.0, "right", .Some((1100.0, 210.0)))
+    assert rx_flip == 1100.0 - ANCHOR_CARD_GAP_PT - 1000.0
+}
+
+test "anchor_canvas_layout centers interior anchors and clamps corners cleanly" {
+    let (bx, by, bw, bh, lcx, lcy) = anchor_canvas_layout(190.0, 210.0, 1920.0, 1080.0)
+    assert bx == 130.0 && by == 150.0 && bw == ANCHOR_CANVAS_SIZE && bh == ANCHOR_CANVAS_SIZE
+    assert lcx == 60.0 && lcy == 60.0
+
+    let (cbx, cby, _, _, clcx, clcy) = anchor_canvas_layout(18.0, 22.0, 1920.0, 1080.0)
+    assert cbx == 0.0 && cby == 0.0 && clcx == 18.0 && clcy == 22.0
+
+    let (rbx, rby, _, _, rlcx, rlcy) = anchor_canvas_layout(1908.0, 1066.0, 1920.0, 1080.0)
+    assert rbx == 1800.0 && rby == 960.0 && rlcx == 108.0 && rlcy == 106.0
+}
+
+test "anchor vein one-shot timer grows cleanly, settles to zero idle CPU, and honors reduced motion" {
+    let chk = vein_overlay.ActiveCheck {
+        item: vein_core.ParsedItem { item_class: "Rings" }
+        league: "Standard"
+        raw_text: "Item"
+        copy_ms: 0
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let m = Model {
+        screen: .Popup
+        phase: .Active { check: chk.clone() }
+        item_anchor_pos: .Some((190.0, 210.0))
+        pending_start_anchor_vein: true
+    }
+    assert has_active_anchor_vein_growth(m, true, 1000)
+    assert anchor_vein_progress(m, 1000) == 0.0
+
+    assert tick_vein_timers(mut m, 1000)
+    assert !m.pending_start_anchor_vein
+    assert m.item_anchor_anim_start_ms == 1000
+    assert has_active_anchor_vein_growth(m, true, 1310)
+    let mid = anchor_vein_progress(m, 1310)
+    assert mid > 0.45 && mid < 0.55
+
+    assert tick_vein_timers(mut m, 1000 + ANCHOR_VEIN_GROW_MS)
+    assert m.item_anchor_anim_start_ms == 0
+    assert anchor_vein_progress(m, 1000 + ANCHOR_VEIN_GROW_MS) == 1.0
+    assert !has_active_anchor_vein_growth(m, true, 1000 + ANCHOR_VEIN_GROW_MS)
+
+    // Reduced motion jumps straight to settled veins with no active growth loop.
+    let rm = Model {
+        screen: .Popup
+        phase: .Active { check: chk }
+        item_anchor_pos: .Some((190.0, 210.0))
+        pending_start_anchor_vein: true
+        os_reduced_motion: true
+    }
+    assert !has_active_anchor_vein_growth(rm, true, 1000)
+    assert anchor_vein_progress(rm, 1000) == 1.0
+    assert tick_vein_timers(mut rm, 1000)
+    assert rm.item_anchor_anim_start_ms == 0
+}
+
 test "decode_icon_rgba rejects malformed bytes and decodes cached webp icons when present" {
     assert decode_icon_rgba("not-an-image").is_none()
     assert decode_icon_rgba("").is_none()
@@ -544,4 +648,48 @@ test "crimson_mist_poses drifts smoothly and respects reduced motion and animati
     m.settings.reduced_motion = false
     m.phase = .NoItem { detail: "none" }
     assert !has_crimson_mist_animation(m, true)
+}
+
+test "desired_layer_keyboard keeps overlays focus-passive until input is needed" {
+    let m = Model { screen: .Popup, phase: .Hidden }
+    assert desired_layer_keyboard(m) == ui.WaylandKeyboard.None
+    m.screen = .Settings
+    assert desired_layer_keyboard(m) == ui.WaylandKeyboard.None
+    m.screen = .Popup
+    m.typing_field = true
+    assert desired_layer_keyboard(m) == ui.WaylandKeyboard.OnDemand
+    m.typing_field = false
+    m.screen = .Settings
+    m.recording_hotkey = .Some(.Hold)
+    assert desired_layer_keyboard(m) == ui.WaylandKeyboard.OnDemand
+    m.recording_hotkey = .None
+    m.screen = .Search
+    assert desired_layer_keyboard(m) == ui.WaylandKeyboard.OnDemand
+}
+
+test "wants_hypr_popup_keys is active only on visible idle active popup" {
+    let chk = vein_overlay.ActiveCheck {
+        raw_text: "Item Class: Belts\nRarity: Normal\nHeavy Belt"
+        league: "Standard"
+        copy_ms: 0u64
+        item: vein_core.ParsedItem { item_class: "Belts", rarity: .Some(.Normal), base_type: .Some("Heavy Belt") }
+        item_filters: vein_overlay.ItemFilterToggles {}
+        outcome: .ManualReady { browser_url: "" }
+    }
+    let m = Model { screen: .Popup, phase: .Hidden }
+    assert !wants_hypr_popup_keys(m, false)
+    assert !wants_hypr_popup_keys(m, true)
+    m.phase = .Active { check: chk }
+    assert !wants_hypr_popup_keys(m, false)
+    assert wants_hypr_popup_keys(m, true)
+    m.typing_field = true
+    assert !wants_hypr_popup_keys(m, true)
+    m.typing_field = false
+    m.widgets_open = true
+    assert !wants_hypr_popup_keys(m, true)
+    m.widgets_open = false
+    m.screen = .Settings
+    assert !wants_hypr_popup_keys(m, true)
+    m.screen = .Search
+    assert !wants_hypr_popup_keys(m, true)
 }

@@ -10,6 +10,8 @@ pub enum TriggerCommand {
     ChatCommand(str)
     RegexHotkey(str)
     ToggleOverlay
+    Dismiss
+    PopupAction(str)
     ItemSearch
     FindItem
     OpenWiki
@@ -42,12 +44,20 @@ pub fn TriggerCommand.parse(raw: str) -> Option<TriggerCommand> {
         }
         return .None
     }
+    if trimmed.starts_with("popup:") {
+        let act = trimmed[6..]
+        if act == "search" || act == "browser" || act == "forecast" || act == "triage" || act == "details" {
+            return .Some(.PopupAction(act.clone()))
+        }
+        return .None
+    }
     match trimmed {
         "price-check" => .Some(.PriceCheck)
         "price-check-hold" => .Some(.PriceCheckHold)
         "price-check-hold-release" => .Some(.PriceCheckHoldRelease)
         "price-check-locked" => .Some(.PriceCheckLocked)
         "toggle" => .Some(.ToggleOverlay)
+        "dismiss" => .Some(.Dismiss)
         "item-search" => .Some(.ItemSearch)
         "find-item" => .Some(.FindItem)
         "open-wiki" => .Some(.OpenWiki)
@@ -75,6 +85,8 @@ pub fn TriggerCommand.as_wire(command: TriggerCommand) -> str {
         .ChatCommand(id) => "chat:$id"
         .RegexHotkey(id) => "regex:$id"
         .ToggleOverlay => "toggle"
+        .Dismiss => "dismiss"
+        .PopupAction(act) => "popup:$act"
         .ItemSearch => "item-search"
         .FindItem => "find-item"
         .OpenWiki => "open-wiki"

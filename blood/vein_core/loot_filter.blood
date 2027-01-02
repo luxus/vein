@@ -457,10 +457,10 @@ priv fn apply_neversink_base_entry(el: std.json.Cursor, mut profile: LootFilterP
 }
 
 /// Loads bundled `neversink_bases.json` into a fallback `LootFilterProfile`.
-pub fn load_neversink_bases_json(data: [u8]) -> Result<LootFilterProfile, str> {
+pub fn load_neversink_bases_json(data: [u8]) -> Result<LootFilterProfile, DataLoadError> {
     let root = std.json.Cursor.new(data)
     if !((try root.kind()) is .Ok(.Object)) {
-        return .Err("neversink_bases.json: expected JSON object")
+        return .Err(DataLoadError { message: "neversink_bases.json: expected JSON object" })
     }
     let profile = LootFilterProfile { source_name: "neversink_bases.json" }
     let filter_ver = ""

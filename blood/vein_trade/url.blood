@@ -1,34 +1,8 @@
 namespace vein_trade
 
-priv fn hex_upper_nibble(nibble: u8) -> u8 {
-    if nibble < 10u8 { '0' + nibble } else { 'A' + (nibble - 10u8) }
-}
-
-priv fn is_unreserved(b: u8) -> bool {
-    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
-        || b == 45 || b == 95 || b == 46 || b == 126
-}
-
-/// Percent-encodes a single URL path segment using RFC 3986 unreserved characters.
+/// Percent-encodes a single URL path segment or query component using RFC 3986 unreserved characters.
 pub fn encode_path_segment(raw: str) -> str {
-    let bytes: [u8] = raw
-    let out = std.bytes.Bytes.with_capacity(bytes.len() * 3)
-    for i in 0..bytes.len() {
-        let b = bytes[i]
-        if is_unreserved(b) {
-            out.push_byte(b)
-        } else {
-            out.push_byte('%')
-            out.push_byte(hex_upper_nibble((b >> 4) & 0xfu8))
-            out.push_byte(hex_upper_nibble(b & 0xfu8))
-        }
-    }
-    (try out.to_str()).ok() ?? ""
-}
-
-/// Percent-encodes a URL query parameter key or value.
-pub fn encode_query_component(raw: str) -> str {
-    encode_path_segment(raw)
+    std.enc.percent_encode(raw, .Component)
 }
 
 /// Extracts `(host, path)` from an `https://` URL (lowercased host, query/fragment stripped).

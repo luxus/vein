@@ -1,31 +1,81 @@
 namespace vein_app
 
-priv fn mod_row_max_chars(m: vein_overlay.ModFilterRow) -> u64 {
-    let base: u64 = if m.tier is .Some(_) && m.danger_tag is .Some(_) { 46 }
-        else if m.danger_tag is .Some(_) { 50 }
+/// Formats a GGG Instant Buyout gold fee compactly (e.g. `18.5k g`, `950 g`).
+pub fn format_gold_fee(fee: u64) -> str {
+    "${vein_overlay.format_compact_count(fee.to_f64())} g"
+}
+
+priv fn mod_row_max_chars(m: vein_overlay.ModFilterRow, mf: ModRowFlags) -> u64 {
+    let base: u64 = if mf.narrow {
+        if m.tier is .Some(_) { 34 } else { 40 }
+    } else if m.tier is .Some(_) && m.danger_tag is .Some(_) { 46 }
+        else if m.danger_tag is .Some(_) || m.good_tag is .Some(_) { 50 }
         else if m.tier is .Some(_) { 58 }
         else { 66 }
     let pseudo_trim: u64 = if m.has_pseudo_group() && base > 8 { 8 } else { 0 }
-    let roll_trim: u64 = if m.roll_percentile.is_some() && base > pseudo_trim + 6 { 6 } else { 0 }
+    let roll_trim: u64 = if m.roll_percentile.is_some() && base > pseudo_trim + 10 { 10 } else { 0 }
     let ai_trim: u64 = if m.ai_rating.is_some() && base > pseudo_trim + roll_trim + 5 { 5 } else { 0 }
-    base - pseudo_trim - roll_trim - ai_trim
+    let via_trim: u64 = if mf.via_pseudo && base > pseudo_trim + roll_trim + ai_trim + 7 { 7 } else { 0 }
+    base - pseudo_trim - roll_trim - ai_trim - via_trim
 }
 
-priv fn mod_row_style(mut v: ui.View<Msg>, m: vein_overlay.ModFilterRow, can_toggle: bool, focused: bool, regex_offend: bool, p: Palette) -> ui.StyleId {
+@derive(Copy)
+priv struct ModRowStyleFlags {
+    can_toggle: bool
+    focused: bool
+    regex_offend: bool
+}
+
+@derive(Copy)
+priv struct ModRowFlags {
+    focused: bool
+    regex_offend: bool
+    right_click_exclude: bool
+    via_pseudo: bool
+    narrow: bool
+}
+
+@derive(Copy)
+priv struct OutcomeLayoutFlags {
+    pure_currency: bool
+    bottom_layout: bool
+    narrow_layout: bool
+}
+
+@derive(Copy)
+priv struct ListingStyleFlags {
+    active: bool
+    compact: bool
+}
+
+@derive(Copy)
+priv struct ListingRowFlags {
+    has_any_hideout: bool
+    focused: bool
+    narrow: bool
+}
+
+priv fn mod_row_style(mut v: ui.View<Msg>, m: vein_overlay.ModFilterRow, sf: ModRowStyleFlags, p: Palette) -> ui.StyleId {
+    let can_toggle = sf.can_toggle
+    let focused = sf.focused
+    let regex_offend = sf.regex_offend
     let has_high = regex_offend || match m.danger_tag { .Some((_, .High)) => true, _ => false }
     let has_caution = match m.danger_tag { .Some((_, .Medium)) => true, _ => false }
+    let has_good = !has_high && !has_caution && m.good_tag.is_some()
     let row_bg = if focused { p.crimson_wash() }
         else if has_high { ui.Color.over_srgb(p.bg_base, p.danger, 0.14) }
         else if has_caution { ui.Color.over_srgb(p.bg_base, p.warning, 0.08) }
+        else if has_good { ui.Color.over_srgb(p.bg_base, p.success, 0.08) }
         else if can_toggle && m.mode is .Exclude { ui.Color.over_srgb(p.bg_base, p.danger, 0.11) }
         else if can_toggle && m.mode is .Include { ui.Color.over_srgb(p.bg_base, p.bg_accent, 0.09) }
         else { ui.Color.clear() }
     let row_border = if focused { p.crimson_edge() }
         else if has_high { ui.Color.over_srgb(p.bg_base, p.danger, 0.36) }
         else if has_caution { ui.Color.over_srgb(p.bg_base, p.warning, 0.24) }
+        else if has_good { ui.Color.over_srgb(p.bg_base, p.success, 0.24) }
         else if can_toggle && m.mode is .Include { ui.Color.over_srgb(p.bg_base, p.bg_accent, 0.26) }
         else { ui.Color.clear() }
-    let has_edge = focused || has_high || has_caution || (can_toggle && m.mode is .Include)
+    let has_edge = focused || has_high || has_caution || has_good || (can_toggle && m.mode is .Include)
     v.style(ui.Style {
         bg: .Some(row_bg)
         hover_bg: .Some(if focused { p.crimson_wash() } else { p.hover })
@@ -54,8 +104,8 @@ priv fn render_mod_row_bounds(idx: u64, m: vein_overlay.ModFilterRow, p: Palette
     }
     let min_empty = m.min_text.trim().is_empty()
     let max_empty = m.max_text.trim().is_empty()
-    let min_st = bound_field_style_opt(mut v, min_empty, p)
-    let max_st = bound_field_style_opt(mut v, max_empty, p)
+    let min_st = bound_field_style_or_empty(mut v, min_empty, p)
+    let max_st = bound_field_style_or_empty(mut v, max_empty, p)
     v.row("bounds", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
         v.field("min", "", m.min_text, ui.FieldSpec { w: .Fixed { pt: if min_empty { 28.0 } else { 44.0 } }, h: .Fixed { pt: 22.0 }, style: min_st }, |move text| .SetModMin(idx, move text))
         v.field("max", "", m.max_text, ui.FieldSpec { w: .Fixed { pt: if max_empty { 28.0 } else { 44.0 } }, h: .Fixed { pt: 22.0 }, style: max_st }, |move text| .SetModMax(idx, move text))
@@ -65,12 +115,14 @@ priv fn render_mod_row_bounds(idx: u64, m: vein_overlay.ModFilterRow, p: Palette
 priv fn render_mod_row(
     idx: u64,
     m: vein_overlay.ModFilterRow,
-    focused: bool,
-    regex_offend: bool,
-    right_click_exclude: bool,
+    mf: ModRowFlags,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let focused = mf.focused
+    let regex_offend = mf.regex_offend
+    let right_click_exclude = mf.right_click_exclude
+    let via_pseudo = mf.via_pseudo
     let can_toggle = m.stat_id is .Some(_)
     let (glyph, check_tone, base_text_color) = if can_toggle {
         match m.mode {
@@ -83,9 +135,9 @@ priv fn render_mod_row(
     }
     let text_color = if can_toggle && m.use_pseudo_group && m.mode is .Include { preview_palette().rune_ink } else { base_text_color }
     let (badge_label, _) = vein_overlay.origin_badge_label(m.origin, m.affix_slot)
-    let max_chars = mod_row_max_chars(m)
+    let max_chars = mod_row_max_chars(m, mf)
     let clip_st = v.style(ui.Style { clip_children: true })
-    let row_st = mod_row_style(mut v, m, can_toggle, focused, regex_offend, p)
+    let row_st = mod_row_style(mut v, m, ModRowStyleFlags { can_toggle, focused, regex_offend }, p)
 
     v.row("mod_$idx", ui.Box { w: .Fill, min_h: 28.0, gap: 6.0, align: .Center, style: row_st }) { mut v =>
         mod_toggle(mut v, "chk", glyph, check_tone, !can_toggle, p, .CycleMod(idx))
@@ -100,9 +152,12 @@ priv fn render_mod_row(
             .Some(.Dead) => status_pill(mut v, "ai_dead", "Dead", .Muted, p)
             _ => {}
         }
+        if via_pseudo { status_pill(mut v, "via_psdo", "in PSDO", .Muted, p) }
         if m.filter_chase { status_pill(mut v, "chase", "Chase", .Warning, p) }
         if m.danger_tag is .Some((d_label, d_sev)) {
             status_pill(mut v, "danger", d_label, if d_sev is .High { .Danger } else { .Warning }, p)
+        } else if m.good_tag is .Some(g_label) {
+            status_pill(mut v, "good", g_label, .Success, p)
         }
         v.col("txt", ui.Box { w: .Fill, min_w: 0.0, gap: 1.0, style: clip_st }) { mut v =>
             v.text("line", vein_overlay.clip_line(m.display_text(), max_chars), text_style(mut v, font_desc(), text_color))
@@ -112,7 +167,7 @@ priv fn render_mod_row(
             let ele_label = if m.use_pseudo_group { m.pseudo_group_active_chip } else { m.pseudo_group_chip }
             filter_chip(mut v, "ele_any", ele_label, .Accent, !m.use_pseudo_group, p, .ToggleModPseudoGroup(idx))
         }
-        if m.roll_percentile is .Some(pct) { render_roll_bar(pct, p, mut v) }
+        if m.roll_percentile is .Some(pct) { render_roll_bar(pct, m.roll_min, m.roll_max, p, mut v) }
         render_mod_row_bounds(idx, m, p, mut v)
     }
     if right_click_exclude && can_toggle {
@@ -150,7 +205,9 @@ priv fn render_manual_ready_panel(check: vein_overlay.ActiveCheck, pure_currency
     }
 }
 
-priv fn render_searching_panel(model: Model, pure_currency: bool, bottom_layout: bool, p: Palette, mut v: ui.View<Msg>) {
+priv fn render_searching_panel(model: Model, lf: OutcomeLayoutFlags, p: Palette, mut v: ui.View<Msg>) {
+    let pure_currency = lf.pure_currency
+    let bottom_layout = lf.bottom_layout
     let reduced = effective_reduced_motion(model)
     let elapsed = if model.search_anim_start_ms > 0 && model.anim_now_ms >= model.search_anim_start_ms {
         model.anim_now_ms - model.search_anim_start_ms
@@ -174,14 +231,16 @@ priv fn render_searching_panel(model: Model, pure_currency: bool, bottom_layout:
 priv fn render_outcome_tray(
     mut model: Model,
     check: vein_overlay.ActiveCheck,
-    pure_currency: bool,
-    bottom_layout: bool,
+    lf: OutcomeLayoutFlags,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let pure_currency = lf.pure_currency
+    let bottom_layout = lf.bottom_layout
+    let narrow_layout = lf.narrow_layout
     let tray_st = card_style(mut v, p, 0.0, 0.0)
-    let w_mode: ui.Sizing = if pure_currency || bottom_layout { .Fill } else { .Fixed { pt: 364.0 } }
-    let h_mode: ui.Sizing = if pure_currency { .Hug } else if bottom_layout { .Fixed { pt: 296.0 } } else { .Fill }
+    let w_mode: ui.Sizing = if pure_currency || bottom_layout || narrow_layout { .Fill } else { .Fixed { pt: 400.0 } }
+    let h_mode: ui.Sizing = if pure_currency { .Hug } else if bottom_layout { .Fixed { pt: 296.0 } } else if narrow_layout { .Fixed { pt: 270.0 } } else { .Fill }
     let right_active = model.popup_focus_pane == 1u8
     v.col("pane_right", ui.Box { w: w_mode, h: h_mode, min_h: 0.0, gap: 0.0, style: tray_st }) { mut v =>
         if right_active { glint_bar(mut v, "right_glint", p.crimson_glint()) }
@@ -198,8 +257,8 @@ priv fn render_outcome_tray(
                 }
             }
             .ManualReady { .. } => render_manual_ready_panel(check, pure_currency, p, mut v)
-            .Searching { .. } => render_searching_panel(model, pure_currency, bottom_layout, p, mut v)
-            .Results { result } => render_results_panel(mut model, check, result, p, mut v)
+            .Searching { .. } => render_searching_panel(model, lf, p, mut v)
+            .Results { result } => render_results_panel(mut model, check, result, narrow_layout, p, mut v)
             .CloudflareChallenge { .. } => {
                 v.col("cf_wrap", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
                     callout_box(mut v, "cf_banner", .Warning, .Warning, "Verification required (HTTP 403)", "In your browser: F12 → Network → Copy as cURL, then click Paste cURL.", p)
@@ -301,15 +360,26 @@ priv fn render_dist_well(
     divider_h(mut v, "dist_div", p)
 }
 
+priv fn price_currency_label(raw: Option<str>) -> str {
+    match raw {
+        .Some("exalted") => "Exalted"
+        .Some("divine") => "Divine"
+        .Some("chaos") => "Chaos"
+        _ => "Any cur"
+    }
+}
+
 priv fn render_results_panel(
     mut model: Model,
     check: vein_overlay.ActiveCheck,
     result: vein_trade.PriceCheckResult,
+    narrow: bool,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
     let collapse = check.item_filters.collapse_sellers
     let indexed = check.item_filters.indexed_age
+    let price_cur = check.item_filters.price_currency
     let analysis = model.market_cache.get_or_compute_with_rev(result, model.economy_snapshot, model.economy_rev, model.now_unix, model.market_rules)
     let has_any_hideout = for i in 0..result.listings.len() {
         let l = result.listings[i]
@@ -320,10 +390,11 @@ priv fn render_results_panel(
     if result.distribution is .Some(dist) {
         render_dist_well(model, dist, result.total, analysis, p, mut v)
     }
-    v.row("listings_subhdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 14.0, top: 7.0, right: 10.0, bottom: 5.0 } }) { mut v =>
+    v.row("listings_subhdr", ui.Box { w: .Fill, gap: 5.0, align: .Center, pad: ui.Insets { left: 14.0, top: 7.0, right: 10.0, bottom: 5.0 } }) { mut v =>
         v.text("lh_t", "Listings", text_style(mut v, font_ui(11.5, ui.FACE_SEMIBOLD, .Left), p.text_muted))
         v.spacer("lh_sp", .Fill, .Fixed { pt: 1.0 })
-        quiet_toggle(mut v, "collapse", if collapse { "1/seller" } else { "All sellers" }, collapse, p, .ToggleCollapseSellers)
+        quiet_toggle(mut v, "cur_flt", price_currency_label(price_cur), price_cur is .Some(_), p, .CyclePriceCurrency)
+        quiet_toggle(mut v, "collapse", if collapse { "1/seller" } else { "All" }, collapse, p, .ToggleCollapseSellers)
         quiet_toggle(mut v, "indexed", indexed_age_label(indexed), indexed is .Some(_), p, .CycleIndexedAge)
     }
     render_travel_status_banner(check.travel_status, result, model.has_poesessid, p, mut v)
@@ -336,7 +407,7 @@ priv fn render_results_panel(
                 let right_focused = model.popup_focus_pane == 1u8
                 for i in 0..result.listings.len() {
                     let row_analysis = if i < analysis.per_listing.len() { analysis.per_listing[i].clone() } else { vein_overlay.ListingAnalysis {} }
-                    render_listing_row(model, i, result.listings[i], row_analysis, check.travel_status, has_any_hideout, right_focused && i == model.popup_listing_cursor, p, mut v)
+                    render_listing_row(model, i, result.listings[i], row_analysis, check.travel_status, ListingRowFlags { has_any_hideout, focused: right_focused && i == model.popup_listing_cursor, narrow }, p, mut v)
                 }
             }
         }
@@ -397,8 +468,9 @@ priv fn render_listing_travel_action(idx: u64, listing_id: str, travel: vein_ove
     }
 }
 
-priv fn listing_row_style(mut v: ui.View<Msg>, p: Palette, active: bool, compact: bool) -> ui.StyleId {
-    if !compact {
+priv fn listing_row_style(mut v: ui.View<Msg>, p: Palette, sf: ListingStyleFlags) -> ui.StyleId {
+    let active = sf.active
+    if !sf.compact {
         return interactive_row_style(mut v, p, active)
     }
     v.style(ui.Style {
@@ -424,36 +496,60 @@ priv fn render_listing_price_cell(model: Model, listing: vein_trade.TradeListing
     }
 }
 
+priv fn render_listing_meta_tail(
+    listing: vein_trade.TradeListing,
+    active: bool,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    if listing.item is .Some(it) && it.ilvl > 0 {
+        v.text("ilvl", "i${it.ilvl}", text_style(mut v, font_ui(9.5, ui.FACE_MEDIUM, .Right), p.text_faint))
+    }
+    if listing.fee is .Some(fee) && fee > 0 {
+        v.text("fee", format_gold_fee(fee), text_style(mut v, font_ui(9.5, ui.FACE_MEDIUM, .Right), p.warning))
+    }
+    if listing.item.is_some() {
+        draw_icon(mut v, "eye", .Eye, 11.5, if active { p.text_accent } else { p.text_faint })
+    }
+}
+
 priv fn render_listing_row(
     model: Model,
     idx: u64,
     listing: vein_trade.TradeListing,
     row_analysis: vein_overlay.ListingAnalysis,
     travel: vein_overlay.TravelStatus,
-    has_any_hideout: bool,
-    focused: bool,
+    lf: ListingRowFlags,
     p: Palette,
     mut v: ui.View<Msg>,
 ) {
+    let has_any_hideout = lf.has_any_hideout
+    let focused = lf.focused
     let hovered = model.popup_hovered_listing == .Some(idx)
     let compact = model.settings.compact_listings
-    let row_st = listing_row_style(mut v, p, focused || hovered, compact)
+    let row_st = listing_row_style(mut v, p, ListingStyleFlags { active: focused || hovered, compact })
     let age_str = vein_trade.format_relative_age(listing.indexed, model.now_unix)
     let is_fresh = age_str == "just now" || age_str.contains("s ago") || age_str.contains("m ago")
     let show_hideout = listing.hideout_token is .Some(_) || listing.has_buyout
     let price_ink = if row_analysis.is_price_fixer { p.text_muted } else { p.text_base }
     let row_min_h: f32 = if compact { 22.0 } else { 28.0 }
+    let seller_cap: u64 = if lf.narrow { 12 } else if row_analysis.is_price_fixer { 10 } else if listing.fee.is_some() { 11 } else { 15 }
+    let seller_clip_st = v.style(ui.Style { clip_children: true })
 
-    v.row("listing_$idx", ui.Box { w: .Fill, min_h: row_min_h, gap: if compact { 5.0 } else { 6.0 }, align: .Center, style: row_st }) { mut v =>
+    v.row("listing_$idx", ui.Box { w: .Fill, min_h: row_min_h, gap: if compact { 4.0 } else { 5.0 }, align: .Center, style: row_st }) { mut v =>
         v.on_click(.SelectPopupListing(idx))
+        v.cursor(.Pointer)
         if is_fresh {
             v.rect("fresh", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(p.warning), corners: .Circle }) })
         } else {
             v.spacer("fresh_sp", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
         }
         render_listing_price_cell(model, listing, price_ink, mut v)
-        v.text_box("seller", vein_overlay.clip_line(listing.account_name, if row_analysis.is_price_fixer { 12 } else { 16 }), .Fill, .Hug, text_style(mut v, font_desc(), p.text_muted))
+        v.row("seller_wrap", ui.Box { w: .Fill, min_w: 0.0, align: .Center, style: seller_clip_st }) { mut v =>
+            v.text("seller", vein_overlay.clip_line(listing.account_name, seller_cap), text_style(mut v, font_desc(), p.text_muted))
+        }
         if row_analysis.is_price_fixer { render_fixer_badge(p, mut v) }
+        render_listing_meta_tail(listing, hovered || focused, p, mut v)
         if listing.listed_times > 1 { v.text("dup", "×${listing.listed_times}", text_style(mut v, font_meta(), p.text_faint)) }
         v.text("age", age_str, text_style(mut v, font_meta(), p.text_faint))
         if show_hideout { render_listing_travel_action(idx, listing.id, travel, p, mut v) }
@@ -466,6 +562,25 @@ priv fn render_listing_row(
             _ => .Pass
         }
     }
+}
+
+priv fn render_rate_limit_pill(rate_limit: Option<vein_core.RateLimitSnapshot>, p: Palette, mut v: ui.View<Msg>) {
+    let .Some(rl) = rate_limit else { return }
+    if rl.max == 0u32 { return }
+    let label = if rl.wait_ms > 0 {
+        let secs = (rl.wait_ms + 999) / 1000
+        "API wait ${secs}s"
+    } else {
+        "API ${rl.used}/${rl.max}"
+    }
+    let tone: Tone = if rl.wait_ms > 0 {
+        .Danger
+    } else if rl.used * 5u32 >= rl.max * 4u32 {
+        .Warning
+    } else {
+        .Muted
+    }
+    status_pill(mut v, "ftr_rl", label, tone, p)
 }
 
 priv fn render_footer_bar(
@@ -500,6 +615,7 @@ priv fn render_footer_bar(
             }
             v.spacer("ftr_sp", .Fill, .Fixed { pt: 1.0 })
         }
+        render_rate_limit_pill(model.trade_rate_limit, p, mut v)
         render_gamepad_hints(model, p, mut v)
         kbd_btn(mut v, "esc_cap", "Esc", p, .DismissPopup)
     }

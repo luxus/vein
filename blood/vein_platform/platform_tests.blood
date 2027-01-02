@@ -13,7 +13,7 @@ test "platform errors keep causes distinct" {
 
 test "copy sequence releases held modifiers and picks a non-colliding ctrl" {
     let held: Vec<ModifierKey> = [.LeftCtrl, .LeftShift]
-    let actions = build_advanced_copy_sequence(held.view_of(), true)
+    let actions = build_advanced_copy_sequence_with_ctrl(held.view_of(), choose_copy_ctrl_key(held.view_of()), true)
     // two releases, ctrl down, alt down, C down, C up, alt up, ctrl up, two restores
     assert actions.len() == 10
     assert actions[0].key == .Modifier(.LeftCtrl) && !actions[0].pressed
@@ -33,17 +33,64 @@ test "copy sequence releases held modifiers and picks a non-colliding ctrl" {
     assert choose_copy_ctrl_key([.RightCtrl, .LeftCtrl]) == .RightCtrl
 }
 
+test "linux shared ctrl key matches physically held ctrl and avoids opposite release" {
+    assert choose_linux_shared_ctrl_key([]) == .LeftCtrl
+    assert choose_linux_shared_ctrl_key([.LeftCtrl]) == .LeftCtrl
+    assert choose_linux_shared_ctrl_key([.RightCtrl]) == .RightCtrl
+    assert choose_linux_shared_ctrl_key([.RightCtrl, .LeftCtrl]) == .LeftCtrl
+    assert choose_linux_shared_ctrl_key([.LeftShift, .LeftAlt]) == .LeftCtrl
+
+    let seq = build_advanced_copy_sequence_with_ctrl([], choose_linux_shared_ctrl_key([.LeftCtrl]), false)
+    assert seq.len() == 6
+    assert seq[0].key == .Modifier(.LeftCtrl) && seq[0].pressed
+    assert seq[1].key == .Modifier(.LeftAlt) && seq[1].pressed
+    assert seq[2].key == .C && seq[2].pressed
+    assert seq[3].key == .C && !seq[3].pressed
+    assert seq[4].key == .Modifier(.LeftAlt) && !seq[4].pressed
+    assert seq[5].key == .Modifier(.LeftCtrl) && !seq[5].pressed
+    for i in 0..seq.len() {
+        assert seq[i].key != .Modifier(.RightCtrl)
+    }
+}
+
+test "evdev modifier mask decodes all physical modifiers" {
+    assert modifiers_from_evdev_mask(0).is_empty()
+    let ctrl_alt = modifiers_from_evdev_mask(1 | 16)
+    assert ctrl_alt.len() == 2
+    assert ctrl_alt[0] == .LeftCtrl
+    assert ctrl_alt[1] == .LeftAlt
+    let all = modifiers_from_evdev_mask(255)
+    assert all.len() == 8
+    assert all[0] == .LeftCtrl
+    assert all[1] == .RightCtrl
+    assert all[7] == .RightMeta
+}
+
+test "linux uinput copy timing skips no-op pre_release sleep and retries once" {
+    let timing = linux_uinput_copy_timing()
+    assert timing.pre_release_ms == 0
+    assert timing.modifier_settle_ms == 10
+    assert timing.key_hold_ms == 12
+    assert timing.post_key_ms == 5
+    assert timing.post_release_ms == 10
+
+    assert !linux_copy_should_retry(false, 0)
+    assert !linux_copy_should_retry(false, LINUX_COPY_RETRY_MS - 1)
+    assert linux_copy_should_retry(false, LINUX_COPY_RETRY_MS)
+    assert !linux_copy_should_retry(true, LINUX_COPY_RETRY_MS + 50)
+}
+
 test "advanced copy, paste, and chat sequences keep their shape" {
-    let advanced = build_advanced_copy_sequence([], false)
+    let advanced = build_advanced_copy_sequence_with_ctrl([], choose_copy_ctrl_key([]), false)
     assert advanced.len() == 6
     assert advanced[1].key == .Modifier(.LeftAlt)
     assert advanced[3].key == .C && !advanced[3].pressed
 
-    let paste = build_paste_sequence([], false)
+    let paste = build_paste_sequence_with_ctrl([], choose_copy_ctrl_key([]), false)
     assert paste.len() == 4
     assert paste[2].key == .V && !paste[2].pressed
 
-    let chat = build_chat_sequence([], true)
+    let chat = build_chat_sequence_with_ctrl([], choose_copy_ctrl_key([]), true)
     assert chat.len() == 8
     assert chat[0].key == .Enter
     assert chat[5].key == .Modifier(.RightCtrl) && !chat[5].pressed
@@ -53,6 +100,15 @@ test "advanced copy, paste, and chat sequences keep their shape" {
 test "trigger commands parse and round-trip on the wire" {
     assert TriggerCommand.parse("price-check") is .Some(.PriceCheck)
     assert TriggerCommand.parse("  toggle  ") is .Some(.ToggleOverlay)
+    assert TriggerCommand.parse("dismiss") is .Some(.Dismiss)
+    assert TriggerCommand.as_wire(.Dismiss) == "dismiss"
+    assert TriggerCommand.parse("popup:search") is .Some(.PopupAction("search"))
+    assert TriggerCommand.parse("popup:browser") is .Some(.PopupAction("browser"))
+    assert TriggerCommand.parse("popup:forecast") is .Some(.PopupAction("forecast"))
+    assert TriggerCommand.parse("popup:triage") is .Some(.PopupAction("triage"))
+    assert TriggerCommand.parse("popup:details") is .Some(.PopupAction("details"))
+    assert TriggerCommand.parse("popup:unknown") is .None
+    assert TriggerCommand.as_wire(.PopupAction("search")) == "popup:search"
     assert TriggerCommand.parse("chat:hideout") is .Some(.ChatCommand("hideout"))
     assert TriggerCommand.parse("regex:map_regex") is .Some(.RegexHotkey("map_regex"))
     assert TriggerCommand.parse("chat:bad id") is .None

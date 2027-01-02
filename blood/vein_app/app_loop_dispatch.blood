@@ -2,7 +2,7 @@ namespace vein_app
 
 priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_position: str, dev_inspector: bool) -> (f32, f32) {
     if is_pure_currency(check) {
-        return if is_results_expanded(check) { (580.0, 550.0) } else { (560.0, 285.0) }
+        return if is_results_expanded(check) { (580.0, 580.0) } else { (560.0, 320.0) }
     }
     let ml_extra_h: f32 = match check.ml_estimate {
         .Idle => 0.0
@@ -12,7 +12,7 @@ priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_positi
     let has_local = check.craft_intel.has_findings()
     let advisor_extra_h: f32 = match check.ai_triage {
         .Idle => if has_local { 48.0 } else { 0.0 }
-        .Ready { .. } => if has_local { 86.0 } else { 78.0 }
+        .Ready { .. } => if has_local { 108.0 } else { 98.0 }
         _ => if has_local { 82.0 } else { 46.0 }
     }
     let dev_extra_h: f32 = if dev_inspector { 34.0 } else { 0.0 }
@@ -21,6 +21,10 @@ priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_positi
         .Ready { .. } => 48.0
         _ => 0.0
     }
+    let pos = vein_platform.normalize_results_position(results_position)
+    if pos == "narrow" {
+        return if is_results_expanded(check) { (480.0, 740.0 + extra_h) } else { (480.0, 560.0 + extra_h) }
+    }
     if !is_results_expanded(check) {
         return if check.economy is .Some(_) {
             (660.0 + ml_extra_w, 600.0 + extra_h)
@@ -28,7 +32,6 @@ priv fn popup_active_window_size(check: vein_overlay.ActiveCheck, results_positi
             (620.0 + ml_extra_w, 580.0 + extra_h)
         }
     }
-    let pos = vein_platform.normalize_results_position(results_position)
     if pos == "bottom" {
         (680.0 + ml_extra_w, 800.0 + extra_h)
     } else if check.economy is .Some(_) {
@@ -112,18 +115,23 @@ priv fn maybe_dispatch_auto_triage(
     })
 }
 
+@derive(Copy)
+priv struct CheckedItemRuntime {
+    is_visible: bool
+    remap_monitor_requested: bool
+}
+
 priv fn apply_checked_item_event(
     mut model: Model,
     move check: vein_overlay.ActiveCheck,
     seq: u64,
-    cmd_tx: std.sync.Sink<WorkerCmd>,
+    trade_tx: std.sync.Sink<TradeWorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
     ai_tx: std.sync.Sink<AiWorkerCmd>,
     now_ms: u64,
     mut pending_deadline_ms: Option<u64>,
     mut mini_toast_deadline_ms: Option<u64>,
-    mut is_visible: bool,
-    mut remap_monitor_requested: bool,
+    mut item_rt: CheckedItemRuntime,
 ) {
     if seq < model.active_request_seq {
         return
@@ -150,7 +158,7 @@ priv fn apply_checked_item_event(
         let req = check.build_request()
         check.outcome = .Searching { browser_url }
         pending_deadline_ms = .None
-        let _ = cmd_tx.try_send(.PriceSearch {
+        let _ = trade_tx.try_send(.PriceSearch {
             request: req
             league: check.league.clone()
             max_fetch: model.settings.max_fetch_listings
@@ -171,10 +179,10 @@ priv fn apply_checked_item_event(
     model.phase = .Active { check }
     record_check_history(mut model, hist_check)
     emit_persist_recent_check(hist_check, bg_tx)
-    if !is_visible {
-        is_visible = true
+    if !item_rt.is_visible {
+        item_rt.is_visible = true
     } else {
-        remap_monitor_requested = true
+        item_rt.remap_monitor_requested = true
     }
 }
 
@@ -241,8 +249,12 @@ priv fn apply_search_completed_event(
     seq: u64,
     move outcome: vein_overlay.SearchOutcome,
     search_ms: u64,
+    rate_limit: Option<vein_core.RateLimitSnapshot>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
 ) {
+    if rate_limit is .Some(snap) {
+        model.trade_rate_limit = .Some(snap)
+    }
     if seq != model.active_request_seq {
         return
     }
@@ -298,7 +310,10 @@ priv fn apply_economy_loaded_event(
     model.economy_status = status.clone()
     if model.phase is .Active { check } {
         let refreshed = check.clone()
-        refreshed.craft_intel = vein_overlay.evaluate_local_craft_intel(refreshed, model.crafting_knowledge, model.mod_pools, model.item_db, .Some(snapshot))
+        refreshed.craft_intel = vein_overlay.evaluate_local_craft_intel(refreshed, model.crafting_knowledge, model.mod_pools, model.item_db, .Some(snapshot.clone()))
+        if vein_overlay.evaluate_local_ml_estimate(refreshed, model.local_ml, .Some(snapshot)) is .Some(est) {
+            refreshed.ml_estimate = .Ready { estimate: est }
+        }
         model.phase = .Active { check: refreshed }
     }
 }
@@ -346,7 +361,7 @@ priv struct CredsUpdatePayload {
 priv fn apply_credentials_updated_event(
     mut model: Model,
     p: CredsUpdatePayload,
-    cmd_tx: std.sync.Sink<WorkerCmd>,
+    trade_tx: std.sync.Sink<TradeWorkerCmd>,
     ai_tx: std.sync.Sink<AiWorkerCmd>,
     mcp_tx: std.sync.Sink<McpWorkerCmd>,
 ) {
@@ -375,7 +390,7 @@ priv fn apply_credentials_updated_event(
         mcp_auth_token: mcp_opt.clone()
     }
     send_creds_updates(ai_tx, mcp_tx, model.settings, ts_opt, mcp_opt)
-    let _ = cmd_tx.try_send(.UpdateCreds { creds: synced_creds })
+    let _ = trade_tx.try_send(.UpdateCreds { creds: synced_creds })
 }
 
 priv fn apply_worker_event_misc(
@@ -384,9 +399,10 @@ priv fn apply_worker_event_misc(
     mut sh: ui.Window,
     cmd_tx: std.sync.Sink<WorkerCmd>,
     bg_tx: std.sync.Sink<BgWorkerCmd>,
+    hypr_client: Option<vein_platform.HyprlandClient>,
     mut rt: LoopRuntime,
     mut settings_reloaded: bool,
-) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+) -> bool needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     match move ev {
         .SettingsSaved { ok, toast } => {
             model.toast = toast
@@ -419,7 +435,10 @@ priv fn apply_worker_event_misc(
             if !status.is_empty() { model.diag_log.push(status) }
         }
         .NotesLoaded { text, status } => {
-            if !model.widgets.notes_dirty { model.widgets.notes_text = text }
+            if !model.widgets.notes_dirty {
+                model.widgets.notes_text = text.clone()
+                sync_notes_doc_text(mut model.widgets, text, 1u64)
+            }
             model.widgets.notes_status = status
         }
         .NotesSaved { ok, status } => {
@@ -432,7 +451,7 @@ priv fn apply_worker_event_misc(
         }
         .LogEvent { event } => apply_log_event(mut model, move event)
         .TriggerReceived { command } => {
-            if dispatch_trigger_command(command, [], mut model, cmd_tx, bg_tx, mut sh, mut rt) {
+            if dispatch_trigger_command(command, [], hypr_client, mut model, cmd_tx, bg_tx, mut sh, mut rt) {
                 return true
             }
         }
@@ -460,8 +479,11 @@ priv fn apply_copy_failed_event(
     mut rt: LoopRuntime,
 ) {
     rt.copy_in_flight = false
+    rt.copy_in_flight_since_ms = 0
     rt.pending_deadline_ms = .None
     rt.mini_toast_deadline_ms = .None
+    model.pending_trigger_cursor = .None
+    model.pending_anchor_from_trigger = false
     model.diag_log.push("CopyFailed: $detail")
     if !rt.is_visible {
         return
@@ -493,21 +515,27 @@ priv fn apply_one_worker_event(
     mut model: Model,
     mut sh: ui.Window,
     ch: LoopChannels,
+    hypr_client: Option<vein_platform.HyprlandClient>,
     now_ms: u64,
     mut rt: LoopRuntime,
     mut settings_reloaded: bool,
-) -> bool needs { ui.WindowHost, vein_platform.WindowsNative } {
+) -> bool needs { std.sys.Clock, ui.WindowHost, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let cmd_tx = ch.cmd_tx
+    let trade_tx = ch.trade_tx
     let bg_tx = ch.bg_tx
     let ai_tx = ch.ai_tx
     let mcp_tx = ch.mcp_tx
     match move ev {
         .ItemChecked { check, seq } | .CopiedItemReady { check, seq } => {
             rt.copy_in_flight = false
-            apply_checked_item_event(mut model, move check, seq, cmd_tx, bg_tx, ai_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut rt.is_visible, mut rt.remap_monitor_requested)
+            rt.copy_in_flight_since_ms = 0
+            let item_rt = CheckedItemRuntime { is_visible: rt.is_visible, remap_monitor_requested: rt.remap_monitor_requested }
+            apply_checked_item_event(mut model, move check, seq, trade_tx, bg_tx, ai_tx, now_ms, mut rt.pending_deadline_ms, mut rt.mini_toast_deadline_ms, mut item_rt)
+            rt.is_visible = item_rt.is_visible
+            rt.remap_monitor_requested = item_rt.remap_monitor_requested
         }
         .CopyFailed { detail } => apply_copy_failed_event(detail, mut model, mut rt)
-        .SearchCompleted { seq, outcome, search_ms } => apply_search_completed_event(mut model, seq, move outcome, search_ms, bg_tx)
+        .SearchCompleted { seq, outcome, search_ms, rate_limit } => apply_search_completed_event(mut model, seq, move outcome, search_ms, rate_limit, bg_tx)
         .TravelUpdated { status, toast } => {
             if model.phase is .Active { check } {
                 let next = check.clone()
@@ -558,16 +586,16 @@ priv fn apply_one_worker_event(
             }
         }
         .CredentialsUpdated { has_poesessid, from_chrome_sync, poesessid, cf, ua, vein_token, typesafe_key, mcp_token, status, toast } => {
-            apply_credentials_updated_event(mut model, CredsUpdatePayload { has_poesessid, from_chrome_sync, poesessid, cf, ua, vein_token, typesafe_key, mcp_token, status, toast }, cmd_tx, ai_tx, mcp_tx)
+            apply_credentials_updated_event(mut model, CredsUpdatePayload { has_poesessid, from_chrome_sync, poesessid, cf, ua, vein_token, typesafe_key, mcp_token, status, toast }, trade_tx, ai_tx, mcp_tx)
         }
-        other => return apply_worker_event_misc(move other, mut model, mut sh, cmd_tx, bg_tx, mut rt, mut settings_reloaded)
+        other => return apply_worker_event_misc(move other, mut model, mut sh, cmd_tx, bg_tx, hypr_client, mut rt, mut settings_reloaded)
     }
     false
 }
 
 priv fn dispatch_due_pending_search(
     mut model: Model,
-    cmd_tx: std.sync.Sink<WorkerCmd>,
+    trade_tx: std.sync.Sink<TradeWorkerCmd>,
     now_ms: u64,
     mut pending_deadline_ms: Option<u64>,
 ) -> bool {
@@ -583,7 +611,7 @@ priv fn dispatch_due_pending_search(
     let league = next.league.clone()
     let currency = next.primary_currency.clone()
     model.phase = .Active { check: next }
-    let _ = cmd_tx.try_send(.PriceSearch {
+    let _ = trade_tx.try_send(.PriceSearch {
         request: req
         league
         max_fetch: model.settings.max_fetch_listings
@@ -597,9 +625,10 @@ priv fn apply_worker_events(
     mut model: Model,
     ch: LoopChannels,
     mut sh: ui.Window,
+    hypr_client: Option<vein_platform.HyprlandClient>,
     mut rt: LoopRuntime,
     mut settings_reloaded: bool,
-) -> (bool, bool) needs { ui.WindowHost, std.sys.Clock, vein_platform.WindowsNative } {
+) -> (bool, bool) needs { ui.WindowHost, std.sys.Clock, vein_platform.LinuxNative, vein_platform.WindowsNative } {
     let changed = false
     let should_quit = false
     let now_ms = std.sys.Clock.now() / 1_000_000
@@ -608,13 +637,13 @@ priv fn apply_worker_events(
             .Err(_) => break
             .Ok(ev) => {
                 changed = true
-                if apply_one_worker_event(move ev, mut model, mut sh, ch, now_ms, mut rt, mut settings_reloaded) {
+                if apply_one_worker_event(move ev, mut model, mut sh, ch, hypr_client, now_ms, mut rt, mut settings_reloaded) {
                     should_quit = true
                 }
             }
         }
     }
-    if dispatch_due_pending_search(mut model, ch.cmd_tx, now_ms, mut rt.pending_deadline_ms) {
+    if dispatch_due_pending_search(mut model, ch.trade_tx, now_ms, mut rt.pending_deadline_ms) {
         changed = true
     }
     (changed, should_quit)
@@ -666,4 +695,14 @@ test "apply_copy_failed_event stays hidden when overlay is not visible and never
     assert rt_vis.is_visible
     assert m_vis.phase is .Active { .. }
     assert m_vis.toast == "No item under cursor"
+}
+
+test "copy_in_flight_is_active auto-clears stale flights after watchdog window" {
+    assert !copy_in_flight_is_active(false, 1000u64, 1500u64)
+    assert copy_in_flight_is_active(true, 0u64, 5000u64)
+    assert copy_in_flight_is_active(true, 1000u64, 1000u64)
+    assert copy_in_flight_is_active(true, 1000u64, 1000u64 + COPY_IN_FLIGHT_STALE_MS - 1u64)
+    assert !copy_in_flight_is_active(true, 1000u64, 1000u64 + COPY_IN_FLIGHT_STALE_MS)
+    assert !copy_in_flight_is_active(true, 1000u64, 9000u64)
+    assert copy_in_flight_is_active(true, 5000u64, 4000u64)
 }

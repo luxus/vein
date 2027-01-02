@@ -33,10 +33,14 @@ __pycache__/
 
 # Blood compiler local store and build outputs
 .blood/
+.blood-web/
 blood/target/
 
 # Release build artifacts
 dist/
+intro_film/build/
+/result
+/result-*
 
 # Local secrets
 .env

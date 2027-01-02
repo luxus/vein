@@ -149,6 +149,12 @@ priv fn primary_btn_style(
     })
 }
 
+@derive(Copy)
+priv struct NeutralBtnFlags {
+    clip_children: bool
+    include_color: bool
+}
+
 priv fn neutral_btn_style(
     mut v: ui.View<Msg>,
     id: ui.Id,
@@ -156,10 +162,9 @@ priv fn neutral_btn_style(
     font: ui.Font,
     radius: f32,
     pad: ui.Insets,
-    clip_children: bool,
     shadow_blur: f32,
     shadow_alpha: f32,
-    include_color: bool,
+    nf: NeutralBtnFlags,
 ) -> ui.StyleId {
     v.style(ui.Style {
         font: font
@@ -169,9 +174,9 @@ priv fn neutral_btn_style(
         border: .Some(p.key_edge)
         hover_border: .Some(p.crimson_edge())
         border_w: 1.0
-        color: if include_color { .Some(p.text_base) } else { .None }
+        color: if nf.include_color { .Some(p.text_base) } else { .None }
         radius: radius
-        clip_children: clip_children
+        clip_children: nf.clip_children
         pad: pad
         shadow_blur: shadow_blur
         shadow_dy: 1.0
@@ -206,6 +211,7 @@ priv fn armed_footer_btn(
         focus_for: id
     })
     v.button_box(key, lbl, .Hug, .Fixed { pt: 21.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Primary arterial crimson CTA button (`Search`, `Save`, `Add command`). Raised with crimson rim glint.
@@ -213,6 +219,7 @@ pub fn btn_primary(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move m
     let id = v.scope_id().child(key)
     let st = primary_btn_style(mut v, id, p, font_ui(12.0, ui.FACE_SEMIBOLD, .Center), ui.Insets.xy(12.0, 5.0), true)
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Tactile raised button showing a miniature inline shortcut keycap badge (`Search [S]`, `Open in Browser [B]`).
@@ -229,7 +236,7 @@ pub fn btn_with_kbd(
     let btn_st = if primary {
         primary_btn_style(mut v, id, p, font_desc(), ui.Insets.xy(10.0, 0.0), false)
     } else {
-        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.xy(10.0, 0.0), false, 1.5, if p.dark { 0.45 } else { 0.10 }, false)
+        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.xy(10.0, 0.0), 1.5, if p.dark { 0.45 } else { 0.10 }, NeutralBtnFlags { clip_children: false, include_color: false })
     }
     let ink = if primary { p.text_inverse } else { p.text_base }
     let cap_bg = if primary {
@@ -252,6 +259,7 @@ pub fn btn_with_kbd(
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, style: btn_st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         v.text("lbl", label, text_style(mut v, font_ui(12.0, if primary { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center), ink))
         v.row("cap", ui.Box { w: .Hug, min_w: 17.0, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: cap_st }) { mut v =>
             v.text("k", kbd, text_style(mut v, font_ui(10.0, ui.FACE_SEMIBOLD, .Center), cap_ink))
@@ -304,7 +312,7 @@ pub fn btn_with_kbd_shimmer(
             focus_for: id
         })
     } else {
-        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.zero(), true, 1.5, if p.dark { 0.45 } else { 0.10 }, false)
+        neutral_btn_style(mut v, id, p, font_desc(), R_KEY, ui.Insets.zero(), 1.5, if p.dark { 0.45 } else { 0.10 }, NeutralBtnFlags { clip_children: true, include_color: false })
     }
     let ink = if primary { wp.primary_ink } else { p.text_base }
     let cap_bg = if primary {
@@ -337,6 +345,7 @@ pub fn btn_with_kbd_shimmer(
 
     v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 } }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         v.stack("${key}_box", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, style: btn_st }) { mut v =>
             v.row("${key}_in", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                 v.text("lbl", label, text_style(mut v, font_ui(12.0, if primary { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center), ink))
@@ -445,15 +454,17 @@ pub fn scroll_box(
 /// Tactile raised neutral `Key` button (`Browser`, `Load Leagues`, `Paste cURL`).
 pub fn btn_neutral(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
     let id = v.scope_id().child(key)
-    let st = neutral_btn_style(mut v, id, p, font_ui(12.0, ui.FACE_MEDIUM, .Center), R_KEY, ui.Insets.xy(11.0, 5.0), false, 1.5, if p.dark { 0.45 } else { 0.10 }, true)
+    let st = neutral_btn_style(mut v, id, p, font_ui(12.0, ui.FACE_MEDIUM, .Center), R_KEY, ui.Insets.xy(11.0, 5.0), 1.5, if p.dark { 0.45 } else { 0.10 }, NeutralBtnFlags { clip_children: false, include_color: true })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Compact raised `Key` button for inline table/listing rows (`Hideout`, `Trade`, `Copy`).
 pub fn btn_small(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
     let id = v.scope_id().child(key)
-    let st = neutral_btn_style(mut v, id, p, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), R_CELL, ui.Insets.xy(9.0, 3.0), false, 1.2, if p.dark { 0.40 } else { 0.09 }, true)
+    let st = neutral_btn_style(mut v, id, p, font_ui(11.0, ui.FACE_SEMIBOLD, .Center), R_CELL, ui.Insets.xy(9.0, 3.0), 1.2, if p.dark { 0.40 } else { 0.09 }, NeutralBtnFlags { clip_children: false, include_color: true })
     v.button_box(key, label, .Hug, .Fixed { pt: 23.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Quiet ghost action link (`Wiki`, `db`, `CoE`, `Settings`, `×`).
@@ -472,6 +483,7 @@ pub fn btn_ghost(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 23.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Subtle tinted danger `Key` button (`Remove`, `Close completely`).
@@ -495,6 +507,7 @@ pub fn btn_danger(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move ms
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 25.0 }, st, move msg)
+    v.cursor(.Pointer)
 }
 
 /// Compact `28x28` icon-only danger button (calm muted rest state, red tint on hover).
@@ -514,6 +527,7 @@ pub fn icon_btn_danger(mut v: ui.View<Msg>, key: str, icon: IconKind, p: Palette
     })
     v.row(key, ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         draw_icon(mut v, "ic", icon, 14.0, if hovered { tc.ink } else { p.text_muted })
     }
 }
@@ -547,6 +561,7 @@ pub fn mod_style_toggle(
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         let sq_st = v.style(ui.Style {
             bg: .Some(if active { p.bg_accent } else { p.well_tray })
             border: .Some(if active { p.bg_accent } else { p.well_edge })

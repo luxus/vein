@@ -91,7 +91,7 @@ Validated strictly by `vein-tool validate-knowledge` (and automatically during `
   - `item_aliases`: keys MUST exist verbatim in `items.ndjson`. Values are non-empty arrays of lowercase YouTube STT mishearings.
   - `term_aliases`: non-item crafting jargon mishearings (e.g. `"fis percentage"` → `"Physical Damage %"`).
 - **`recipes`**: unique `id`, `title`, `patch`, `item_class`, `archetypes[]`, `base_types[]`, `excluded_base_types[]`, `required_socketables[]`, `start_state` (`rarity`, `min_ilvl`, `recommended_ilvl`, `min_sockets`, `fractured_mod_ids[]`, `required_mod_ids[]`, `notes`), `target_mods[]` (`stat_id`, `priority` ∈ `mandatory` | `core` | `luxury`, `min_tier`, `notes`), `steps[]` (`order`, `action`, `currencies[]`, `omens[]`, `catalysts[]`, `target_mod_ids[]`, `expected_attempts`, `fallback`, `timestamp`), `cost_profile` (`variance`, `budget_tier`, `key_cost_drivers[]`), `pivot_builds[]` (`archetype`, `mod_ids[]`, `note`), `sources[]`.
-- **`popular_mods`**: unique `(item_class, stat_id)` pair, `role` ∈ `mandatory` | `chase` | `core` | `synergy`, `archetypes[]`, `confirmations` (== distinct `source_id` count, `>= 1`), `note`, `sources[]`.
+- **`popular_mods`**: unique `(item_class, stat_id)` pair, `role` ∈ `mandatory` | `chase` | `core` | `synergy`, `archetypes[]`, optional `pool_source` ∈ `natural` (default) | `essence` | `socketable` | `local_trade2` (checked against `mod_pools.json` when omitted or `natural`), `confirmations` (== distinct `source_id` count, `>= 1`), `note`, `sources[]`.
 - **`special_bases`**: `base_type` (in `items.ndjson`), `kind` ∈ `chancing_target` | `craft_base` | `exceptional_base` | `avoid_base`, optional `target_unique` (in `items.ndjson`), optional `currency` (in `items.ndjson`), `min_ilvl`, `reason`, `sources[]`.
 - **`anti_patterns`**: unique `id`, `rule_type` ∈ `cost_trap` | `do_not_roll_over` | `legality` | `threshold_tip`, `item_class`, `base_types[]`, `currencies[]`, `summary`, `sources[]`.
 - **`mechanics`**: unique `id`, `title`, `patch`, `currencies[]`, `summary`, `sources[]`.
@@ -126,16 +126,20 @@ Use the workspace skill `.agents/skills/poe2-knowledge-ingest/SKILL.md`:
 # 1. Preprocess & chunk a long transcript (stdlib Python 3)
 python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py prepare /home/player/Downloads/video.md
 
-# 2. Look up canonical item names and trade2 stat IDs
+# 2. Look up canonical item names, craft tool hashes, mod pool entries, and trade2 stat IDs
 python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py lookup "Omen of Dextral"
+python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py lookup "Spell Damage" --item-class Wand
 
 # 3. Refresh Layer 1 RePoE mod pools, craft tools, and NeverSink bases
 nix develop path:. -c just sync-craft-data
 
-# 4. Validate grounded knowledge JSON (incl. verified_tool_hashes tooltip-drift check)
+# 4. Run skill audit (pool membership, tool hashes, anti_pattern gating)
+python3 .agents/skills/poe2-knowledge-ingest/scripts/prepare_transcript.py audit --strict
+
+# 5. Validate grounded knowledge JSON (incl. verified_tool_hashes tooltip-drift & mod_pools cross-checks)
 nix develop path:. -c just validate-knowledge
 
-# 5. Sanity-check crafting recipes against local craft simulator
+# 6. Sanity-check crafting recipes against local craft simulator
 nix develop path:. -c ./blood/target/vein-tool sim --help
 ```
 

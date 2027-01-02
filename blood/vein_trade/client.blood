@@ -1,6 +1,6 @@
 namespace vein_trade
 
-pub const DEFAULT_TRADE_BASE_URL: str = "https://www.pathofexile.com"
+priv const DEFAULT_TRADE_BASE_URL: str = "https://www.pathofexile.com"
 priv const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024
 priv const DATA_MAX_BODY_BYTES: u64 = 16 * 1024 * 1024
 priv const FETCH_CHUNK_SIZE: u64 = 10
@@ -48,6 +48,8 @@ pub struct TradeClient {
     priv limiter: vein_core.RateLimiter
     priv policy_aliases: Map<str, str>
     priv auto_retry_429: bool
+    priv max_wait_secs: u64
+    priv rate_cushion_ms: u64
     priv last_response_authenticated: bool
 }
 
@@ -55,9 +57,36 @@ pub fn TradeClient.new(move creds: TradeCredentials) -> Result<TradeClient, Trad
     TradeClient.build(DEFAULT_TRADE_BASE_URL, false, move creds)
 }
 
+/// Enables or disables single automatic sleep-and-retry on HTTP 429 responses.
+pub fn TradeClient.set_auto_retry_429(mut client: TradeClient, enabled: bool) {
+    client.auto_retry_429 = enabled
+}
+
+/// Configures proactive rate-limit wait ceiling and safety cushion for batch/headless clients.
+pub fn TradeClient.set_batch_rate_limit(mut client: TradeClient, max_wait_secs: u64, cushion_ms: u64) {
+    client.max_wait_secs = if max_wait_secs == 0u64 {
+        MAX_RETRY_AFTER_SECS
+    } else if max_wait_secs > 3600u64 {
+        3600u64
+    } else {
+        max_wait_secs
+    }
+    client.rate_cushion_ms = if cushion_ms > 10_000u64 { 10_000u64 } else { cushion_ms }
+}
+
 /// Returns the resolved server rate-limit policy key currently mapped for an endpoint alias.
 pub fn TradeClient.resolved_policy_for(client: TradeClient, endpoint: str) -> str {
     client.policy_aliases.lookup(endpoint) ?? endpoint.clone()
+}
+
+/// Returns the tightest rate-limit bucket snapshot for `endpoint` (or any known policy if empty).
+pub fn TradeClient.rate_limit_snapshot(
+    client: TradeClient,
+    endpoint: str,
+    now_ms: u64,
+) -> Option<vein_core.RateLimitSnapshot> {
+    let policy = client.resolved_policy_for(endpoint)
+    client.limiter.policy_snapshot(policy, now_ms)
 }
 
 
@@ -83,6 +112,8 @@ priv fn TradeClient.build(
         limiter: vein_core.RateLimiter.new()
         policy_aliases: Map.new<str, str>()
         auto_retry_429: false
+        max_wait_secs: MAX_RETRY_AFTER_SECS
+        rate_cushion_ms: 0u64
         last_response_authenticated: false
     })
 }
@@ -125,7 +156,7 @@ pub fn TradeClient.fetch_listings(
     if ids.is_empty() {
         return .Ok(entries)
     }
-    let browser_url = trade2_browser_url(league, .Some(query_id.clone()))
+    let browser_url = trade2_browser_url_with_query(league, .Some(query_id.clone()))
     let encoded_query = encode_path_segment(query_id)
     let start: u64 = 0
     while start < ids.len() {
@@ -175,7 +206,7 @@ priv fn search_and_fetch_currency(
     let raw_entries = client.fetch_listings(league, search_resp.id, ids.view_of())?
     let listings = group_listings(raw_entries)
     let distribution = summarize_listings_preferred(listings.view_of(), preferred_currency)
-    let browser_url = trade2_browser_url(league, .Some(search_resp.id.clone()))
+    let browser_url = trade2_browser_url_with_query(league, .Some(search_resp.id.clone()))
     let authenticated = client.last_response_authenticated
     for i in 0..listings.len() {
         if listings[i].hideout_token.is_some() {
@@ -280,8 +311,9 @@ priv fn wait_for_rate_limit(
     let now_ms = std.sys.Clock.now() / 1_000_000
     let wait = client.limiter.wait_duration_ms(policy_key, now_ms)
     if wait > 0 {
-        let max_wait_ms = MAX_RETRY_AFTER_SECS * 1000
-        let sleep_ms = if wait > max_wait_ms { max_wait_ms } else { wait }
+        let max_wait_ms = client.max_wait_secs.saturating_mul(1000u64)
+        let padded = wait.saturating_add(client.rate_cushion_ms)
+        let sleep_ms = if padded > max_wait_ms { max_wait_ms } else { padded }
         std.sys.Clock.sleep(wait_ms_to_duration(sleep_ms))
     }
     let record_at = std.sys.Clock.now() / 1_000_000

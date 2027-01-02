@@ -5,5 +5,5 @@ Package {
     deps: [Dep { name: "web", caps: [] }]
     caps: []
     test_caps: []
-    ffi: Ffi { symbols: ["bw_*"] }
+    ffi: Ffi { symbols: ["bw_call"] }
 }
