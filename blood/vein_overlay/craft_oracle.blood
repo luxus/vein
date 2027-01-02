@@ -225,7 +225,7 @@ priv fn gather_oracle_candidates(
     for i in 1u64..lim {
         let vid = i.to_u32()
         let sid = local.stat_ids[i]
-        if sid.starts_with("implicit.") || has_vid(existing_ids, vid) {
+        if sid.starts_with("implicit.") || sid.starts_with("base.") || sid.starts_with("enchant.") || sid.starts_with("rune.") || has_vid(existing_ids, vid) {
             continue
         }
         out.push(OracleCandidate {

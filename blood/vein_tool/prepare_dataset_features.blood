@@ -31,11 +31,14 @@ priv struct ExtractedMod {
     pub f_frac: u8
     pub f_des: u8
     pub f_craft: u8
+    pub f_ench: u8 = 0u8
+    pub f_rune: u8 = 0u8
 }
 
 priv struct ParsedItemProps {
     pub scalars: Map<str, f64>
     pub quality: f64
+    pub radius: f64
     pub phys_avg: f64
     pub ele_chaos_avg: f64
     pub first_name: str
@@ -60,7 +63,14 @@ priv fn prep_mod_cap_for_kind(kind: str) -> u64 {
     match kind {
         "waystone" => 10u64
         "tablet" => 6u64
-        _ => 12u64
+        _ => 14u64
+    }
+}
+
+priv fn prep_mod_val_dim_for_kind(kind: str) -> u64 {
+    match kind {
+        "waystone" | "tablet" => 6u64
+        _ => 8u64
     }
 }
 
@@ -171,6 +181,22 @@ priv fn parse_prop_range_avg(prop: view std.json.Value) -> f64 {
     parse_range_avg_in_text(s) ?? parse_first_signed_f64(s) ?? 0.0
 }
 
+priv fn parse_prop_all_ranges_avg(prop: view std.json.Value) -> f64 {
+    let .Some(std.json.Value.List { items: vals }) = prop.get_view("values") else { return 0.0 }
+    let sum: f64 = 0.0
+    for vi in 0u64..vals.len() {
+        let std.json.Value.List { items: inner } = vals.get(vi) else { continue }
+        if inner.len() == 0u64 { continue }
+        let s = match inner.get(0u64) {
+            std.json.Value.Str { value } => value.clone()
+            std.json.Value.Number { value } => value.text.clone()
+            _ => continue
+        }
+        sum = sum + (parse_range_avg_in_text(s) ?? parse_first_signed_f64(s) ?? 0.0)
+    }
+    sum
+}
+
 priv fn parse_waystone_tier(base_type: str) -> f64 {
     let idx = (try base_type.find("Tier")).ok() ?? return 0.0
     let rest: view str = base_type[(idx + 4u64)..base_type.len()]
@@ -265,6 +291,12 @@ priv fn replace_numbers_and_pct_hash(raw: str) -> str {
 
 /// Builds a concise `#`-templated mod label capped at 34 characters.
 pub fn prep_short_mod_label(desc: str) -> str {
+    if desc.starts_with("Base: ") {
+        if desc.len() > 34u64 {
+            return "${vein_core.str_slice_owned(desc, 0u64, 31u64).trim()}..."
+        }
+        return desc.clone()
+    }
     let s = clean_repoe_desc(desc)
     if (try std.text.ascii_lower_str(s).find("uses remaining")).ok() is .Some(pos) {
         let v: view str = s[0..pos]
@@ -302,6 +334,52 @@ pub fn prep_short_mod_label(desc: str) -> str {
     }
 }
 
+priv fn canonicalize_prep_mod_sid(raw_sid: str, keep_domain: bool) -> str {
+    if keep_domain {
+        return raw_sid.clone()
+    }
+    let suffix = vein_core.stat_id_suffix_view(prep_strip_stat_prefix(raw_sid))
+    if suffix.is_empty() {
+        raw_sid.clone()
+    } else {
+        "stat.explicit.$suffix"
+    }
+}
+
+priv fn entry_flag_bool(entry: view std.json.Value, key: str) -> bool {
+    match entry.get_view("flags") {
+        .Some(fl) => obj_bool(fl, key)
+        .None => false
+    }
+}
+
+priv fn resolve_mod_origin_flags(
+    entry: view std.json.Value,
+    raw_sid: str,
+    base_imp: u8,
+    base_frac: u8,
+    base_des: u8,
+    base_craft: u8,
+    base_ench: u8,
+    base_rune: u8,
+) -> (u8, u8, u8, u8, u8, u8) {
+    let domain = obj_str(entry, "domain") ?? ""
+    let is_imp = base_imp == 1u8 || domain == "implicit" || raw_sid.starts_with("stat.implicit.")
+    let is_ench = base_ench == 1u8 || domain == "enchant" || entry_flag_bool(entry, "enchant") || raw_sid.starts_with("stat.enchant.")
+    let is_rune = base_rune == 1u8 || domain == "rune" || entry_flag_bool(entry, "rune") || raw_sid.starts_with("stat.rune.")
+    let is_frac = base_frac == 1u8 || domain == "fractured" || entry_flag_bool(entry, "fractured") || raw_sid.starts_with("stat.fractured.")
+    let is_des = base_des == 1u8 || domain == "desecrated" || entry_flag_bool(entry, "desecrated") || raw_sid.starts_with("stat.desecrated.")
+    let is_craft = base_craft == 1u8 || domain == "crafted" || entry_flag_bool(entry, "crafted") || raw_sid.starts_with("stat.crafted.")
+    (
+        if is_imp { 1u8 } else { 0u8 },
+        if is_frac { 1u8 } else { 0u8 },
+        if is_des { 1u8 } else { 0u8 },
+        if is_craft { 1u8 } else { 0u8 },
+        if is_ench { 1u8 } else { 0u8 },
+        if is_rune { 1u8 } else { 0u8 },
+    )
+}
+
 priv fn push_mods_from_field(
     item: view std.json.Value,
     field: str,
@@ -311,14 +389,31 @@ priv fn push_mods_from_field(
     f_craft: u8,
     mut out: Vec<ExtractedMod>,
 ) {
+    let base_ench: u8 = if field == "enchantMods" { 1u8 } else { 0u8 }
+    let base_rune: u8 = if field == "runeMods" { 1u8 } else { 0u8 }
     let .Some(std.json.Value.List { items }) = item.get_view(field) else { return }
     for i in 0u64..items.len() {
         let entry = items.get(i)
-        let sid = (obj_str(entry, "hash") ?? "").trim().clone()
-        if sid.is_empty() { continue }
+        let raw_sid = (obj_str(entry, "hash") ?? "").trim().clone()
+        if raw_sid.is_empty() { continue }
+        let (mi_imp, mi_frac, mi_des, mi_craft, mi_ench, mi_rune) = resolve_mod_origin_flags(
+            entry, raw_sid, f_imp, f_frac, f_des, f_craft, base_ench, base_rune,
+        )
+        let sid = canonicalize_prep_mod_sid(raw_sid, mi_imp == 1u8 || mi_ench == 1u8 || mi_rune == 1u8)
         let desc = clean_repoe_desc(obj_str(entry, "description") ?? "")
         let (raw_val, roll_pct) = prep_extract_mod_vals(entry)
-        out.push(ExtractedMod { sid, desc, raw_val, roll_pct, f_imp, f_frac, f_des, f_craft })
+        out.push(ExtractedMod {
+            sid
+            desc
+            raw_val
+            roll_pct
+            f_imp: mi_imp
+            f_frac: mi_frac
+            f_des: mi_des
+            f_craft: mi_craft
+            f_ench: mi_ench
+            f_rune: mi_rune
+        })
     }
 }
 
@@ -366,7 +461,26 @@ priv fn prep_extract_item_mods(item: view std.json.Value, kind: str) -> Vec<Extr
         }
         return out
     }
+    if kind != "jewel" {
+        let base = (obj_str(item, "baseType") ?? "").trim().clone()
+        if !base.is_empty() {
+            out.push(ExtractedMod {
+                sid: "base.${std.text.ascii_lower_str(base)}"
+                desc: "Base: $base"
+                raw_val: 1.0
+                roll_pct: 1.0
+                f_imp: 0u8
+                f_frac: 0u8
+                f_des: 0u8
+                f_craft: 0u8
+                f_ench: 0u8
+                f_rune: 0u8
+            })
+        }
+    }
     push_mods_from_field(item, "implicitMods", 1u8, 0u8, 0u8, 0u8, mut out)
+    push_mods_from_field(item, "enchantMods", 0u8, 0u8, 0u8, 0u8, mut out)
+    push_mods_from_field(item, "runeMods", 0u8, 0u8, 0u8, 0u8, mut out)
     push_mods_from_field(item, "fracturedMods", 0u8, 1u8, 0u8, 0u8, mut out)
     push_mods_from_field(item, "desecratedMods", 0u8, 0u8, 1u8, 0u8, mut out)
     push_mods_from_field(item, "craftedMods", 0u8, 0u8, 0u8, 1u8, mut out)
@@ -374,10 +488,19 @@ priv fn prep_extract_item_mods(item: view std.json.Value, kind: str) -> Vec<Extr
     out
 }
 
+priv fn parse_prep_radius_code(prop: view std.json.Value) -> f64 {
+    let s = std.text.ascii_lower_str((prop_first_value_str(prop) ?? "").trim())
+    if s.contains("large") { 3.0 }
+    else if s.contains("medium") { 2.0 }
+    else if s.contains("small") { 1.0 }
+    else { 0.0 }
+}
+
 priv fn prep_parse_item_props(item: view std.json.Value) -> ParsedItemProps {
     let parsed = ParsedItemProps {
         scalars: Map.new()
         quality: 0.0
+        radius: 0.0
         phys_avg: 0.0
         ele_chaos_avg: 0.0
         first_name: ""
@@ -391,10 +514,12 @@ priv fn prep_parse_item_props(item: view std.json.Value) -> ParsedItemProps {
         if low.contains("quality") {
             let q = parse_prop_scalar(p)
             if q > parsed.quality { parsed.quality = q }
+        } else if low == "radius" {
+            parsed.radius = parse_prep_radius_code(p)
         } else if low == "physical damage" {
             parsed.phys_avg = parsed.phys_avg + parse_prop_range_avg(p)
         } else if low == "fire damage" || low == "cold damage" || low == "lightning damage" || low == "elemental damage" || low == "chaos damage" {
-            parsed.ele_chaos_avg = parsed.ele_chaos_avg + parse_prop_range_avg(p)
+            parsed.ele_chaos_avg = parsed.ele_chaos_avg + parse_prop_all_ranges_avg(p)
         } else {
             parsed.scalars.insert(pname, parse_prop_scalar(p))
         }
@@ -434,6 +559,7 @@ priv fn push_phase2_common_prefix(item: view std.json.Value, mut num: Vec<f64>) 
         .Some(std.json.Value.Bool { value }) => if value { 1.0 } else { 0.0 }
         _ => 1.0
     }
+    let sanctified = if obj_bool(item, "sanctified") { 1.0 } else { 0.0 }
     num.push(ilvl)
     num.push(rarity)
     num.push(corrupted)
@@ -442,6 +568,7 @@ priv fn push_phase2_common_prefix(item: view std.json.Value, mut num: Vec<f64>) 
     num.push(identified)
     num.push((n_frac + n_des + n_craft + n_exp).to_f64())
     num.push(n_imp.to_f64())
+    num.push(sanctified)
 }
 
 priv fn stratum_group_prefix(stratum: str, fallback: str) -> str {
@@ -552,6 +679,7 @@ priv fn prep_extract_numeric_features(
     let low = std.text.ascii_lower_str("${props.first_name} $stratum")
     if kind == "jewel" {
         num.push(prep_jewel_base_code(base))
+        num.push(props.radius)
         return (move num, "jewel")
     }
     if kind == "jewellery" {
@@ -583,6 +711,7 @@ priv fn prep_extract_numeric_features(
     num.push(pdps + edps)
     num.push(aps)
     num.push(crit)
+    num.push(props.scalars.lookup("Spirit") ?? 0.0)
     push_weapon_group_onehot_str(low, mut num)
     (move num, stratum_group_prefix(stratum, "weapon"))
 }

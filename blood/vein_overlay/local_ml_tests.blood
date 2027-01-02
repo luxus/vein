@@ -232,14 +232,17 @@ test "phase2 local_ml feature vectors match exact dimensions and values across a
         rarity: .Some(.Rare)
         base_type: .Some("Time-Lost Sapphire")
         item_level: .Some(79u32)
+        jewel_radius: .Some(3u8)
     }
     let .Some((_, j_num, _, _, j_exp_idx)) = extract_local_ml_features(j_item, bundle) else {
         assert false
         return
     }
-    assert j_num.len() == 9u64
+    assert j_num.len() == 11u64
     assert j_exp_idx == 6u64
-    assert j_num[8u64] == 7.0f32
+    assert j_num[8u64] == 0.0f32
+    assert j_num[9u64] == 7.0f32
+    assert j_num[10u64] == 3.0f32
 
     let r_item = vein_core.ParsedItem {
         item_class: "Rings"
@@ -253,10 +256,10 @@ test "phase2 local_ml feature vectors match exact dimensions and values across a
         assert false
         return
     }
-    assert r_num.len() == 12u64
+    assert r_num.len() == 13u64
     assert r_exp_idx == 6u64
-    assert r_num[8u64] == 20.0f32
-    assert r_num[10u64] == 1.0f32
+    assert r_num[9u64] == 20.0f32
+    assert r_num[11u64] == 1.0f32
 
     let a_item = vein_core.ParsedItem {
         item_class: "Body Armours"
@@ -272,14 +275,14 @@ test "phase2 local_ml feature vectors match exact dimensions and values across a
         assert false
         return
     }
-    assert a_num.len() == 21u64
+    assert a_num.len() == 22u64
     assert a_exp_idx == 6u64
-    assert a_num[8u64] == 20.0f32
-    assert a_num[9u64] == 2.0f32
-    assert a_num[10u64] == 100.0f32
-    assert a_num[11u64] == 800.0f32
-    assert a_num[12u64] == 50.0f32
-    assert a_num[15u64] == 1.0f32
+    assert a_num[9u64] == 20.0f32
+    assert a_num[10u64] == 2.0f32
+    assert a_num[11u64] == 100.0f32
+    assert a_num[12u64] == 800.0f32
+    assert a_num[13u64] == 50.0f32
+    assert a_num[16u64] == 1.0f32
 
     let w_item = vein_core.ParsedItem {
         item_class: "Bows"
@@ -289,9 +292,11 @@ test "phase2 local_ml feature vectors match exact dimensions and values across a
         item_level: .Some(81u32)
         quality: .Some(20u32)
         augment_sockets: .Some(1u32)
+        flags: vein_core.ItemFlags { sanctified: true }
+        armour: vein_core.ArmourStats { spirit: .Some(100u32) }
         weapon: vein_core.WeaponStats {
             physical_damage: .Some((100.0, 200.0))
-            elemental_damage: [(10.0, 30.0)]
+            elemental_damage: [(10.0, 30.0), (20.0, 40.0)]
             crit_chance: .Some(6.5)
             attacks_per_second: .Some(1.2)
         }
@@ -300,10 +305,25 @@ test "phase2 local_ml feature vectors match exact dimensions and values across a
         assert false
         return
     }
-    assert w_num.len() == 22u64
+    assert w_num.len() == 24u64
     assert w_exp_idx == 6u64
-    assert std.f32.abs(w_num[10u64] - 180.0f32) < 1.0e-3f32
-    assert std.f32.abs(w_num[11u64] - 24.0f32) < 1.0e-3f32
-    assert std.f32.abs(w_num[12u64] - 204.0f32) < 1.0e-3f32
-    assert w_num[15u64] == 1.0f32
+    assert w_num[8u64] == 1.0f32
+    assert std.f32.abs(w_num[11u64] - 180.0f32) < 1.0e-3f32
+    assert std.f32.abs(w_num[12u64] - 60.0f32) < 1.0e-3f32
+    assert std.f32.abs(w_num[13u64] - 240.0f32) < 1.0e-3f32
+    assert w_num[16u64] == 100.0f32
+    assert w_num[17u64] == 1.0f32
+}
+
+test "vein_core parses Radius: Large on a Time-Lost Jewel" {
+    let raw = "Item Class: Jewels\nRarity: Rare\nTest Gem\nTime-Lost Sapphire\n--------\nRadius: Large\n--------\nItem Level: 79\n"
+    let .Some(db) = vein_core.load_stat_database("{\"result\":[]}", "") else {
+        assert false
+        return
+    }
+    let .Ok(parsed) = vein_core.parse_item(raw, db) else {
+        assert false
+        return
+    }
+    assert parsed.jewel_radius is .Some(3u8)
 }

@@ -90,8 +90,11 @@ pub fn load_local_ml_model(mrwt_bytes: [u8], vocab_bytes: [u8]) -> Result<LocalM
         if norm.is_empty() { continue }
         let id = i.to_u32()
         stat_to_id.insert(norm.clone(), id)
+        if norm.starts_with("base.") || norm.starts_with("enchant.") || norm.starts_with("rune.") {
+            continue
+        }
         let suffix = vein_core.stat_id_suffix_view(norm)
-        if !suffix.is_empty() && !suffix_to_id.contains(suffix) {
+        if !suffix.is_empty() && (norm.starts_with("explicit.") || !suffix_to_id.contains(suffix)) {
             suffix_to_id.insert(suffix.to_owned(), id)
         }
     }
@@ -190,7 +193,7 @@ priv fn compute_mod_val_pair(local: LocalMlModel, vocab_id: u32, m: vein_core.Pa
 }
 
 priv fn encode_mod_val_scalar(local: LocalMlModel, raw_val: f64) -> f32 {
-    if local.model.shape.mod_val_dim == 6u64 {
+    if local.model.shape.mod_val_dim >= 6u64 {
         let sign: f64 = if raw_val < 0.0 { -1.0 } else { 1.0 }
         let abs_v = if raw_val < 0.0 { -raw_val } else { raw_val }
         (sign * std.f64.ln(1.0 + abs_v) / 5.0).to_f32()
@@ -211,11 +214,35 @@ priv fn push_mod_features(
     mod_ids.push(vocab_id)
     mod_vals.push(encode_mod_val_scalar(local, raw_val))
     mod_vals.push(roll_pct.to_f32())
-    if local.model.shape.mod_val_dim == 6u64 {
+    if local.model.shape.mod_val_dim >= 6u64 {
         mod_vals.push(if origin is .Implicit { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Fractured { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Desecrated { 1.0f32 } else { 0.0f32 })
         mod_vals.push(if origin is .Crafted { 1.0f32 } else { 0.0f32 })
+    }
+    if local.model.shape.mod_val_dim == 8u64 {
+        mod_vals.push(if origin is .Enchant || origin is .Corrupted { 1.0f32 } else { 0.0f32 })
+        mod_vals.push(if origin is .Rune { 1.0f32 } else { 0.0f32 })
+    }
+}
+
+priv fn push_base_type_token(
+    item: vein_core.ParsedItem,
+    local: LocalMlModel,
+    mut mod_ids: Vec<u32>,
+    mut mod_vals: Vec<f32>,
+) {
+    if mod_ids.len() >= local.model.shape.max_mods { return }
+    let base = (item.base_type ?? "").trim()
+    if base.is_empty() { return }
+    let key = "base.${vein_core.ascii_lower_str(base)}"
+    let .Some(id) = local.stat_to_id.lookup(key) else { return }
+    mod_ids.push(id)
+    mod_vals.push(encode_mod_val_scalar(local, 1.0))
+    mod_vals.push(1.0f32)
+    let pad = if local.model.shape.mod_val_dim > 2u64 { local.model.shape.mod_val_dim - 2u64 } else { 0u64 }
+    for _ in 0u64..pad {
+        mod_vals.push(0.0f32)
     }
 }
 
@@ -430,12 +457,40 @@ priv fn push_phase2_mod(
     push_mod_features(local, id, rv, rp, origin, mut mod_ids, mut mod_vals)
 }
 
+priv fn push_phase2_origin_mods(
+    item: vein_core.ParsedItem,
+    local: LocalMlModel,
+    want_kind: u8,
+    mut mod_ids: Vec<u32>,
+    mut mod_vals: Vec<f32>,
+) {
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        let ok = match want_kind {
+            0u8 => m.origin is .Implicit
+            1u8 => m.origin is .Enchant || m.origin is .Corrupted
+            2u8 => m.origin is .Rune
+            _ => is_explicit_ml_origin(m.origin)
+        }
+        if ok {
+            push_phase2_mod(local, m, m.origin, mut mod_ids, mut mod_vals)
+        }
+    }
+}
+
 priv fn extract_phase2_common(
     item: vein_core.ParsedItem,
     local: LocalMlModel,
+    include_base: bool,
 ) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
     let mod_ids: Vec<u32> = []
     let mod_vals: Vec<f32> = []
+    if include_base {
+        push_base_type_token(item, local, mut mod_ids, mut mod_vals)
+    }
+    for kind in 0u8..4u8 {
+        push_phase2_origin_mods(item, local, kind, mut mod_ids, mut mod_vals)
+    }
     let imp_count: u64 = 0u64
     let exp_count: u64 = 0u64
     let has_frac = item.flags.fractured
@@ -444,17 +499,10 @@ priv fn extract_phase2_common(
         let m = item.modifiers[i]
         if m.origin is .Implicit {
             imp_count += 1u64
-            push_phase2_mod(local, m, .Implicit, mut mod_ids, mut mod_vals)
         } else if is_explicit_ml_origin(m.origin) {
             exp_count += 1u64
             if m.origin is .Fractured { has_frac = true }
             if m.origin is .Desecrated { has_des = true }
-        }
-    }
-    for i in 0u64..item.modifiers.len() {
-        let m = item.modifiers[i]
-        if is_explicit_ml_origin(m.origin) {
-            push_phase2_mod(local, m, m.origin, mut mod_ids, mut mod_vals)
         }
     }
     let ilvl = (item.item_level ?? 0u32).to_f32()
@@ -463,7 +511,8 @@ priv fn extract_phase2_common(
     let frac_f = if has_frac { 1.0f32 } else { 0.0f32 }
     let des_f = if has_des { 1.0f32 } else { 0.0f32 }
     let identified = if item.flags.unidentified { 0.0f32 } else { 1.0f32 }
-    let num: Vec<f32> = [ilvl, rcode, corrupt, frac_f, des_f, identified, exp_count.to_f32(), imp_count.to_f32()]
+    let sanctified = if item.flags.sanctified { 1.0f32 } else { 0.0f32 }
+    let num: Vec<f32> = [ilvl, rcode, corrupt, frac_f, des_f, identified, exp_count.to_f32(), imp_count.to_f32(), sanctified]
     (move num, move mod_ids, move mod_vals)
 }
 
@@ -478,13 +527,14 @@ priv fn jewel_base_feature_code(base_type: str) -> f32 {
 }
 
 priv fn extract_jewel_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local, false)
     num.push(jewel_base_feature_code(item.base_type ?? ""))
+    num.push((item.jewel_radius ?? 0u8).to_f32())
     (move num, move mod_ids, move mod_vals)
 }
 
 priv fn extract_jewellery_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local, true)
     num.push((item.quality ?? 0u32).to_f32())
     let cat = item.category ?? .Unknown
     num.push(if cat is .Amulet { 1.0f32 } else { 0.0f32 })
@@ -494,7 +544,7 @@ priv fn extract_jewellery_features(item: vein_core.ParsedItem, local: LocalMlMod
 }
 
 priv fn extract_armour_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local, true)
     let cat = item.category ?? .Unknown
     num.push((item.quality ?? 0u32).to_f32())
     num.push((item.augment_sockets ?? 0u32).to_f32())
@@ -551,7 +601,7 @@ priv fn push_weapon_group_onehot(item: vein_core.ParsedItem, mut num: Vec<f32>) 
 }
 
 priv fn extract_weapon_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local, true)
     let (pdps, edps, total_dps, aps, crit) = weapon_dps_components(item.weapon)
     num.push((item.quality ?? 0u32).to_f32())
     num.push((item.augment_sockets ?? 0u32).to_f32())
@@ -560,6 +610,7 @@ priv fn extract_weapon_features(item: vein_core.ParsedItem, local: LocalMlModel)
     num.push(total_dps)
     num.push(aps)
     num.push(crit)
+    num.push((item.armour.spirit ?? 0u32).to_f32())
     push_weapon_group_onehot(item, mut num)
     (move num, move mod_ids, move mod_vals)
 }

@@ -337,6 +337,19 @@ priv fn parse_waystone_prop(line: str, ls: LocaleStrings, mut item: ParsedItem) 
     false
 }
 
+priv fn parse_jewel_radius_code(val: str) -> Option<u8> {
+    let low = ascii_lower_str(val.trim())
+    if contains_any(low, ["large", "groß", "gross", "grand", "grande", "больш", "大", "큰", "ใหญ่"]) {
+        .Some(3u8)
+    } else if contains_any(low, ["medium", "mittel", "moyen", "medio", "médio", "средн", "中", "중간", "กลาง"]) {
+        .Some(2u8)
+    } else if contains_any(low, ["small", "klein", "petit", "pequeñ", "pequen", "мал", "小", "작은", "เล็ก"]) {
+        .Some(1u8)
+    } else {
+        .None
+    }
+}
+
 priv fn parse_misc_prop_line(line: str, ls: LocaleStrings, is_gem: bool, mut item: ParsedItem) -> bool {
     if strip_label_prefix(line, ls.charm_slots_labels) is .Some(r) {
         item.charm_slots = parse_first_u32(r)
@@ -349,10 +362,14 @@ priv fn parse_misc_prop_line(line: str, ls: LocaleStrings, is_gem: bool, mut ite
         || item.category is .Some(.Relic)
         || item.category is .Some(.Tablet)
         || item.category is .Some(.Charm)
-    if has_limit_cat && (strip_label_prefix(line, ls.limited_to_labels) is .Some(_)
-        || strip_label_prefix(line, ls.radius_labels) is .Some(_))
-    {
-        return true
+    if has_limit_cat {
+        if strip_label_prefix(line, ls.radius_labels) is .Some(rv) {
+            item.jewel_radius = parse_jewel_radius_code(rv)
+            return true
+        }
+        if strip_label_prefix(line, ls.limited_to_labels) is .Some(_) {
+            return true
+        }
     }
     if is_gem && line.contains(",") && has_csv_token_ci(line, "lineage") {
         item.gem.is_lineage = true

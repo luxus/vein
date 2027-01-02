@@ -62,44 +62,6 @@ priv struct StratumCovAccum {
     pub epi_n: u64 = 0u64
 }
 
-priv fn parse_u64_slice(s: str, lo: u64, hi: u64) -> Option<u64> {
-    if hi > s.len() || lo >= hi { return .None }
-    let v: view str = s[lo..hi]
-    (try std.num.parse_u64(v)).ok()
-}
-
-/// Converts ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS...` to Unix epoch seconds.
-priv fn parse_iso_ts_secs(raw: str) -> f64 {
-    let s = raw.trim()
-    if s.len() < 19u64 { return 0.0 }
-    let .Some(yr) = parse_u64_slice(s, 0u64, 4u64) else { return 0.0 }
-    let .Some(mo) = parse_u64_slice(s, 5u64, 7u64) else { return 0.0 }
-    let .Some(da) = parse_u64_slice(s, 8u64, 10u64) else { return 0.0 }
-    let .Some(hr) = parse_u64_slice(s, 11u64, 13u64) else { return 0.0 }
-    let .Some(mi) = parse_u64_slice(s, 14u64, 16u64) else { return 0.0 }
-    let .Some(se) = parse_u64_slice(s, 17u64, 19u64) else { return 0.0 }
-    let y = yr.to_i64() - (if mo <= 2u64 { 1i64 } else { 0i64 })
-    let era = (if y >= 0i64 { y } else { y - 399i64 }) / 400i64
-    let yoe = (y - era * 400i64).to_u64()
-    let mp = if mo > 2u64 { mo - 3u64 } else { mo + 9u64 }
-    let doy = (153u64 * mp + 2u64) / 5u64 + da - 1u64
-    let doe = yoe * 365u64 + yoe / 4u64 - yoe / 100u64 + doy
-    let days = era * 146_097i64 + doe.to_i64() - 719_468i64
-    if days < 0i64 { return 0.0 }
-    (days * 86_400i64 + hr.to_i64() * 3600i64 + mi.to_i64() * 60i64 + se.to_i64()).to_f64()
-}
-
-priv fn median_f64_tool(vals: [f64]) -> f64 {
-    if vals.is_empty() { return 0.0 }
-    let copy: Vec<f64> = Vec.with_capacity(vals.len())
-    for i in 0u64..vals.len() {
-        copy.push(vals[i])
-    }
-    copy.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
-    let mid = copy.len() / 2u64
-    if copy.len() % 2u64 == 1u64 { copy[mid] } else { 0.5 * (copy[mid - 1u64] + copy[mid]) }
-}
-
 priv fn obj_f64(v: view std.json.Value, key: str) -> f64 {
     match v.get_view(key) {
         .Some(fv) => fv.as_f64() ?? 0.0
@@ -197,117 +159,6 @@ priv fn collapse_seller_duplicates(mut rows: Vec<RawHarvestItem>) -> Vec<RawHarv
         }
     }
     kept
-}
-
-priv fn assign_chronological_seller_splits(rows: [RawHarvestItem]) -> Vec<u8> {
-    let seller_latest = Map.new<str, u64>()
-    for i in 0u64..rows.len() {
-        let r = rows[i]
-        let seller = if r.account_hash.is_empty() { r.listing_id } else { r.account_hash }
-        match seller_latest.lookup(seller) {
-            .Some(prev) if prev > r.fetched_at_unix => ()
-            _ => seller_latest.insert(seller.clone(), r.fetched_at_unix)
-        }
-    }
-    let pairs: Vec<(str, u64)> = []
-    seller_latest.for_each { s, ts => pairs.push((s.clone(), ts)) }
-    pairs.sort_by { a, b =>
-        let c = a.1.cmp(b.1)
-        if c is .Equal { a.0.cmp(b.0) } else { c }
-    }
-    let n_s = pairs.len()
-    let n_part = if n_s >= 4u64 {
-        let p = std.f64.round(n_s.to_f64() * 0.10).to_u64()
-        if p < 1u64 { 1u64 } else { p }
-    } else {
-        0u64
-    }
-    let cut_train = if n_s > n_part * 3u64 { n_s - n_part * 3u64 } else { 0u64 }
-    let cut_val = cut_train + n_part
-    let cut_cal = cut_val + n_part
-    let seller_split = Map.new<str, u8>()
-    for i in 0u64..n_s {
-        let sp: u8 = if i < cut_train { 0u8 } else if i < cut_val { 1u8 } else if i < cut_cal { 2u8 } else { 3u8 }
-        seller_split.insert(pairs[i].0.clone(), sp)
-    }
-    let out: Vec<u8> = Vec.with_capacity(rows.len())
-    for i in 0u64..rows.len() {
-        let r = rows[i]
-        let seller = if r.account_hash.is_empty() { r.listing_id } else { r.account_hash }
-        out.push(seller_split.lookup(seller) ?? 0u8)
-    }
-    out
-}
-
-priv fn compute_listing_age_hours(r: RawHarvestItem) -> f64 {
-    let idx_ts = parse_iso_ts_secs(r.indexed)
-    let ft = r.fetched_at_unix.to_f64()
-    if ft > 0.0 && idx_ts > 0.0 && ft > idx_ts {
-        (ft - idx_ts) / 3600.0
-    } else {
-        0.0
-    }
-}
-
-priv fn compute_weight_and_censor(r: RawHarvestItem, life_opt: Option<RecheckLifetime>, newest_ts: f64) -> (f64, u8) {
-    let ft = if r.fetched_at_unix > 0u64 { r.fetched_at_unix.to_f64() } else { newest_ts }
-    let snap_days = if newest_ts > ft { (newest_ts - ft) / 86_400.0 } else { 0.0 }
-    let recency_w = std.f64.exp(-0.6931471805599453 * snap_days / 7.0)
-    let div_rate = if r.divine_to_exalted > 0.0 { r.divine_to_exalted } else { 300.0 }
-    let stale_thresh = if r.price_exalted >= div_rate * 0.5 { 72.0 } else { 24.0 }
-    if life_opt is .Some(life) {
-        if life.gone && !life.evicted {
-            let bonus = if life.elapsed_hours <= stale_thresh { 2.5 } else { 1.3 }
-            return (recency_w * bonus, 0u8)
-        }
-        if !life.gone && life.elapsed_hours >= stale_thresh {
-            return (recency_w * 0.75, 1u8)
-        }
-        return (recency_w, 0u8)
-    }
-    if compute_listing_age_hours(r) >= stale_thresh {
-        (recency_w * 0.5, 1u8)
-    } else {
-        (recency_w, 0u8)
-    }
-}
-
-priv fn is_prep_train_outlier(kind: str, rarity: str, px_div: f64) -> bool {
-    let cap = match kind {
-        "waystone" => 20.0
-        "tablet" => 40.0
-        _ => 500.0
-    }
-    if px_div > cap { return true }
-    kind == "waystone" && rarity != "Rare" && px_div > 3.0
-}
-
-priv fn compute_spread_json(rows: [RawHarvestItem], lifetimes: Map<str, RecheckLifetime>) -> str {
-    let sold_px: Vec<f64> = []
-    let active_px: Vec<f64> = []
-    let ratios: Vec<f64> = []
-    for i in 0u64..rows.len() {
-        let r = rows[i]
-        let .Some(life) = lifetimes.lookup(r.listing_id) else { continue }
-        if r.price_exalted <= 0.0 { continue }
-        if life.gone && !life.evicted {
-            sold_px.push(r.price_exalted)
-            if life.has_price_ratio { ratios.push(life.price_ratio) }
-        } else if !life.gone {
-            active_px.push(r.price_exalted)
-        }
-    }
-    let med_sold = if !sold_px.is_empty() { fmt_fixed2_tool(median_f64_tool(sold_px)) } else { "null" }
-    let med_active = if !active_px.is_empty() { fmt_fixed2_tool(median_f64_tool(active_px)) } else { "null" }
-    let spread = if !sold_px.is_empty() && !active_px.is_empty() {
-        let ms = median_f64_tool(sold_px)
-        let ma = median_f64_tool(active_px)
-        if ma > 0.0 { fmt_fixed2_tool(((ms - ma) / ma) * 100.0) } else { "null" }
-    } else {
-        "null"
-    }
-    let med_rat = if !ratios.is_empty() { fmt_fixed2_tool(median_f64_tool(ratios)) } else { "null" }
-    "{\"n_sold\":${sold_px.len()},\"n_active\":${active_px.len()},\"median_sold_ex\":$med_sold,\"median_active_ex\":$med_active,\"spread_pct\":$spread,\"median_reprice_ratio\":$med_rat}"
 }
 
 priv fn print_coverage_report(
@@ -553,21 +404,28 @@ priv fn append_prepared_row_json(
 ) {
     let r = fi.raw
     let cap = prep_mod_cap_for_kind(r.kind)
-    let lim = if r.mods.len() < cap { r.mods.len() } else { cap }
+    let val_dim = prep_mod_val_dim_for_kind(r.kind)
     let mod_ids: Vec<u64> = []
     let mod_vals: Vec<f64> = []
-    for mi in 0u64..lim {
+    for mi in 0u64..r.mods.len() {
+        if mod_ids.len() >= cap { break }
         let m = r.mods[mi]
-        mod_ids.push(tables.vocab_idx.lookup(m.sid) ?? 0u64)
+        let vid_opt = tables.vocab_idx.lookup(m.sid)
+        if m.sid.starts_with("base.") && vid_opt.is_none() { continue }
+        mod_ids.push(vid_opt ?? 0u64)
         mod_vals.push(prep_signed_log_scale(m.raw_val))
         mod_vals.push(m.roll_pct)
         mod_vals.push(m.f_imp.to_f64())
         mod_vals.push(m.f_frac.to_f64())
         mod_vals.push(m.f_des.to_f64())
         mod_vals.push(m.f_craft.to_f64())
+        if val_dim == 8u64 {
+            mod_vals.push(m.f_ench.to_f64())
+            mod_vals.push(m.f_rune.to_f64())
+        }
     }
     let item_doc = (try std.json.decode_value_bytes(r.item_json, 64)).ok() ?? std.json.Value.Null
-    let (num, grp) = prep_extract_numeric_features(r.stratum, item_doc, r.kind, lim)
+    let (num, grp) = prep_extract_numeric_features(r.stratum, item_doc, r.kind, mod_ids.len())
     if include_age { num.push(std.f64.ln(1.0 + compute_listing_age_hours(r))) }
     let life_opt = lifetimes.lookup(r.listing_id)
     let (w, cens) = compute_weight_and_censor(r, life_opt, newest_ts)
@@ -628,12 +486,17 @@ priv fn write_prepared_dataset_outputs(
     let hash_min = Map.new<str, f64>()
     let hash_max = Map.new<str, f64>()
     let scrubbed_train: u64 = 0u64
+    let scrubbed_domain: u64 = 0u64
     for i in 0u64..rows.len() {
         let r = rows[i]
         let sp = splits[i]
         let px_div = if r.price_divine > 0.0 { r.price_divine } else if r.price_exalted > 0.0 { r.price_exalted / med_div } else { 0.0 }
-        let target = if cfg.target_unit == "divine" { px_div } else { r.price_exalted }
-        if !(target > 0.0 && std.f64.is_finite(target) && px_div > 0.0) { continue }
+        let px_ex = if r.price_exalted > 0.0 { r.price_exalted } else { px_div * med_div }
+        let target = if cfg.target_unit == "divine" { px_div } else { px_ex }
+        if !(target > 0.0 && std.f64.is_finite(target) && is_domain_valid_price(r.kind, px_ex, px_div)) {
+            scrubbed_domain += 1u64
+            continue
+        }
         if sp == 0u8 && is_prep_train_outlier(r.kind, r.rarity, px_div) {
             scrubbed_train += 1u64
             continue
@@ -664,7 +527,9 @@ priv fn write_prepared_dataset_outputs(
     std.json.push_str_with(mut vb, cfg.target_unit, std.json.PutStrOptions {})
     vb.push_str(",\n  \"train_divine_to_exalted\": ")
     push_f64_fixed(mut vb, med_div, 2u64)
-    vb.push_str(",\n  \"mod_val_dim\": 6,\n  \"n_train\": ")
+    vb.push_str(",\n  \"mod_val_dim\": ")
+    vb.push_u64(prep_mod_val_dim_for_kind(cfg.kind))
+    vb.push_str(",\n  \"n_train\": ")
     vb.push_u64(st.n_train)
     vb.push_str(",\n  \"n_val\": ")
     vb.push_u64(st.n_val)
@@ -695,7 +560,7 @@ priv fn write_prepared_dataset_outputs(
     if (try std.sys.write_text(cfg.vocab_out_path, vocab_text)) is .Err(_) {
         return .Err("failed writing ${cfg.vocab_out_path}")
     }
-    write_out_line("OK wrote ${filtered.len()} rows -> ${cfg.out_path} and provenance/vocab -> ${cfg.vocab_out_path} (scrubbed_train=$scrubbed_train vocab=${tables.names.len()})")
+    write_out_line("OK wrote ${filtered.len()} rows -> ${cfg.out_path} and provenance/vocab -> ${cfg.vocab_out_path} (scrubbed_domain=$scrubbed_domain scrubbed_train=$scrubbed_train vocab=${tables.names.len()})")
     .Ok(())
 }
 

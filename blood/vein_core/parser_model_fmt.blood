@@ -333,6 +333,7 @@ pub struct ParsedItem {
     pub unidentified_tier: Option<u32> = .None
     pub augment_sockets: Option<u32> = .None
     pub charm_slots: Option<u32> = .None
+    pub jewel_radius: Option<u8> = .None
     pub granted_skills: Vec<str> = []
     pub price_note: Option<str> = .None
     pub requirements: Requirements = Requirements {}

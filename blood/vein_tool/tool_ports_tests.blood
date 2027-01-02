@@ -82,17 +82,25 @@ test "prepare_dataset extracts exact 6-kind dims, unsigned ranges, splits, and r
     assert prep_short_mod_label("Monsters have 117% increased Critical Hit Chance in Map") == "Critical Hit Chance"
     assert parse_iso_ts_secs("1970-01-02T00:00:00Z") == 86_400.0
 
-    let weapon_json = "{\"baseType\":\"Warbow\",\"rarity\":\"Rare\",\"ilvl\":80,\"identified\":true,\"sockets\":[{}],\"properties\":[{\"name\":\"[Bow]\",\"values\":[]},{\"name\":\"[Physical] Damage\",\"values\":[[\"100-200\",1]]},{\"name\":\"Fire Damage\",\"values\":[[\"10-30\",4]]},{\"name\":\"Attacks per Second\",\"values\":[[\"1.20\",0]]},{\"name\":\"[Critical|Critical Hit] Chance\",\"values\":[[\"6.50%\",0]]}],\"explicitMods\":[{\"description\":\"Adds 10 to 20 [Physical] Damage\",\"hash\":\"stat.explicit.stat_1\",\"mods\":[{\"magnitudes\":[{\"min\":\"8\",\"max\":\"12\"}]}]}]}"
+    let weapon_json = "{\"baseType\":\"Warbow\",\"rarity\":\"Rare\",\"ilvl\":80,\"identified\":true,\"sanctified\":true,\"sockets\":[{}],\"properties\":[{\"name\":\"[Bow]\",\"values\":[]},{\"name\":\"[Physical] Damage\",\"values\":[[\"100-200\",1]]},{\"name\":\"[ElementalDamage|Elemental] Damage\",\"values\":[[\"10-30\",4],[\"20-40\",6]]},{\"name\":\"[Spirit]\",\"values\":[[\"100\",0]]},{\"name\":\"Attacks per Second\",\"values\":[[\"1.20\",0]]},{\"name\":\"[Critical|Critical Hit] Chance\",\"values\":[[\"6.50%\",0]]}],\"enchantMods\":[{\"description\":\"Allocates Test\",\"domain\":\"enchant\",\"hash\":\"stat.enchant.stat_99\"}],\"runeMods\":[{\"description\":\"+10% Fire Res\",\"domain\":\"rune\",\"hash\":\"stat.rune.stat_88\"}],\"explicitMods\":[{\"description\":\"Adds 10 to 20 [Physical] Damage\",\"domain\":\"fractured\",\"flags\":{\"fractured\":true},\"hash\":\"stat.fractured.stat_1\",\"mods\":[{\"magnitudes\":[{\"min\":\"8\",\"max\":\"12\"}]}]}]}"
     let .Ok(w_doc) = (try std.json.decode_value_bytes(weapon_json, 32)) else {
         assert false
         return
     }
+    let w_mods = prep_extract_item_mods(w_doc, "weapon")
+    assert w_mods.len() == 4u64
+    assert w_mods[0u64].sid == "base.warbow"
+    assert w_mods[1u64].f_ench == 1u8
+    assert w_mods[2u64].f_rune == 1u8
+    assert w_mods[3u64].sid == "stat.explicit.stat_1" && w_mods[3u64].f_frac == 1u8
     let (w_num, _) = prep_extract_numeric_features("bow_rare", w_doc, "weapon", 1u64)
-    assert w_num.len() == 22u64
-    assert std.f64.abs(w_num[10u64] - 180.0) < 1.0e-4
-    assert std.f64.abs(w_num[11u64] - 24.0) < 1.0e-4
-    assert std.f64.abs(w_num[12u64] - 204.0) < 1.0e-4
-    assert w_num[15u64] == 1.0
+    assert w_num.len() == 24u64
+    assert w_num[8u64] == 1.0
+    assert std.f64.abs(w_num[11u64] - 180.0) < 1.0e-4
+    assert std.f64.abs(w_num[12u64] - 60.0) < 1.0e-4
+    assert std.f64.abs(w_num[13u64] - 240.0) < 1.0e-4
+    assert w_num[16u64] == 100.0
+    assert w_num[17u64] == 1.0
 
     let armour_json = "{\"baseType\":\"Swiftstalker Coat\",\"rarity\":\"Rare\",\"ilvl\":80,\"identified\":true,\"sockets\":[{},{}],\"properties\":[{\"name\":\"Body Armour\",\"values\":[]},{\"name\":\"[Quality]\",\"values\":[[\"+20%\",1]]},{\"name\":\"[Evasion|Evasion Rating]\",\"values\":[[\"800\",1]]}],\"explicitMods\":[]}"
     let .Ok(a_doc) = (try std.json.decode_value_bytes(armour_json, 32)) else {
@@ -100,16 +108,16 @@ test "prepare_dataset extracts exact 6-kind dims, unsigned ranges, splits, and r
         return
     }
     let (a_num, _) = prep_extract_numeric_features("chest_rare", a_doc, "armour", 0u64)
-    assert a_num.len() == 21u64
-    assert a_num[8u64] == 20.0 && a_num[9u64] == 2.0 && a_num[11u64] == 800.0 && a_num[15u64] == 1.0
+    assert a_num.len() == 22u64
+    assert a_num[9u64] == 20.0 && a_num[10u64] == 2.0 && a_num[12u64] == 800.0 && a_num[16u64] == 1.0
 
-    let jewel_json = "{\"baseType\":\"Time-Lost Sapphire\",\"rarity\":\"Rare\",\"ilvl\":79,\"identified\":true,\"properties\":[],\"explicitMods\":[]}"
+    let jewel_json = "{\"baseType\":\"Time-Lost Sapphire\",\"rarity\":\"Rare\",\"ilvl\":79,\"identified\":true,\"properties\":[{\"name\":\"Radius\",\"values\":[[\"Large\",0]]}],\"explicitMods\":[]}"
     let .Ok(j_doc) = (try std.json.decode_value_bytes(jewel_json, 32)) else {
         assert false
         return
     }
     let (j_num, _) = prep_extract_numeric_features("jewel_rare", j_doc, "jewel", 0u64)
-    assert j_num.len() == 9u64 && j_num[8u64] == 7.0
+    assert j_num.len() == 11u64 && j_num[9u64] == 7.0 && j_num[10u64] == 3.0
 
     let ring_json = "{\"baseType\":\"Gold Ring\",\"rarity\":\"Rare\",\"ilvl\":82,\"identified\":true,\"properties\":[{\"name\":\"Ring\",\"values\":[]},{\"name\":\"Quality (Life Modifiers)\",\"values\":[[\"+20%\",1]]}],\"explicitMods\":[]}"
     let .Ok(r_doc) = (try std.json.decode_value_bytes(ring_json, 32)) else {
@@ -117,7 +125,7 @@ test "prepare_dataset extracts exact 6-kind dims, unsigned ranges, splits, and r
         return
     }
     let (r_num, _) = prep_extract_numeric_features("ring_rare", r_doc, "jewellery", 0u64)
-    assert r_num.len() == 12u64 && r_num[8u64] == 20.0 && r_num[10u64] == 1.0
+    assert r_num.len() == 13u64 && r_num[9u64] == 20.0 && r_num[11u64] == 1.0
 
     let recheck_jsonl = "{\"listing_id\":\"l0\",\"rechecked_at_unix\":1000,\"gone\":true,\"evicted\":false,\"repriced\":true,\"relisted\":false,\"elapsed_hours\":3.0,\"original_price_amount\":10.0,\"original_price_currency\":\"exalted\",\"current_price_amount\":8.0,\"current_price_currency\":\"exalted\"}\n{\"listing_id\":\"l1\",\"rechecked_at_unix\":2000,\"gone\":false,\"evicted\":false,\"repriced\":false,\"relisted\":true,\"elapsed_hours\":60.0,\"original_price_amount\":12.0,\"original_price_currency\":\"exalted\",\"current_price_amount\":12.0,\"current_price_currency\":\"exalted\"}"
     let lts = reconstruct_recheck_lifetimes(recheck_jsonl)
@@ -131,4 +139,66 @@ test "prepare_dataset extracts exact 6-kind dims, unsigned ranges, splits, and r
         return
     }
     assert !l1.gone && l1.relisted && l1.elapsed_hours == 60.0
+}
+
+priv fn make_test_raw_item(id_num: u64, stratum: str, seller: str, indexed: str, fetched: u64) -> RawHarvestItem {
+    RawHarvestItem {
+        listing_id: "l$id_num"
+        kind: "weapon"
+        stratum: stratum.clone()
+        account_hash: seller.clone()
+        fetched_at_unix: fetched
+        indexed: indexed.clone()
+        price_exalted: 344.5
+        price_divine: 1.0
+        price_amount: 1.0
+        divine_to_exalted: 344.5
+        base_type: "Test Base"
+        rarity: "Rare"
+        mods: []
+        item_json: "{}"
+    }
+}
+
+test "prepare_dataset stratifies splits chronologically per stratum with zero seller leakage" {
+    let rows: Vec<RawHarvestItem> = []
+    for i in 0u64..10u64 {
+        let mm = if i < 10u64 { "0$i" } else { "$i" }
+        rows.push(make_test_raw_item(i, "bow_rare_recent", "b$i", "2027-01-01T10:$mm:00Z", 1000u64))
+    }
+    for i in 0u64..10u64 {
+        let mm = if i < 10u64 { "0$i" } else { "$i" }
+        rows.push(make_test_raw_item(100u64 + i, "trap_rare_recent", "t$i", "2027-01-01T18:$mm:00Z", 9000u64))
+    }
+    rows.push(make_test_raw_item(200u64, "bow_rare_recent", "shared_seller", "2027-01-01T10:00:30Z", 1000u64))
+    rows.push(make_test_raw_item(201u64, "trap_rare_recent", "shared_seller", "2027-01-01T18:04:30Z", 9000u64))
+
+    let splits = assign_chronological_seller_splits(rows.view_of())
+    assert splits.len() == 22u64
+    let bow_train: u64 = 0u64
+    let bow_test: u64 = 0u64
+    let trap_train: u64 = 0u64
+    let trap_test: u64 = 0u64
+    for i in 0u64..10u64 {
+        if splits[i] == 0u8 { bow_train += 1u64 }
+        if splits[i] == 3u8 { bow_test += 1u64 }
+        if splits[10u64 + i] == 0u8 { trap_train += 1u64 }
+        if splits[10u64 + i] == 3u8 { trap_test += 1u64 }
+    }
+    assert bow_train >= 1u64 && bow_test >= 1u64
+    assert trap_train >= 1u64 && trap_test >= 1u64
+    assert splits[0u64] == 0u8 && splits[9u64] == 3u8
+    assert splits[20u64] == splits[21u64]
+
+    let floor_item = make_test_raw_item(300u64, "jewel_5p_div", "s_floor", "2027-01-01T12:00:00Z", 5000u64)
+    let base_item = make_test_raw_item(301u64, "jewel_rare_recent", "s_base", "2027-01-01T12:00:00Z", 5000u64)
+    let (w_floor, _) = compute_weight_and_censor(floor_item, .None, 5000.0)
+    let (w_base, _) = compute_weight_and_censor(base_item, .None, 5000.0)
+    assert std.f64.abs(w_floor - 0.25 * w_base) < 1.0e-6
+
+    assert !is_domain_valid_price("weapon", 0.5, 0.0015)
+    assert !is_domain_valid_price("weapon", 206_700.0, 600.0)
+    assert !is_domain_valid_price("waystone", 103_350.0, 300.0)
+    assert is_domain_valid_price("weapon", 5.0, 0.015)
+    assert is_domain_valid_price("weapon", 5167.5, 15.0)
 }
