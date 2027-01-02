@@ -1,0 +1,220 @@
+/// Exact 24 fps master timing sheet, dialogue table, mouth-sync helper, and easing curves.
+/// Mirrored 1:1 with `intro_film/audio/vein_intro_score.blood`.
+namespace bloodshot.vein_intro
+
+pub const FILM_FPS: u32 = 24u32
+
+pub fn f_ns(frame: u64) -> u64 {
+    bloodshot.frame_to_ns(frame, bloodshot.Fps(FILM_FPS))
+}
+
+pub fn ns_to_s(t_ns: u64) -> f32 {
+    (t_ns.to_f64() / 1_000_000_000.0).to_f32()
+}
+
+pub const F_SHOT1: u64      = 0u64
+pub const F_SHOT2: u64      = 72u64     //  3.000 s  Massacre in the palace
+pub const F_S2_B: u64       = 144u64    //  6.000 s  Medium dual-sword slash
+pub const F_S2_C: u64       = 216u64    //  9.000 s  Low-angle explosion & loot burst
+pub const F_S2_D: u64       = 288u64    // 12.000 s  Colossal wide hold
+pub const F_SHOT3: u64      = 360u64    // 15.000 s  The last ones
+pub const F_SHOT4: u64      = 461u64    // 19.208 s  The wrong time for feelings
+pub const F_SHOT5: u64      = 1011u64   // 42.125 s  Advice in self-defense
+pub const F_BLOOD_DROP: u64 = 1444u64   // 60.167 s  Single drop off sword tip
+pub const F_SHOT6: u64      = 1504u64   // 62.667 s  Quiet at last (relief shadows)
+pub const F_S6_B: u64       = 1532u64   // 63.833 s  Statue crimson spray + silence
+pub const F_S6_C: u64       = 1564u64   // 65.167 s  Broken horn tip rolling
+pub const F_SHOT7: u64      = 1606u64   // 66.917 s  Reluctant curiosity (hideout)
+pub const F_S7_PULSE: u64   = 1678u64   // 69.917 s  Eye red Vein pulse + stash veins
+pub const F_S7_HB1: u64     = 1708u64   // 71.167 s  Heartbeat 1 -> 14 Div
+pub const F_S7_HB2: u64     = 1738u64   // 72.417 s  Heartbeat 2 -> 8 Ex
+pub const F_S7_HB3: u64     = 1768u64   // 73.667 s  Heartbeat 3 -> 1 Chaos
+pub const F_SHOT8: u64      = 1840u64   // 76.667 s  The dead one was right
+pub const F_CLONK: u64      = 1961u64   // 81.708 s  Heavy helmet slams over head
+pub const F_SHOT9: u64      = 1987u64   // 82.792 s  Back to the hunt
+pub const F_ENDCARD: u64    = 2095u64   // 87.292 s  Hard cut to black Vein V end card
+pub const F_TOTAL: u64      = 2191u64   // 91.292 s  End of film
+
+pub const T_SHOT2: u64      = 3_000_000_000u64
+pub const T_S2_B: u64       = 6_000_000_000u64
+pub const T_S2_C: u64       = 9_000_000_000u64
+pub const T_S2_D: u64       = 12_000_000_000u64
+pub const T_SHOT3: u64      = 15_000_000_000u64
+pub const T_SHOT4: u64      = 19_208_333_333u64
+pub const T_SHOT5: u64      = 42_125_000_000u64
+pub const T_BLOOD_DROP: u64 = 60_166_666_667u64
+pub const T_SHOT6: u64      = 62_666_666_667u64
+pub const T_S6_B: u64       = 63_833_333_333u64
+pub const T_S6_C: u64       = 65_166_666_667u64
+pub const T_SHOT7: u64      = 66_916_666_667u64
+pub const T_S7_PULSE: u64   = 69_916_666_667u64
+pub const T_S7_HB1: u64     = 71_166_666_667u64
+pub const T_S7_HB2: u64     = 72_416_666_667u64
+pub const T_S7_HB3: u64     = 73_666_666_667u64
+pub const T_SHOT8: u64      = 76_666_666_667u64
+pub const T_CLONK: u64      = 81_708_333_333u64
+pub const T_SHOT9: u64      = 82_791_666_667u64
+pub const T_ENDCARD: u64    = 87_291_666_667u64
+pub const T_TOTAL: u64      = 91_291_666_667u64
+
+@derive(Copy, Eq, Show)
+pub enum Speaker {
+    Warrior
+    Monster
+}
+
+pub struct DialogueCue {
+    pub f0: u64
+    pub f1: u64
+    pub speaker: Speaker
+    pub text: str
+}
+
+pub fn dialogue_cues() -> [DialogueCue; 23] {
+    [
+        DialogueCue { f0: 418u64,  f1: 449u64,  speaker: .Monster, text: "Oh, good. My turn." },
+        DialogueCue { f0: 471u64,  f1: 523u64,  speaker: .Warrior, text: "You know that feeling when your whole stash is full?" },
+        DialogueCue { f0: 530u64,  f1: 545u64,  speaker: .Monster, text: "No." },
+        DialogueCue { f0: 554u64,  f1: 831u64,  speaker: .Warrior, text: "Every tab is full. Every ring could be worth Divines. Every unidentified rare could be vendor trash. And the price checker is not working properly, again." },
+        DialogueCue { f0: 839u64,  f1: 901u64,  speaker: .Warrior, text: "I came here to kill monsters. Now I manage loot." },
+        DialogueCue { f0: 908u64,  f1: 922u64,  speaker: .Monster, text: "Tragic." },
+        DialogueCue { f0: 929u64,  f1: 961u64,  speaker: .Warrior, text: "I'm a stash administrator." },
+        DialogueCue { f0: 971u64,  f1: 1000u64, speaker: .Monster, text: "Could you just kill me?" },
+        DialogueCue { f0: 1018u64, f1: 1052u64, speaker: .Monster, text: "I've heard of Vein." },
+        DialogueCue { f0: 1055u64, f1: 1063u64, speaker: .Warrior, text: "No." },
+        DialogueCue { f0: 1070u64, f1: 1118u64, speaker: .Monster, text: "You don't even know what I was going to say." },
+        DialogueCue { f0: 1125u64, f1: 1253u64, speaker: .Warrior, text: "Another vibe-coded tool. Two pretty buttons, three broken APIs, gone in a week." },
+        DialogueCue { f0: 1261u64, f1: 1307u64, speaker: .Monster, text: "I've got a feeling this one's different." },
+        DialogueCue { f0: 1313u64, f1: 1327u64, speaker: .Warrior, text: "A feeling." },
+        DialogueCue { f0: 1333u64, f1: 1434u64, speaker: .Monster, text: "It's native. It's fast. It runs on Linux. And Windows." },
+        DialogueCue { f0: 1459u64, f1: 1470u64, speaker: .Warrior, text: "Thanks." },
+        DialogueCue { f0: 1477u64, f1: 1494u64, speaker: .Monster, text: "Now, please." },
+        DialogueCue { f0: 1806u64, f1: 1818u64, speaker: .Warrior, text: "Hm." },
+        DialogueCue { f0: 1860u64, f1: 1874u64, speaker: .Monster, text: "So?" },
+        DialogueCue { f0: 1880u64, f1: 1898u64, speaker: .Warrior, text: "It's fast." },
+        DialogueCue { f0: 1903u64, f1: 1918u64, speaker: .Monster, text: "Linux?" },
+        DialogueCue { f0: 1923u64, f1: 1936u64, speaker: .Warrior, text: "Native." },
+        DialogueCue { f0: 1941u64, f1: 1956u64, speaker: .Monster, text: "Told you." },
+    ]
+}
+
+pub fn active_dialogue(frame: u64) -> Option<DialogueCue> {
+    let cues = dialogue_cues()
+    for i in 0..cues.len {
+        let c = cues[i]
+        let max_tail = if i + 1 < cues.len && cues[i + 1].f0 > 0u64 {
+            let gap_end = cues[i + 1].f0 - 1u64
+            if gap_end < c.f1 + 4u64 { gap_end } else { c.f1 + 4u64 }
+        } else {
+            c.f1 + 4u64
+        }
+        if frame >= c.f0 && frame <= max_tail {
+            return .Some(DialogueCue { f0: c.f0, f1: max_tail, speaker: c.speaker, text: c.text.clone() })
+        }
+    }
+    .None
+}
+
+pub fn mouth_open(frame: u64, spk: Speaker) -> f32 {
+    let cues = dialogue_cues()
+    for i in 0..cues.len {
+        let c = cues[i]
+        if c.speaker == spk && frame >= c.f0 && frame <= c.f1 {
+            let local = (frame - c.f0).to_f32()
+            let s1 = (std.f32.sin(local * 1.45) * 0.5 + 0.5)
+            let s2 = (std.f32.sin(local * 0.72 + 1.1) * 0.5 + 0.5)
+            return clamp01(s1 * 0.72 + s2 * 0.38)
+        }
+    }
+    0.0
+}
+
+/// Posterized anime-on-twos clock (12 fps cel holds) under smooth 24 fps camera/FX.
+pub fn cel_time_s(t_ns: u64) -> f32 {
+    let cel_frame = (t_ns * 12u64) / 1_000_000_000u64
+    cel_frame.to_f32() / 12.0
+}
+
+pub fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+pub fn lerp(a: f32, b: f32, u: f32) -> f32 {
+    a + (b - a) * u
+}
+
+pub fn seg_u(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32 {
+    if t_ns <= start_ns { return 0.0 }
+    if dur_ns == 0u64 { return 1.0 }
+    let d = t_ns - start_ns
+    if d >= dur_ns { 1.0 } else { clamp01(d.to_f32() / dur_ns.to_f32()) }
+}
+
+pub fn ease_out_quint(u: f32) -> f32 {
+    let x = clamp01(u)
+    let inv = 1.0 - x
+    1.0 - inv * inv * inv * inv * inv
+}
+
+pub fn ease_out_expo(u: f32) -> f32 {
+    let x = clamp01(u)
+    if x >= 1.0 { 1.0 } else { 1.0 - std.f32.exp(-6.931472 * x) }
+}
+
+pub fn ease_in_quad(u: f32) -> f32 {
+    let x = clamp01(u)
+    x * x
+}
+
+pub fn fade_color(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: c.a * clamp01(a) }
+}
+
+/// Deterministic blink envelope (returns 0 = open, 1 = closed) spaced every `period_f` frames.
+pub fn blink_amt(frame: u64, phase: u64, period_f: u64) -> f32 {
+    let m = (frame + phase) % period_f
+    if m == 0u64 || m == 1u64 { 0.9 } else if m == 2u64 { 0.4 } else { 0.0 }
+}
+
+pub fn subtitle_sub_range(cue: DialogueCue, frame: u64) -> (u64, u64) {
+    if cue.f0 != 554u64 { return (cue.f0, cue.f1) }
+    // Original cue f1 = 831u64 (277 frames split cleanly into 4 readable lines).
+    let idx = subtitle_sub_idx(cue, frame)
+    if idx == 0u64 {
+        (554u64, 614u64)
+    } else if idx == 1u64 {
+        (615u64, 681u64)
+    } else if idx == 2u64 {
+        (682u64, 753u64)
+    } else {
+        (754u64, cue.f1)
+    }
+}
+
+pub fn subtitle_sub_idx(cue: DialogueCue, frame: u64) -> u64 {
+    if cue.f0 != 554u64 { return 0u64 }
+    if frame < 615u64 {
+        0u64
+    } else if frame < 682u64 {
+        1u64
+    } else if frame < 754u64 {
+        2u64
+    } else {
+        3u64
+    }
+}
+
+/// Sub-line slice for the long Shot 4 Warrior rant so subtitles stay crisp and 1-2 lines max.
+pub fn subtitle_text(cue: DialogueCue, frame: u64) -> str {
+    if cue.f0 != 554u64 { return cue.text.clone() }
+    let idx = subtitle_sub_idx(cue, frame)
+    if idx == 0u64 {
+        "Every tab is full."
+    } else if idx == 1u64 {
+        "Every ring could be worth Divines."
+    } else if idx == 2u64 {
+        "Every unidentified rare could be vendor trash."
+    } else {
+        "And the price checker is not working properly, again."
+    }
+}

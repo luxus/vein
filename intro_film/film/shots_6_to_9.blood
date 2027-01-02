@@ -1,0 +1,532 @@
+/// Shots 6–9 & End Card of Vein Intro Film ("One Last Problem") — Dark Gothic Anime Polish Pass.
+/// Strict multi-layer depth separation (`bg` -> `bg_ink` -> `mid` -> `fg` -> `fg_ink` -> `ui_fg`),
+/// smooth `InkWater` & Gouraud radial glows, sculpted saint statue, colossal longsword shadows with
+/// hilts, and the official `packaging/vein.png` cracked-obsidian Vein emblem on the End Card!
+namespace bloodshot.vein_intro
+
+/// Branching glowing red veins crawling along a gothic edge.
+priv fn draw_vein_branch(
+    mut sk: bloodshot.Sketch,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    glow: f32,
+    seed: f32,
+) {
+    if glow <= 0.02 { return }
+    let mx = (x0 + x1) * 0.5 + std.f32.sin(seed * 3.1) * 10.0
+    let my = (y0 + y1) * 0.5 + std.f32.cos(seed * 2.3) * 8.0
+    sk.line(pt(x0, y0), pt(mx, my), ink_style(VEIN_RED, 4.4, glow * 0.48))
+    sk.line(pt(mx, my), pt(x1, y1), ink_style(VEIN_RED, 3.8, glow * 0.48))
+    sk.line(pt(x0, y0), pt(mx, my), ink_style(VEIN_CORE, 1.8, glow))
+    sk.line(pt(mx, my), pt(x1, y1), ink_style(VEIN_CORE, 1.5, glow))
+    let bx = mx + std.f32.cos(seed * 4.7) * 26.0
+    let by = my + std.f32.sin(seed * 3.9) * 20.0
+    sk.line(pt(mx, my), pt(bx, by), ink_style(VEIN_RED, 1.2, glow * 0.72))
+}
+
+/// Ornate iron-bound gothic stash chest (overflowing in Shot 7, shut & nearly empty in Shot 9).
+priv fn draw_stash_chest(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    open_amt: f32,
+    vein_glow: f32,
+) {
+    // Ground contact shadow
+    fill_soft_glow(mut stage, x + w * 0.5, y + h + 2.0, w * 0.58, 16.0, OBS_VOID, 0.80)
+    fill_inked_poly(mut stage, mut sk, [
+        pt(x, y + 30.0), pt(x + w, y + 30.0),
+        pt(x + w - 6.0, y + h), pt(x + 6.0, y + h),
+    ], WOOD_DARK, INK_BLACK, 2.2, 1.0)
+    fill_box(mut stage, x + 22.0, y + 30.0, 12.0, h - 30.0, IRON_MID, 1.0)
+    fill_box(mut stage, x + w - 34.0, y + 30.0, 12.0, h - 30.0, IRON_MID, 1.0)
+    fill_box(mut stage, x + w * 0.5 - 12.0, y + 48.0, 24.0, 26.0, GOLD_DARK, 1.0)
+    fill_box(mut stage, x + w * 0.5 - 3.0, y + 58.0, 6.0, 10.0, OBS_VOID, 1.0)
+    add_crosshatch(mut sk, x + 38.0, y + 40.0, w - 76.0, h - 50.0, 16.0, INK_BLACK, 0.34, 8)
+
+    if open_amt > 0.05 {
+        let lh = 34.0 + open_amt * 28.0
+        fill_inked_poly(mut stage, mut sk, [
+            pt(x - 6.0, y + 30.0), pt(x + 16.0, y + 30.0 - lh),
+            pt(x + w - 16.0, y + 30.0 - lh), pt(x + w + 6.0, y + 30.0),
+        ], IRON_DARK, INK_BLACK, 2.2, 1.0)
+        fill_disc(mut stage, x + w * 0.5, y + 26.0, w * 0.44, 24.0, 20, GOLD_DARK, 0.96)
+        for i in 0..11 {
+            let fi = i.to_f32()
+            let gx = x + 28.0 + fi * (w - 56.0) / 10.0
+            let gy = y + 14.0 + std.f32.sin(fi * 1.9) * 10.0
+            if i % 3 == 0 {
+                sk.arc(bloodshot.ArcSpec { center: pt(gx, gy), radius: 6.0, start_rad: 0.0, end_rad: 6.283 }, ink_style(GOLD_GLINT, 2.0, 0.95))
+            } else if i % 3 == 1 {
+                let c = if i % 2 == 0 { GEM_EMERALD } else { GEM_SAPPHIRE }
+                fill_inked_poly(mut stage, mut sk, [pt(gx, gy - 7.0), pt(gx + 5.0, gy), pt(gx, gy + 7.0), pt(gx - 5.0, gy)], c, INK_BLACK, 1.0, 0.95)
+            } else {
+                fill_disc(mut stage, gx, gy, 5.0, 4.0, 10, GOLD_TARNISH, 0.95)
+            }
+        }
+        fill_inked_poly(mut stage, mut sk, [
+            pt(x + 42.0, y + 18.0), pt(x + 68.0, y - 16.0),
+            pt(x + 80.0, y - 8.0), pt(x + 54.0, y + 26.0),
+        ], BONE_RIM, INK_BLACK, 1.4, 0.95)
+    } else {
+        fill_inked_poly(mut stage, mut sk, [
+            pt(x - 4.0, y + 8.0), pt(x + w + 4.0, y + 8.0),
+            pt(x + w, y + 32.0), pt(x, y + 32.0),
+        ], IRON_MID, INK_BLACK, 2.2, 1.0)
+        sk.line(pt(x + 4.0, y + 12.0), pt(x + w - 4.0, y + 12.0), ink_style(GOLD_TARNISH, 1.8, 0.72))
+    }
+
+    if vein_glow > 0.03 {
+        fill_soft_glow(mut stage, x + w * 0.5, y + 36.0, w * 0.52, 42.0, VEIN_RED, 0.24 * vein_glow)
+        draw_vein_branch(mut sk, x + 4.0, y + 32.0, x + 84.0, y + 52.0, vein_glow, 1.2)
+        draw_vein_branch(mut sk, x + w - 4.0, y + 32.0, x + w - 92.0, y + 60.0, vein_glow, 2.4)
+        draw_vein_branch(mut sk, x + w * 0.5, y + 32.0, x + w * 0.36, y + 88.0, vein_glow * 0.85, 3.8)
+    }
+}
+
+/// Flickering single candle in iron saucer with smooth Gouraud warm halo (NO octagons!).
+priv fn draw_candle(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, t_s: f32) {
+    let flk = 1.0 + std.f32.sin(t_s * 14.0) * 0.08 + std.f32.cos(t_s * 23.0) * 0.05
+    fill_soft_glow(mut stage, cx, cy - 36.0, 128.0 * flk, 112.0 * flk, FIRE_AMBER, 0.42)
+    fill_soft_glow(mut stage, cx, cy - 36.0, 46.0 * flk, 42.0 * flk, FIRE_CORE, 0.52)
+    fill_inked_poly(mut stage, mut sk, [pt(cx - 18.0, cy), pt(cx + 18.0, cy), pt(cx + 14.0, cy + 6.0), pt(cx - 14.0, cy + 6.0)], IRON_MID, INK_BLACK, 1.4, 1.0)
+    fill_inked_poly(mut stage, mut sk, [pt(cx - 5.0, cy - 28.0), pt(cx + 5.0, cy - 28.0), pt(cx + 6.0, cy), pt(cx - 6.0, cy)], PAPER_IVORY, INK_BLACK, 1.2, 0.96)
+    fill_inked_poly(mut stage, mut sk, [pt(cx, cy - 48.0 * flk), pt(cx + 4.8, cy - 34.0), pt(cx, cy - 29.0), pt(cx - 4.8, cy - 34.0)], FIRE_CORE, FIRE_AMBER, 0.8, 0.98)
+}
+
+/// Worthless monochrome loot heap (Shot 8 table framing).
+priv fn draw_loot_pile(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, sc: f32) {
+    let s = sc
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 72.0 * s, cy + 28.0 * s), pt(cx - 42.0 * s, cy - 18.0 * s),
+        pt(cx + 12.0 * s, cy - 24.0 * s), pt(cx + 58.0 * s, cy - 6.0 * s),
+        pt(cx + 76.0 * s, cy + 28.0 * s),
+    ], IRON_DARK, INK_BLACK, 2.0, 1.0)
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 38.0 * s, cy + 20.0 * s), pt(cx - 12.0 * s, cy - 14.0 * s),
+        pt(cx + 26.0 * s, cy - 4.0 * s), pt(cx + 42.0 * s, cy + 22.0 * s),
+    ], GOLD_DARK, INK_BLACK, 1.4, 0.88)
+    sk.arc(bloodshot.ArcSpec { center: pt(cx - 22.0 * s, cy + 6.0 * s), radius: 7.0 * s, start_rad: 0.0, end_rad: 6.283 }, ink_style(GOLD_TARNISH, 2.0, 0.85))
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx + 18.0 * s, cy - 22.0 * s), pt(cx + 26.0 * s, cy - 12.0 * s),
+        pt(cx + 18.0 * s, cy - 2.0 * s), pt(cx + 10.0 * s, cy - 12.0 * s),
+    ], GEM_EMERALD, INK_BLACK, 1.0, 0.72)
+}
+
+/// Vaulted stone hideout backdrop purely on the BACKGROUND plane (`sk_bg`).
+priv fn draw_hideout_backdrop(mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch, ox: f32, t_s: f32, crimson_amt: f32, show_window: bool) {
+    draw_crimson_mist_backdrop(mut stage, 480.0 + ox * 0.15, 250.0, 420.0, 270.0, crimson_amt, t_s)
+    // Vaulted pointed gothic wall arch silhouette (NO ink box slicing through floor/characters!)
+    stage.fill_polygon([pt(140.0 + ox * 0.25, -10.0), pt(820.0 + ox * 0.25, -10.0), pt(820.0 + ox * 0.25, 398.0), pt(140.0 + ox * 0.25, 398.0)], STONE_DEEP, 0.68)
+    stroke_chain(mut sk_bg, [pt(220.0 + ox * 0.3, 390.0), pt(220.0 + ox * 0.3, 152.0), pt(342.0 + ox * 0.3, 62.0), pt(480.0 + ox * 0.3, 18.0), pt(618.0 + ox * 0.3, 62.0), pt(740.0 + ox * 0.3, 152.0), pt(740.0 + ox * 0.3, 390.0)], IRON_HI, 2.6, 0.48)
+    if show_window {
+        // High cold lancet slit window shaft
+        fill_inked_poly(mut stage, mut sk_bg, [pt(448.0 + ox * 0.2, 54.0), pt(480.0 + ox * 0.2, 26.0), pt(512.0 + ox * 0.2, 54.0), pt(512.0 + ox * 0.2, 198.0), pt(448.0 + ox * 0.2, 198.0)], COLD_RAY, INK_BLACK, 1.2, 0.34)
+        draw_god_ray(mut stage, 448.0 + ox * 0.2, 64.0, 310.0 + ox * 0.25, 320.0, COLD_RAY, 0.16)
+    }
+    // Flanking heavy stone columns
+    fill_box(mut stage, 28.0 + ox * 0.6, -20.0, 96.0, 560.0, STONE_DEEP, 1.0)
+    fill_box(mut stage, 836.0 + ox * 0.6, -20.0, 96.0, 560.0, STONE_DEEP, 1.0)
+    sk_bg.line(pt(124.0 + ox * 0.6, -10.0), pt(124.0 + ox * 0.6, 540.0), ink_style(ASH_MID, 1.6, 0.42))
+    sk_bg.line(pt(836.0 + ox * 0.6, -10.0), pt(836.0 + ox * 0.6, 540.0), ink_style(ASH_MID, 1.6, 0.42))
+    add_crosshatch(mut sk_bg, 36.0 + ox * 0.6, 20.0, 82.0, 440.0, 22.0, INK_BLACK, 0.34, 10)
+    // Flagstone floor
+    fill_box(mut stage, -40.0, 390.0, 1040.0, 160.0, IRON_DARK, 1.0)
+    sk_bg.line(pt(-20.0, 390.0), pt(980.0, 390.0), ink_style(INK_BLACK, 1.6, 0.85))
+    for k in 0..4 {
+        let fy = 424.0 + k.to_f32() * 32.0
+        sk_bg.line(pt(-20.0, fy), pt(980.0, fy), ink_style(INK_BLACK, 1.2, 0.45))
+    }
+}
+
+/// Colossal tapered longsword shadow silhouette WITH crossguard & pommel (Shot 6a).
+priv fn draw_blade_shadow(mut stage: bloodshot.Stage, cx: f32, cy: f32, ang_deg: f32) {
+    let rad = ang_deg * 3.14159265 / 180.0
+    let cs = std.f32.cos(rad)
+    let sn = std.f32.sin(rad)
+    // Tapered broad blade shadow
+    stage.fill_polygon([
+        rot_pt(cx, cy, cs, sn, 1.0, 0.0, -440.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 32.0, -320.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 26.0, 196.0),
+        rot_pt(cx, cy, cs, sn, 1.0, -26.0, 196.0),
+        rot_pt(cx, cy, cs, sn, 1.0, -32.0, -320.0),
+    ], OBS_VOID, 0.94)
+    // Heavy cruciform crossguard shadow & grip/pommel!
+    stage.fill_polygon([
+        rot_pt(cx, cy, cs, sn, 1.0, -112.0, 188.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 112.0, 188.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 108.0, 218.0),
+        rot_pt(cx, cy, cs, sn, 1.0, -108.0, 218.0),
+    ], OBS_VOID, 0.94)
+    stage.fill_polygon([
+        rot_pt(cx, cy, cs, sn, 1.0, -18.0, 218.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 18.0, 218.0),
+        rot_pt(cx, cy, cs, sn, 1.0, 16.0, 356.0),
+        rot_pt(cx, cy, cs, sn, 1.0, -16.0, 356.0),
+    ], OBS_VOID, 0.94)
+}
+
+// ── Shot 6: Quiet at last (62.667..66.917 s = f1504..f1606) ──────────────────────────────────
+pub fn draw_shot6_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    draw_ink_backdrop(mut stage, 480.0, 260.0, 1.0, 0.08, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    if frame < F_S6_B {
+        fill_box(mut stage, 0.0, 0.0, 960.0, 540.0, STONE_DEEP, 1.0)
+        for k in 0..5 {
+            let rx = 36.0 + k.to_f32() * 182.0
+            fill_inked_poly(mut stage, mut sk_bg, [
+                pt(rx, 92.0), pt(rx + 78.0, 36.0), pt(rx + 156.0, 92.0),
+                pt(rx + 156.0, 496.0), pt(rx, 496.0),
+            ], IRON_DARK, INK_BLACK, 1.8, 0.95)
+            sk_bg.line(pt(rx + 78.0, 48.0), pt(rx + 78.0, 470.0), ink_style(GOLD_TARNISH, 1.4, 0.42))
+            sk_bg.line(pt(rx + 26.0, 122.0), pt(rx + 130.0, 122.0), ink_style(GOLD_DARK, 1.8, 0.58))
+        }
+        draw_god_ray(mut stage, 120.0, 320.0, 320.0, 480.0, COLD_RAY, 0.25)
+        add_crosshatch(mut sk_bg, 40.0, 60.0, 880.0, 420.0, 34.0, INK_BLACK, 0.25, 16)
+    } else if frame < F_S6_C {
+        draw_crimson_mist_backdrop(mut stage, 480.0, 260.0, 380.0, 260.0, 0.55, t_s)
+        draw_god_ray(mut stage, 110.0, 220.0, 260.0, 370.0, COLD_RAY, 0.24)
+    } else {
+        draw_crimson_mist_backdrop(mut stage, 480.0, 210.0, 480.0, 180.0, 0.55, t_s)
+        fill_box(mut stage, 0.0, 210.0, 960.0, 330.0, STONE_DEEP, 1.0)
+        for k in 0..5 {
+            let fy = 248.0 + k.to_f32() * 58.0
+            sk_bg.line(pt(0.0, fy), pt(960.0, fy), ink_style(INK_BLACK, 2.0, 0.72))
+        }
+        sk_bg.line(pt(180.0, 210.0), pt(60.0, 540.0), ink_style(INK_BLACK, 1.8, 0.55))
+        sk_bg.line(pt(480.0, 210.0), pt(480.0, 540.0), ink_style(INK_BLACK, 1.8, 0.55))
+        sk_bg.line(pt(760.0, 210.0), pt(880.0, 540.0), ink_style(INK_BLACK, 1.8, 0.55))
+        fill_soft_glow(mut stage, 220.0, 360.0, 130.0, 28.0, BLOOD_DARK, 0.80)
+    }
+}
+
+pub fn draw_shot6_fg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    if frame < F_S6_B {
+        let u = seg_u(t_ns, T_SHOT6, T_S6_B - T_SHOT6)
+        let shut = ease_out_expo(clamp01(u * 1.18))
+        draw_blade_shadow(mut stage, 480.0, 290.0, lerp(112.0, 44.0, shut))
+        draw_blade_shadow(mut stage, 480.0, 290.0, lerp(-112.0, -44.0, shut))
+        draw_dust_motes(mut stage, 21u64, t_s, 14, COLD_RAY, 0.35)
+    } else if frame < F_S6_C {
+        // Sculpted hooded robed gothic stone saint statue (NOT a tombstone obelisk!)
+        fill_inked_poly(mut stage, mut sk_fg, [pt(308.0, 422.0), pt(652.0, 422.0), pt(676.0, 540.0), pt(284.0, 540.0)], STONE_MID, INK_BLACK, 2.4, 1.0)
+        // Wide draped robe torso & flowing sleeves
+        fill_inked_poly(mut stage, mut sk_fg, [
+            pt(388.0, 422.0), pt(398.0, 290.0), pt(414.0, 206.0),
+            pt(444.0, 174.0), pt(516.0, 174.0), pt(546.0, 206.0),
+            pt(562.0, 290.0), pt(572.0, 422.0),
+        ], ASH_MID, INK_BLACK, 2.4, 1.0)
+        // Draped heavy stone folds & shaded right side
+        stage.fill_polygon([pt(480.0, 174.0), pt(516.0, 174.0), pt(546.0, 206.0), pt(562.0, 290.0), pt(572.0, 422.0), pt(480.0, 422.0)], STONE_MID, 0.85)
+        sk_fg.line(pt(432.0, 232.0), pt(416.0, 418.0), ink_style(IRON_DARK, 2.2, 0.7))
+        sk_fg.line(pt(462.0, 286.0), pt(454.0, 418.0), ink_style(IRON_DARK, 2.0, 0.65))
+        sk_fg.line(pt(414.0, 206.0), pt(398.0, 290.0), ink_style(PAPER_IVORY, 2.4, 0.72))
+        // Clasped prayer hands silhouette
+        fill_inked_poly(mut stage, mut sk_fg, [pt(466.0, 282.0), pt(480.0, 246.0), pt(494.0, 282.0), pt(480.0, 296.0)], BONE_RIM, INK_BLACK, 1.6, 0.92)
+        // Pointed gothic hooded cowl & deep shadowed void inside hood
+        fill_inked_poly(mut stage, mut sk_fg, [
+            pt(438.0, 194.0), pt(434.0, 132.0), pt(460.0, 92.0),
+            pt(480.0, 74.0), pt(500.0, 92.0), pt(526.0, 132.0), pt(522.0, 194.0),
+        ], ASH_MID, INK_BLACK, 2.4, 1.0)
+        fill_inked_poly(mut stage, mut sk_fg, [
+            pt(454.0, 184.0), pt(452.0, 134.0), pt(480.0, 108.0), pt(508.0, 134.0), pt(506.0, 184.0),
+        ], OBS_VOID, INK_BLACK, 1.8, 1.0)
+        add_crosshatch(mut sk_fg, 496.0, 196.0, 56.0, 210.0, 13.0, INK_BLACK, 0.42, 13)
+        // Diagonal dark matte crimson blood spray slash + running drip streaks across statue!
+        fill_tapered_strip(mut stage, mut sk_fg, [pt(390.0, 244.0), pt(466.0, 282.0), pt(542.0, 314.0), pt(584.0, 326.0)], [6.0, 18.0, 14.0, 3.0], BLOOD_DARK, BLOOD_OUTLINE, 1.2, 0.96)
+        fill_disc(mut stage, 456.0, 266.0, 15.0, 12.0, 12, BLOOD_FLAT, 0.85)
+        fill_tapered_strip(mut stage, mut sk_fg, [pt(526.0, 318.0), pt(528.0, 386.0)], [5.0, 1.8], BLOOD_DARK, BLOOD_OUTLINE, 0.8, 0.92)
+        fill_tapered_strip(mut stage, mut sk_fg, [pt(448.0, 294.0), pt(446.0, 358.0)], [3.8, 1.4], BLOOD_DARK, BLOOD_OUTLINE, 0.8, 0.90)
+        fill_disc(mut stage, 560.0, 304.0, 7.0, 7.0, 8, BLOOD_DARK, 0.90)
+        fill_disc(mut stage, 488.0, 390.0, 9.0, 16.0, 10, BLOOD_DARK, 0.90)
+    } else {
+        let u = seg_u(t_ns, T_S6_C, T_SHOT7 - T_S6_C)
+        let e = ease_out_quint(u)
+        let hx = lerp(120.0, 542.0, e)
+        let bounce = std.f32.abs(std.f32.sin(u * 9.4)) * (1.0 - e) * 34.0
+        let hy = 358.0 - bounce
+        let rot = lerp(-340.0, 12.0, e)
+        fill_soft_glow(mut stage, hx, 386.0, 68.0, 15.0, OBS_VOID, 0.72)
+        draw_broken_horn(mut stage, mut sk_fg, hx, hy, 1.88, rot)
+    }
+}
+
+// ── Shot 7: Reluctant curiosity (66.917..76.667 s = f1606..f1840) ─────────────────────────────
+pub fn draw_shot7_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let p0 = if frame >= F_S7_HB1 && frame < 1806u64 {
+        bloodshot.gpu.InkPulse.fired(620.0, 320.0, 71.17, t_s, 0.95)
+    } else {
+        bloodshot.gpu.InkPulse.none()
+    }
+    let p1 = if frame >= F_S7_HB2 && frame < 1806u64 {
+        bloodshot.gpu.InkPulse.fired(620.0, 320.0, 72.42, t_s, 0.95)
+    } else {
+        bloodshot.gpu.InkPulse.none()
+    }
+    draw_ink_backdrop(mut stage, 500.0, 270.0, 1.6, 0.25, t_s, p0, p1)
+    if frame >= F_S7_PULSE && frame < F_S7_HB1 {
+        let u = seg_u(t_ns, T_S7_PULSE, T_S7_HB1 - T_S7_PULSE)
+        let pulse = clamp01(std.f32.sin(u * 3.14159))
+        draw_crimson_mist_backdrop(mut stage, 480.0, 250.0, 440.0, 280.0, 1.0 + pulse * 0.45, t_s)
+        draw_god_ray(mut stage, 120.0, 120.0, 40.0, 240.0, COLD_RAY, 0.14)
+        return
+    }
+    let u = seg_u(t_ns, T_SHOT7, T_SHOT8 - T_SHOT7)
+    let pan = lerp(-24.0, 16.0, u)
+    draw_hideout_backdrop(mut stage, mut sk_bg, pan, t_s, 0.85, true)
+}
+
+pub fn draw_shot7_fg(frame: u64, t_ns: u64, cel_s: f32, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    if frame >= F_S7_PULSE && frame < F_S7_HB1 {
+        let u = seg_u(t_ns, T_S7_PULSE, T_S7_HB1 - T_S7_PULSE)
+        let pulse = clamp01(std.f32.sin(u * 3.14159))
+        draw_warrior_closeup(mut stage, mut sk_fg, 480.0, 286.0, 1.56, 0.0, 0.0, 0.0, 0.38 + pulse * 0.62)
+        draw_vein_branch(mut sk_fg, 88.0, 470.0, 260.0, 398.0, 0.48 + pulse * 0.52, 1.4)
+        draw_vein_branch(mut sk_fg, 872.0, 470.0, 700.0, 404.0, 0.48 + pulse * 0.52, 2.8)
+        draw_dust_motes(mut stage, 29u64, t_s, 14, VEIN_RED, 0.32 + pulse * 0.3)
+        return
+    }
+
+    let u = seg_u(t_ns, T_SHOT7, T_SHOT8 - T_SHOT7)
+    let pan = lerp(-24.0, 16.0, u)
+    let vein_glow = if frame >= F_S7_HB1 && frame < 1806u64 {
+        let b1 = 1.0 - seg_u(t_ns, f_ns(F_S7_HB1), f_ns(26u64))
+        let b2 = 1.0 - seg_u(t_ns, f_ns(F_S7_HB2), f_ns(26u64))
+        let b3 = 1.0 - seg_u(t_ns, f_ns(F_S7_HB3), f_ns(26u64))
+        clamp01(0.35 + b1 * 0.65 + b2 * 0.65 + b3 * 0.65)
+    } else {
+        0.0
+    }
+    draw_stash_chest(mut stage, mut sk_fg, 500.0 + pan * 0.4, 272.0, 240.0, 148.0, 1.0, vein_glow)
+    draw_broken_horn(mut stage, mut sk_fg, 742.0 + pan * 0.4, 392.0, 1.15, -62.0)
+    fill_box(mut stage, 198.0 + pan * 0.4, 350.0, 56.0, 66.0, WOOD_DARK, 1.0)
+    draw_candle(mut stage, mut sk_fg, 226.0 + pan * 0.4, 344.0, t_s)
+    let lean = if frame >= 1806u64 { -12.0 * ease_out_quint(seg_u(t_ns, f_ns(1806u64), f_ns(20u64))) } else { 0.0 }
+    draw_warrior_action(mut stage, mut sk_fg, 340.0 + pan * 0.4 + lean, 314.0, 1.08, cel_s, 0.0, true)
+    sk_fg.arc(bloodshot.ArcSpec { center: pt(398.0 + pan * 0.4 + lean, 304.0), radius: 6.5, start_rad: 0.0, end_rad: 6.283 }, ink_style(GOLD_GLINT, 2.2, 0.96))
+    draw_dust_motes(mut stage, 31u64, t_s, 14, COLD_RAY, 0.32)
+}
+
+/// Minimalist dark-obsidian gothic Vein price echo plaques (3 heartbeats in Shot 7).
+pub fn draw_shot7_overlay(frame: u64, t_ns: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    if frame < F_S7_HB1 || frame >= 1806u64 { return }
+    let items: [str; 3] = ["RING", "AMULET", "RARE"]
+    let prices: [str; 3] = ["14 DIV", "8 EX", "1c"]
+    let starts: [u64; 3] = [F_S7_HB1, F_S7_HB2, F_S7_HB3]
+    for i in 0..3 {
+        let sf = starts[i]
+        if frame < sf { continue }
+        let u = ease_out_expo(seg_u(t_ns, f_ns(sf), f_ns(10u64)))
+        let card_a = clamp01((frame - sf + 1u64).to_f32() / 3.0)
+        let exit_a = if frame >= 1802u64 {
+            let rem = if 1805u64 >= frame { (1805u64 - frame).to_f32() } else { 0.0 }
+            clamp01(0.10 + (rem / 3.0) * 0.90)
+        } else {
+            1.0
+        }
+        let a = card_a * exit_a
+        let px: f32 = 540.0
+        let py = 96.0 + i.to_f32() * 54.0 + (1.0 - u) * 10.0
+        let pw: f32 = 216.0
+        let ph: f32 = 42.0
+        let is_latest = (i == 2) || (frame < starts[i + 1])
+        let edge = if is_latest { VEIN_RED } else { CARD_EDGE }
+        let _ = bloodshot.draw_panel(mut v, "vp_card_$i", ui.Rect.new(px, py, pw, ph), bloodshot.PanelSpec {
+            radius: 3.0
+            fill: fade_color(CARD_INNER, a)
+            border: fade_color(edge, a)
+            border_w: if is_latest { 1.8 } else { 1.2 }
+        })
+        bloodshot.draw_text(mut v, mut stage, "vp_lbl_$i", items[i], bloodshot.TextSpec {
+            x: px + 14.0
+            y: py + 12.0
+            size_pt: 12.0
+            face: FACE_SERIF_REG
+            ink: fade_color(GOLD_TARNISH, a)
+        })
+        let pw_tx = bloodshot.text_w_tracked(prices[i], 16.0, FACE_SERIF_BOLD, 0.02)
+        bloodshot.draw_text(mut v, mut stage, "vp_pr_$i", prices[i], bloodshot.TextSpec {
+            x: px + pw - pw_tx - 14.0
+            y: py + 10.0
+            size_pt: 16.0
+            face: FACE_SERIF_BOLD
+            ink: fade_color(if i == 0 { GOLD_GLINT } else { PAPER_IVORY }, a)
+        })
+    }
+}
+
+// ── Shot 8: The dead one was right (76.667..82.792 s = f1840..f1987) ─────────────────────────
+// True 3-plane depth: bg+Warrior -> table occludes lower Warrior cleanly -> candle/loot/head/helmet!
+pub fn draw_shot8_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let pan_u = ease_out_quint(seg_u(t_ns, T_SHOT8, f_ns(42u64)))
+    let ox = lerp(110.0, -40.0, pan_u)
+    draw_ink_backdrop(mut stage, 480.0 + ox * 0.2, 260.0, 1.4, 0.14, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    draw_crimson_mist_backdrop(mut stage, 480.0 + ox * 0.2, 260.0, 440.0, 270.0, 0.78, t_s)
+    // Warrior sits behind the table plane so table cleanly covers his lower torso!
+    draw_warrior_closeup(mut stage, mut sk_bg, 200.0 + ox, 270.0, 0.96, mouth_open(frame, .Warrior), blink_amt(frame, 13u64, 92u64), 0.35, 0.0)
+}
+
+pub fn draw_shot8_fg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let pan_u = ease_out_quint(seg_u(t_ns, T_SHOT8, f_ns(42u64)))
+    let ox = lerp(110.0, -40.0, pan_u)
+
+    // Heavy candlelit wooden table cleanly occluding Warrior's lower chest
+    fill_inked_poly(mut stage, mut sk_fg, [
+        pt(-160.0 + ox, 336.0), pt(1120.0 + ox, 336.0),
+        pt(1160.0 + ox, 540.0), pt(-200.0 + ox, 540.0),
+    ], WOOD_MID, INK_BLACK, 2.2, 1.0)
+    fill_box(mut stage, -180.0 + ox, 366.0, 1340.0, 174.0, WOOD_DARK, 0.88)
+    add_crosshatch(mut sk_fg, -60.0 + ox, 380.0, 1080.0, 130.0, 30.0, INK_BLACK, 0.30, 14)
+    draw_loot_pile(mut stage, mut sk_fg, 442.0 + ox, 320.0, 0.86)
+    draw_candle(mut stage, mut sk_fg, 514.0 + ox, 330.0, t_s)
+    draw_broken_horn(mut stage, mut sk_fg, 580.0 + ox, 328.0, 1.02, 18.0)
+    draw_loot_pile(mut stage, mut sk_fg, 862.0 + ox, 324.0, 0.72)
+
+    let hx = 716.0 + ox
+    let hy = 278.0
+    fill_soft_glow(mut stage, hx, 344.0, 98.0, 20.0, BLOOD_DARK, 0.82)
+    draw_monster_face(mut stage, mut sk_fg, hx, hy, 0.90, mouth_open(frame, .Monster), 0.0, 1.0, true)
+
+    // At F_CLONK (f1961), heavy closed gothic helmet slams straight down over the severed head!
+    if frame >= F_CLONK {
+        let cu = seg_u(t_ns, T_CLONK, f_ns(7u64))
+        let drop_y = if cu < 0.72 {
+            lerp(-40.0, 280.0, ease_in_quad(cu / 0.72))
+        } else {
+            let bu = (cu - 0.72) / 0.28
+            280.0 - std.f32.sin(bu * 3.14159) * 14.0
+        }
+        draw_warrior_helmet(mut stage, mut sk_fg, hx, drop_y, 2.75, GOLD_TARNISH)
+    }
+    draw_dust_motes(mut stage, 37u64, t_s, 10, FIRE_CORE, 0.26)
+}
+
+// ── Shot 9: Back to the hunt (82.792..87.292 s = f1987..f2095) ───────────────────────────────
+pub fn draw_shot9_bg(t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    draw_ink_backdrop(mut stage, 480.0, 240.0, 1.0, 0.14, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    draw_hideout_backdrop(mut stage, mut sk_bg, 0.0, t_s, 0.42, false)
+    // Soaring blazing cold-daylight gothic palace gateway with smooth radial bloom!
+    fill_soft_glow(mut stage, 480.0, 232.0, 310.0, 280.0, COLD_RAY, 0.48)
+    fill_inked_poly(mut stage, mut sk_bg, [
+        pt(336.0, 390.0), pt(336.0, 152.0), pt(406.0, 56.0),
+        pt(480.0, 22.0), pt(554.0, 56.0), pt(624.0, 152.0), pt(624.0, 390.0),
+    ], COLD_BLAZE, INK_BLACK, 2.8, 0.96)
+    fill_soft_glow(mut stage, 480.0, 248.0, 220.0, 210.0, PAPER_IVORY, 0.36)
+    draw_god_ray(mut stage, 344.0, 272.0, 196.0, 568.0, COLD_RAY, 0.26)
+}
+
+pub fn draw_shot9_fg(_frame: u64, t_ns: u64, cel_s: f32, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let u = seg_u(t_ns, T_SHOT9, T_ENDCARD - T_SHOT9)
+    draw_stash_chest(mut stage, mut sk_fg, 96.0, 326.0, 168.0, 104.0, 0.0, 0.0)
+    let walk_u = clamp01((u - 0.16) / 0.84)
+    let flick_u = clamp01((u - 0.08) / 0.36)
+    let wy = lerp(368.0, 328.0, ease_out_quint(walk_u))
+    let wsc = lerp(1.18, 0.56, ease_out_quint(walk_u))
+    draw_warrior_back_walk(mut stage, mut sk_fg, 480.0, wy, wsc, cel_s, flick_u)
+    draw_dust_motes(mut stage, 43u64, t_s, 22, COLD_BLAZE, 0.48)
+}
+
+// ── End Card: Official cracked-obsidian Vein emblem + twin slashes (87.292..91.292 s) ───────
+pub fn draw_endcard_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let pulse = if frame >= 2102u64 && frame <= 2142u64 {
+        std.f32.sin(seg_u(t_ns, f_ns(2102u64), f_ns(40u64)) * 3.14159)
+    } else {
+        0.0
+    }
+    let hb_p = if frame >= 2102u64 {
+        bloodshot.gpu.InkPulse.fired(480.0, 146.0, 87.58, t_s, 1.0)
+    } else {
+        bloodshot.gpu.InkPulse.none()
+    }
+    draw_ink_backdrop(mut stage, 480.0, 162.0, 1.55, 0.28 + pulse * 0.4, t_s, hb_p, bloodshot.gpu.InkPulse.none())
+    fill_soft_glow(mut stage, 480.0, 152.0, 290.0 + pulse * 60.0, 190.0 + pulse * 40.0, CRIMSON_MIST, 0.48 + pulse * 0.30)
+    fill_soft_glow(mut stage, 480.0, 146.0, 128.0 + pulse * 36.0, 118.0 + pulse * 30.0, VEIN_RED, 0.26 + pulse * 0.28)
+    draw_gothic_frame(mut stage, mut sk_bg, ui.Rect.new(26.0, 22.0, 908.0, 496.0), CARD_EDGE, GOLD_DARK, 0.78)
+}
+
+pub fn draw_endcard_fg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let slash_u = ease_out_expo(seg_u(t_ns, T_ENDCARD, f_ns(13u64)))
+    let pulse = if frame >= 2102u64 && frame <= 2142u64 {
+        std.f32.sin(seg_u(t_ns, f_ns(2102u64), f_ns(40u64)) * 3.14159)
+    } else {
+        0.0
+    }
+    // Reveal the official cracked-obsidian Vein emblem cleanly right behind the twin slashes!
+    let icon_a = ease_out_quint(seg_u(t_ns, T_ENDCARD + f_ns(3u64), f_ns(14u64)))
+    if icon_a > 0.01 {
+        stage.image(1u32, ui.Rect.new(386.0, 56.0, 188.0, 188.0), icon_a)
+    }
+    // Twin swift luminous crimson slashes crossing cleanly across the emblem V apex during f2095..f2128
+    let slash_fade = if frame < 2116u64 { 1.0 } else { clamp01(1.0 - (frame - 2116u64).to_f32() / 16.0) }
+    if slash_fade > 0.02 {
+        let lx1 = lerp(394.0, 480.0, slash_u)
+        let ly1 = lerp(70.0, 228.0, slash_u)
+        let rx1 = lerp(566.0, 480.0, slash_u)
+        let ry1 = lerp(70.0, 228.0, slash_u)
+        sk_fg.line(pt(394.0, 70.0), pt(lx1, ly1), ink_style(VEIN_RED, 9.0 + pulse * 4.0, 0.48 * slash_fade))
+        sk_fg.line(pt(566.0, 70.0), pt(rx1, ry1), ink_style(VEIN_RED, 9.0 + pulse * 4.0, 0.48 * slash_fade))
+        sk_fg.line(pt(394.0, 70.0), pt(lx1, ly1), ink_style(VEIN_CORE, 2.8, 0.95 * slash_fade))
+        sk_fg.line(pt(566.0, 70.0), pt(rx1, ry1), ink_style(VEIN_CORE, 2.8, 0.95 * slash_fade))
+    }
+    draw_dust_motes(mut stage, 53u64, t_s, 14, CRIMSON_RIM, 0.25)
+}
+
+/// Bone-ivory gothic serif typography layered cleanly beneath the End Card emblem.
+pub fn draw_endcard_overlay(frame: u64, t_ns: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    let u = ease_out_quint(seg_u(t_ns, T_ENDCARD + f_ns(6u64), f_ns(24u64)))
+    if u <= 0.02 { return }
+    let _ = frame
+    let title = "VEIN"
+    let tag = "Empty the stash. Get back to killing."
+    let sub = "Native PoE 2 price checking for Linux and Windows."
+    let foot = "Written in Blood."
+
+    let tw = bloodshot.text_w_tracked(title, 54.0, FACE_SERIF_BOLD, 0.14)
+    let gw = bloodshot.text_w_tracked(tag, 19.0, FACE_SERIF_ITALIC, 0.01)
+    let sw = bloodshot.text_w_tracked(sub, 13.5, FACE_SERIF_REG, 0.01)
+    let fw = bloodshot.text_w_tracked(foot, 12.0, FACE_SERIF_REG, 0.04)
+
+    bloodshot.draw_text(mut v, mut stage, "ec_title", title, bloodshot.TextSpec {
+        x: 480.0 - tw * 0.5
+        y: 274.0
+        size_pt: 54.0
+        face: FACE_SERIF_BOLD
+        ink: fade_color(PAPER_IVORY, u)
+    })
+    bloodshot.draw_text(mut v, mut stage, "ec_tag", tag, bloodshot.TextSpec {
+        x: 480.0 - gw * 0.5
+        y: 344.0
+        size_pt: 19.0
+        face: FACE_SERIF_ITALIC
+        ink: fade_color(GOLD_TARNISH, u)
+    })
+    bloodshot.draw_text(mut v, mut stage, "ec_sub", sub, bloodshot.TextSpec {
+        x: 480.0 - sw * 0.5
+        y: 386.0
+        size_pt: 13.5
+        face: FACE_SERIF_REG
+        ink: fade_color(ASH_LIGHT, u)
+    })
+    bloodshot.draw_text(mut v, mut stage, "ec_foot", foot, bloodshot.TextSpec {
+        x: 480.0 - fw * 0.5
+        y: 422.0
+        size_pt: 12.0
+        face: FACE_SERIF_REG
+        ink: fade_color(CRIMSON_TEXT, u)
+    })
+}

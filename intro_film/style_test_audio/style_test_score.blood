@@ -1,0 +1,172 @@
+/// `vein_style_test_score`: Visceral 4.000 s (96 f @ 24 fps) action soundtrack for the
+/// Vein painterly 3D-anime style test (`dist/vein_style_test.mp4`):
+///   0.00-0.92 s: Low ominous cathedral drone + crisp steel unsheathe zing as eyes snap locked
+///   0.92-1.67 s: Brutal steel-on-steel crossed-blade clang + taiko sub-impact + spark grind
+///   1.67-2.67 s: Massive 360° blade-vortex whoosh + dark brass/organ detonation + stone/coin clatter
+///   2.67-4.00 s: Sudden breath-drop into echoing cathedral ring + dark chord fading cleanly to 0.0
+namespace sounds_examples.vein_style_test_score
+
+priv const SR_U: u32 = 48000u32
+priv const TOTAL_S: f64 = 4.0
+
+priv fn ms(x: f64) -> u64 { sounds.ms_to_ns(x) }
+
+priv fn mix_stereo_into(mut dst: sounds.AudioBuffer, src: sounds.AudioBuffer, at_s: f64, gain: f32) {
+    let n = dst.frames()
+    let m = src.frames()
+    let start = if at_s > 0.0 { (at_s * SR_U.to_f64() + 0.5).to_u64() } else { 0u64 }
+    if start >= n || m == 0 { return }
+    let max_i = if start + m > n { n - start } else { m }
+    for i in 0..max_i {
+        let j = (start + i) * 2
+        let k = i * 2
+        dst.samples[j] += src.samples[k] * gain
+        dst.samples[j + 1] += src.samples[k + 1] * gain
+    }
+}
+
+priv fn apply_fade_window(mut buf: sounds.AudioBuffer, t0_s: f64, t1_s: f64, fade_in_s: f64, fade_out_s: f64) {
+    let n = buf.frames()
+    let i0 = (t0_s * SR_U.to_f64()).to_u64()
+    let i1 = std.num.min(n, (t1_s * SR_U.to_f64()).to_u64())
+    let fi = (fade_in_s * SR_U.to_f64()).to_u64()
+    let fo = (fade_out_s * SR_U.to_f64()).to_u64()
+    for i in 0..n {
+        let g: f32 = 1.0
+        if i < i0 || i >= i1 {
+            g = 0.0
+        } else if fi > 0 && i - i0 < fi {
+            g = (i - i0).to_f32() / fi.to_f32()
+        } else if fo > 0 && i1 - i < fo {
+            g = (i1 - i).to_f32() / fo.to_f32()
+        }
+        buf.samples[i * 2] *= g
+        buf.samples[i * 2 + 1] *= g
+    }
+}
+
+priv fn center_lows_mono(mut buf: sounds.AudioBuffer, hz: f32) {
+    let rate = sounds.SampleRate.studio()
+    let hp = sounds.RateBiquad.highpass(rate, hz, 0.7071)
+    for i in 0..buf.frames() {
+        let l = buf.samples[i * 2]
+        let r = buf.samples[i * 2 + 1]
+        let mid = 0.5 * (l + r)
+        let side = hp.step(0.5 * (l - r))
+        buf.samples[i * 2] = mid + side
+        buf.samples[i * 2 + 1] = mid - side
+    }
+}
+
+priv fn build_cinema() -> sounds.AudioBuffer {
+    let g = sounds.Groove.straight(120.0).with_seed(0xBEEF_4242u64)
+    let sc = sounds.Score.new(g, sounds.Key.d_minor(), ms(TOTAL_S * 1000.0))
+    sc.space(2.2, 18.0, 0.78, 1.06)
+    sc.mono_below(120.0)
+    let sub = sounds.Rack.warm_analog_sub().tight(0.42).warm(0.76).room(0.22)
+    let glass = sounds.Rack.glass_fm_pluck().tight(0.18).bright(0.68).warm(0.35).room(0.72)
+
+    let dark_drone = sounds.ReeseTone {
+        cutoff_hz: 140.0, resonance: 0.28, grit: 0.24, warm: 0.80
+        detune_cents: 10.0, reese_mix: 0.40, sub_mix: 0.94, env_amt: 0.36
+    }
+
+    // 0.00-0.92 s: Tense cathedral sub drone + subtle glint chime when eyes snap locked
+    sc.reese_note_ns(sub, ms(30.0), ms(880.0), 26.0, 0.46, 0.0, dark_drone, 0.0)
+    sc.glass_ns(glass, ms(450.0), 86.0, 0.34, 0.0, 10.0, 1.4, 0.0)
+
+    // 0.92 s: Brutal crossed-blade clash sub-impact + braam
+    sc.cinema_boom_ns(ms(917.0), 26.0, 1.18, 640.0, 0.96, 0.72, 0.58)
+    sc.braam_ns(ms(920.0), ms(700.0), 26.0, 0.72, 310.0, 0.62, 0.0, 0.54)
+    sc.glass_ns(glass, ms(917.0), 81.0, 0.48, -0.25, 4.0, 2.2, 0.0)
+    sc.glass_ns(glass, ms(925.0), 93.0, 0.38, 0.25, 4.0, 2.0, 0.0)
+
+    // 1.29 s: Spark grind secondary accent
+    sc.cinema_boom_ns(ms(1292.0), 29.0, 0.82, 420.0, 0.82, 0.55, 0.42)
+    sc.glass_ns(glass, ms(1292.0), 88.0, 0.32, 0.15, 5.0, 1.6, 0.0)
+
+    // 1.67-2.67 s: Coiled breath -> HUGE 360° whirl-slash vortex detonation
+    sc.cinema_boom_ns(ms(1990.0), 24.0, 1.28, 920.0, 0.98, 0.78, 0.68)
+    sc.braam_ns(ms(1990.0), ms(820.0), 26.0, 0.80, 340.0, 0.68, 0.0, 0.62)
+
+    // 2.67-4.00 s: Dramatic drop into echoing steel cathedral chord resolving softly to zero
+    sc.reese_note_ns(sub, ms(2680.0), ms(920.0), 38.0, 0.36, 0.0, dark_drone, 0.0)
+    sc.glass_ns(glass, ms(2680.0), 69.0, 0.30, -0.20, 12.0, 2.2, 0.0)
+    sc.glass_ns(glass, ms(2695.0), 74.0, 0.24, 0.20, 12.0, 2.2, 0.0)
+
+    sc.bounce_raw(sounds.KitBank.procedural())
+}
+
+priv fn build_whooshes() -> sounds.AudioBuffer {
+    let tl = sounds.SfxTimeline.new(TOTAL_S)
+    let whip = sounds.WhooshPreset.WhipSnap.to_u16()
+    let swish = sounds.WhooshPreset.Swish.to_u16()
+    let deep = sounds.WhooshPreset.DeepSubPass.to_u16()
+
+    // Eye lock sharp air slice
+    tl.push(sounds.WhooshSynth.cue_at_peak(0.46, 0.20, 0.40, swish, 0.56, 0.42, -0.4, 0.4, 1))
+    // Crossed blade slam whoosh
+    tl.push(sounds.WhooshSynth.cue_at_peak(0.92, 0.28, 0.45, whip, 0.96, 0.78, -0.8, 0.8, 2))
+    tl.push(sounds.WhooshSynth.cue_at_peak(0.94, 0.28, 0.45, whip, 0.94, 0.78, 0.8, -0.8, 3))
+    // Massive 360° whirl-slash sweeping pan across full stereo field!
+    tl.push(sounds.WhooshSynth.cue_at_peak(1.98, 0.52, 0.48, deep, 1.00, 0.96, -0.95, 0.95, 4))
+    tl.push(sounds.WhooshSynth.cue_at_peak(2.04, 0.36, 0.42, whip, 0.96, 0.84, 0.95, -0.95, 5))
+    tl.push(sounds.WhooshSynth.cue_at_peak(2.26, 0.42, 0.50, swish, 0.78, 0.68, -0.6, 0.6, 6))
+    // Gentle cloak settle on hero turn
+    tl.push(sounds.WhooshSynth.cue_at_peak(2.90, 0.55, 0.45, swish, 0.40, 0.32, 0.3, -0.3, 7))
+
+    tl.sort()
+    let synth = sounds.WhooshSynth.new()
+    sounds.render_sfx_timeline(mut synth, tl, 424)
+}
+
+priv fn build_foley() -> sounds.AudioBuffer {
+    let tl = sounds.SfxTimeline.new(TOTAL_S)
+    // Sharp metallic blade clash + spark crackles
+    tl.push(sounds.tactile_cue(.MetalTap, 0.92, 1.00, 10))
+    tl.push(sounds.tactile_cue(.SoftThud, 0.92, 0.92, 11))
+    tl.push(sounds.tactile_cue(.MetalTap, 1.29, 0.82, 12))
+    tl.push(sounds.tactile_cue(.GlassTap, 1.32, 0.48, 13))
+    tl.push(sounds.tactile_cue(.GlassTap, 1.39, 0.42, 14))
+    // Whirl-slash stone rubble & scattered coin clatter
+    tl.push(sounds.tactile_cue(.SoftThud, 2.00, 0.94, 20))
+    tl.push(sounds.tactile_cue(.MetalTap, 2.18, 0.56, 21))
+    tl.push(sounds.tactile_cue(.WoodTap, 2.26, 0.46, 22))
+    tl.push(sounds.tactile_cue(.GlassTap, 2.34, 0.42, 23))
+    tl.push(sounds.tactile_cue(.MetalTap, 2.42, 0.38, 24))
+    tl.push(sounds.tactile_cue(.Detent, 2.52, 0.32, 25))
+    // Blade resting lightly on stone at 2.75 s
+    tl.push(sounds.tactile_cue(.MetalTap, 2.78, 0.44, 30))
+
+    tl.sort()
+    let synth = sounds.TactileSynth.new()
+    sounds.render_sfx_timeline(mut synth, tl, 525)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let repo_root = std.sys.Env.var("VEIN_REPO_ROOT") ?? "."
+        let out_path = sounds_examples.runner.resolve_out_path("${repo_root}/dist/vein_style_test_audio.wav")
+        let frames = (TOTAL_S * SR_U.to_f64() + 0.5).to_u64()
+        let mix = sounds.AudioBuffer.silent(SR_U, frames)
+
+        mix_stereo_into(mut mix, build_cinema(), 0.0, 0.72)
+        mix_stereo_into(mut mix, build_whooshes(), 0.0, 0.68)
+        mix_stereo_into(mut mix, build_foley(), 0.0, 0.64)
+
+        apply_fade_window(mut mix, 0.0, TOTAL_S - 0.14, 0.03, 0.55)
+        center_lows_mono(mut mix, 120.0)
+
+        let mastered = sounds.master_buffer_lufs(mix, -15.5, -1.8)
+        apply_fade_window(mut mastered, 0.0, TOTAL_S - 0.10, 0.02, 0.42)
+
+        if (try sounds.io.write_wav(out_path, mastered)) is .Err(e) {
+            std.sys.Stdio.eprintln("write_wav error: ${e.detail}")
+            return 1u8
+        }
+        let qa = sounds.verify.analyze_qa(mastered, -15.5, 0.8, -1.6)
+        sounds.stage.io.println(qa.to_table())
+        sounds.stage.io.println(qa.to_json())
+        0u8
+    }
+}

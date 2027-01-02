@@ -1,0 +1,293 @@
+/// Hero storytelling props built in real SI metres (1.0 = 1.0 m):
+/// fullered gothic arming sword, severed ridged demon horn, draped torn crimson
+/// battle cloak, organic wet blood pool, glowing Vein fissure filament, and
+/// chipped angular stone rubble shards.
+namespace bloodshot.vein_lookdev3d
+
+priv fn pv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// 12-point symmetric fullered diamond cross-section for a medieval arming sword blade.
+/// `y` is height along blade (0 = tip, 0.88 = tang shoulder); `hw` half-width, `ht` half-thickness.
+priv fn blade_ring(y: f32, hw: f32, ht: f32, fuller: f32) -> Vec<bloodshot.V3> {
+    let fw = hw * 0.28
+    let ft = ht * (1.0 - fuller * 0.56)
+    let ew = hw * 0.54
+    let et = ht * 0.72
+    [
+        pv(hw, y, 0.0),
+        pv(ew, y, et),
+        pv(fw, y, ft),
+        pv(0.0, y, ft * 0.88),
+        pv(-fw, y, ft),
+        pv(-ew, y, et),
+        pv(-hw, y, 0.0),
+        pv(-ew, y, -et),
+        pv(-fw, y, -ft),
+        pv(0.0, y, -ft * 0.88),
+        pv(fw, y, -ft),
+        pv(ew, y, -et),
+    ]
+}
+
+/// Fullered diamond-section sword blade (0..0.88 m) with creased ridges and wear paint.
+pub fn build_sword_blade(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let rings: [Vec<bloodshot.V3>; 9] = [
+        blade_ring(0.000, 0.0014, 0.0009, 0.0),
+        blade_ring(0.060, 0.0115, 0.0036, 0.0),
+        blade_ring(0.160, 0.0178, 0.0048, 0.15),
+        blade_ring(0.300, 0.0218, 0.0056, 0.65),
+        blade_ring(0.460, 0.0246, 0.0063, 0.82),
+        blade_ring(0.620, 0.0268, 0.0069, 0.84),
+        blade_ring(0.760, 0.0282, 0.0074, 0.70),
+        blade_ring(0.845, 0.0294, 0.0079, 0.12),
+        blade_ring(0.882, 0.0298, 0.0082, 0.0),
+    ]
+    let raw = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+    let mesh = raw.creased_normals(26.0)
+    let wear = bloodshot.bake_mesh_wear(mesh, bloodshot.WearOptions {
+        edge_strength: 0.72,
+        edge_tint: pv(0.98, 0.98, 0.99),
+        edge_roughness: -0.22,
+        edge_metallic: 0.12,
+        cavity_strength: 0.80,
+        cavity_tint: pv(0.24, 0.21, 0.19),
+        cavity_roughness: 0.28,
+        cavity_metallic: -0.25,
+        threshold: 0.09,
+        gain: 2.8,
+    })
+    // Stain lower ~34 cm of blade with dark dried crimson blood.
+    let n = mesh.positions.len()
+    for i in 0..n {
+        let p = mesh.positions[i]
+        let stain_wave = 0.032 * std.f32.sin(p.x * 95.0 + p.y * 23.0)
+        let stain = ui.clamp01((0.34 + stain_wave - p.y) / 0.18)
+        let streak = ui.clamp01(0.55 + 0.45 * std.f32.sin(p.x * 180.0 - p.y * 14.0))
+        let b_amt = stain * streak * 0.72
+        let w = wear[i]
+        wear[i] = bloodshot.Paint3D {
+            tint: w.tint.lerp(pv(0.20, 0.015, 0.018), b_amt),
+            source: w.source,
+            roughness_delta: w.roughness_delta + b_amt * 0.18,
+            metallic_delta: w.metallic_delta - b_amt * 0.78,
+        }
+    }
+    g.painted_mesh(move mesh, wear.view_of())?
+}
+
+/// Sculpted flared gothic crossguard centered at y = 0.892 m with bevels.
+pub fn build_sword_guard() -> bloodshot.Mesh3D {
+    let outer: [bloodshot.Point2; 14] = [
+        bloodshot.pt2(-0.116, 0.014),
+        bloodshot.pt2(-0.088, 0.019),
+        bloodshot.pt2(-0.038, 0.013),
+        bloodshot.pt2(-0.018, 0.022),
+        bloodshot.pt2(0.000, 0.029),
+        bloodshot.pt2(0.018, 0.022),
+        bloodshot.pt2(0.038, 0.013),
+        bloodshot.pt2(0.088, 0.019),
+        bloodshot.pt2(0.116, 0.014),
+        bloodshot.pt2(0.104, -0.006),
+        bloodshot.pt2(0.042, -0.010),
+        bloodshot.pt2(0.000, -0.022),
+        bloodshot.pt2(-0.042, -0.010),
+        bloodshot.pt2(-0.104, -0.006),
+    ]
+    let m = bloodshot.Mesh3D.extrude_polygon(outer, [], bloodshot.ExtrudeOptions {
+        depth: 0.026, bevel: 0.005, bevel_segments: 3u32, uv_scale: 8.0, centered: true,
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(pv(0.0, 0.894, 0.0)))
+    m
+}
+
+/// Antique brass collar sleeve hugging the sword shoulder beneath the crossguard.
+pub fn build_sword_collar() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 6] = [
+        bloodshot.profile3d(0.0, 0.865),
+        bloodshot.profile3d(0.021, 0.865),
+        bloodshot.profile3d(0.025, 0.876),
+        bloodshot.profile3d(0.027, 0.890),
+        bloodshot.profile3d(0.021, 0.898),
+        bloodshot.profile3d(0.0, 0.898),
+    ]
+    let m = bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 24u32, crease_deg: 36.0, arclen_uv: true,
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(pv(0.0, 0.0, 0.0)).scaled(1.25, 1.0, 0.68))
+    m
+}
+
+/// Ribbed oxblood-leather sword grip from y = 0.908 m to y = 1.066 m.
+pub fn build_sword_grip() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 13] = [
+        bloodshot.profile3d(0.0175, 0.908),
+        bloodshot.profile3d(0.0188, 0.920),
+        bloodshot.profile3d(0.0170, 0.935),
+        bloodshot.profile3d(0.0184, 0.950),
+        bloodshot.profile3d(0.0166, 0.966),
+        bloodshot.profile3d(0.0182, 0.982),
+        bloodshot.profile3d(0.0160, 0.998),
+        bloodshot.profile3d(0.0172, 1.014),
+        bloodshot.profile3d(0.0154, 1.030),
+        bloodshot.profile3d(0.0164, 1.045),
+        bloodshot.profile3d(0.0148, 1.058),
+        bloodshot.profile3d(0.0160, 1.068),
+        bloodshot.profile3d(0.0, 1.068),
+    ]
+    let m = bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 24u32, crease_deg: 50.0, arclen_uv: true,
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(pv(0.0, 0.0, 0.0)).scaled(1.16, 1.0, 0.84))
+    m
+}
+
+/// Faceted antique-brass scent-stopper pommel crowning the sword hilt.
+pub fn build_sword_pommel() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 8] = [
+        bloodshot.profile3d(0.0, 1.066),
+        bloodshot.profile3d(0.016, 1.068),
+        bloodshot.profile3d(0.025, 1.084),
+        bloodshot.profile3d(0.029, 1.106),
+        bloodshot.profile3d(0.022, 1.124),
+        bloodshot.profile3d(0.012, 1.132),
+        bloodshot.profile3d(0.006, 1.140),
+        bloodshot.profile3d(0.0, 1.142),
+    ]
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 8u32, crease_deg: 28.0, arclen_uv: true,
+    })
+}
+
+/// Severed curved demon horn with growth ridges resting horizontally on stone.
+pub fn build_demon_horn(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let knots: [bloodshot.Sweep3D; 13] = [
+        bloodshot.section3d(pv(-0.115, 0.032, 0.008), 0.033, 0.028),
+        bloodshot.section3d(pv(-0.095, 0.030, -0.006), 0.028, 0.024),
+        bloodshot.section3d(pv(-0.072, 0.031, -0.016), 0.031, 0.027),
+        bloodshot.section3d(pv(-0.048, 0.033, -0.024), 0.025, 0.021),
+        bloodshot.section3d(pv(-0.022, 0.036, -0.028), 0.027, 0.023),
+        bloodshot.section3d(pv(0.004, 0.041, -0.026), 0.022, 0.019),
+        bloodshot.section3d(pv(0.030, 0.048, -0.019), 0.023, 0.020),
+        bloodshot.section3d(pv(0.055, 0.057, -0.006), 0.018, 0.016),
+        bloodshot.section3d(pv(0.078, 0.068, 0.012), 0.017, 0.015),
+        bloodshot.section3d(pv(0.098, 0.082, 0.032), 0.013, 0.011),
+        bloodshot.section3d(pv(0.115, 0.098, 0.052), 0.0095, 0.0085),
+        bloodshot.section3d(pv(0.128, 0.115, 0.070), 0.0058, 0.0052),
+        bloodshot.section3d(pv(0.136, 0.129, 0.082), 0.0022, 0.0020),
+    ]
+    let m = bloodshot.Mesh3D {}
+    m.sweep(knots, pv(0.0, 1.0, 0.0), 18, 4)
+    let wear = bloodshot.bake_mesh_wear(m, bloodshot.WearOptions {
+        edge_strength: 0.75,
+        edge_tint: pv(0.55, 0.48, 0.40),
+        edge_roughness: -0.18,
+        edge_metallic: 0.0,
+        cavity_strength: 0.90,
+        cavity_tint: pv(0.07, 0.06, 0.05),
+        cavity_roughness: 0.34,
+        cavity_metallic: 0.0,
+        threshold: 0.08,
+        gain: 3.0,
+    })
+    g.painted_mesh(move m, wear.view_of())?
+}
+
+/// Draped torn crimson battle cloak ribbon winding beneath the helmet toward front-left.
+pub fn build_crimson_cloak() -> bloodshot.Mesh3D {
+    let stations: [bloodshot.RibbonStation; 12] = [
+        bloodshot.RibbonStation { position: pv(-0.02, 0.016, -0.07), wide: pv(0.95, 0.0, -0.32), half_w: 0.125, bulge: 0.024, pleat: 0.016, phase: 0.1 },
+        bloodshot.RibbonStation { position: pv(-0.06, 0.014, -0.02), wide: pv(0.90, 0.0, -0.44), half_w: 0.138, bulge: 0.022, pleat: 0.019, phase: 0.5 },
+        bloodshot.RibbonStation { position: pv(-0.11, 0.013, 0.04),  wide: pv(0.84, 0.0, -0.54), half_w: 0.152, bulge: 0.020, pleat: 0.020, phase: 0.9 },
+        bloodshot.RibbonStation { position: pv(-0.16, 0.015, 0.10),  wide: pv(0.78, 0.0, -0.62), half_w: 0.158, bulge: 0.022, pleat: 0.022, phase: 1.4 },
+        bloodshot.RibbonStation { position: pv(-0.20, 0.012, 0.16),  wide: pv(0.75, 0.0, -0.66), half_w: 0.154, bulge: 0.018, pleat: 0.019, phase: 1.9 },
+        bloodshot.RibbonStation { position: pv(-0.25, 0.013, 0.22),  wide: pv(0.72, 0.0, -0.69), half_w: 0.144, bulge: 0.016, pleat: 0.017, phase: 2.3 },
+        bloodshot.RibbonStation { position: pv(-0.30, 0.010, 0.28),  wide: pv(0.68, 0.0, -0.73), half_w: 0.130, bulge: 0.013, pleat: 0.014, phase: 2.8 },
+        bloodshot.RibbonStation { position: pv(-0.34, 0.011, 0.34),  wide: pv(0.66, 0.0, -0.75), half_w: 0.118, bulge: 0.011, pleat: 0.012, phase: 3.3 },
+        bloodshot.RibbonStation { position: pv(-0.39, 0.009, 0.39),  wide: pv(0.65, 0.0, -0.76), half_w: 0.102, bulge: 0.009, pleat: 0.010, phase: 3.8 },
+        bloodshot.RibbonStation { position: pv(-0.44, 0.008, 0.44),  wide: pv(0.64, 0.0, -0.77), half_w: 0.090, bulge: 0.007, pleat: 0.009, phase: 4.3 },
+        bloodshot.RibbonStation { position: pv(-0.49, 0.007, 0.48),  wide: pv(0.63, 0.0, -0.78), half_w: 0.075, bulge: 0.006, pleat: 0.007, phase: 4.9 },
+        bloodshot.RibbonStation { position: pv(-0.54, 0.006, 0.52),  wide: pv(0.62, 0.0, -0.78), half_w: 0.062, bulge: 0.004, pleat: 0.006, phase: 5.5 },
+    ]
+    bloodshot.ribbon_mesh(stations, bloodshot.RibbonSpec {
+        cols: 19u32,
+        notch_start: 0.0,
+        notch_end: 0.078,
+        uv_len: 0.38,
+        v0: 0.0,
+        thickness: 0.0028,
+    })
+}
+
+/// Thin organic dark crimson blood pool lying flat on the flagstones.
+pub fn build_blood_pool() -> bloodshot.Mesh3D {
+    let outer: [bloodshot.Point2; 16] = [
+        bloodshot.pt2(0.02, 0.14),
+        bloodshot.pt2(0.11, 0.12),
+        bloodshot.pt2(0.19, 0.07),
+        bloodshot.pt2(0.24, 0.01),
+        bloodshot.pt2(0.21, -0.06),
+        bloodshot.pt2(0.15, -0.10),
+        bloodshot.pt2(0.09, -0.15),
+        bloodshot.pt2(0.01, -0.17),
+        bloodshot.pt2(-0.07, -0.13),
+        bloodshot.pt2(-0.14, -0.10),
+        bloodshot.pt2(-0.20, -0.04),
+        bloodshot.pt2(-0.21, 0.03),
+        bloodshot.pt2(-0.15, 0.08),
+        bloodshot.pt2(-0.11, 0.14),
+        bloodshot.pt2(-0.05, 0.17),
+        bloodshot.pt2(-0.01, 0.15),
+    ]
+    let m = bloodshot.Mesh3D.extrude_polygon(outer, [], bloodshot.ExtrudeOptions {
+        depth: 0.0020, bevel: 0.0008, bevel_segments: 2u32, uv_scale: 3.0, centered: false,
+    })
+    // Extrude produces Z in [0, depth]; rotate X -90 deg so pool lies flat on +Y floor.
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(pv(0.0, 0.0008, 0.0)).pitch(-std.f32.PI * 0.5))
+    m
+}
+
+/// Recessed thin crimson Vein ember tucked strictly inside the foreground mortar seam.
+pub fn build_vein_fissure() -> bloodshot.Mesh3D {
+    let outer: [bloodshot.Point2; 8] = [
+        bloodshot.pt2(-0.40, -0.004),
+        bloodshot.pt2(-0.14,  0.002),
+        bloodshot.pt2(0.12,  -0.004),
+        bloodshot.pt2(0.32,   0.001),
+        bloodshot.pt2(0.32,  -0.005),
+        bloodshot.pt2(0.12,  -0.010),
+        bloodshot.pt2(-0.14, -0.004),
+        bloodshot.pt2(-0.40, -0.009),
+    ]
+    let m = bloodshot.Mesh3D.extrude_polygon(outer, [], bloodshot.ExtrudeOptions {
+        depth: 0.004, bevel: 0.0006, bevel_segments: 1u32, uv_scale: 2.0, centered: false,
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(pv(0.0, 0.0, 0.0)).pitch(-std.f32.PI * 0.5))
+    m
+}
+
+/// Chipped angular limestone rubble shard with deterministic facet shearing.
+pub fn build_rubble_shard(mut g: bloodshot.Geometry3D, variant: u32) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let m = bloodshot.Mesh3D.icosphere(0.028, 1u32)
+    let vf = (variant + 1u32).to_f32()
+    for i in 0..m.positions.len() {
+        let p = m.positions[i]
+        let sx = 1.0 + 0.38 * std.f32.sin(p.y * 55.0 + vf * 2.1)
+        let sz = 0.85 + 0.32 * std.f32.cos(p.x * 61.0 - vf * 1.7)
+        let sy = if p.y < 0.0 { 0.42 } else { 0.62 + 0.25 * std.f32.sin(p.z * 73.0 + vf * 3.3) }
+        m.positions[i] = pv(p.x * sx, p.y * sy, p.z * sz)
+    }
+    let flat = m.creased_normals(22.0)
+    let wear = bloodshot.bake_mesh_wear(flat, bloodshot.WearOptions {
+        edge_strength: 0.70,
+        edge_tint: pv(0.95, 0.92, 0.88),
+        edge_roughness: -0.06,
+        edge_metallic: 0.0,
+        cavity_strength: 0.82,
+        cavity_tint: pv(0.28, 0.25, 0.22),
+        cavity_roughness: 0.14,
+        cavity_metallic: 0.0,
+        threshold: 0.12,
+        gain: 2.5,
+    })
+    g.painted_mesh(move flat, wear.view_of())?
+}

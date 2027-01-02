@@ -1,0 +1,257 @@
+/// Main Bloodshot entrypoint for Vein Intro Film ("One Last Problem").
+/// 91.292 s (2191 frames @ 24 fps, 1920x1080) dark gothic anime intro rendered in Blood 0.0.30.
+/// Uses strict multi-layer depth compositing (`bg` -> `bg_ink` -> `fg` -> `fg_ink` -> `ui_fg`)
+/// so background outlines never bleed X-ray lines over foreground characters, plus `InkWater`
+/// brooding crimson mist and the official `packaging/vein.png` emblem on the End Card.
+namespace bloodshot.vein_intro
+
+pub struct VeinIntroRig {
+    pub subtitles: i64
+}
+
+impl bloodshot.Painter for VeinIntroRig {
+    fn draw(rig: VeinIntroRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t_ns = sample.t_ns
+        let frame = sample.frame
+        let cel_s = cel_time_s(t_ns)
+
+        let grade = if t_ns < T_SHOT2 {
+            grade_cold_open(frame)
+        } else if t_ns >= T_ENDCARD {
+            let pulse = if frame >= 2102u64 && frame <= 2142u64 {
+                std.f32.sin(seg_u(t_ns, f_ns(2102u64), f_ns(40u64)) * 3.14159)
+            } else {
+                0.0
+            }
+            grade_endcard(frame, pulse)
+        } else {
+            let hal = if t_ns >= T_SHOT2 && t_ns < T_SHOT3 { 0.14 } else { 0.08 }
+            grade_gothic_crimson(frame, hal)
+        }
+        stage.set_cinema_grade(grade)
+
+        // Leave root unfilled on Shots 2–9 & End Card so `InkWater` paints the obsidian crimson ground!
+        let root_st = if t_ns < T_SHOT2 && frame < 69u64 {
+            v.style(ui.Style { bg: .Some(WHITE_GROUND) })
+        } else if t_ns < T_SHOT2 {
+            v.style(ui.Style { bg: .Some(OBS_VOID) })
+        } else {
+            v.style(ui.Style { bg: .None })
+        }
+
+        let sk_bg = bloodshot.Sketch.new()
+        let sk_fg = bloodshot.Sketch.new()
+
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            // Plane 1: Background atmosphere (`InkWater` + architecture / table-back Warrior in Shot 8)
+            stage.bleed_begin(v)
+            if t_ns < T_SHOT2 {
+                draw_shot1_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT3 {
+                draw_shot2_bg(t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT4 {
+                draw_shot3_bg(t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT5 {
+                draw_shot4_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT6 {
+                draw_shot5_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT7 {
+                draw_shot6_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT8 {
+                draw_shot7_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_SHOT9 {
+                draw_shot8_bg(frame, t_ns, mut stage, mut sk_bg)
+            } else if t_ns < T_ENDCARD {
+                draw_shot9_bg(t_ns, mut stage, mut sk_bg)
+            } else {
+                draw_endcard_bg(frame, t_ns, mut stage, mut sk_bg)
+            }
+            stage.bleed_end(v)
+
+            // Plane 2: Background ink outlines (strictly BELOW foreground characters/props!)
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+            v.canvas("ink_bg", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ =>
+                let _ = bloodshot.paint_sketch(sk_bg, mut c)
+            })
+            stage.layer_end(v)
+
+            // Plane 3: Foreground characters, props, emblem, blood ribbons & effects
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+            stage.bleed_begin(v)
+            if t_ns < T_SHOT2 {
+                draw_shot1_fg(frame, t_ns, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT3 {
+                draw_shot2_fg(t_ns, cel_s, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT4 {
+                draw_shot3_fg(frame, t_ns, cel_s, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT5 {
+                draw_shot4_fg(frame, t_ns, cel_s, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT6 {
+                draw_shot5_fg(frame, t_ns, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT7 {
+                draw_shot6_fg(frame, t_ns, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT8 {
+                draw_shot7_fg(frame, t_ns, cel_s, mut stage, mut sk_fg)
+            } else if t_ns < T_SHOT9 {
+                draw_shot8_fg(frame, t_ns, mut stage, mut sk_fg)
+            } else if t_ns < T_ENDCARD {
+                draw_shot9_fg(frame, t_ns, cel_s, mut stage, mut sk_fg)
+            } else {
+                draw_endcard_fg(frame, t_ns, mut stage, mut sk_fg)
+            }
+            stage.bleed_end(v)
+            stage.layer_end(v)
+
+            // Plane 4: Foreground character/prop ink outlines cleanly ON TOP of Plane 3 fills!
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+            v.canvas("ink_fg", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ =>
+                let _ = bloodshot.paint_sketch(sk_fg, mut c)
+            })
+            stage.layer_end(v)
+
+            // Plane 5: Foreground UI plaques, End Card typography & subtitles (strictly checked!)
+            let show_s7 = t_ns >= T_SHOT7 && t_ns < T_SHOT8 && frame >= F_S7_HB1 && frame < 1806u64
+            let show_ec = t_ns >= T_ENDCARD
+            let cue_opt: Option<DialogueCue> = if rig.subtitles != 0 { active_dialogue(frame) } else { .None }
+            let has_fg = show_s7 || show_ec || match cue_opt { .Some(_) => true, .None => false }
+            if has_fg {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                if show_s7 {
+                    draw_shot7_overlay(frame, t_ns, mut v, mut stage)
+                }
+                if show_ec {
+                    draw_endcard_overlay(frame, t_ns, mut v, mut stage)
+                }
+                match cue_opt {
+                    .Some(cue) => draw_subtitle_bar(mut v, mut stage, cue, frame)
+                    .None => ()
+                }
+                stage.layer_end(v)
+            }
+        }
+    }
+}
+
+priv fn env_or(key: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(key) {
+        .Some(val) => if val.is_empty() { fallback } else { val }
+        .None => fallback
+    }
+}
+
+priv fn build_scene(subtitles: i64, use_audio: bool) -> bloodshot.Scene<VeinIntroRig> needs { std.sys.Env } fails { bloodshot.Error } {
+    let repo_root = env_or("VEIN_REPO_ROOT", ".")
+    let serif_bold = env_or("VEIN_SERIF_BOLD", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf")
+    let serif_ital = env_or("VEIN_SERIF_ITALIC", "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf")
+    let serif_reg = env_or("VEIN_SERIF_REGULAR", "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf")
+    let sub_font = "${repo_root}/blood/vein_app/assets/fonts/Inter-Medium.ttf"
+    let wav_path = "${repo_root}/dist/vein_intro_soundtrack.wav"
+    let icon_path = "${repo_root}/packaging/vein.png"
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Shot1_BloodOnWhite")
+    seq.seek(T_SHOT2)
+    let _ = seq.beat("Shot2_Massacre")
+    seq.seek(T_SHOT3)
+    let _ = seq.beat("Shot3_LastOnes")
+    seq.seek(T_SHOT4)
+    let _ = seq.beat("Shot4_StashRant")
+    seq.seek(T_SHOT5)
+    let _ = seq.beat("Shot5_SelfDefensePitch")
+    seq.seek(T_SHOT6)
+    let _ = seq.beat("Shot6_QuietAtLast")
+    seq.seek(T_SHOT7)
+    let _ = seq.beat("Shot7_ReluctantCuriosity")
+    seq.seek(T_SHOT8)
+    let _ = seq.beat("Shot8_SeveredHead")
+    seq.seek(T_SHOT9)
+    let _ = seq.beat("Shot9_BackToTheHunt")
+    seq.seek(T_ENDCARD)
+    let _ = seq.beat("EndCard")
+    seq.seek(T_TOTAL)
+
+    let fonts: Vec<bloodshot.FontSpec> = [
+        bloodshot.FontSpec { slot: FACE_SERIF_BOLD, spec: serif_bold },
+        bloodshot.FontSpec { slot: FACE_SERIF_ITALIC, spec: serif_ital },
+        bloodshot.FontSpec { slot: FACE_SERIF_REG, spec: serif_reg },
+        bloodshot.FontSpec { slot: FACE_SUB, spec: sub_font },
+    ]
+
+    let images: Vec<bloodshot.ImageSpec> = [
+        bloodshot.ImageSpec { slot: 1u32, path: icon_path },
+    ]
+
+    let cuts: Vec<u64> = [
+        f_ns(69u64),
+        T_SHOT2, T_S2_B, T_S2_C, T_S2_D,
+        T_SHOT3,
+        T_SHOT4, f_ns(526u64), f_ns(554u64), f_ns(720u64), f_ns(839u64), f_ns(906u64), f_ns(929u64), f_ns(968u64),
+        T_SHOT5, f_ns(1054u64), f_ns(1070u64), f_ns(1122u64), f_ns(1259u64), f_ns(1311u64), f_ns(1332u64), f_ns(1435u64), f_ns(1459u64), f_ns(1477u64),
+        T_SHOT6, T_S6_B, T_S6_C,
+        T_SHOT7, T_S7_PULSE, f_ns(1708u64), f_ns(1806u64),
+        T_SHOT8,
+        T_SHOT9,
+        T_ENDCARD,
+    ]
+
+    let holds: Vec<bloodshot.Span> = [
+        bloodshot.Span { start_ns: T_S6_B, end_ns: T_S6_C },
+        bloodshot.Span { start_ns: f_ns(2136u64), end_ns: T_TOTAL },
+    ]
+
+    let audio: Vec<bloodshot.AudioClip> = if use_audio {
+        [bloodshot.AudioClip.single(wav_path)]
+    } else {
+        []
+    }
+
+    bloodshot.Scene<VeinIntroRig> {
+        title: "Vein Intro - One Last Problem"
+        duration_ns: T_TOTAL
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            fps: bloodshot.Fps(FILM_FPS)
+            shutter_samples: bloodshot.SubSamples(4u8)
+            deep: true
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig: VeinIntroRig { subtitles }
+        auto_glide: true
+        fonts
+        images
+        cuts
+        holds
+        audio
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let subtitles = params.integer(bloodshot.IntParam {
+            name: "subtitles"
+            initial: 1
+            min: 0
+            max: 1
+            help: "Burn English subtitles (1 = on, 0 = off)"
+        })?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        let scene = build_scene(subtitles, opts.uses_audio())?
+        bloodshot.run_scene_cli(scene, opts)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Vein Intro: ${e.detail}")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

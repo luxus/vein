@@ -1,0 +1,176 @@
+/// Monumental gothic cathedral environment & slain horned monster silhouette
+/// in real SI metres (1.0 = 1.0 m): beveled palace flagstones, 16-flute columns
+/// with Attic plinth/capital, pointed gothic lancet arch wall, tattered crimson
+/// banners, and a slumped horned beast silhouette catching the volumetric shafts.
+namespace bloodshot.vein_lookdev3d
+
+priv fn cv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Single beveled limestone palace flagstone (`0.55 × 0.06 × 0.55 m`), top at y = 0.
+pub fn build_flagstone() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.slab_segs(cv(0.552, 0.060, 0.552), 0.0085, 3u64)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(cv(0.0, -0.030, 0.0)))
+    m
+}
+
+/// Colossal 16-flute gothic cathedral column (`7.2 m` tall) with stepped Attic base & capital.
+pub fn build_cathedral_column() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 18] = [
+        bloodshot.profile3d(0.0, 0.0),
+        bloodshot.profile3d(0.58, 0.0),
+        bloodshot.profile3d(0.58, 0.18),
+        bloodshot.profile3d(0.52, 0.24),
+        bloodshot.profile3d(0.52, 0.34),
+        bloodshot.profile3d(0.46, 0.42),
+        bloodshot.profile3d(0.48, 0.50),
+        bloodshot.profile3d(0.42, 0.58),
+        bloodshot.profile3d(0.39, 0.68),
+        bloodshot.profile3d(0.36, 5.75),
+        bloodshot.profile3d(0.39, 5.88),
+        bloodshot.profile3d(0.43, 5.96),
+        bloodshot.profile3d(0.39, 6.08),
+        bloodshot.profile3d(0.49, 6.32),
+        bloodshot.profile3d(0.58, 6.52),
+        bloodshot.profile3d(0.62, 6.72),
+        bloodshot.profile3d(0.62, 7.20),
+        bloodshot.profile3d(0.0, 7.20),
+    ]
+    bloodshot.mesh_lathe_fluted(prof, 64, 16u32, 0.048)
+}
+
+/// Pointed gothic lancet arch hole polygon centered horizontally at `cx`, base at `y0`.
+priv fn lancet_hole(cx: f32, y0: f32, hw: f32, spring_h: f32, apex_h: f32) -> Vec<bloodshot.Point2> {
+    let pts = Vec.with_capacity<bloodshot.Point2>(16)
+    pts.push(bloodshot.pt2(cx - hw, y0))
+    pts.push(bloodshot.pt2(cx + hw, y0))
+    pts.push(bloodshot.pt2(cx + hw, y0 + spring_h))
+    let arch_h = apex_h - spring_h
+    for i in 1..6 {
+        let t = i.to_f32() / 5.0
+        let x = cx + hw * (1.0 - t * t)
+        let y = y0 + spring_h + arch_h * std.f32.sin(t * std.f32.PI * 0.5)
+        pts.push(bloodshot.pt2(x, y))
+    }
+    for i in 1..5 {
+        let t = i.to_f32() / 5.0
+        let u = 1.0 - t
+        let x = cx - hw * (1.0 - u * u)
+        let y = y0 + spring_h + arch_h * std.f32.sin(u * std.f32.PI * 0.5)
+        pts.push(bloodshot.pt2(x, y))
+    }
+    pts.push(bloodshot.pt2(cx - hw, y0 + spring_h))
+    pts
+}
+
+/// Heavy gothic wall pierced by 3 tall pointed lancet windows so daylight shafts gobo cleanly.
+pub fn build_lancet_wall() -> bloodshot.Mesh3D {
+    let outer: [bloodshot.Point2; 4] = [
+        bloodshot.pt2(-7.8, 0.0),
+        bloodshot.pt2(7.8, 0.0),
+        bloodshot.pt2(7.8, 8.2),
+        bloodshot.pt2(-7.8, 8.2),
+    ]
+    let holes: [Vec<bloodshot.Point2>; 3] = [
+        lancet_hole(-3.9, 1.35, 0.88, 4.45, 6.75),
+        lancet_hole(0.0, 1.35, 0.98, 4.65, 7.05),
+        lancet_hole(3.9, 1.35, 0.88, 4.45, 6.75),
+    ]
+    bloodshot.Mesh3D.extrude_polygon(outer, holes, bloodshot.ExtrudeOptions {
+        depth: 0.62, bevel: 0.045, bevel_segments: 2u32, uv_scale: 0.45, centered: true,
+    })
+}
+
+/// Tall tattered crimson cathedral banner hanging vertically between rear columns.
+pub fn build_hanging_banner() -> bloodshot.Mesh3D {
+    let stations: [bloodshot.RibbonStation; 10] = [
+        bloodshot.RibbonStation { position: cv(0.0, 5.40, 0.00), wide: cv(1.0, 0.0, 0.0), half_w: 0.42, bulge: 0.02, pleat: 0.015, phase: 0.0 },
+        bloodshot.RibbonStation { position: cv(0.0, 4.85, 0.06), wide: cv(1.0, 0.0, 0.0), half_w: 0.42, bulge: 0.04, pleat: 0.028, phase: 0.6 },
+        bloodshot.RibbonStation { position: cv(0.0, 4.25, 0.14), wide: cv(1.0, 0.0, 0.0), half_w: 0.41, bulge: 0.05, pleat: 0.036, phase: 1.2 },
+        bloodshot.RibbonStation { position: cv(0.0, 3.65, 0.19), wide: cv(1.0, 0.0, 0.0), half_w: 0.40, bulge: 0.06, pleat: 0.042, phase: 1.8 },
+        bloodshot.RibbonStation { position: cv(0.0, 3.05, 0.15), wide: cv(1.0, 0.0, 0.0), half_w: 0.39, bulge: 0.05, pleat: 0.040, phase: 2.5 },
+        bloodshot.RibbonStation { position: cv(0.0, 2.45, 0.22), wide: cv(1.0, 0.0, 0.0), half_w: 0.38, bulge: 0.05, pleat: 0.044, phase: 3.1 },
+        bloodshot.RibbonStation { position: cv(0.0, 1.90, 0.29), wide: cv(1.0, 0.0, 0.0), half_w: 0.37, bulge: 0.04, pleat: 0.038, phase: 3.7 },
+        bloodshot.RibbonStation { position: cv(0.0, 1.40, 0.26), wide: cv(1.0, 0.0, 0.0), half_w: 0.36, bulge: 0.03, pleat: 0.034, phase: 4.3 },
+        bloodshot.RibbonStation { position: cv(0.0, 0.95, 0.33), wide: cv(1.0, 0.0, 0.0), half_w: 0.35, bulge: 0.03, pleat: 0.030, phase: 4.9 },
+        bloodshot.RibbonStation { position: cv(0.0, 0.55, 0.38), wide: cv(1.0, 0.0, 0.0), half_w: 0.33, bulge: 0.02, pleat: 0.025, phase: 5.4 },
+    ]
+    bloodshot.ribbon_mesh(stations, bloodshot.RibbonSpec {
+        cols: 15u32,
+        notch_start: 0.0,
+        notch_end: 0.55,
+        uv_len: 1.2,
+        v0: 0.0,
+        thickness: 0.008,
+    })
+}
+
+@derive(Copy)
+pub struct BeastSdf {}
+
+impl bloodshot.SdfField for BeastSdf {
+    fn dist(_f: BeastSdf, p: bloodshot.V3) -> f32 {
+        // Collapsed monolithic kneeling/slumped horned demon torso silhouette — broad hunch,
+        // bowed horned head, organic shoulder mass grounded cleanly into the cathedral mist.
+        let base_mass = bloodshot.sdf_sphere(p.sub(cv(-0.08, 0.28, -0.08)), 0.42)
+        let chest = bloodshot.sdf_capsule(p, cv(-0.18, 0.42, -0.10), cv(0.08, 0.78, 0.08), 0.36)
+        let hunch = bloodshot.sdf_sphere(p.sub(cv(-0.10, 0.86, -0.14)), 0.32)
+        let sh_l = bloodshot.sdf_sphere(p.sub(cv(-0.34, 0.78, 0.04)), 0.24)
+        let sh_r = bloodshot.sdf_sphere(p.sub(cv(0.28, 0.74, 0.14)), 0.23)
+        // Dorsal spine ridge bumps for dark-fantasy monster silhouette readability.
+        let sp1 = bloodshot.sdf_capsule(p, cv(-0.18, 1.06, -0.22), cv(-0.22, 1.24, -0.34), 0.048)
+        let sp2 = bloodshot.sdf_capsule(p, cv(-0.24, 0.88, -0.34), cv(-0.30, 1.02, -0.48), 0.042)
+        // Draped forearm bent inward into a heavy clawed silhouette against the ground.
+        let elbow_l = bloodshot.sdf_capsule(p, cv(-0.36, 0.68, 0.04), cv(-0.48, 0.42, 0.12), 0.125)
+        let forearm_l = bloodshot.sdf_capsule(p, cv(-0.48, 0.42, 0.12), cv(-0.28, 0.14, 0.36), 0.095)
+        let head = bloodshot.sdf_capsule(p, cv(0.06, 0.98, 0.18), cv(0.16, 0.86, 0.44), 0.185)
+        let snout = bloodshot.sdf_capsule(p, cv(0.14, 0.84, 0.42), cv(0.20, 0.76, 0.54), 0.105)
+        let body = bloodshot.sdf_smin_cubic(base_mass, chest, 0.20)
+        body = bloodshot.sdf_smin_cubic(body, hunch, 0.16)
+        body = bloodshot.sdf_smin_cubic(body, sh_l, 0.15)
+        body = bloodshot.sdf_smin_cubic(body, sh_r, 0.15)
+        body = bloodshot.sdf_smin_cubic(body, sp1, 0.07)
+        body = bloodshot.sdf_smin_cubic(body, sp2, 0.07)
+        body = bloodshot.sdf_smin_cubic(body, elbow_l, 0.12)
+        body = bloodshot.sdf_smin_cubic(body, forearm_l, 0.10)
+        let skull = bloodshot.sdf_smin_cubic(head, snout, 0.07)
+        body = bloodshot.sdf_smin_cubic(body, skull, 0.12)
+        bloodshot.sdf_smax_cubic(body, -p.y, 0.06)
+    }
+}
+
+/// Extracted slumped monster torso/head silhouette mesh.
+pub fn build_slain_beast_body(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId
+    needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let field = BeastSdf {}
+    let grid = bloodshot.SdfGrid {
+        min: cv(-0.72, -0.05, -0.62),
+        max: cv(0.82, 1.38, 0.72),
+        nx: 52u32,
+        ny: 50u32,
+        nz: 48u32,
+        iso: 0.0,
+        lipschitz: 1.6,
+        max_tris: 120_000u32,
+        mesher: bloodshot.SdfMesher.MarchingCubes,
+    }
+    let res = bloodshot.sdf_mesh_field_par(field, grid, 0u32)?
+    let mesh = res.mesh
+    bloodshot.sdf_recompute_normals(mut mesh, field, 0.004)
+    g.add(move mesh)
+}
+
+/// Dramatic sweeping curved beast horns silhouetted sharply against the pale lancet arch.
+pub fn build_slain_beast_horn(side: f32) -> bloodshot.Mesh3D {
+    let knots: [bloodshot.Sweep3D; 7] = [
+        bloodshot.section3d(cv(0.08 + side * 0.12, 1.04, 0.20), 0.064, 0.052),
+        bloodshot.section3d(cv(0.10 + side * 0.28, 1.18, 0.12), 0.052, 0.044),
+        bloodshot.section3d(cv(0.12 + side * 0.48, 1.30, 0.06), 0.044, 0.036),
+        bloodshot.section3d(cv(0.14 + side * 0.64, 1.48, 0.08), 0.034, 0.028),
+        bloodshot.section3d(cv(0.14 + side * 0.62, 1.70, 0.16), 0.024, 0.020),
+        bloodshot.section3d(cv(0.11 + side * 0.48, 1.90, 0.24), 0.014, 0.012),
+        bloodshot.section3d(cv(0.08 + side * 0.32, 2.02, 0.30), 0.005, 0.004),
+    ]
+    let m = bloodshot.Mesh3D {}
+    m.sweep(knots, cv(0.0, 1.0, 0.0), 12, 5)
+    m
+}

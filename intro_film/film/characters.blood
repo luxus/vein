@@ -1,0 +1,618 @@
+/// Resculpted Dark-Gothic Anime Characters (Berserk / Castlevania / Reference Card style).
+/// Heroic V-taper Warrior with real armored arms & gauntlets gripping BOTH swords,
+/// sharp angular anime close-up face, menacing gaunt horned Monster with curved segmented ram
+/// horns via `fill_tapered_strip`, and dramatic silhouette rear walk-out.
+namespace bloodshot.vein_intro
+
+/// Rotate & scale a local point around `(cx, cy)`.
+pub fn rot_pt(cx: f32, cy: f32, cs: f32, sn: f32, sc: f32, lx: f32, ly: f32) -> ui.canvas.Pt {
+    pt(cx + (lx * cs - ly * sn) * sc, cy + (lx * sn + ly * cs) * sc)
+}
+
+/// Straight gothic arming sword with beveled silver blade, blood smear & tarnished gold hilt.
+pub fn draw_sword(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    len: f32,
+    angle_deg: f32,
+    blood_tip: f32,
+) {
+    let rad = angle_deg * 3.14159265 / 180.0
+    let cs = std.f32.cos(rad)
+    let sn = std.f32.sin(rad)
+    let s = len / 100.0
+
+    let tip = rot_pt(cx, cy, cs, sn, s, 0.0, -104.0)
+    let bl = rot_pt(cx, cy, cs, sn, s, -4.4, -14.0)
+    let br = rot_pt(cx, cy, cs, sn, s, 4.4, -14.0)
+    let bm = rot_pt(cx, cy, cs, sn, s, 0.0, -14.0)
+    stage.fill_polygon([tip, bl, bm], ASH_LIGHT, 1.0)
+    stage.fill_polygon([tip, bm, br], IRON_HI, 1.0)
+    sk.line(bl, tip, ink_style(PAPER_IVORY, 1.0, 0.85))
+    sk.line(br, tip, ink_style(INK_BLACK, 1.4, 0.92))
+    sk.line(bm, tip, ink_style(IRON_DARK, 0.9, 0.65))
+
+    if blood_tip > 0.05 {
+        let bt = lerp(-24.0, -78.0, blood_tip)
+        stage.fill_polygon([
+            tip,
+            rot_pt(cx, cy, cs, sn, s, -3.5, bt),
+            rot_pt(cx, cy, cs, sn, s, 3.5, bt + 8.0),
+        ], BLOOD_DARK, 0.92)
+    }
+
+    // Dull tarnished-gold curved gothic crossguard, wrapped leather grip & diamond pommel
+    let gl = rot_pt(cx, cy, cs, sn, s, -13.5, -13.5)
+    let gr = rot_pt(cx, cy, cs, sn, s, 13.5, -13.5)
+    sk.line(gl, gr, ink_style(GOLD_TARNISH, 3.6 * clamp01(s + 0.3), 1.0))
+    sk.line(rot_pt(cx, cy, cs, sn, s, 0.0, -11.0), rot_pt(cx, cy, cs, sn, s, 0.0, 10.0), ink_style(WOOD_DARK, 3.8 * clamp01(s + 0.3), 1.0))
+    let pm = rot_pt(cx, cy, cs, sn, s, 0.0, 13.0)
+    fill_disc(mut stage, pm.x, pm.y, 4.0 * s, 4.0 * s, 10, GOLD_DARK, 1.0)
+}
+
+/// Crested closed dark gothic knight helmet with gold brow ridge & narrow visor slit.
+pub fn draw_warrior_helmet(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    rim_col: ui.Color,
+) {
+    let s = scale
+    let shell: [ui.canvas.Pt; 9] = [
+        pt(cx - 18.0 * s, cy + 32.0 * s),
+        pt(cx - 26.0 * s, cy + 8.0 * s),
+        pt(cx - 28.0 * s, cy - 12.0 * s),
+        pt(cx - 16.0 * s, cy - 32.0 * s),
+        pt(cx, cy - 42.0 * s),
+        pt(cx + 16.0 * s, cy - 32.0 * s),
+        pt(cx + 28.0 * s, cy - 12.0 * s),
+        pt(cx + 26.0 * s, cy + 8.0 * s),
+        pt(cx + 18.0 * s, cy + 32.0 * s),
+    ]
+    fill_inked_poly(mut stage, mut sk, shell, IRON_DARK, INK_BLACK, 2.2, 1.0)
+    // Lit left bevel & dark lower chin guard
+    stage.fill_polygon([
+        pt(cx - 16.0 * s, cy + 28.0 * s), pt(cx - 24.0 * s, cy + 6.0 * s),
+        pt(cx - 25.0 * s, cy - 12.0 * s), pt(cx - 12.0 * s, cy - 30.0 * s),
+        pt(cx, cy - 38.0 * s), pt(cx, cy + 34.0 * s),
+    ], IRON_MID, 0.85)
+    stage.fill_polygon([pt(cx - 18.0 * s, cy + 32.0 * s), pt(cx, cy + 40.0 * s), pt(cx + 18.0 * s, cy + 32.0 * s), pt(cx, cy + 12.0 * s)], IRON_DARK, 1.0)
+    // Visor slit & gold crest
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 21.0 * s, cy - 4.0 * s), pt(cx, cy + 1.0 * s),
+        pt(cx + 21.0 * s, cy - 4.0 * s), pt(cx + 19.0 * s, cy + 2.0 * s),
+        pt(cx, cy + 7.0 * s), pt(cx - 19.0 * s, cy + 2.0 * s),
+    ], OBS_VOID, INK_BLACK, 1.0, 1.0)
+    sk.line(pt(cx, cy - 40.0 * s), pt(cx, cy + 38.0 * s), ink_style(GOLD_TARNISH, 2.2 * clamp01(s * 0.7 + 0.3), 0.9))
+    sk.line(pt(cx - 24.0 * s, cy - 6.0 * s), pt(cx, cy - 1.0 * s), ink_style(GOLD_DARK, 1.8 * clamp01(s * 0.7 + 0.3), 0.88))
+    sk.line(pt(cx, cy - 1.0 * s), pt(cx + 24.0 * s, cy - 6.0 * s), ink_style(GOLD_DARK, 1.8 * clamp01(s * 0.7 + 0.3), 0.88))
+    for k in 0..5 {
+        let bx = cx + (k.to_f32() - 2.0) * 6.0 * s
+        fill_disc(mut stage, bx, cy + 18.0 * s, 1.4 * s, 2.2 * s, 8, OBS_VOID, 0.92)
+    }
+    stroke_chain(mut sk, [pt(cx + 16.0 * s, cy - 32.0 * s), pt(cx + 28.0 * s, cy - 12.0 * s), pt(cx + 26.0 * s, cy + 8.0 * s)], rim_col, 2.0, 0.9)
+    add_crosshatch(mut sk, cx + 4.0 * s, cy + 6.0 * s, 16.0 * s, 20.0 * s, 6.0 * clamp01(s * 0.6 + 0.4), INK_BLACK, 0.42, 6)
+}
+
+/// Draw one armored arm + gauntleted fist connecting shoulder `(sx, sy)` to wrist `(wx, wy)`.
+priv fn draw_armored_arm(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    sx: f32,
+    sy: f32,
+    ex: f32,
+    ey: f32,
+    wx: f32,
+    wy: f32,
+    s: f32,
+) {
+    let spine: [ui.canvas.Pt; 3] = [pt(sx, sy), pt(ex, ey), pt(wx, wy)]
+    let widths: [f32; 3] = [10.5 * s, 8.5 * s, 7.2 * s]
+    fill_tapered_strip(mut stage, mut sk, spine, widths, IRON_DARK, INK_BLACK, 1.8, 1.0)
+    // Highlighted metallic ridge along upper vambrace
+    sk.line(pt(sx, sy - 4.0 * s), pt(ex, ey - 3.0 * s), ink_style(IRON_HI, 1.6, 0.75))
+    // Pointed elbow couter & armored gauntlet fist
+    fill_disc(mut stage, ex, ey, 7.2 * s, 7.2 * s, 10, IRON_MID, 1.0)
+    fill_disc(mut stage, wx, wy, 7.5 * s, 7.0 * s, 10, IRON_MID, 1.0)
+    sk.arc(bloodshot.ArcSpec { center: pt(wx, wy), radius: 7.4 * s, start_rad: 0.0, end_rad: 6.283 }, ink_style(INK_BLACK, 1.6, 0.9))
+}
+
+/// Heroic V-taper dual-wielding Warrior silhouette with REAL armored arms gripping BOTH swords!
+pub fn draw_warrior_action(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    t_s: f32,
+    swing_phase: f32,
+    lowering: bool,
+) {
+    let s = scale
+    let cape_wave = std.f32.sin(t_s * (if lowering { 1.4 } else { 7.5 })) * (if lowering { 8.0 } else { 24.0 }) * s
+
+    // Contact shadow grounding boots firmly onto stone floor
+    fill_soft_glow(mut stage, cx, cy + 106.0 * s, 68.0 * s, 14.0 * s, OBS_VOID, 0.75)
+
+    // Asymmetric jagged billowing crimson cloak behind body
+    stage.fill_polygon([
+        pt(cx - 34.0 * s, cy - 60.0 * s), pt(cx + 30.0 * s, cy - 60.0 * s),
+        pt(cx + 88.0 * s + cape_wave, cy + 36.0 * s),
+        pt(cx + 66.0 * s + cape_wave * 0.8, cy + 92.0 * s),
+        pt(cx + 38.0 * s + cape_wave * 0.4, cy + 62.0 * s),
+        pt(cx + 6.0 * s, cy + 96.0 * s),
+        pt(cx - 26.0 * s - cape_wave * 0.25, cy + 70.0 * s),
+        pt(cx - 64.0 * s - cape_wave * 0.4, cy + 84.0 * s),
+    ], CRIMSON_CLOTH, 0.98)
+    stroke_chain(mut sk, [
+        pt(cx + 30.0 * s, cy - 60.0 * s),
+        pt(cx + 88.0 * s + cape_wave, cy + 36.0 * s),
+        pt(cx + 66.0 * s + cape_wave * 0.8, cy + 92.0 * s),
+    ], CRIMSON_RIM, 2.2, 0.85)
+    sk.line(pt(cx + 12.0 * s, cy - 30.0 * s), pt(cx + 46.0 * s + cape_wave * 0.5, cy + 58.0 * s), ink_style(CRIMSON_DEEP, 2.4, 0.72))
+    sk.line(pt(cx - 18.0 * s, cy - 28.0 * s), pt(cx - 42.0 * s - cape_wave * 0.25, cy + 62.0 * s), ink_style(CRIMSON_DEEP, 2.2, 0.68))
+
+    // Athletic wide-stance armored legs (tapered thighs + knee poleyns + greaves + boots)
+    let leg_l: [ui.canvas.Pt; 3] = [pt(cx - 14.0 * s, cy + 12.0 * s), pt(cx - 28.0 * s, cy + 58.0 * s), pt(cx - 42.0 * s, cy + 104.0 * s)]
+    let leg_r: [ui.canvas.Pt; 3] = [pt(cx + 14.0 * s, cy + 12.0 * s), pt(cx + 28.0 * s, cy + 58.0 * s), pt(cx + 42.0 * s, cy + 104.0 * s)]
+    let leg_w: [f32; 3] = [13.5 * s, 10.5 * s, 8.2 * s]
+    fill_tapered_strip(mut stage, mut sk, leg_l, leg_w, IRON_DARK, INK_BLACK, 2.0, 1.0)
+    fill_tapered_strip(mut stage, mut sk, leg_r, leg_w, IRON_DARK, INK_BLACK, 2.0, 1.0)
+    // Highlight left thigh/shin & knee caps
+    sk.line(pt(cx - 22.0 * s, cy + 16.0 * s), pt(cx - 46.0 * s, cy + 98.0 * s), ink_style(COLD_RAY, 1.4, 0.52))
+    fill_inked_poly(mut stage, mut sk, [pt(cx - 35.0 * s, cy + 54.0 * s), pt(cx - 27.0 * s, cy + 48.0 * s), pt(cx - 19.0 * s, cy + 54.0 * s), pt(cx - 27.0 * s, cy + 64.0 * s)], IRON_MID, INK_BLACK, 1.2, 1.0)
+    fill_inked_poly(mut stage, mut sk, [pt(cx + 19.0 * s, cy + 54.0 * s), pt(cx + 27.0 * s, cy + 48.0 * s), pt(cx + 35.0 * s, cy + 54.0 * s), pt(cx + 27.0 * s, cy + 64.0 * s)], IRON_MID, INK_BLACK, 1.2, 1.0)
+
+    // Layered waist tasset skirt over hips
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 24.0 * s, cy + 6.0 * s), pt(cx + 24.0 * s, cy + 6.0 * s),
+        pt(cx + 32.0 * s, cy + 34.0 * s), pt(cx, cy + 40.0 * s), pt(cx - 32.0 * s, cy + 34.0 * s),
+    ], IRON_DARK, INK_BLACK, 1.8, 1.0)
+    sk.line(pt(cx - 24.0 * s, cy + 14.0 * s), pt(cx + 24.0 * s, cy + 14.0 * s), ink_style(GOLD_DARK, 1.8, 0.85))
+
+    // Heroic V-taper gothic cuirass + tarnished gold trim
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 36.0 * s, cy - 62.0 * s), pt(cx + 36.0 * s, cy - 62.0 * s),
+        pt(cx + 20.0 * s, cy + 10.0 * s), pt(cx - 20.0 * s, cy + 10.0 * s),
+    ], IRON_DARK, INK_BLACK, 2.2, 1.0)
+    stage.fill_polygon([
+        pt(cx - 32.0 * s, cy - 60.0 * s), pt(cx - 2.0 * s, cy - 60.0 * s),
+        pt(cx - 2.0 * s, cy + 8.0 * s), pt(cx - 18.0 * s, cy + 8.0 * s),
+    ], IRON_MID, 0.85)
+    stroke_chain(mut sk, [pt(cx - 26.0 * s, cy - 56.0 * s), pt(cx, cy - 16.0 * s), pt(cx + 26.0 * s, cy - 56.0 * s)], GOLD_TARNISH, 1.9, 0.85)
+    add_crosshatch(mut sk, cx + 4.0 * s, cy - 50.0 * s, 16.0 * s, 52.0 * s, 7.0 * clamp01(s * 0.6 + 0.4), INK_BLACK, 0.42, 6)
+
+    // Armored collar + sculpted angular bareheaded Warrior head & windswept dark hair
+    fill_inked_poly(mut stage, mut sk, [pt(cx - 16.0 * s, cy - 62.0 * s), pt(cx + 16.0 * s, cy - 62.0 * s), pt(cx + 20.0 * s, cy - 72.0 * s), pt(cx - 20.0 * s, cy - 72.0 * s)], IRON_MID, INK_BLACK, 1.4, 1.0)
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 13.0 * s, cy - 92.0 * s), pt(cx + 13.0 * s, cy - 92.0 * s),
+        pt(cx + 11.0 * s, cy - 74.0 * s), pt(cx, cy - 64.0 * s), pt(cx - 11.0 * s, cy - 74.0 * s),
+    ], SKIN_ASH, INK_BLACK, 1.6, 1.0)
+    stage.fill_polygon([pt(cx + 2.0 * s, cy - 92.0 * s), pt(cx + 13.0 * s, cy - 92.0 * s), pt(cx + 11.0 * s, cy - 74.0 * s), pt(cx, cy - 64.0 * s)], SKIN_SHADOW, 0.82)
+    // Beard contour
+    stage.fill_polygon([pt(cx - 10.0 * s, cy - 76.0 * s), pt(cx + 10.0 * s, cy - 76.0 * s), pt(cx, cy - 65.0 * s)], IRON_DARK, 0.78)
+    // Windswept spiky dark anime hair locks
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 17.0 * s, cy - 86.0 * s), pt(cx - 18.0 * s, cy - 102.0 * s),
+        pt(cx - 8.0 * s, cy - 112.0 * s), pt(cx - 2.0 * s, cy - 102.0 * s),
+        pt(cx + 8.0 * s, cy - 114.0 * s), pt(cx + 16.0 * s, cy - 100.0 * s),
+        pt(cx + 20.0 * s, cy - 88.0 * s), pt(cx + 12.0 * s, cy - 84.0 * s),
+        pt(cx + 3.0 * s, cy - 91.0 * s), pt(cx - 6.0 * s, cy - 84.0 * s),
+    ], INK_BLACK, INK_BLACK, 1.0, 1.0)
+    sk.line(pt(cx - 8.0 * s, cy - 112.0 * s), pt(cx - 17.0 * s, cy - 86.0 * s), ink_style(COLD_BLAZE, 1.3, 0.65))
+
+    // REAL armored arms & gauntlets gripping BOTH straight arming swords!
+    if lowering {
+        let wl_x = cx - 44.0 * s
+        let wl_y = cy - 6.0 * s
+        let wr_x = cx + 44.0 * s
+        let wr_y = cy - 6.0 * s
+        draw_sword(mut stage, mut sk, wl_x, wl_y, 118.0 * s, 168.0, 0.52)
+        draw_sword(mut stage, mut sk, wr_x, wr_y, 118.0 * s, -168.0, 0.52)
+        draw_armored_arm(mut stage, mut sk, cx - 34.0 * s, cy - 52.0 * s, cx - 48.0 * s, cy - 28.0 * s, wl_x, wl_y, s)
+        draw_armored_arm(mut stage, mut sk, cx + 34.0 * s, cy - 52.0 * s, cx + 48.0 * s, cy - 28.0 * s, wr_x, wr_y, s)
+    } else {
+        let a_l = -112.0 + std.f32.sin(swing_phase) * 44.0
+        let a_r = 108.0 - std.f32.cos(swing_phase) * 40.0
+        let wl_x = cx - 64.0 * s + std.f32.sin(swing_phase) * 10.0 * s
+        let wl_y = cy - 24.0 * s - std.f32.cos(swing_phase) * 14.0 * s
+        let wr_x = cx + 64.0 * s + std.f32.cos(swing_phase) * 10.0 * s
+        let wr_y = cy - 26.0 * s - std.f32.sin(swing_phase) * 14.0 * s
+        draw_sword(mut stage, mut sk, wl_x, wl_y, 128.0 * s, a_l, 0.65)
+        draw_sword(mut stage, mut sk, wr_x, wr_y, 128.0 * s, a_r, 0.65)
+        draw_armored_arm(mut stage, mut sk, cx - 34.0 * s, cy - 52.0 * s, cx - 52.0 * s, cy - 42.0 * s, wl_x, wl_y, s)
+        draw_armored_arm(mut stage, mut sk, cx + 34.0 * s, cy - 52.0 * s, cx + 52.0 * s, cy - 42.0 * s, wr_x, wr_y, s)
+    }
+
+    // Heavy layered swept gothic pauldrons sitting ON TOP of arm sockets
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 58.0 * s, cy - 42.0 * s), pt(cx - 48.0 * s, cy - 66.0 * s),
+        pt(cx - 24.0 * s, cy - 68.0 * s), pt(cx - 22.0 * s, cy - 44.0 * s),
+    ], IRON_MID, INK_BLACK, 1.8, 1.0)
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx + 58.0 * s, cy - 42.0 * s), pt(cx + 48.0 * s, cy - 66.0 * s),
+        pt(cx + 24.0 * s, cy - 68.0 * s), pt(cx + 22.0 * s, cy - 44.0 * s),
+    ], IRON_DARK, INK_BLACK, 1.8, 1.0)
+    sk.line(pt(cx - 56.0 * s, cy - 44.0 * s), pt(cx - 24.0 * s, cy - 66.0 * s), ink_style(GOLD_TARNISH, 2.0, 0.85))
+    sk.line(pt(cx + 24.0 * s, cy - 66.0 * s), pt(cx + 56.0 * s, cy - 44.0 * s), ink_style(CRIMSON_RIM, 2.2, 0.90))
+}
+
+/// Resculpted dark-anime Warrior close-up face (Berserk/Castlevania angular jaw, narrow shadowed eyes,
+/// layered wet bangs, high gothic gorget collar, cold silver left rim & bright crimson right rim).
+pub fn draw_warrior_closeup(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    mouth: f32,
+    blink: f32,
+    eye_roll: f32,
+    vein_eye_pulse: f32,
+) {
+    let s = scale
+    // Sweeping torn crimson cloak shoulders
+    stage.fill_polygon([
+        pt(cx - 210.0 * s, cy + 230.0 * s), pt(cx - 178.0 * s, cy + 62.0 * s),
+        pt(cx - 94.0 * s, cy + 22.0 * s), pt(cx + 94.0 * s, cy + 22.0 * s),
+        pt(cx + 182.0 * s, cy + 64.0 * s), pt(cx + 214.0 * s, cy + 230.0 * s),
+    ], CRIMSON_CLOTH, 1.0)
+    add_crosshatch(mut sk, cx + 60.0 * s, cy + 56.0 * s, 110.0 * s, 140.0 * s, 14.0 * s, INK_BLACK, 0.35, 10)
+    // Heavy angular gothic pauldrons
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 196.0 * s, cy + 148.0 * s), pt(cx - 142.0 * s, cy + 44.0 * s),
+        pt(cx - 66.0 * s, cy + 58.0 * s), pt(cx - 82.0 * s, cy + 206.0 * s),
+    ], IRON_MID, INK_BLACK, 2.2, 1.0)
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx + 196.0 * s, cy + 148.0 * s), pt(cx + 142.0 * s, cy + 44.0 * s),
+        pt(cx + 66.0 * s, cy + 58.0 * s), pt(cx + 82.0 * s, cy + 206.0 * s),
+    ], IRON_DARK, INK_BLACK, 2.2, 1.0)
+    sk.line(pt(cx - 190.0 * s, cy + 136.0 * s), pt(cx - 142.0 * s, cy + 44.0 * s), ink_style(COLD_BLAZE, 2.6, 0.78))
+    sk.line(pt(cx + 142.0 * s, cy + 44.0 * s), pt(cx + 190.0 * s, cy + 136.0 * s), ink_style(CRIMSON_RIM, 2.8, 0.90))
+    sk.line(pt(cx - 134.0 * s, cy + 58.0 * s), pt(cx - 72.0 * s, cy + 72.0 * s), ink_style(GOLD_TARNISH, 2.2, 0.85))
+
+    // High gothic iron neck gorget & shaded throat
+    fill_inked_poly(mut stage, mut sk, [pt(cx - 56.0 * s, cy + 76.0 * s), pt(cx - 48.0 * s, cy + 32.0 * s), pt(cx + 48.0 * s, cy + 32.0 * s), pt(cx + 56.0 * s, cy + 76.0 * s)], IRON_DARK, INK_BLACK, 2.0, 1.0)
+    fill_box(mut stage, cx - 28.0 * s, cy + 14.0 * s, 56.0 * s, 32.0 * s, SKIN_SHADOW, 1.0)
+
+    // Sharp angular dark-anime face & tapered jaw/cheekbones
+    let face_pts: [ui.canvas.Pt; 8] = [
+        pt(cx - 58.0 * s, cy - 84.0 * s),
+        pt(cx + 58.0 * s, cy - 84.0 * s),
+        pt(cx + 56.0 * s, cy - 16.0 * s),
+        pt(cx + 42.0 * s, cy + 20.0 * s),
+        pt(cx, cy + 54.0 * s),
+        pt(cx - 42.0 * s, cy + 20.0 * s),
+        pt(cx - 56.0 * s, cy - 16.0 * s),
+        pt(cx - 58.0 * s, cy - 84.0 * s),
+    ]
+    fill_inked_poly(mut stage, mut sk, face_pts, SKIN_ASH, INK_BLACK, 2.2, 1.0)
+    // Heavy chiaroscuro right-side shadow plane + diagonal cross-hatching
+    stage.fill_polygon([
+        pt(cx + 2.0 * s, cy - 84.0 * s), pt(cx + 58.0 * s, cy - 84.0 * s),
+        pt(cx + 56.0 * s, cy - 16.0 * s), pt(cx + 42.0 * s, cy + 20.0 * s), pt(cx, cy + 54.0 * s),
+    ], SKIN_SHADOW, 0.78)
+    add_crosshatch(mut sk, cx + 10.0 * s, cy - 58.0 * s, 38.0 * s, 90.0 * s, 7.5 * clamp01(s * 0.8 + 0.2), INK_BLACK, 0.42, 11)
+    // Sharp upper brow cast shadow
+    stage.fill_polygon([pt(cx - 54.0 * s, cy - 72.0 * s), pt(cx + 54.0 * s, cy - 72.0 * s), pt(cx + 50.0 * s, cy - 42.0 * s), pt(cx - 50.0 * s, cy - 42.0 * s)], IRON_DARK, 0.34)
+
+    // Rugged short dark beard hugging tapered jawline
+    stage.fill_polygon([
+        pt(cx - 44.0 * s, cy + 12.0 * s), pt(cx - 38.0 * s, cy + 26.0 * s), pt(cx, cy + 54.0 * s),
+        pt(cx + 38.0 * s, cy + 26.0 * s), pt(cx + 44.0 * s, cy + 12.0 * s),
+        pt(cx + 26.0 * s, cy + 20.0 * s), pt(cx, cy + 14.0 * s), pt(cx - 26.0 * s, cy + 20.0 * s),
+    ], IRON_DARK, 0.88)
+
+    // Narrow fierce shadowed anime eyes (NO boxy rectangles!)
+    let eye_h = lerp(6.8, 1.2, blink) * s
+    let py_off = -eye_roll * 2.6 * s
+    let eye_xs: [f32; 2] = [cx - 25.0 * s, cx + 24.0 * s]
+    for i in 0..2 {
+        let ex = eye_xs[i]
+        let ey = cy - 38.0 * s
+        let tilt = if i == 0 { 3.5 * s } else { -3.5 * s }
+        // Dark socket rim
+        stage.fill_polygon([
+            pt(ex - 16.0 * s, ey - eye_h - tilt * 0.4),
+            pt(ex + 16.0 * s, ey - eye_h + tilt * 0.4),
+            pt(ex + 14.0 * s, ey + eye_h + 2.0 * s),
+            pt(ex - 14.0 * s, ey + eye_h + 2.0 * s),
+        ], IRON_DARK, 0.72)
+        // Sharp almond pale sclera slit
+        stage.fill_polygon([
+            pt(ex - 13.0 * s, ey - eye_h * 0.65 - tilt * 0.2),
+            pt(ex + 13.0 * s, ey - eye_h * 0.65 + tilt * 0.2),
+            pt(ex + 10.0 * s, ey + eye_h * 0.65),
+            pt(ex - 10.0 * s, ey + eye_h * 0.65),
+        ], BONE_RIM, 0.94)
+        if eye_h > 2.2 * s {
+            let iris_col = if vein_eye_pulse > 0.08 { VEIN_CORE } else { INK_BLACK }
+            fill_disc(mut stage, ex + eye_roll * 2.2 * s, ey + py_off, 3.8 * s, 3.6 * s, 10, iris_col, 1.0)
+            if vein_eye_pulse > 0.05 {
+                fill_soft_glow(mut stage, ex, ey, 22.0 * s * vein_eye_pulse, 14.0 * s * vein_eye_pulse, VEIN_CORE, 0.65 * vein_eye_pulse)
+                fill_soft_glow(mut stage, ex, ey, 44.0 * s * vein_eye_pulse, 26.0 * s * vein_eye_pulse, VEIN_RED, 0.35 * vein_eye_pulse)
+            }
+        }
+        // Thick razor-sharp anime upper lash & heavy tired furrowed brow
+        sk.line(pt(ex - 16.0 * s, ey - eye_h * 0.7 - tilt * 0.3), pt(ex + 16.0 * s, ey - eye_h * 0.7 + tilt * 0.3), ink_style(INK_BLACK, 3.4, 1.0))
+        sk.line(pt(ex - 18.0 * s, ey - 13.0 * s - tilt * 0.6), pt(ex + 15.0 * s, ey - 10.0 * s + tilt * 0.6), ink_style(INK_BLACK, 3.2, 0.96))
+        sk.line(pt(ex - 8.0 * s, ey + 9.0 * s), pt(ex + 9.0 * s, ey + 7.0 * s), ink_style(IRON_DARK, 1.2, 0.65))
+    }
+
+    // Crisp angular nose bridge + shadow wedge
+    stage.fill_polygon([pt(cx - 2.0 * s, cy - 34.0 * s), pt(cx + 6.0 * s, cy - 4.0 * s), pt(cx - 4.0 * s, cy - 6.0 * s)], SKIN_SHADOW, 0.65)
+    sk.line(pt(cx - 2.0 * s, cy - 36.0 * s), pt(cx - 6.0 * s, cy - 6.0 * s), ink_style(INK_BLACK, 1.8, 0.9))
+    sk.line(pt(cx - 6.0 * s, cy - 6.0 * s), pt(cx + 5.0 * s, cy - 4.0 * s), ink_style(INK_BLACK, 1.6, 0.85))
+
+    // Flat deadpan mouth (opens cleanly on Warrior lip sync)
+    let mh = (1.6 + mouth * 9.5) * s
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 17.0 * s, cy + 16.0 * s), pt(cx + 17.0 * s, cy + 16.0 * s),
+        pt(cx + 13.0 * s, cy + 16.0 * s + mh), pt(cx - 13.0 * s, cy + 16.0 * s + mh),
+    ], OBS_VOID, INK_BLACK, 1.4, 0.98)
+
+    // Layered wet spiky asymmetric black hair locks framing forehead
+    stage.fill_polygon([
+        pt(cx - 72.0 * s, cy - 46.0 * s), pt(cx - 78.0 * s, cy - 108.0 * s),
+        pt(cx - 50.0 * s, cy - 142.0 * s), pt(cx - 16.0 * s, cy - 134.0 * s),
+        pt(cx + 16.0 * s, cy - 148.0 * s), pt(cx + 52.0 * s, cy - 130.0 * s),
+        pt(cx + 78.0 * s, cy - 86.0 * s), pt(cx + 68.0 * s, cy - 44.0 * s),
+        pt(cx + 52.0 * s, cy - 78.0 * s), pt(cx + 30.0 * s, cy - 48.0 * s),
+        pt(cx + 14.0 * s, cy - 80.0 * s), pt(cx - 6.0 * s, cy - 46.0 * s),
+        pt(cx - 26.0 * s, cy - 80.0 * s), pt(cx - 52.0 * s, cy - 48.0 * s),
+    ], INK_BLACK, 1.0)
+    // Crisp dual rim highlights on hair & cheek silhouette
+    sk.line(pt(cx - 56.0 * s, cy - 16.0 * s), pt(cx - 42.0 * s, cy + 20.0 * s), ink_style(COLD_BLAZE, 2.2, 0.80))
+    sk.line(pt(cx + 56.0 * s, cy - 16.0 * s), pt(cx + 42.0 * s, cy + 20.0 * s), ink_style(CRIMSON_RIM, 2.6, 0.92))
+    sk.line(pt(cx - 50.0 * s, cy - 142.0 * s), pt(cx - 74.0 * s, cy - 88.0 * s), ink_style(COLD_RAY, 2.0, 0.65))
+    sk.line(pt(cx + 52.0 * s, cy - 130.0 * s), pt(cx + 76.0 * s, cy - 86.0 * s), ink_style(CRIMSON_RIM, 2.2, 0.78))
+}
+
+/// Menacing gaunt Berserk-style horned Monster with sweeping curved segmented ram horns
+/// (`fill_tapered_strip`), deep recessed eye sockets, fierce narrow pale slits, and curved ivory tusks.
+pub fn draw_monster_face(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    mouth: f32,
+    blink: f32,
+    smug: f32,
+    right_horn_broken: bool,
+) {
+    let s = scale
+    // Sweeping curved LEFT ram horn (multi-segment tapered curve, always intact)
+    let lh_pts: [ui.canvas.Pt; 7] = [
+        pt(cx - 44.0 * s, cy - 66.0 * s),
+        pt(cx - 88.0 * s, cy - 96.0 * s),
+        pt(cx - 140.0 * s, cy - 88.0 * s),
+        pt(cx - 178.0 * s, cy - 42.0 * s),
+        pt(cx - 184.0 * s, cy + 16.0 * s),
+        pt(cx - 162.0 * s, cy + 62.0 * s),
+        pt(cx - 130.0 * s, cy + 78.0 * s),
+    ]
+    let lh_w: [f32; 7] = [20.0 * s, 19.0 * s, 16.0 * s, 12.5 * s, 9.0 * s, 5.5 * s, 2.0 * s]
+    fill_tapered_strip(mut stage, mut sk, lh_pts, lh_w, HORN_MID, INK_BLACK, 2.0, 1.0)
+    for k in 1..5 {
+        let p = lh_pts[k]
+        sk.line(pt(p.x - 4.0 * s, p.y - 12.0 * s), pt(p.x + 6.0 * s, p.y + 10.0 * s), ink_style(INK_BLACK, 1.8, 0.72))
+    }
+    stroke_chain(mut sk, [pt(cx - 88.0 * s, cy - 114.0 * s), pt(cx - 142.0 * s, cy - 102.0 * s), pt(cx - 184.0 * s, cy - 46.0 * s)], CRIMSON_RIM, 2.0, 0.82)
+
+    // Sweeping RIGHT ram horn (intact in Shots 3-5, jaggedly broken trophy stump in Shot 8!)
+    if !right_horn_broken {
+        let rh_pts: [ui.canvas.Pt; 7] = [
+            pt(cx + 44.0 * s, cy - 66.0 * s),
+            pt(cx + 88.0 * s, cy - 96.0 * s),
+            pt(cx + 140.0 * s, cy - 88.0 * s),
+            pt(cx + 178.0 * s, cy - 42.0 * s),
+            pt(cx + 184.0 * s, cy + 16.0 * s),
+            pt(cx + 162.0 * s, cy + 62.0 * s),
+            pt(cx + 130.0 * s, cy + 78.0 * s),
+        ]
+        fill_tapered_strip(mut stage, mut sk, rh_pts, lh_w, HORN_DARK, INK_BLACK, 2.0, 1.0)
+        for k in 1..5 {
+            let p = rh_pts[k]
+            sk.line(pt(p.x + 4.0 * s, p.y - 12.0 * s), pt(p.x - 6.0 * s, p.y + 10.0 * s), ink_style(INK_BLACK, 1.8, 0.72))
+        }
+        stroke_chain(mut sk, [pt(cx + 88.0 * s, cy - 114.0 * s), pt(cx + 142.0 * s, cy - 102.0 * s), pt(cx + 184.0 * s, cy - 46.0 * s)], CRIMSON_RIM, 2.2, 0.90)
+    } else {
+        // Broken jagged horn stump
+        fill_inked_poly(mut stage, mut sk, [
+            pt(cx + 38.0 * s, cy - 78.0 * s), pt(cx + 96.0 * s, cy - 96.0 * s),
+            pt(cx + 112.0 * s, cy - 76.0 * s), pt(cx + 94.0 * s, cy - 66.0 * s),
+            pt(cx + 102.0 * s, cy - 52.0 * s), pt(cx + 50.0 * s, cy - 50.0 * s),
+        ], HORN_HI, INK_BLACK, 2.2, 1.0)
+        stroke_chain(mut sk, [pt(cx + 96.0 * s, cy - 96.0 * s), pt(cx + 112.0 * s, cy - 76.0 * s), pt(cx + 94.0 * s, cy - 66.0 * s), pt(cx + 102.0 * s, cy - 52.0 * s)], BONE_RIM, 1.8, 0.85)
+    }
+
+    // Tall craggy demonic horned skull (menacing gaunt cheekbones, NOT a cute wide hexagon!)
+    let skull: [ui.canvas.Pt; 10] = [
+        pt(cx - 46.0 * s, cy - 88.0 * s),
+        pt(cx, cy - 98.0 * s),
+        pt(cx + 46.0 * s, cy - 88.0 * s),
+        pt(cx + 78.0 * s, cy - 46.0 * s),
+        pt(cx + 68.0 * s, cy + 4.0 * s),
+        pt(cx + 56.0 * s, cy + 62.0 * s),
+        pt(cx, cy + 84.0 * s),
+        pt(cx - 56.0 * s, cy + 62.0 * s),
+        pt(cx - 68.0 * s, cy + 4.0 * s),
+        pt(cx - 78.0 * s, cy - 46.0 * s),
+    ]
+    fill_inked_poly(mut stage, mut sk, skull, HIDE_DARK, INK_BLACK, 2.6, 1.0)
+    // Gaunt lit brow & left cheekbone plane
+    stage.fill_polygon([
+        pt(cx - 42.0 * s, cy - 82.0 * s), pt(cx + 10.0 * s, cy - 90.0 * s),
+        pt(cx + 8.0 * s, cy + 72.0 * s), pt(cx - 50.0 * s, cy + 56.0 * s), pt(cx - 68.0 * s, cy - 38.0 * s),
+    ], HIDE_MID, 0.72)
+    add_crosshatch(mut sk, cx + 10.0 * s, cy - 64.0 * s, 48.0 * s, 126.0 * s, 8.5 * clamp01(s * 0.7 + 0.3), INK_BLACK, 0.45, 13)
+    // Rim edges separating silhouette cleanly against crimson mist
+    sk.line(pt(cx + 46.0 * s, cy - 88.0 * s), pt(cx + 78.0 * s, cy - 46.0 * s), ink_style(CRIMSON_RIM, 2.6, 0.90))
+    sk.line(pt(cx - 78.0 * s, cy - 46.0 * s), pt(cx - 46.0 * s, cy - 88.0 * s), ink_style(COLD_RAY, 2.0, 0.65))
+
+    // Deep black recessed eye sockets + sharp menacing narrow pale eye slits!
+    let eye_xs: [f32; 2] = [cx - 31.0 * s, cx + 31.0 * s]
+    for i in 0..2 {
+        let ex = eye_xs[i]
+        let ey = cy - 28.0 * s
+        let shut = if i == 1 && smug > 0.5 { 0.88 } else { blink }
+        let eh = lerp(6.4, 1.0, shut) * s
+        let sign: f32 = if i == 0 { 1.0 } else { -1.0 }
+        // Deep shadowed orbital cavity
+        stage.fill_polygon([
+            pt(ex - 20.0 * s, ey - 11.0 * s - sign * 3.0 * s),
+            pt(ex + 20.0 * s, ey - 8.0 * s + sign * 4.0 * s),
+            pt(ex + 16.0 * s, ey + 11.0 * s),
+            pt(ex - 16.0 * s, ey + 11.0 * s),
+        ], OBS_VOID, 0.94)
+        // Razor-narrow pale unimpressed beast iris slit
+        stage.fill_polygon([
+            pt(ex - 14.0 * s, ey - eh * 0.4 - sign * 2.0 * s),
+            pt(ex + 14.0 * s, ey - eh * 0.4 + sign * 2.0 * s),
+            pt(ex + 11.0 * s, ey + eh * 0.7),
+            pt(ex - 11.0 * s, ey + eh * 0.7),
+        ], EYE_PALE, 0.95)
+        if eh > 2.2 * s {
+            fill_disc(mut stage, ex, ey + 0.5 * s, 2.6 * s, 3.6 * s, 8, INK_BLACK, 1.0)
+        }
+        // Heavy furrowed V-brow ridge
+        sk.line(pt(ex - 22.0 * s, ey - 12.0 * s - sign * 4.0 * s), pt(ex + 20.0 * s, ey - 8.0 * s + sign * 5.0 * s), ink_style(HIDE_HI, 2.2, 0.8))
+    }
+
+    // Craggy demonic nasal bridge & dark flared nostrils
+    stage.fill_polygon([pt(cx - 8.0 * s, cy - 28.0 * s), pt(cx + 8.0 * s, cy - 28.0 * s), pt(cx + 18.0 * s, cy + 12.0 * s), pt(cx, cy + 20.0 * s), pt(cx - 18.0 * s, cy + 12.0 * s)], HIDE_DARK, 0.85)
+    fill_disc(mut stage, cx - 8.0 * s, cy + 10.0 * s, 5.0 * s, 3.0 * s, 8, OBS_VOID, 1.0)
+    fill_disc(mut stage, cx + 8.0 * s, cy + 10.0 * s, 5.0 * s, 3.0 * s, 8, OBS_VOID, 1.0)
+
+    // Wide grimacing / speaking maw + curved tapered cracked ivory tusks
+    let mh = (3.5 + mouth * 18.0) * s
+    let smirk = smug * 11.0 * s
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 42.0 * s, cy + 36.0 * s),
+        pt(cx + 42.0 * s, cy + 36.0 * s - smirk),
+        pt(cx + 36.0 * s, cy + 38.0 * s + mh - smirk * 0.6),
+        pt(cx - 36.0 * s, cy + 38.0 * s + mh),
+    ], OBS_VOID, INK_BLACK, 2.0, 1.0)
+    let tusk_l: [ui.canvas.Pt; 3] = [pt(cx - 38.0 * s, cy + 50.0 * s + mh * 0.4), pt(cx - 48.0 * s, cy + 24.0 * s), pt(cx - 56.0 * s, cy + 2.0 * s)]
+    let tusk_r: [ui.canvas.Pt; 3] = [pt(cx + 38.0 * s, cy + 50.0 * s + mh * 0.4 - smirk * 0.5), pt(cx + 48.0 * s, cy + 26.0 * s - smirk * 0.5), pt(cx + 56.0 * s, cy + 6.0 * s - smirk * 0.5)]
+    let tw: [f32; 3] = [7.5 * s, 4.5 * s, 0.8 * s]
+    fill_tapered_strip(mut stage, mut sk, tusk_l, tw, BONE_RIM, INK_BLACK, 1.4, 1.0)
+    fill_tapered_strip(mut stage, mut sk, tusk_r, tw, ASH_LIGHT, INK_BLACK, 1.4, 1.0)
+}
+
+/// Curved broken ram horn prop (Shots 6c, 7, 8).
+pub fn draw_broken_horn(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, scale: f32, angle_deg: f32) {
+    let rad = angle_deg * 3.14159265 / 180.0
+    let cs = std.f32.cos(rad)
+    let sn = std.f32.sin(rad)
+    let s = scale
+    let pts: [ui.canvas.Pt; 5] = [
+        rot_pt(cx, cy, cs, sn, s, -36.0, 10.0),
+        rot_pt(cx, cy, cs, sn, s, -12.0, -4.0),
+        rot_pt(cx, cy, cs, sn, s, 14.0, -10.0),
+        rot_pt(cx, cy, cs, sn, s, 34.0, -4.0),
+        rot_pt(cx, cy, cs, sn, s, 48.0, 8.0),
+    ]
+    let hw: [f32; 5] = [13.0 * s, 11.0 * s, 8.5 * s, 5.2 * s, 1.4 * s]
+    fill_tapered_strip(mut stage, mut sk, pts, hw, HORN_MID, INK_BLACK, 1.8, 1.0)
+    sk.line(pts[0], pts[2], ink_style(BONE_RIM, 1.6, 0.78))
+    sk.line(rot_pt(cx, cy, cs, sn, s, -36.0, 22.0), rot_pt(cx, cy, cs, sn, s, -34.0, -2.0), ink_style(BLOOD_DARK, 3.0, 0.92))
+}
+
+/// Scratched `V E I N` letters etched into dark stone by the Monster's claw (Shots 4 & 5).
+pub fn draw_carved_vein(mut sk: bloodshot.Sketch, x: f32, y: f32, h: f32, progress: f32, color: ui.Color, alpha: f32) {
+    if progress <= 0.02 || alpha <= 0.002 { return }
+    let st = ink_style(color, 2.8, alpha)
+    let w = h * 0.56
+    let gap = h * 0.78
+    if progress > 0.02 {
+        sk.line(pt(x, y), pt(x + w * 0.5, y + h), st)
+        sk.line(pt(x + w * 0.5, y + h), pt(x + w, y), st)
+    }
+    if progress > 0.28 {
+        let ex = x + gap
+        sk.line(pt(ex, y), pt(ex, y + h), st)
+        sk.line(pt(ex, y), pt(ex + w, y), st)
+        sk.line(pt(ex, y + h * 0.5), pt(ex + w * 0.8, y + h * 0.5), st)
+        sk.line(pt(ex, y + h), pt(ex + w, y + h), st)
+    }
+    if progress > 0.54 {
+        let ix = x + gap * 2.0 + w * 0.28
+        sk.line(pt(ix, y), pt(ix, y + h), st)
+        sk.line(pt(ix - 5.0, y), pt(ix + 5.0, y), st)
+        sk.line(pt(ix - 5.0, y + h), pt(ix + 5.0, y + h), st)
+    }
+    if progress > 0.78 {
+        let nx = x + gap * 2.7
+        sk.line(pt(nx, y + h), pt(nx, y), st)
+        sk.line(pt(nx, y), pt(nx + w, y + h), st)
+        sk.line(pt(nx + w, y + h), pt(nx + w, y), st)
+    }
+}
+
+/// Iconic low-angle rear silhouette of Warrior walking into the blazing gothic gateway (Shot 9).
+pub fn draw_warrior_back_walk(
+    mut stage: bloodshot.Stage,
+    mut sk: bloodshot.Sketch,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    stride_s: f32,
+    flick_u: f32,
+) {
+    let s = scale
+    let step = std.f32.sin(stride_s * 5.2) * 14.0 * s
+    let sway = std.f32.sin(stride_s * 2.6) * 8.0 * s
+
+    // Contact shadow on threshold
+    fill_soft_glow(mut stage, cx, cy + 106.0 * s, 56.0 * s, 12.0 * s, OBS_VOID, 0.65)
+
+    // Twin drawn swords angled outward with flicked crimson droplets
+    let sw_ang_l = -124.0 - flick_u * 18.0
+    let sw_ang_r = 124.0 + flick_u * 18.0
+    draw_sword(mut stage, mut sk, cx - 58.0 * s, cy - 8.0 * s, 120.0 * s, sw_ang_l, 0.45 * (1.0 - flick_u))
+    draw_sword(mut stage, mut sk, cx + 58.0 * s, cy - 8.0 * s, 120.0 * s, sw_ang_r, 0.45 * (1.0 - flick_u))
+    draw_armored_arm(mut stage, mut sk, cx - 38.0 * s, cy - 48.0 * s, cx - 50.0 * s, cy - 28.0 * s, cx - 58.0 * s, cy - 8.0 * s, s * 0.9)
+    draw_armored_arm(mut stage, mut sk, cx + 38.0 * s, cy - 48.0 * s, cx + 50.0 * s, cy - 28.0 * s, cx + 58.0 * s, cy - 8.0 * s, s * 0.9)
+    if flick_u > 0.05 && flick_u < 0.85 {
+        for d in 0..4 {
+            let df = d.to_f32()
+            let dist = (flick_u * 68.0 + df * 12.0) * s
+            fill_disc(mut stage, cx - 120.0 * s - dist, cy - 30.0 * s + df * 14.0 * s, 3.0 * s, 1.8 * s, 8, BLOOD_DARK, 0.9 * (1.0 - flick_u))
+            fill_disc(mut stage, cx + 120.0 * s + dist, cy - 30.0 * s + df * 14.0 * s, 3.0 * s, 1.8 * s, 8, BLOOD_DARK, 0.9 * (1.0 - flick_u))
+        }
+    }
+
+    // Striding armored legs
+    fill_tapered_strip(mut stage, mut sk, [pt(cx - 18.0 * s, cy + 38.0 * s), pt(cx - 24.0 * s, cy + 102.0 * s + step)], [11.0 * s, 8.0 * s], IRON_DARK, INK_BLACK, 1.6, 1.0)
+    fill_tapered_strip(mut stage, mut sk, [pt(cx + 18.0 * s, cy + 38.0 * s), pt(cx + 24.0 * s, cy + 102.0 * s - step)], [11.0 * s, 8.0 * s], IRON_DARK, INK_BLACK, 1.6, 1.0)
+
+    // Torn billowing crimson-black cloak silhouette
+    stage.fill_polygon([
+        pt(cx - 56.0 * s, cy - 58.0 * s), pt(cx + 56.0 * s, cy - 58.0 * s),
+        pt(cx + 76.0 * s + sway, cy + 68.0 * s), pt(cx + 38.0 * s + sway, cy + 94.0 * s),
+        pt(cx + 4.0 * s + sway * 0.6, cy + 66.0 * s), pt(cx - 32.0 * s + sway * 0.4, cy + 98.0 * s),
+        pt(cx - 72.0 * s + sway * 0.5, cy + 68.0 * s),
+    ], IRON_DARK, 1.0)
+    stage.fill_polygon([
+        pt(cx - 42.0 * s, cy - 52.0 * s), pt(cx + 42.0 * s, cy - 52.0 * s),
+        pt(cx + 58.0 * s + sway, cy + 64.0 * s), pt(cx - 52.0 * s + sway * 0.5, cy + 64.0 * s),
+    ], CRIMSON_DEEP, 0.72)
+
+    // Bright cold daylight gateway rim around crested helmet & broad shoulders
+    fill_inked_poly(mut stage, mut sk, [
+        pt(cx - 18.0 * s, cy - 60.0 * s), pt(cx - 20.0 * s, cy - 90.0 * s),
+        pt(cx, cy - 110.0 * s), pt(cx + 20.0 * s, cy - 90.0 * s), pt(cx + 18.0 * s, cy - 60.0 * s),
+    ], INK_BLACK, COLD_BLAZE, 2.0, 1.0)
+    stroke_chain(mut sk, [
+        pt(cx - 56.0 * s, cy - 58.0 * s), pt(cx - 20.0 * s, cy - 68.0 * s),
+        pt(cx - 20.0 * s, cy - 90.0 * s), pt(cx, cy - 110.0 * s),
+        pt(cx + 20.0 * s, cy - 90.0 * s), pt(cx + 20.0 * s, cy - 68.0 * s),
+        pt(cx + 56.0 * s, cy - 58.0 * s),
+    ], COLD_BLAZE, 2.6, 0.96)
+}

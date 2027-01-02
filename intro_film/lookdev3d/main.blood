@@ -1,0 +1,523 @@
+/// Vein 3D Hero Stillframe Lookdev ("After the Slaughter").
+/// 100% pure-Blood Bloodshot `Scene3D` path-traced still (1920x1080, 16-bit deep AgX).
+/// Use `--set clay=1`, `--set exposure=...`, `--set key_flux=...`, `--set rim_flux=...`,
+/// `--set air_density=...`, `--set stop=...`, `--set cam_yaw=...` for rapid lookdev.
+namespace bloodshot.vein_lookdev3d
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+priv struct Settings {
+    exposure: f32
+    key_flux: f32
+    rim_flux: f32
+    air_density: f32
+    stop: f32
+    cam_yaw: f32
+    clay: bool
+}
+
+priv fn default_settings() -> Settings {
+    Settings {
+        exposure: 1.48,
+        key_flux: 1.0,
+        rim_flux: 1.0,
+        air_density: 0.034,
+        stop: 2.8,
+        cam_yaw: 0.0,
+        clay: false,
+    }
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let exposure = params.float(bloodshot.FloatParam {
+        name: "exposure", domain: .Look, initial: 1.48, min: 0.25, max: 5.0,
+        help: "Linear plate exposure multiplier",
+    })?
+    let key_flux = params.float(bloodshot.FloatParam {
+        name: "key_flux", domain: .Look, initial: 1.0, min: 0.1, max: 4.0,
+        help: "Multiplier for cold cathedral sun and lancet spotlight",
+    })?
+    let rim_flux = params.float(bloodshot.FloatParam {
+        name: "rim_flux", domain: .Look, initial: 1.0, min: 0.0, max: 4.0,
+        help: "Multiplier for warm dying brazier counter-rim",
+    })?
+    let air_density = params.float(bloodshot.FloatParam {
+        name: "air_density", domain: .Look, initial: 0.034, min: 0.0, max: 0.12,
+        help: "Volumetric Air3D scattering coefficient sigma_s (1/m)",
+    })?
+    let stop = params.float(bloodshot.FloatParam {
+        name: "stop", domain: .Camera, initial: 2.8, min: 1.2, max: 8.0,
+        help: "50mm cinema prime f-stop aperture",
+    })?
+    let cam_yaw = params.float(bloodshot.FloatParam {
+        name: "cam_yaw", domain: .Camera, initial: 0.0, min: -0.6, max: 0.6,
+        help: "Orbit camera horizontally around hero helmet (radians)",
+    })?
+    let clay_f = params.float(bloodshot.FloatParam {
+        name: "clay", domain: .Look, initial: 0.0, min: 0.0, max: 1.0,
+        help: "Set to 1 to render neutral matte clay diagnostic pass",
+    })?
+    Settings {
+        exposure: exposure.to_f32(),
+        key_flux: key_flux.to_f32(),
+        rim_flux: rim_flux.to_f32(),
+        air_density: air_density.to_f32(),
+        stop: stop.to_f32(),
+        cam_yaw: cam_yaw.to_f32(),
+        clay: clay_f >= 0.5,
+    }
+}
+
+pub struct LookdevRig {
+    priv settings: Settings
+    priv mats: MaterialBank
+    priv panel: bloodshot.MeshId
+    priv helmet_shell: bloodshot.MeshId
+    priv helmet_visor_brow: bloodshot.MeshId
+    priv helmet_bevor: bloodshot.MeshId
+    priv helmet_crest: bloodshot.MeshId
+    priv helmet_brow: bloodshot.MeshId
+    priv helmet_slit_trim: bloodshot.MeshId
+    priv helmet_boss: bloodshot.MeshId
+    priv helmet_rivet: bloodshot.MeshId
+    priv helmet_liner: bloodshot.MeshId
+    priv helmet_gorget: bloodshot.MeshId
+    priv sword_blade: bloodshot.MeshId
+    priv sword_guard: bloodshot.MeshId
+    priv sword_collar: bloodshot.MeshId
+    priv sword_grip: bloodshot.MeshId
+    priv sword_pommel: bloodshot.MeshId
+    priv demon_horn: bloodshot.MeshId
+    priv crimson_cloak: bloodshot.MeshId
+    priv blood_pool: bloodshot.MeshId
+    priv vein_fissure: bloodshot.MeshId
+    priv rubble0: bloodshot.MeshId
+    priv rubble1: bloodshot.MeshId
+    priv rubble2: bloodshot.MeshId
+    priv flagstone: bloodshot.MeshId
+    priv column: bloodshot.MeshId
+    priv lancet_wall: bloodshot.MeshId
+    priv banner: bloodshot.MeshId
+    priv beast_body: bloodshot.MeshId
+    priv beast_horn_l: bloodshot.MeshId
+    priv beast_horn_r: bloodshot.MeshId
+}
+
+priv fn pick_mat(clay: bool, real: bloodshot.Material3D, clay_m: bloodshot.Material3D) -> bloodshot.Material3D {
+    if clay { clay_m.clone() } else { real.clone() }
+}
+
+priv fn deterministic_f(seed: u32) -> f32 {
+    let x = seed.wrapping_mul(747796405u32).wrapping_add(2891336453u32)
+    let w = ((x >> ((x >> 28u32).wrapping_add(4u32))) ^ x).wrapping_mul(277803737u32)
+    let r = (w >> 22u32) ^ w
+    r.to_f32() / 4294967295.0
+}
+
+priv fn place_flagstones(rig: LookdevRig, mut s: bloodshot.Scene3D) {
+    let floor_m = pick_mat(rig.settings.clay, rig.mats.limestone_floor, rig.mats.clay_mat)
+    let bed_m = pick_mat(rig.settings.clay, rig.mats.mortar_basalt, rig.mats.clay_mat)
+    // Continuous dark basalt mortar bed just beneath the beveled flagstones.
+    let bed_xf = bloodshot.Transform3D.at(v(0.0, -0.012, -5.5)).pitch(-std.f32.PI * 0.5).scaled(18.0, 22.0, 1.0)
+    s.instance(rig.panel, bed_xf, bed_m)
+
+    // Individual beveled flagstones in foreground/midground (step 0.566 m = 14 mm mortar joint).
+    let step = 0.566f32
+    for gz in -14..4i32 {
+        for gx in -5..6i32 {
+            // Leave wider crack under the Vein fissure near (0.04, 0, 0.22).
+            let cx = gx.to_f32() * step
+            let cz = gz.to_f32() * step
+            let seed = ((gx + 16) * 73 + (gz + 32) * 197).to_u32()
+            let dy = (deterministic_f(seed) - 0.5) * 0.0042
+            let rx = (deterministic_f(seed + 1u32) - 0.5) * 0.011
+            let rz = (deterministic_f(seed + 2u32) - 0.5) * 0.011
+            let ryaw = (deterministic_f(seed + 3u32) % 4.0)
+            let _ = ryaw
+            let xf = bloodshot.Transform3D.at(v(cx, dy, cz))
+                .pitch(rx)
+                .rotated_about(v(0.0, 0.0, 1.0), rz)
+            s.instance(rig.flagstone, xf, floor_m.clone())
+        }
+    }
+}
+
+priv fn place_rubble(rig: LookdevRig, mut s: bloodshot.Scene3D) {
+    let rub_m = pick_mat(rig.settings.clay, rig.mats.rubble_stone, rig.mats.clay_mat)
+    let spots: [(f32, f32, f32, f32, u32); 18] = [
+        (-0.24, 0.008, 0.14, 0.72, 0u32),
+        (-0.19, 0.010, 0.26, 0.95, 1u32),
+        (-0.08, 0.007, 0.29, 0.58, 2u32),
+        (0.04,  0.009, 0.22, 0.88, 0u32),
+        (0.11,  0.011, 0.10, 1.15, 2u32),
+        (0.22,  0.009, -0.02, 0.76, 1u32),
+        (0.30,  0.012, -0.18, 1.08, 0u32),
+        (0.19,  0.008, -0.22, 0.64, 2u32),
+        (0.02,  0.009, -0.19, 0.82, 1u32),
+        (-0.26, 0.012, -0.12, 1.24, 2u32),
+        (-0.34, 0.008, 0.04, 0.68, 0u32),
+        (0.34,  0.009, 0.14, 0.92, 1u32),
+        (0.28,  0.007, 0.30, 0.55, 2u32),
+        (-0.42, 0.011, 0.26, 1.12, 0u32),
+        (-0.15, 0.006, 0.40, 0.62, 1u32),
+        (0.16,  0.007, 0.34, 0.80, 0u32),
+        (0.42,  0.014, -0.06, 1.35, 2u32),
+        (-0.38, 0.014, -0.34, 1.28, 1u32),
+    ]
+    for i in 0..spots.len {
+        let sp = spots[i]
+        let mesh = match sp.4 {
+            0u32 => rig.rubble0
+            1u32 => rig.rubble1
+            _ => rig.rubble2
+        }
+        let fi = i.to_f32()
+        let xf = bloodshot.Transform3D.at(v(sp.0, sp.1, sp.2))
+            .yaw(fi * 1.37)
+            .pitch(0.18 * std.f32.sin(fi * 2.1))
+            .scaled(sp.3, sp.3 * 0.78, sp.3 * 1.12)
+        s.instance(mesh, xf, rub_m.clone())
+    }
+}
+
+priv fn place_cathedral(rig: LookdevRig, mut s: bloodshot.Scene3D) {
+    let arch_m = pick_mat(rig.settings.clay, rig.mats.limestone_arch, rig.mats.clay_mat)
+    let banner_m = pick_mat(rig.settings.clay, rig.mats.banner_cloth, rig.mats.clay_mat)
+    let beast_m = pick_mat(rig.settings.clay, rig.mats.beast_chitin, rig.mats.clay_mat)
+    let horn_m = pick_mat(rig.settings.clay, rig.mats.demon_horn, rig.mats.clay_mat)
+
+    // Colossal fluted nave columns flanking the hall into hazy bokeh.
+    let col_zs: [f32; 4] = [-2.25, -5.25, -8.45, -11.65]
+    for cz in col_zs {
+        s.instance(rig.column, bloodshot.Transform3D.at(v(-1.42, 0.0, cz)), arch_m.clone())
+        s.instance(rig.column, bloodshot.Transform3D.at(v(1.42, 0.0, cz)), arch_m.clone())
+    }
+    // Tall gothic lancet arch wall on camera-left (shapes volumetric shafts) and far apse rear wall.
+    let left_wall = bloodshot.Transform3D.at(v(-3.35, 0.0, -5.8)).yaw(std.f32.PI * 0.5)
+    s.instance(rig.lancet_wall, left_wall, arch_m.clone())
+    let back_wall = bloodshot.Transform3D.at(v(0.0, 0.0, -12.8))
+    s.instance(rig.lancet_wall, back_wall, arch_m.clone())
+
+    // Hanging tattered crimson banners suspended between rear nave columns.
+    let b1 = bloodshot.Transform3D.at(v(-1.38, 0.0, -4.15)).yaw(std.f32.PI * 0.35)
+    let b2 = bloodshot.Transform3D.at(v(1.38, 0.0, -4.95)).yaw(-std.f32.PI * 0.32)
+    let b3 = bloodshot.Transform3D.at(v(0.0, 0.0, -9.80))
+    s.instance(rig.banner, b1, banner_m.clone())
+    s.instance(rig.banner, b2, banner_m.clone())
+    s.instance(rig.banner, b3, banner_m.clone())
+
+    // Slain horned monster positioned so BOTH curved horns frame cleanly against the pale lancet arch.
+    let beast_xf = bloodshot.Transform3D.at(v(-0.58, 0.0, -3.95)).yaw(0.76).scaled(0.80, 0.80, 0.80)
+    s.instance(rig.beast_body, beast_xf, beast_m)
+    s.instance(rig.beast_horn_l, beast_xf, horn_m.clone())
+    s.instance(rig.beast_horn_r, beast_xf, horn_m)
+}
+
+priv fn make_camera(settings: Settings) -> bloodshot.Camera3D {
+    // 50 mm cinema prime pulled back so the ENTIRE helmet, gorget, cloak, severed horn,
+    // planted sword up through the crossguard & pommel, wet blood pool, glowing fissure,
+    // and towering gothic columns + slain horned monster silhouette compose cleanly.
+    let focus_pt = v(-0.08, 0.160, 0.145)
+    let base_eye = v(-0.38, 0.315, 1.56)
+    let target = v(0.055, 0.245, -0.06)
+    let rel = base_eye.sub(target)
+    let c = std.f32.cos(settings.cam_yaw)
+    let sn = std.f32.sin(settings.cam_yaw)
+    let eye = target.add(v(rel.x * c - rel.z * sn, rel.y, rel.x * sn + rel.z * c))
+    let fwd = target.sub(eye).unit()
+    let focus_d = focus_pt.sub(eye).dot(fwd)
+    let cam = bloodshot.Camera3D.photograph(eye, target, focus_d, 0.024, 0.050, settings.stop)
+    bloodshot.Camera3D { blades: 7u32, blade_angle_deg: 18.0, ..cam }
+}
+
+priv fn expose(rig: LookdevRig, mut s: bloodshot.Scene3D, cam: bloodshot.Camera3D) {
+    let st = rig.settings
+    let clay = st.clay
+    s.begin(cam, bloodshot.Trace3D {
+        spp: 64u32,
+        bounces: 6u32,
+        denoise_passes: 2u32,
+        coverage_filter: 0.55,
+        sample_key: .Some(101u64),
+        exposure: st.exposure,
+        firefly_limit: 16.0,
+        filter_glossy: 1.2,
+        environment: v(0.005, 0.007, 0.011),
+        hdri: bloodshot.Environment3D {
+            image: rig.mats.sky_map,
+            linear_filter: true,
+            strength: 0.22,
+            rotation: 0.45,
+            probability: 0.25,
+        },
+        air: bloodshot.Air3D {
+            bounds: .Some(bloodshot.AirBox3D {
+                center: v(0.0, 2.2, -3.8),
+                half_size: v(4.8, 3.2, 6.8),
+                feather: 0.45,
+            }),
+            sigma_s: st.air_density,
+            sigma_a: st.air_density * 0.14,
+            g: 0.72,
+            distance: 14.5,
+            steps: 48u32,
+            variation: 0.32,
+            frequency: 0.42,
+            equiangular: true,
+            bilateral: true,
+            firefly_limit: .Some(6.0),
+        },
+        fog: bloodshot.Fog {
+            density: 0.048,
+            height_falloff: 0.26,
+            base_y: 0.0,
+            start_m: 1.45,
+            max_opacity: 0.74,
+            color: v(0.068, 0.082, 0.112),
+            sun_inscatter: 0.48,
+            anisotropy: 0.68,
+            sky_distance_m: 18.0,
+            sky_blend: 0.30,
+        },
+    })
+
+    // Environment & floor flagstones.
+    place_flagstones(rig, mut s)
+    place_rubble(rig, mut s)
+    place_cathedral(rig, mut s)
+
+    // Subtle recessed glowing Vein ember seated deep inside the actual flagstone mortar seam (`z = 0.283`).
+    if !clay {
+        let fis_xf = bloodshot.Transform3D.at(v(0.14, -0.009, 0.283))
+        s.instance(rig.vein_fissure, fis_xf, rig.mats.vein_ember.clone())
+    }
+
+    // Organic glossy wet crimson blood pool beneath the sword and severed horn catching specular sheen.
+    let pool_xf = bloodshot.Transform3D.at(v(0.14, 0.001, 0.12)).yaw(-0.32).scaled(1.42, 1.0, 1.12)
+    s.instance(rig.blood_pool, pool_xf, pick_mat(clay, rig.mats.blood_wet, rig.mats.clay_mat))
+
+    // Draped torn crimson battle cloak winding out from beneath the helmet collar.
+    let cloak_xf = bloodshot.Transform3D.at(v(0.02, 0.001, 0.00)).yaw(0.10)
+    s.instance(rig.crimson_cloak, cloak_xf, pick_mat(clay, rig.mats.crimson_cloth, rig.mats.clay_mat))
+
+    // Hero Battered Closed Dark Gothic Armet/Sallet Helmet (center-left, angled 3/4 right).
+    let helm_xf = bloodshot.Transform3D.at(v(-0.105, 0.002, 0.055))
+        .yaw(0.46)
+        .pitch(0.06)
+        .rotated_about(v(0.0, 0.0, 1.0), -0.05)
+    let iron_m = pick_mat(clay, rig.mats.helmet_iron, rig.mats.clay_mat)
+    let brass_m = pick_mat(clay, rig.mats.brass_trim, rig.mats.clay_mat)
+    let liner_m = pick_mat(clay, rig.mats.helmet_liner, rig.mats.clay_mat)
+
+    s.instance(rig.helmet_shell, helm_xf, iron_m.clone())
+    s.set_instance_name("hero_helmet")
+    s.instance(rig.helmet_visor_brow, helm_xf, iron_m.clone())
+    s.instance(rig.helmet_bevor, helm_xf, iron_m.clone())
+    s.instance(rig.helmet_crest, helm_xf, iron_m.clone())
+    s.instance(rig.helmet_brow, helm_xf, brass_m.clone())
+    s.instance(rig.helmet_slit_trim, helm_xf, brass_m.clone())
+    s.instance(rig.helmet_liner, helm_xf, liner_m)
+    s.instance(rig.helmet_gorget, helm_xf, iron_m)
+
+    // Left & right brass visor temple pivot bosses.
+    let boss_l = bloodshot.Transform3D.align_y(v(-0.105, 0.141, 0.008), v(-1.0, 0.0, 0.0))
+    let boss_r = bloodshot.Transform3D.align_y(v(0.105, 0.141, 0.008), v(1.0, 0.0, 0.0))
+    s.instance(rig.helmet_boss, bloodshot.Transform3D.compose(helm_xf, boss_l), brass_m.clone())
+    s.instance(rig.helmet_boss, bloodshot.Transform3D.compose(helm_xf, boss_r), brass_m.clone())
+
+    for rv in helmet_rivet_transforms() {
+        s.instance(rig.helmet_rivet, bloodshot.Transform3D.compose(helm_xf, rv), brass_m.clone())
+    }
+
+    // Hero Counterweight: Weathered Gothic Arming Sword planted cleanly right of the helmet (clear silhouette gap).
+    let sword_xf = bloodshot.Transform3D.at(v(0.325, -0.58, -0.17))
+        .yaw(-0.42)
+        .pitch(0.08)
+        .rotated_about(v(0.0, 0.0, 1.0), 0.18)
+    let steel_m = pick_mat(clay, rig.mats.sword_steel, rig.mats.clay_mat)
+    s.instance(rig.sword_blade, sword_xf, steel_m.clone())
+    s.set_instance_name("hero_sword")
+    s.instance(rig.sword_guard, sword_xf, steel_m)
+    s.instance(rig.sword_collar, sword_xf, brass_m.clone())
+    s.instance(rig.sword_grip, sword_xf, pick_mat(clay, rig.mats.sword_leather, rig.mats.clay_mat))
+    s.instance(rig.sword_pommel, sword_xf, brass_m)
+
+    // Foreground severed curved demon horn near lower right.
+    let horn_xf = bloodshot.Transform3D.at(v(0.195, 0.002, 0.265)).yaw(-0.78).pitch(0.04)
+    s.instance(rig.demon_horn, horn_xf, pick_mat(clay, rig.mats.demon_horn, rig.mats.clay_mat))
+    s.set_instance_name("severed_horn")
+
+    // ── Cinematic Lighting Rig ───────────────────────────────────────────────
+    // 1. Cold cathedral daylight sun streaming down-right through the lancet wall.
+    let cold_sun = bloodshot.kelvin_to_rgb(7600.0).mul(3.6 * st.key_flux)
+    s.directional(rig.panel, v(0.76, -0.46, 0.45).unit(), 1.5, cold_sun)
+
+    // 2. Volumetric god-ray spotlight carving diagonally through the left lancet arches.
+    let ray_spot = bloodshot.Spot3D {
+        center: v(-4.6, 3.85, -2.65),
+        aim: v(-0.02, 0.16, 0.02),
+        width: 0.48,
+        height: 1.25,
+        inner_deg: 9.0,
+        outer_deg: 20.0,
+        scatter: 2.1,
+    }.irradiance_at_aim(bloodshot.kelvin_to_rgb(7200.0).mul(5.8 * st.key_flux))
+    s.spot(rig.panel, ray_spot)
+
+    // 3. Secondary atmospheric cathedral shaft illuminating the slain horned monster silhouette.
+    let beast_spot = bloodshot.Spot3D {
+        center: v(-4.5, 4.4, -4.8),
+        aim: v(-0.68, 0.85, -3.0),
+        width: 0.65,
+        height: 1.45,
+        inner_deg: 10.0,
+        outer_deg: 22.0,
+        scatter: 2.4,
+    }.irradiance_at_aim(bloodshot.kelvin_to_rgb(8000.0).mul(4.5 * st.key_flux))
+    s.spot(rig.panel, beast_spot)
+
+    // 4. Sculpted cool-ivory specular highlight ribbon aimed across the helmet brow & dome.
+    let spec_spot = v(-0.05, 0.215, 0.095)
+    let spec_norm = v(-0.18, 0.72, 0.67).unit()
+    s.aim_highlight(rig.panel, spec_spot, spec_norm, cam.eye, 1.35, bloodshot.HighlightPanel3D {
+        kind: .Silk,
+        width: 0.34,
+        height: 0.92,
+        radiance: bloodshot.kelvin_to_rgb(6600.0).mul(7.5 * st.key_flux),
+        specular_scale: 1.0,
+        cast_shadow: false,
+    })
+
+    // 5. Warm dying brazier counter-rim from camera-right-rear (cold steel vs warm ember contrast).
+    s.aimed_silk(rig.panel, bloodshot.AimedSilk {
+        position: v(1.58, 0.44, -0.82),
+        target: v(0.04, 0.16, 0.02),
+        width: 0.46,
+        height: 0.56,
+        flux: bloodshot.kelvin_to_rgb(2200.0).mul(18.5 * st.rim_flux),
+        specular_scale: 1.0,
+        cast_shadow: true,
+    })
+
+    // 6. Soft negative-fill flag on camera-left-front to deepen shadow break on left cheek.
+    let neg_xf = bloodshot.Transform3D.look_at(v(-1.15, 0.42, 0.78), v(-0.05, 0.16, 0.05), v(0.0, 1.0, 0.0))
+        .scaled(1.4, 1.2, 1.0)
+    s.bounce_card(rig.panel, neg_xf, v(0.015, 0.015, 0.018))
+}
+
+impl bloodshot.Painter for LookdevRig {
+    fn draw(r: LookdevRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v_ui: ui.View<bloodshot.PreviewMsg>) {
+        v_ui.stack("vein 3d lookdev", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let cam = make_camera(r.settings)
+            expose(r, mut stage.scene3d, cam)
+            let base = bloodshot.gpu.CinemaGrade.kodak_5219_35mm()
+            let grade = bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.15,
+                halation_intensity: 0.052,
+                halation_threshold: 1.9,
+                bloom_intensity: 0.028,
+                bloom_threshold: 1.80,
+                vignette: 0.24,
+                grain: 0.015,
+                star_intensity: 0.0,
+                ..base
+            }
+            stage.set_cinema_grade(grade.with_grain_frame(sample.frame, 0))
+        }
+    }
+}
+
+priv fn build_film(settings: Settings) -> Result<bloodshot.Scene<LookdevRig>, bloodshot.Error>
+    needs { std.tasks.Tasks } {
+    try {
+        let g = bloodshot.Geometry3D {}
+        let mats = build_materials(mut g)?
+        let helmet_shell = build_helmet_shell(mut g)?
+        let helmet_visor_brow = build_helmet_visor_brow(mut g)?
+        let helmet_bevor = build_helmet_bevor(mut g)?
+        let beast_body = build_slain_beast_body(mut g)?
+        let sword_blade = build_sword_blade(mut g)?
+        let demon_horn = build_demon_horn(mut g)?
+        let rubble0 = build_rubble_shard(mut g, 0u32)?
+        let rubble1 = build_rubble_shard(mut g, 1u32)?
+        let rubble2 = build_rubble_shard(mut g, 2u32)?
+        let rig = LookdevRig {
+            settings,
+            mats: move mats,
+            panel: g.add(bloodshot.Mesh3D.panel()),
+            helmet_shell,
+            helmet_visor_brow,
+            helmet_bevor,
+            helmet_crest: g.add(build_helmet_crest()),
+            helmet_brow: g.add(build_helmet_brow_trim()),
+            helmet_slit_trim: g.add(build_helmet_slit_trim()),
+            helmet_boss: g.add(build_pivot_boss()),
+            helmet_rivet: g.add(build_rivet()),
+            helmet_liner: g.add(build_helmet_liner()),
+            helmet_gorget: g.add(build_helmet_gorget()),
+            sword_blade,
+            sword_guard: g.add(build_sword_guard()),
+            sword_collar: g.add(build_sword_collar()),
+            sword_grip: g.add(build_sword_grip()),
+            sword_pommel: g.add(build_sword_pommel()),
+            demon_horn,
+            crimson_cloak: g.add(build_crimson_cloak()),
+            blood_pool: g.add(build_blood_pool()),
+            vein_fissure: g.add(build_vein_fissure()),
+            rubble0,
+            rubble1,
+            rubble2,
+            flagstone: g.add(build_flagstone()),
+            column: g.add(build_cathedral_column()),
+            lancet_wall: g.add(build_lancet_wall()),
+            banner: g.add(build_hanging_banner()),
+            beast_body,
+            beast_horn_l: g.add(build_slain_beast_horn(-1.0)),
+            beast_horn_r: g.add(build_slain_beast_horn(1.0)),
+        }
+        let seq = bloodshot.Seq.new()
+        let _ = seq.beat("Hero")
+        seq.seek(bloodshot.ms(1000))
+        let hd = bloodshot.CanvasSpec.hd1080p60()
+        .Ok(bloodshot.Scene<LookdevRig> {
+            title: "Vein 3D Lookdev",
+            duration_ns: bloodshot.ms(1000),
+            rig: move rig,
+            geometry: move g,
+            spec: bloodshot.CanvasSpec { deep: true, ..hd },
+            tl: seq.compile_timeline()?,
+            audio: [],
+        })
+    } catch {
+        e => .Err(e)
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    std.tasks.Tasks, ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let pose = controls(mut params)?
+        let .Some(opts_in) = params.finish()? else { return 0u8 }
+        let scene = match build_film(pose) {
+            .Ok(s) => s
+            .Err(e) => fail e
+        }
+        bloodshot.run_scene_cli(scene, opts_in)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bloodshot error [${e.kind}]: ${e.detail}")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        run(std.os.args())
+    }
+}

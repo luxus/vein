@@ -1,0 +1,295 @@
+/// Iconic hard-surface dark gothic armet/sallet knight helmet built from crisp
+/// lofted steel plates, solidified walls, creased armor facets, a beveled
+/// dorsal comb crest, temple pivot bosses, exact-seated brass rivets, dark
+/// interior liner, and a stepped gorget collar. SI metres, facing +Z.
+namespace bloodshot.vein_lookdev3d
+
+priv fn hv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Helper returning a closed ring around Y for the helmet skull + flared sallet neck tail.
+priv fn skull_ring(y: f32, rx: f32, rz_front: f32, rz_back: f32, keel: f32, flare_back: f32, n: u64) -> Vec<bloodshot.V3> {
+    let ring = Vec.with_capacity<bloodshot.V3>(n)
+    for j in 0..n {
+        let a = j.to_f32() * std.f32.TAU / n.to_f32()
+        // a = 0 -> +Z (front face), pi/2 -> +X, pi -> -Z (back neck tail).
+        let sx = std.f32.sin(a)
+        let cz = std.f32.cos(a)
+        let back_w = ui.clamp01(-cz)
+        let front_w = ui.clamp01(cz)
+        let rz = if cz >= 0.0 { rz_front } else { rz_back + flare_back * back_w * back_w }
+        // Subtle gothic pointed sagittal keel along center spine (x near 0).
+        let ac = std.f32.abs(cz)
+        let spine = ac * ac * ac * ac * ac
+        // Slight cheek taper on front lower half.
+        let r_x = rx * (1.0 + 0.06 * flare_back * back_w)
+        let x = sx * r_x
+        let z = cz * rz + cz * keel * spine * 0.55 - flare_back * 0.35 * back_w * back_w
+        // Slightly dip the rear neck tail rim downward for the classic sallet curve.
+        let dy = -flare_back * 0.28 * back_w * back_w + keel * 0.45 * spine * front_w * 0.25
+        ring.push(hv(x, y + dy, z))
+    }
+    ring
+}
+
+/// Extracted gothic skull dome + flared lobster-tail neck guard with welded curvature wear.
+pub fn build_helmet_shell(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let n = 44u64
+    let rings: [Vec<bloodshot.V3>; 12] = [
+        skull_ring(0.038, 0.091, 0.095, 0.105, 0.004, 0.072, n),
+        skull_ring(0.062, 0.093, 0.097, 0.106, 0.004, 0.048, n),
+        skull_ring(0.088, 0.096, 0.099, 0.109, 0.004, 0.026, n),
+        skull_ring(0.118, 0.100, 0.104, 0.113, 0.005, 0.010, n),
+        skull_ring(0.146, 0.103, 0.109, 0.118, 0.007, 0.002, n),
+        skull_ring(0.172, 0.104, 0.113, 0.120, 0.010, 0.000, n),
+        skull_ring(0.198, 0.101, 0.110, 0.116, 0.013, 0.000, n),
+        skull_ring(0.224, 0.092, 0.099, 0.105, 0.015, 0.000, n),
+        skull_ring(0.248, 0.076, 0.081, 0.086, 0.014, 0.000, n),
+        skull_ring(0.268, 0.052, 0.056, 0.060, 0.010, 0.000, n),
+        skull_ring(0.281, 0.024, 0.026, 0.028, 0.005, 0.000, n),
+        skull_ring(0.286, 0.004, 0.004, 0.004, 0.000, 0.000, n),
+    ]
+    let raw = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+    let solid = raw.solidified(0.0055, 0.0).creased_normals(42.0)
+    let wear = bloodshot.bake_mesh_wear(solid, bloodshot.WearOptions {
+        edge_strength: 0.72,
+        edge_tint: hv(0.96, 0.96, 0.98),
+        edge_roughness: -0.18,
+        edge_metallic: 0.08,
+        cavity_strength: 0.78,
+        cavity_tint: hv(0.16, 0.14, 0.13),
+        cavity_roughness: 0.25,
+        cavity_metallic: -0.22,
+        threshold: 0.08,
+        gain: 2.6,
+    })
+    g.painted_mesh(move solid, wear.view_of())?
+}
+
+/// Helper returning one open curved arc ring for a front armor plate (visor or bevor).
+/// `prow` pushes the centerline (`a = 0`) forward into a crisp medieval gothic ridge.
+priv fn plate_arc(y_center: f32, y_arch: f32, rx: f32, rz: f32, prow: f32, max_ang: f32, cols: u64) -> Vec<bloodshot.V3> {
+    let ring = Vec.with_capacity<bloodshot.V3>(cols)
+    for j in 0..cols {
+        let u = (j.to_f32() / (cols - 1).to_f32()) * 2.0 - 1.0
+        let a = u * max_ang
+        let abs_u = std.f32.abs(u)
+        // Sharp triangular ridge at center (`u = 0`) fading smoothly to temples (`|u| = 1`).
+        let ridge = 1.0 - abs_u
+        let x = std.f32.sin(a) * rx
+        let z = std.f32.cos(a) * rz + prow * ridge * ridge
+        let y = y_center + y_arch * (1.0 - abs_u * abs_u)
+        ring.push(hv(x, y, z))
+    }
+    ring
+}
+
+/// Crisp faceted upper gothic brow-visor plate overhanging the dark recessed eye slit.
+pub fn build_helmet_visor_brow(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let cols = 19u64
+    let rings: [Vec<bloodshot.V3>; 5] = [
+        // Bottom visor lip (sharp angled overhang framing eye slit).
+        plate_arc(0.146, 0.011, 0.109, 0.123, 0.025, 1.48, cols),
+        plate_arc(0.155, 0.013, 0.111, 0.125, 0.028, 1.48, cols),
+        plate_arc(0.168, 0.014, 0.110, 0.122, 0.024, 1.45, cols),
+        plate_arc(0.184, 0.012, 0.106, 0.116, 0.017, 1.38, cols),
+        plate_arc(0.198, 0.008, 0.101, 0.109, 0.009, 1.24, cols),
+    ]
+    let raw = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: false, closed_v: false, cap: false })
+    let solid = raw.solidified(0.0052, 0.0).creased_normals(34.0)
+    let wear = bloodshot.bake_mesh_wear(solid, bloodshot.WearOptions {
+        edge_strength: 0.85,
+        edge_tint: hv(0.98, 0.98, 1.0),
+        edge_roughness: -0.22,
+        edge_metallic: 0.10,
+        cavity_strength: 0.82,
+        cavity_tint: hv(0.12, 0.10, 0.09),
+        cavity_roughness: 0.28,
+        cavity_metallic: -0.20,
+        threshold: 0.07,
+        gain: 3.0,
+    })
+    g.painted_mesh(move solid, wear.view_of())?
+}
+
+/// Crisp faceted pointed gothic lower faceplate / bevor (meets visor slit along angled ridge).
+pub fn build_helmet_bevor(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let cols = 19u64
+    let rings: [Vec<bloodshot.V3>; 6] = [
+        // Bottom chin edge resting right behind the gorget collar.
+        plate_arc(0.024, -0.006, 0.092, 0.102, 0.022, 1.34, cols),
+        plate_arc(0.048, -0.004, 0.097, 0.109, 0.032, 1.38, cols),
+        plate_arc(0.074, 0.000,  0.103, 0.116, 0.040, 1.42, cols),
+        plate_arc(0.098, 0.004,  0.106, 0.121, 0.044, 1.45, cols),
+        plate_arc(0.118, 0.006,  0.108, 0.123, 0.038, 1.48, cols),
+        // Upper lip right beneath the dark narrow eye slit.
+        plate_arc(0.130, 0.007,  0.108, 0.121, 0.029, 1.48, cols),
+    ]
+    let raw = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: false, closed_v: false, cap: false })
+    let solid = raw.solidified(0.0056, 0.0).creased_normals(32.0)
+    let wear = bloodshot.bake_mesh_wear(solid, bloodshot.WearOptions {
+        edge_strength: 0.85,
+        edge_tint: hv(0.98, 0.98, 1.0),
+        edge_roughness: -0.22,
+        edge_metallic: 0.10,
+        cavity_strength: 0.84,
+        cavity_tint: hv(0.11, 0.09, 0.08),
+        cavity_roughness: 0.30,
+        cavity_metallic: -0.24,
+        threshold: 0.07,
+        gain: 3.1,
+    })
+    g.painted_mesh(move solid, wear.view_of())?
+}
+
+/// Thin sharp gothic dorsal comb crest extruded in YZ plane with crisp chamfered edge.
+pub fn build_helmet_crest() -> bloodshot.Mesh3D {
+    // 2D points (x = Z forward, y = Y up), rotated +90 deg around Y onto the YZ center plane.
+    let outer: [bloodshot.Point2; 16] = [
+        bloodshot.pt2(-0.145, 0.105),
+        bloodshot.pt2(-0.132, 0.175),
+        bloodshot.pt2(-0.102, 0.238),
+        bloodshot.pt2(-0.052, 0.285),
+        bloodshot.pt2(0.000,  0.304),
+        bloodshot.pt2(0.052,  0.292),
+        bloodshot.pt2(0.092,  0.258),
+        bloodshot.pt2(0.114,  0.214),
+        bloodshot.pt2(0.122,  0.178),
+        bloodshot.pt2(0.104,  0.172),
+        bloodshot.pt2(0.084,  0.222),
+        bloodshot.pt2(0.046,  0.262),
+        bloodshot.pt2(0.000,  0.278),
+        bloodshot.pt2(-0.048, 0.262),
+        bloodshot.pt2(-0.096, 0.212),
+        bloodshot.pt2(-0.128, 0.118),
+    ]
+    let m = bloodshot.Mesh3D.extrude_polygon(outer, [], bloodshot.ExtrudeOptions {
+        depth: 0.011, bevel: 0.0038, bevel_segments: 2u32, uv_scale: 8.0, centered: true,
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D {}.yaw(-std.f32.PI * 0.5))
+    m
+}
+
+/// Ornate tarnished-brass trim band following the sharp lower edge of the upper brow visor.
+pub fn build_helmet_brow_trim() -> bloodshot.Mesh3D {
+    let knots: [bloodshot.Sweep3D; 9] = [
+        bloodshot.section3d(hv(-0.109, 0.147, 0.011), 0.0028, 0.0036),
+        bloodshot.section3d(hv(-0.094, 0.149, 0.068), 0.0032, 0.0040),
+        bloodshot.section3d(hv(-0.062, 0.153, 0.110), 0.0034, 0.0044),
+        bloodshot.section3d(hv(-0.028, 0.156, 0.135), 0.0038, 0.0048),
+        bloodshot.section3d(hv(0.000,  0.158, 0.148), 0.0044, 0.0056),
+        bloodshot.section3d(hv(0.028,  0.156, 0.135), 0.0038, 0.0048),
+        bloodshot.section3d(hv(0.062,  0.153, 0.110), 0.0034, 0.0044),
+        bloodshot.section3d(hv(0.094,  0.149, 0.068), 0.0032, 0.0040),
+        bloodshot.section3d(hv(0.109,  0.147, 0.011), 0.0028, 0.0036),
+    ]
+    let m = bloodshot.Mesh3D {}
+    m.sweep(knots, hv(0.0, 1.0, 0.0), 8, 5)
+    m
+}
+
+/// Flanking antique brass lower-bevor edge trim accentuating the eye slit silhouette.
+pub fn build_helmet_slit_trim() -> bloodshot.Mesh3D {
+    let knots: [bloodshot.Sweep3D; 7] = [
+        bloodshot.section3d(hv(-0.104, 0.131, 0.016), 0.0022, 0.0028),
+        bloodshot.section3d(hv(-0.072, 0.134, 0.096), 0.0026, 0.0030),
+        bloodshot.section3d(hv(-0.032, 0.136, 0.134), 0.0028, 0.0034),
+        bloodshot.section3d(hv(0.000,  0.138, 0.150), 0.0034, 0.0040),
+        bloodshot.section3d(hv(0.032,  0.136, 0.134), 0.0028, 0.0034),
+        bloodshot.section3d(hv(0.072,  0.134, 0.096), 0.0026, 0.0030),
+        bloodshot.section3d(hv(0.104,  0.131, 0.016), 0.0022, 0.0028),
+    ]
+    let m = bloodshot.Mesh3D {}
+    m.sweep(knots, hv(0.0, 1.0, 0.0), 8, 5)
+    m
+}
+
+/// Turned hexagonal/domed antique brass temple pivot boss (joins visor to skull).
+pub fn build_pivot_boss() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 7] = [
+        bloodshot.profile3d(0.0, 0.0),
+        bloodshot.profile3d(0.0165, 0.0),
+        bloodshot.profile3d(0.0155, 0.0045),
+        bloodshot.profile3d(0.0125, 0.0072),
+        bloodshot.profile3d(0.0075, 0.0086),
+        bloodshot.profile3d(0.0050, 0.0112),
+        bloodshot.profile3d(0.0, 0.0118),
+    ]
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 12u32, crease_deg: 36.0, arclen_uv: true,
+    })
+}
+
+/// Single small domed brass rivet seated flush on the armor surface.
+pub fn build_rivet() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 6] = [
+        bloodshot.profile3d(0.0, -0.002),
+        bloodshot.profile3d(0.0042, -0.002),
+        bloodshot.profile3d(0.0042, 0.0014),
+        bloodshot.profile3d(0.0032, 0.0032),
+        bloodshot.profile3d(0.0016, 0.0041),
+        bloodshot.profile3d(0.0, 0.0044),
+    ]
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 12u32, crease_deg: 55.0, arclen_uv: true,
+    })
+}
+
+/// Exact mathematically seated brass rivet transforms riding the brow, bevor, and neck rim.
+pub fn helmet_rivet_transforms() -> Vec<bloodshot.Transform3D> {
+    let out = Vec.with_capacity<bloodshot.Transform3D>(12)
+    // Brow arc rivets sitting right on upper brow plate.
+    let brow_us: [f32; 6] = [-0.78, -0.48, -0.20, 0.20, 0.48, 0.78]
+    for u in brow_us {
+        let a = u * 1.48
+        let abs_u = std.f32.abs(u)
+        let ridge = 1.0 - abs_u
+        let x = std.f32.sin(a) * 0.111
+        let z = std.f32.cos(a) * 0.125 + 0.024 * ridge * ridge
+        let y = 0.172 + 0.012 * (1.0 - abs_u * abs_u)
+        let n = hv(std.f32.sin(a), 0.18, std.f32.cos(a)).unit()
+        out.push(bloodshot.Transform3D.align_y(hv(x, y, z), n))
+    }
+    // Lower bevor rivets flanking the chin prow.
+    let bev_us: [f32; 4] = [-0.66, -0.32, 0.32, 0.66]
+    for u in bev_us {
+        let a = u * 1.38
+        let abs_u = std.f32.abs(u)
+        let ridge = 1.0 - abs_u
+        let x = std.f32.sin(a) * 0.100
+        let z = std.f32.cos(a) * 0.112 + 0.032 * ridge * ridge
+        let y = 0.068
+        let n = hv(std.f32.sin(a), -0.06, std.f32.cos(a)).unit()
+        out.push(bloodshot.Transform3D.align_y(hv(x, y, z), n))
+    }
+    // Two rivets seated strictly inside the flared rear sallet neck skirt wall.
+    out.push(bloodshot.Transform3D.align_y(hv(-0.052, 0.056, -0.108), hv(-0.44, 0.20, -0.87).unit()))
+    out.push(bloodshot.Transform3D.align_y(hv(0.052, 0.056, -0.108), hv(0.44, 0.20, -0.87).unit()))
+    out
+}
+
+/// Dark matte interior head-shadow liner inside the helmet cavity so the narrow
+/// eye slit reads razor-sharp, hollow, and ominous.
+pub fn build_helmet_liner() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.sphere(0.082, 20)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(hv(0.0, 0.140, -0.004)).scaled(0.95, 1.12, 1.02))
+    m
+}
+
+/// Stepped forged steel gorget collar grounding the helmet firmly on the flagstones.
+pub fn build_helmet_gorget() -> bloodshot.Mesh3D {
+    let prof: [bloodshot.Profile3D; 10] = [
+        bloodshot.profile3d(0.076, 0.000),
+        bloodshot.profile3d(0.132, 0.000),
+        bloodshot.profile3d(0.138, 0.008),
+        bloodshot.profile3d(0.126, 0.018),
+        bloodshot.profile3d(0.118, 0.022),
+        bloodshot.profile3d(0.114, 0.034),
+        bloodshot.profile3d(0.102, 0.044),
+        bloodshot.profile3d(0.092, 0.042),
+        bloodshot.profile3d(0.080, 0.014),
+        bloodshot.profile3d(0.076, 0.000),
+    ]
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions {
+        segments: 56u32, crease_deg: 34.0, arclen_uv: true,
+    })
+}

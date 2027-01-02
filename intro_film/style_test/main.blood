@@ -1,0 +1,457 @@
+/// Vein Painterly 3D-Anime 4.0-Second Style Test (`dist/vein_style_test.mp4`).
+/// 96 frames @ 24 fps, 1920x1080, rendered natively via `../bloodshot` (Blood 0.0.30).
+/// Composites 8 chained Fortiche/Arcane-style painterly sakuga keyframe plates with:
+///   - Real camera push-ins, crash-zooms, damped trauma shake & hitstop punch
+///   - Additive spark flares & directional spark streaks on the crossed-blade clash
+///   - Animated luminous pale-cyan/silver & crimson-edged 360° whirl-slash arcs & flying debris
+///   - Volumetric diagonal sunlit god ray, drifting ash/dust motes & blade-tip blood drip on Beat 4
+///   - Unified theatrical `CinemaGrade` (warm halation, film grain, vignette, print tooth)
+namespace bloodshot.vein_style_test
+
+pub const FILM_FPS: u32 = 24u32
+pub const TOTAL_NS: u64 = 4_000_000_000u64
+
+pub const F_EYE_LOCK: u64     = 11u64   // 0.458 s  Eyes snap locked dead-center
+pub const F_CLASH: u64        = 22u64   // 0.917 s  Cut to crossed-blade clash
+pub const F_SPARKS: u64       = 31u64   // 1.292 s  Blazing white-gold spark burst
+pub const F_WHIRL_START: u64  = 40u64   // 1.667 s  Cut to coiled anticipation
+pub const F_WHIRL_VORTEX: u64 = 48u64   // 2.000 s  Explosive 360° whirl-slash ring
+pub const F_WHIRL_BLAST: u64  = 57u64   // 2.375 s  Follow-through dust & rubble blast
+pub const F_HERO_TURN: u64    = 64u64   // 2.667 s  Slow-mo iconic three-quarter rear turn
+pub const F_TOTAL: u64        = 96u64   // 4.000 s
+
+priv const SPARK_WHITE: ui.Color  = ui.Color.srgb(255u8, 250u8, 232u8, 1.0)
+priv const SPARK_GOLD: ui.Color   = ui.Color.srgb(255u8, 192u8, 86u8, 1.0)
+priv const SPARK_ORANGE: ui.Color = ui.Color.srgb(240u8, 108u8, 36u8, 1.0)
+priv const CYAN_CORE: ui.Color    = ui.Color.srgb(216u8, 248u8, 255u8, 1.0)
+priv const CYAN_EDGE: ui.Color    = ui.Color.srgb(112u8, 206u8, 224u8, 1.0)
+priv const CRIMSON_EDGE: ui.Color = ui.Color.srgb(198u8, 42u8, 48u8, 1.0)
+priv const BLOOD_DROP: ui.Color   = ui.Color.srgb(164u8, 24u8, 28u8, 1.0)
+priv const SUN_WARM: ui.Color     = ui.Color.srgb(248u8, 226u8, 186u8, 1.0)
+priv const DUST_PALE: ui.Color    = ui.Color.srgb(228u8, 222u8, 208u8, 1.0)
+priv const OBS_VOID: ui.Color     = ui.Color.srgb(12u8, 10u8, 12u8, 1.0)
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+priv fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn lerp(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn fade_c(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: c.a * clamp01(a) }
+}
+
+priv fn ease_out_quint(u: f32) -> f32 {
+    let x = clamp01(u)
+    let inv = 1.0 - x
+    1.0 - inv * inv * inv * inv * inv
+}
+
+priv fn ease_out_expo(u: f32) -> f32 {
+    let x = clamp01(u)
+    if x >= 1.0 { 1.0 } else { 1.0 - std.f32.exp(-6.931472 * x) }
+}
+
+priv fn seg_u(frame: u64, f0: u64, f1: u64) -> f32 {
+    if frame <= f0 { return 0.0 }
+    if frame >= f1 || f1 <= f0 { return 1.0 }
+    clamp01((frame - f0).to_f32() / (f1 - f0).to_f32())
+}
+
+priv fn ink_st(c: ui.Color, w: f32, a: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: w, ink: fade_c(c, a) }
+}
+
+priv fn fill_soft_glow(mut stage: bloodshot.Stage, cx: f32, cy: f32, rx: f32, ry: f32, c: ui.Color, a: f32) {
+    let al = clamp01(a)
+    if rx <= 0.5 || ry <= 0.5 || al <= 0.002 { return }
+    let segs: i32 = 28
+    let tau: f32 = 6.2831853
+    let c_in = fade_c(c, al)
+    let c_out = fade_c(c, 0.0)
+    for i in 0..segs {
+        let a0 = tau * i.to_f32() / segs.to_f32()
+        let a1 = tau * (i + 1).to_f32() / segs.to_f32()
+        let x1 = cx + std.f32.cos(a0) * rx
+        let y1 = cy + std.f32.sin(a0) * ry
+        let x2 = cx + std.f32.cos(a1) * rx
+        let y2 = cy + std.f32.sin(a1) * ry
+        let flags = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+        stage.tri(ui.engine.tri_inst(cx, cy, x1, y1, x2, y2, c_in, c_out, c_out, 1.0, ui.engine.NO_CLIP, flags))
+    }
+}
+
+priv fn fill_disc(mut stage: bloodshot.Stage, cx: f32, cy: f32, rx: f32, ry: f32, c: ui.Color, a: f32) {
+    if rx <= 0.2 || ry <= 0.2 || a <= 0.002 { return }
+    let pts: Vec<ui.canvas.Pt> = []
+    let segs: i32 = 12
+    let tau: f32 = 6.2831853
+    for i in 0..segs {
+        let ang = tau * i.to_f32() / segs.to_f32()
+        pts.push(pt(cx + std.f32.cos(ang) * rx, cy + std.f32.sin(ang) * ry))
+    }
+    stage.fill_polygon(pts.view_of(), c, clamp01(a))
+}
+
+priv fn draw_dust_motes(mut stage: bloodshot.Stage, seed: u64, t_s: f32, count: i32, col: ui.Color, alpha: f32) {
+    for i in 0..count {
+        let fi = i.to_u64() + seed * 19u64
+        let hx = ((fi * 2654435761u64) % 997u64).to_f32() / 997.0
+        let hy = ((fi * 1597334677u64) % 991u64).to_f32() / 991.0
+        let sp = 0.05 + ((fi * 43u64) % 100u64).to_f32() / 900.0
+        let x = hx * 960.0 + std.f32.sin(t_s * (1.2 + hx) + fi.to_f32()) * 18.0
+        let y_raw = hy * 540.0 - t_s * sp * 320.0
+        let y = ((y_raw % 540.0) + 540.0) % 540.0
+        let sz = 1.1 + ((fi * 13u64) % 3u64).to_f32() * 0.85
+        let tw = 0.45 + 0.55 * (std.f32.sin(t_s * 3.1 + fi.to_f32()) * 0.5 + 0.5)
+        fill_disc(mut stage, x, y, sz, sz, col, alpha * tw)
+    }
+}
+
+/// Damped high-frequency camera shake returning `(dx, dy, rot_deg)`.
+priv fn trauma_shake(frame: u64, start_f: u64, dur_f: u64, amp_px: f32, rot_amp: f32) -> (f32, f32, f32) {
+    if frame < start_f || frame >= start_f + dur_f { return (0.0, 0.0, 0.0) }
+    let u = (frame - start_f).to_f32() / dur_f.to_f32()
+    let decay = (1.0 - u) * (1.0 - u)
+    let f = frame.to_f32()
+    let dx = std.f32.sin(f * 3.7 + 0.4) * amp_px * decay
+    let dy = std.f32.cos(f * 4.3 + 1.1) * amp_px * 0.72 * decay
+    let rot = std.f32.sin(f * 2.9 + 0.7) * rot_amp * decay
+    (dx, dy, rot)
+}
+
+/// Fast directional spark burst radiating from `(cx, cy)` on crossed-blade steel lock.
+priv fn draw_spark_burst(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, age_u: f32, count: i32, power: f32) {
+    let fade = (1.0 - age_u * 0.78) * power
+    if fade <= 0.02 { return }
+    fill_soft_glow(mut stage, cx, cy, 118.0 * power * (0.7 + age_u * 0.4), 92.0 * power, SPARK_ORANGE, 0.58 * fade)
+    fill_soft_glow(mut stage, cx, cy, 56.0 * power, 46.0 * power, SPARK_GOLD, 0.72 * fade)
+    fill_soft_glow(mut stage, cx, cy, 24.0 * power, 22.0 * power, SPARK_WHITE, 0.88 * fade)
+    for i in 0..count {
+        let fi = i.to_f32()
+        let ang = fi * 2.39996 + 0.25
+        let speed = 55.0 + ((i * 37) % 100).to_f32() * 2.15
+        let d0 = speed * age_u * 0.55
+        let d1 = d0 + 18.0 + (speed * 0.24)
+        let x0 = cx + std.f32.cos(ang) * d0
+        let y0 = cy + std.f32.sin(ang) * d0 + age_u * age_u * 42.0
+        let x1 = cx + std.f32.cos(ang) * d1
+        let y1 = cy + std.f32.sin(ang) * d1 + age_u * age_u * 42.0
+        let col = if i % 3 == 0 { SPARK_WHITE } else if i % 3 == 1 { SPARK_GOLD } else { SPARK_ORANGE }
+        sk.line(pt(x0, y0), pt(x1, y1), ink_st(col, if i % 3 == 0 { 2.6 } else { 1.7 }, fade))
+    }
+}
+
+/// Elliptical perspective-foreshortened painterly 360° whirl-slash arcs around `(cx, cy)`.
+priv fn draw_whirl_arcs(mut sk: bloodshot.Sketch, cx: f32, cy: f32, t_s: f32, strength: f32) {
+    if strength <= 0.02 { return }
+    let segs: i32 = 16
+    for ring in 0..3 {
+        let rf = ring.to_f32()
+        let rx = 258.0 + rf * 38.0
+        let ry = 56.0 + rf * 14.0
+        let start_a = t_s * (18.0 + rf * 4.0) + rf * 2.1
+        let sweep = 2.6 + rf * 0.5
+        let col = if ring == 0 { CYAN_CORE } else if ring == 1 { CYAN_EDGE } else { CRIMSON_EDGE }
+        let w = if ring == 0 { 3.4 } else if ring == 1 { 2.4 } else { 1.4 }
+        for s in 0..segs {
+            let u0 = s.to_f32() / segs.to_f32()
+            let u1 = (s + 1).to_f32() / segs.to_f32()
+            let a0 = start_a + u0 * sweep
+            let a1 = start_a + u1 * sweep
+            let alpha = strength * std.f32.sin(u0 * 3.14159) * (if ring == 2 { 0.42 } else { 0.72 })
+            if alpha > 0.03 {
+                sk.line(
+                    pt(cx + std.f32.cos(a0) * rx, cy + std.f32.sin(a0) * ry),
+                    pt(cx + std.f32.cos(a1) * rx, cy + std.f32.sin(a1) * ry),
+                    ink_st(col, w * (0.4 + 0.6 * std.f32.sin(u0 * 3.14159)), alpha),
+                )
+            }
+        }
+    }
+}
+
+pub struct StyleTestRig {
+    pub active: u64
+}
+
+impl bloodshot.Painter for StyleTestRig {
+    fn draw(_rig: StyleTestRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let frame = sample.frame
+        let t_s = sample.t_ns.to_f32() / 1_000_000_000.0
+
+        // Unified theatrical painterly cinema grade (matches Arcane/Mielgo warm-vs-cold film stock!)
+        let hal = if frame >= F_CLASH && frame < F_HERO_TURN { 0.095 } else { 0.055 }
+        let bloom = if frame >= F_SPARKS && frame < F_WHIRL_START { 0.09 } else if frame >= F_WHIRL_VORTEX && frame < F_WHIRL_BLAST { 0.11 } else { 0.045 }
+        let g = bloodshot.gpu.CinemaGrade {
+            bloom_threshold: 0.72
+            bloom_radius_px: 24.0
+            bloom_intensity: bloom
+            halation_intensity: hal
+            ca_px: 0.25
+            vignette: 0.18
+            grain: 0.015
+            print_tooth: 0.14
+            ambient_strength: 0.0
+        }
+        stage.set_cinema_grade(g.with_grain_frame(frame, 0u64))
+
+        // Select plate slot, camera zoom, pan & trauma shake per beat
+        let slot: u32 = 1u32
+        let scale: f32 = 1.04
+        let tx: f32 = 0.0
+        let ty: f32 = 0.0
+        let rot: f32 = 0.0
+        let blur_fx: f32 = 0.0
+
+        if frame < F_EYE_LOCK {
+            // Beat 1a: Macro eye close-up glancing right, slow tense breathing push-in
+            let u = seg_u(frame, 0u64, F_EYE_LOCK)
+            slot = 1u32
+            scale = lerp(1.03, 1.07, u)
+            tx = std.f32.sin(t_s * 2.4) * 3.0
+            ty = std.f32.cos(t_s * 1.9) * 2.0
+        } else if frame < F_CLASH {
+            // Beat 1b: Razor eye snap dead-center lock with subtle micro-punch zoom
+            let u = seg_u(frame, F_EYE_LOCK, F_CLASH)
+            slot = 2u32
+            scale = lerp(1.11, 1.07, ease_out_expo(u))
+            let (sx, sy, sr) = trauma_shake(frame, F_EYE_LOCK, 4u64, 4.0, 0.25)
+            tx = sx
+            ty = sy
+            rot = sr
+        } else if frame < F_SPARKS {
+            // Beat 2a: Crossed-blade crash-zoom impact + trauma shake!
+            let u = seg_u(frame, F_CLASH, F_SPARKS)
+            slot = 3u32
+            scale = lerp(1.19, 1.05, ease_out_expo(u))
+            let (sx, sy, sr) = trauma_shake(frame, F_CLASH, 7u64, 14.0, 1.1)
+            tx = sx
+            ty = sy
+            rot = sr
+            if frame == F_CLASH { blur_fx = 10.0 }
+        } else if frame < F_WHIRL_START {
+            // Beat 2b: Blazing white-gold spark eruption + 2-frame anime hitstop punch!
+            let u = seg_u(frame, F_SPARKS, F_WHIRL_START)
+            slot = 4u32
+            scale = if frame < F_SPARKS + 2u64 { 1.12 } else { lerp(1.10, 1.04, ease_out_quint(u)) }
+            let (sx, sy, sr) = trauma_shake(frame, F_SPARKS, 6u64, 11.0, 0.8)
+            tx = sx
+            ty = sy
+            rot = sr
+        } else if frame < F_WHIRL_VORTEX {
+            // Beat 3a: Coiled low-crouch anticipation pulling slightly tight
+            let u = seg_u(frame, F_WHIRL_START, F_WHIRL_VORTEX)
+            slot = 5u32
+            scale = lerp(1.09, 1.03, ease_out_quint(u))
+        } else if frame < F_WHIRL_BLAST {
+            // Beat 3b: Explosive 360° painterly whirl-slash vortex shock-zoom + shake!
+            let u = seg_u(frame, F_WHIRL_VORTEX, F_WHIRL_BLAST)
+            slot = 6u32
+            scale = lerp(1.03, 1.12, ease_out_expo(u))
+            let (sx, sy, sr) = trauma_shake(frame, F_WHIRL_VORTEX, 7u64, 13.0, 0.9)
+            tx = sx
+            ty = sy
+            rot = sr
+            if frame == F_WHIRL_VORTEX { blur_fx = 14.0 }
+        } else if frame < F_HERO_TURN {
+            // Beat 3c: Roaring dust & rubble follow-through pullback
+            let u = seg_u(frame, F_WHIRL_BLAST, F_HERO_TURN)
+            slot = 7u32
+            scale = lerp(1.11, 1.03, ease_out_quint(u))
+            let (sx, sy, sr) = trauma_shake(frame, F_WHIRL_BLAST, 5u64, 7.0, 0.4)
+            tx = sx
+            ty = sy
+            rot = sr
+        } else {
+            // Beat 4: Iconic slow-motion three-quarter rear turn dolly-in + lateral drift
+            let u = seg_u(frame, F_HERO_TURN, F_TOTAL)
+            slot = 8u32
+            let e = ease_out_quint(u)
+            scale = lerp(1.03, 1.10, e)
+            tx = lerp(14.0, -14.0, e)
+            ty = lerp(4.0, -4.0, e)
+        }
+
+        let sk = bloodshot.Sketch.new()
+        let root_st = v.style(ui.Style { bg: .Some(OBS_VOID) })
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            // Plate Layer with live GPU camera transform (zoom/pan/trauma-shake)
+            stage.bleed_begin(v)
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+                tx, ty, sx: scale, sy: scale, rotate_deg: rot, anchor_x: 480.0, anchor_y: 270.0
+            })
+            let overscan: f32 = 4.0
+            stage.image(slot, ui.Rect.new(-overscan, -overscan, 960.0 + overscan * 2.0, 540.0 + overscan * 2.0), 1.0)
+            if blur_fx > 0.5 {
+                stage.layer_effect(bloodshot.gpu.LayerEffect.directional_blur(bloodshot.gpu.DirectionalBlur {
+                    length_px: blur_fx, angle_deg: 0.0, bias: 0.0
+                }))
+            }
+            stage.layer_end(v)
+
+            // 1-frame razor micro-blink veil right before eyes snap locked (f10)
+            if frame == F_EYE_LOCK - 1u64 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                stage.fill_polygon([pt(0.0, 0.0), pt(960.0, 0.0), pt(960.0, 540.0), pt(0.0, 540.0)], OBS_VOID, 0.65)
+                stage.layer_end(v)
+            }
+
+            // Additive GPU Atmospheric FX & Sakuga Action Overlays
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { blend: .Add })
+            if frame >= F_EYE_LOCK && frame < F_EYE_LOCK + 6u64 {
+                // Subtle cold catchlight glint directly inside the locked irises
+                let gu = seg_u(frame, F_EYE_LOCK, F_EYE_LOCK + 6u64)
+                let ga = 1.0 - gu
+                fill_soft_glow(mut stage, 182.0, 232.0, 16.0, 10.0, CYAN_CORE, 0.28 * ga)
+                fill_soft_glow(mut stage, 778.0, 232.0, 16.0, 10.0, CYAN_CORE, 0.28 * ga)
+                fill_soft_glow(mut stage, 182.0, 232.0, 8.0, 6.0, CRIMSON_EDGE, 0.22 * ga)
+                fill_soft_glow(mut stage, 778.0, 232.0, 8.0, 6.0, CRIMSON_EDGE, 0.22 * ga)
+            } else if frame >= F_CLASH && frame < F_WHIRL_START {
+                let age_u = if frame < F_SPARKS {
+                    seg_u(frame, F_CLASH, F_SPARKS)
+                } else {
+                    seg_u(frame, F_SPARKS, F_WHIRL_START)
+                }
+                let pwr = if frame >= F_SPARKS { 1.35 } else { 0.92 }
+                draw_spark_burst(mut stage, mut sk, 476.0, 200.0, age_u, 22, pwr)
+            } else if frame >= F_WHIRL_VORTEX && frame < F_HERO_TURN {
+                let vu = seg_u(frame, F_WHIRL_VORTEX, F_HERO_TURN)
+                let strength = if frame < F_WHIRL_BLAST { 0.95 } else { lerp(0.75, 0.0, seg_u(frame, F_WHIRL_BLAST, F_HERO_TURN)) }
+                fill_soft_glow(mut stage, 480.0, 382.0, 310.0, 74.0, CYAN_EDGE, 0.28 * strength)
+                draw_whirl_arcs(mut sk, 480.0, 384.0, t_s, strength)
+                draw_dust_motes(mut stage, 77u64, t_s * 2.2, 22, DUST_PALE, 0.55 * (1.0 - vu * 0.4))
+            } else if frame >= F_HERO_TURN {
+                // Soft feathered sunlit haze glow (no hard quad edge!) + drifting warm dust motes
+                fill_soft_glow(mut stage, 270.0, 110.0, 340.0, 260.0, SUN_WARM, 0.11)
+                draw_dust_motes(mut stage, 99u64, t_s * 0.7, 24, DUST_PALE, 0.42)
+            } else {
+                draw_dust_motes(mut stage, 11u64, t_s * 0.5, 14, SUN_WARM, 0.24)
+            }
+            stage.layer_end(v)
+
+            // Normal-blend crimson blood droplet sliding softly off Warrior's blade tip in Beat 4
+            if frame >= F_HERO_TURN + 6u64 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                let du = seg_u(frame, F_HERO_TURN + 6u64, F_TOTAL - 4u64)
+                let dy = lerp(420.0, 444.0, du * du)
+                fill_disc(mut stage, 276.0, dy, 2.0, 3.2, BLOOD_DROP, 0.92 * (1.0 - du * 0.25))
+                stage.layer_end(v)
+            }
+
+            // Sketch FX strokes layer (additive glow sparks & vortex arcs)
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { blend: .Add })
+            v.canvas("fx_ink", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ =>
+                let _ = bloodshot.paint_sketch(sk, mut c)
+            })
+            if frame >= F_WHIRL_VORTEX && frame < F_WHIRL_BLAST {
+                stage.layer_effect(bloodshot.gpu.LayerEffect.directional_blur(bloodshot.gpu.DirectionalBlur {
+                    length_px: 12.0, angle_deg: 0.0, bias: 0.0
+                }))
+            }
+            stage.layer_end(v)
+            stage.bleed_end(v)
+        }
+    }
+}
+
+priv fn env_or(key: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(key) {
+        .Some(val) => if val.is_empty() { fallback } else { val }
+        .None => fallback
+    }
+}
+
+priv fn build_scene(use_audio: bool) -> bloodshot.Scene<StyleTestRig> needs { std.sys.Env } fails { bloodshot.Error } {
+    let repo_root = env_or("VEIN_REPO_ROOT", ".")
+    let pd = "${repo_root}/intro_film/build/style_test/plates"
+    let wav_path = "${repo_root}/dist/vein_style_test_audio.wav"
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Eyes_Right")
+    seq.seek(bloodshot.frame_to_ns(F_EYE_LOCK, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Eyes_Lock")
+    seq.seek(bloodshot.frame_to_ns(F_CLASH, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Clash_Impact")
+    seq.seek(bloodshot.frame_to_ns(F_SPARKS, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Clash_Sparks")
+    seq.seek(bloodshot.frame_to_ns(F_WHIRL_START, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Whirl_Coil")
+    seq.seek(bloodshot.frame_to_ns(F_WHIRL_VORTEX, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Whirl_Vortex")
+    seq.seek(bloodshot.frame_to_ns(F_WHIRL_BLAST, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Whirl_Blast")
+    seq.seek(bloodshot.frame_to_ns(F_HERO_TURN, bloodshot.Fps(FILM_FPS)))
+    let _ = seq.beat("Hero_Turn")
+    seq.seek(TOTAL_NS)
+
+    let images: Vec<bloodshot.ImageSpec> = [
+        bloodshot.ImageSpec { slot: 1u32, path: "${pd}/p1_eyes_right.png" },
+        bloodshot.ImageSpec { slot: 2u32, path: "${pd}/p1_eyes_lock.png" },
+        bloodshot.ImageSpec { slot: 3u32, path: "${pd}/p2_clash_impact.png" },
+        bloodshot.ImageSpec { slot: 4u32, path: "${pd}/p2_clash_sparks.png" },
+        bloodshot.ImageSpec { slot: 5u32, path: "${pd}/p3_whirl_start.png" },
+        bloodshot.ImageSpec { slot: 6u32, path: "${pd}/p3_whirl_vortex.png" },
+        bloodshot.ImageSpec { slot: 7u32, path: "${pd}/p3_whirl_blast.png" },
+        bloodshot.ImageSpec { slot: 8u32, path: "${pd}/p4_hero_turn.png" },
+    ]
+
+    let cuts: Vec<u64> = [
+        bloodshot.frame_to_ns(F_EYE_LOCK - 1u64, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_EYE_LOCK, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_CLASH, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_SPARKS, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_WHIRL_START, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_WHIRL_VORTEX, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_WHIRL_BLAST, bloodshot.Fps(FILM_FPS)),
+        bloodshot.frame_to_ns(F_HERO_TURN, bloodshot.Fps(FILM_FPS)),
+    ]
+
+    let audio: Vec<bloodshot.AudioClip> = if use_audio {
+        [bloodshot.AudioClip.single(wav_path)]
+    } else {
+        []
+    }
+
+    bloodshot.Scene<StyleTestRig> {
+        title: "Vein Painterly Style Test (4s)"
+        duration_ns: TOTAL_NS
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            fps: bloodshot.Fps(FILM_FPS)
+            shutter_samples: bloodshot.SubSamples(4u8)
+            deep: true
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig: StyleTestRig { active: 1u64 }
+        auto_glide: true
+        images
+        cuts
+        audio
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        bloodshot.run_scene_cli(build_scene(opts.uses_audio())?, opts)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Vein Style Test: ${e.detail}")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

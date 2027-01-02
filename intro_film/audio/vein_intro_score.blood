@@ -1,0 +1,525 @@
+/// `vein_intro_score`: Complete 91.292 s (2191 f @ 24 fps) offline soundtrack for the
+/// Vein Intro Film ("One Last Problem"). Combines:
+///   - Epic dark gothic `Piece` (pipe organ, brass section, french horn, trombone, tuba,
+///     chamber strings, bowed cello, celesta, orchestral percussion)
+///   - Cinematic `Score` sub booms, braams, glass chimes, and Shot 1 D1 drone
+///   - Procedural `WhooshSynth` & `TactileSynth` foley (sword slashes, loot bursts, coin spin,
+///     claw carving V-E-I-N, blood drop, rolling horn tip, helmet CLONK, twin blade flick)
+///   - All 23 verbatim sculpted ElevenLabs dialogue clips from `intro_film/build/voices/clean/`
+/// Mastered once offline to `-16.5 LUFS`, `<= -1.8 dBTP` (zero speaker playback).
+namespace sounds_examples.vein_intro_score
+
+priv const SR_U: u32 = 48000u32
+priv const TOTAL_S: f64 = 91.2916667
+
+// Exact 24 fps master timestamps matching `intro_film/film/timing.blood` 1:1.
+priv fn f_s(frame: u64) -> f64 { frame.to_f64() / 24.0 }
+priv fn f_ns(frame: u64) -> u64 { sounds.ms_to_ns(f_s(frame) * 1000.0) }
+
+priv const F_SHOT2: u64    = 72u64    //  3.000 s
+priv const F_S2_B: u64     = 144u64   //  6.000 s
+priv const F_S2_C: u64     = 216u64   //  9.000 s
+priv const F_S2_D: u64     = 288u64   // 12.000 s
+priv const F_SHOT3: u64    = 360u64   // 15.000 s
+priv const F_SHOT4: u64    = 461u64   // 19.208 s
+priv const F_SHOT5: u64    = 1011u64  // 42.125 s
+priv const F_BLOOD_DROP: u64 = 1444u64 // 60.167 s
+priv const F_SHOT6: u64    = 1504u64  // 62.667 s
+priv const F_S6_B: u64     = 1532u64  // 63.833 s
+priv const F_S6_C: u64     = 1564u64  // 65.167 s
+priv const F_SHOT7: u64    = 1606u64  // 66.917 s
+priv const F_S7_PULSE: u64 = 1678u64  // 69.917 s
+priv const F_S7_HB1: u64   = 1708u64  // 71.167 s
+priv const F_S7_HB2: u64   = 1738u64  // 72.417 s
+priv const F_S7_HB3: u64   = 1768u64  // 73.667 s
+priv const F_SHOT8: u64    = 1840u64  // 76.667 s
+priv const F_CLONK: u64    = 1961u64  // 81.708 s
+priv const F_SHOT9: u64    = 1987u64  // 82.792 s
+priv const F_ENDCARD: u64  = 2095u64  // 87.292 s
+priv const F_TOTAL: u64    = 2191u64  // 91.292 s
+
+priv fn ms(x: f64) -> u64 { sounds.ms_to_ns(x) }
+
+priv fn mix_into(mut dst: sounds.AudioBuffer, src: sounds.AudioBuffer, at_s: f64, gain: f32, pan: f32) {
+    let n = dst.frames()
+    let m = src.frames()
+    let start = if at_s > 0.0 { (at_s * SR_U.to_f64() + 0.5).to_u64() } else { 0u64 }
+    if start >= n || m == 0 { return }
+    let (pl, pr) = sounds.equal_power_pan(pan)
+    let gl = gain * pl * 1.4142135
+    let gr = gain * pr * 1.4142135
+    let max_i = if start + m > n { n - start } else { m }
+    for i in 0..max_i {
+        let j = (start + i) * 2
+        let k = i * 2
+        dst.samples[j] += src.samples[k] * gl
+        dst.samples[j + 1] += src.samples[k + 1] * gr
+    }
+}
+
+priv fn mix_stereo_into(mut dst: sounds.AudioBuffer, src: sounds.AudioBuffer, at_s: f64, gain: f32) {
+    let n = dst.frames()
+    let m = src.frames()
+    let start = if at_s > 0.0 { (at_s * SR_U.to_f64() + 0.5).to_u64() } else { 0u64 }
+    if start >= n || m == 0 { return }
+    let max_i = if start + m > n { n - start } else { m }
+    for i in 0..max_i {
+        let j = (start + i) * 2
+        let k = i * 2
+        dst.samples[j] += src.samples[k] * gain
+        dst.samples[j + 1] += src.samples[k + 1] * gain
+    }
+}
+
+priv fn apply_fade_window(mut buf: sounds.AudioBuffer, t0_s: f64, t1_s: f64, fade_in_s: f64, fade_out_s: f64) {
+    let n = buf.frames()
+    let i0 = (t0_s * SR_U.to_f64()).to_u64()
+    let i1 = std.num.min(n, (t1_s * SR_U.to_f64()).to_u64())
+    let fi = (fade_in_s * SR_U.to_f64()).to_u64()
+    let fo = (fade_out_s * SR_U.to_f64()).to_u64()
+    for i in 0..n {
+        let g: f32 = 1.0
+        if i < i0 || i >= i1 {
+            g = 0.0
+        } else if fi > 0 && i - i0 < fi {
+            g = (i - i0).to_f32() / fi.to_f32()
+        } else if fo > 0 && i1 - i < fo {
+            g = (i1 - i).to_f32() / fo.to_f32()
+        }
+        buf.samples[i * 2] *= g
+        buf.samples[i * 2 + 1] *= g
+    }
+}
+
+priv fn zero_window(mut buf: sounds.AudioBuffer, t0_s: f64, t1_s: f64, ramp_s: f64) {
+    let n = buf.frames()
+    let i0 = (t0_s * SR_U.to_f64()).to_u64()
+    let i1 = std.num.min(n, (t1_s * SR_U.to_f64()).to_u64())
+    let r = (ramp_s * SR_U.to_f64()).to_u64()
+    for i in i0..i1 {
+        let g: f32 = 0.0
+        if r > 0 && i - i0 < r {
+            g = 1.0 - (i - i0).to_f32() / r.to_f32()
+        } else if r > 0 && i1 - i < r {
+            g = 1.0 - (i1 - i).to_f32() / r.to_f32()
+        }
+        buf.samples[i * 2] *= g
+        buf.samples[i * 2 + 1] *= g
+    }
+}
+
+priv fn center_lows_mono(mut buf: sounds.AudioBuffer, hz: f32) {
+    let rate = sounds.SampleRate.studio()
+    let hp = sounds.RateBiquad.highpass(rate, hz, 0.7071)
+    for i in 0..buf.frames() {
+        let l = buf.samples[i * 2]
+        let r = buf.samples[i * 2 + 1]
+        let mid = 0.5 * (l + r)
+        let side = hp.step(0.5 * (l - r))
+        buf.samples[i * 2] = mid + side
+        buf.samples[i * 2 + 1] = mid - side
+    }
+}
+
+// ── Shot 2 Epic Dark Gothic Massacre Cue (12.0 s @ 120 BPM = 6 bars, rendered fresh) ─────────
+priv fn build_shot2_piece() -> sounds.AudioBuffer fails { sounds.SoundError } {
+    let clock = sounds.BeatClock.new(120.0, 6)
+    let organ = sounds.PartBuilder.new("organ_s2", "pipe_organ")
+    let brass = sounds.PartBuilder.new("brass_s2", "brass_section")
+    let horn = sounds.PartBuilder.new("horn_s2", "french_horn")
+    let tuba = sounds.PartBuilder.mono_part("tuba_s2", "tuba")
+    let strings = sounds.PartBuilder.new("strings_s2", "chamber_strings")
+    let cello = sounds.PartBuilder.mono_part("cello_s2", "bowed_cello")
+
+    // Dark gothic harmonic progression: Dm | Bb | Gm | A7 | Dm | A/Dm slam
+    organ.motif(0.0,  sounds.Motif.chord([38u8, 45u8, 50u8, 53u8, 57u8], 3.9, 0.78))
+    organ.motif(4.0,  sounds.Motif.chord([34u8, 41u8, 46u8, 50u8, 53u8], 3.9, 0.76))
+    organ.motif(8.0,  sounds.Motif.chord([31u8, 43u8, 46u8, 50u8, 55u8], 3.9, 0.80))
+    organ.motif(12.0, sounds.Motif.chord([33u8, 40u8, 45u8, 49u8, 55u8], 3.9, 0.84))
+    organ.motif(16.0, sounds.Motif.chord([38u8, 45u8, 50u8, 53u8, 57u8], 3.9, 0.88))
+    organ.motif(20.0, sounds.Motif.chord([38u8, 45u8, 50u8, 53u8, 57u8], 3.7, 0.90))
+    organ.mix.gain_db.set(0.0, -5.0)
+
+    brass.motif(0.0,  sounds.Motif.chord([50u8, 57u8, 62u8], 1.8, 0.82))
+    brass.motif(2.0,  sounds.Motif.chord([50u8, 53u8, 57u8], 1.8, 0.74))
+    brass.motif(6.0,  sounds.Motif.chord([46u8, 53u8, 58u8], 1.8, 0.84))
+    brass.motif(12.0, sounds.Motif.chord([45u8, 52u8, 57u8], 2.0, 0.88))
+    brass.motif(16.0, sounds.Motif.chord([50u8, 57u8, 62u8], 2.2, 0.92))
+    brass.motif(20.0, sounds.Motif.chord([50u8, 57u8, 65u8], 2.8, 0.94))
+    brass.mix.gain_db.set(0.0, -6.5)
+
+    // Heroic menacing french horn motif
+    horn.push_note(sounds.NoteCue { offset: 0.0, dur: 1.5, key: 50u8, vel: 0.78, breath_shape: 0.25 })
+    horn.push_note(sounds.NoteCue { offset: 1.5, dur: 0.5, key: 53u8, vel: 0.72, breath_shape: 0.1 })
+    horn.push_note(sounds.NoteCue { offset: 2.0, dur: 1.8, key: 57u8, vel: 0.82, breath_shape: -0.15 })
+    horn.push_note(sounds.NoteCue { offset: 6.0, dur: 1.9, key: 58u8, vel: 0.84, breath_shape: 0.2 })
+    horn.push_note(sounds.NoteCue { offset: 12.0, dur: 1.6, key: 61u8, vel: 0.86, breath_shape: 0.2 })
+    horn.push_note(sounds.NoteCue { offset: 14.0, dur: 1.8, key: 62u8, vel: 0.90, breath_shape: -0.1 })
+    horn.push_note(sounds.NoteCue { offset: 18.0, dur: 1.8, key: 65u8, vel: 0.92, breath_shape: -0.1 })
+    horn.push_note(sounds.NoteCue { offset: 20.0, dur: 3.4, key: 62u8, vel: 0.88, breath_shape: -0.35 })
+    horn.mix.gain_db.set(0.0, -7.0)
+    horn.mix.pan.set(0.0, -0.22)
+
+    // Tuba monster anchor
+    for b in 0u64..6u64 {
+        let key: u8 = if b == 1 { 34u8 } else if b == 2 { 31u8 } else if b == 3 { 33u8 } else { 26u8 }
+        tuba.push_note(sounds.NoteCue { offset: b.to_f64() * 4.0, dur: 3.5, key, vel: 0.82, breath_shape: -0.2 })
+    }
+    tuba.mix.gain_db.set(0.0, -8.0)
+
+    // Driving dark 8th-note ostinato in strings & bowed cello
+    for step in 0u64..48u64 {
+        let bt = step.to_f64() * 0.5
+        let bar = step / 8
+        let root: u8 = if bar == 1 { 46u8 } else if bar == 2 { 43u8 } else if bar == 3 { 45u8 } else { 50u8 }
+        let pitch: u8 = if step % 4 == 0 { root } else if step % 4 == 2 { root + 7u8 } else { root + 3u8 }
+        let v: f32 = if step % 4 == 0 { 0.84 } else { 0.58 }
+        strings.note(bt, 0.38, pitch, v)
+        if step % 2 == 0 {
+            cello.note(bt, 0.72, root - 12u8, if step % 4 == 0 { 0.86 } else { 0.64 })
+        }
+    }
+    strings.mix.gain_db.set(0.0, -7.5)
+    strings.mix.pan.set(0.0, 0.18)
+    cello.mix.gain_db.set(0.0, -6.0)
+    cello.mix.pan.set(0.0, -0.14)
+
+    // Orchestral massacre percussion
+    let drums = sounds.DrumPartBuilder.new("orch_s2", sounds.DrumKitSpec { style: .Orchestral, seed: 42 })
+    for bar in 0u64..6u64 {
+        drums.hit(clock, bar, 0.0, .ConcertBass, 0.96)
+        drums.hit(clock, bar, 1.5, .ConcertBass, 0.72)
+        drums.hit(clock, bar, 2.0, .RopeSnare, 0.78)
+        drums.hit(clock, bar, 3.0, .ConcertBass, 0.86)
+        drums.hit(clock, bar, 3.5, .RopeSnare, 0.66)
+        if bar == 0 || bar == 2 || bar == 4 {
+            drums.hit(clock, bar, 0.0, .Gong, 0.76)
+        }
+        if bar == 1 || bar == 3 || bar == 5 {
+            drums.hit(clock, bar, 0.0, .Anvil, 0.82)
+            drums.hit(clock, bar, 2.5, .Anvil, 0.68)
+        }
+    }
+    drums.mix.gain_db.set(0.0, -3.5)
+
+    let piece = sounds.Piece.new("vein_s2_massacre", move clock)
+    piece.tail_s = 0.25
+    piece.fade_s = 0.08
+    piece.master_gain_db = 4.0
+    piece.add_part(move organ)
+    piece.add_part(move brass)
+    piece.add_part(move horn)
+    piece.add_part(move tuba)
+    piece.add_part(move strings)
+    piece.add_part(move cello)
+    piece.add_drums(move drums)
+    piece.render(sounds.SampleRate.studio())?
+}
+
+// ── Shot 9 Heroic Return + End Card Cathedral Chord (8.5 s @ 120 BPM) ───────────────────────
+priv fn build_shot9_piece() -> sounds.AudioBuffer fails { sounds.SoundError } {
+    let clock = sounds.BeatClock.new(120.0, 5) // 10.0 s (we fade out inside 8.5 s)
+    let organ = sounds.PartBuilder.new("organ_s9", "pipe_organ")
+    let brass = sounds.PartBuilder.new("brass_s9", "brass_section")
+    let horn = sounds.PartBuilder.new("horn_s9", "french_horn")
+    let cello = sounds.PartBuilder.mono_part("cello_s9", "bowed_cello")
+    let strings = sounds.PartBuilder.new("strings_s9", "chamber_strings")
+
+    // Walk-out swell (0..4.5 s = beats 0..9): Bb -> A -> Dm blazing gateway!
+    organ.motif(0.0, sounds.Motif.chord([34u8, 46u8, 50u8, 53u8], 4.2, 0.66))
+    organ.motif(4.2, sounds.Motif.chord([33u8, 45u8, 52u8, 57u8], 4.6, 0.78))
+    // End card hard cut at beat 9.0 (4.50 s): deep solemn D-minor final cathedral chord!
+    organ.motif(9.0, sounds.Motif.chord([26u8, 38u8, 45u8, 50u8, 53u8, 57u8], 6.4, 0.88))
+    organ.mix.gain_db.set(0.0, -5.5)
+
+    brass.motif(2.0, sounds.Motif.chord([46u8, 53u8, 58u8], 2.2, 0.64))
+    brass.motif(4.5, sounds.Motif.chord([45u8, 52u8, 57u8], 4.2, 0.78))
+    brass.motif(9.0, sounds.Motif.chord([38u8, 45u8, 50u8], 5.6, 0.72))
+    brass.mix.gain_db.set(0.0, -7.5)
+
+    horn.push_note(sounds.NoteCue { offset: 1.0, dur: 3.0, key: 50u8, vel: 0.68, breath_shape: 0.4 })
+    horn.push_note(sounds.NoteCue { offset: 4.5, dur: 4.1, key: 57u8, vel: 0.80, breath_shape: 0.3 })
+    horn.push_note(sounds.NoteCue { offset: 9.0, dur: 5.5, key: 50u8, vel: 0.70, breath_shape: -0.35 })
+    horn.mix.gain_db.set(0.0, -8.0)
+
+    cello.push_note(sounds.NoteCue { offset: 0.0, dur: 4.2, key: 34u8, vel: 0.62, breath_shape: 0.35 })
+    cello.push_note(sounds.NoteCue { offset: 4.2, dur: 4.5, key: 33u8, vel: 0.74, breath_shape: 0.25 })
+    cello.push_note(sounds.NoteCue { offset: 9.0, dur: 6.2, key: 38u8, vel: 0.82, breath_shape: -0.4 })
+    cello.mix.gain_db.set(0.0, -6.5)
+
+    strings.motif(0.0, sounds.Motif.chord([50u8, 53u8, 58u8], 4.2, 0.56))
+    strings.motif(4.2, sounds.Motif.chord([52u8, 57u8, 61u8], 4.5, 0.68))
+    strings.motif(9.0, sounds.Motif.chord([50u8, 57u8, 62u8], 5.8, 0.64))
+    strings.mix.gain_db.set(0.0, -8.0)
+
+    let drums = sounds.DrumPartBuilder.new("orch_s9", sounds.DrumKitSpec { style: .Orchestral, seed: 99 })
+    drums.hit(clock, 0, 0.0, .ConcertBass, 0.72)
+    drums.hit(clock, 1, 0.0, .ConcertBass, 0.78)
+    drums.hit(clock, 2, 1.0, .Gong, 0.74)
+    drums.hit(clock, 2, 1.0, .ConcertBass, 0.88)
+    drums.mix.gain_db.set(0.0, -4.5)
+
+    let piece = sounds.Piece.new("vein_s9_return", move clock)
+    piece.tail_s = 0.4
+    piece.fade_s = 0.25
+    piece.master_gain_db = 4.0
+    piece.add_part(move organ)
+    piece.add_part(move brass)
+    piece.add_part(move horn)
+    piece.add_part(move cello)
+    piece.add_part(move strings)
+    piece.add_drums(move drums)
+    piece.render(sounds.SampleRate.studio())?
+}
+
+// ── Sub Booms, Braams, Shot 1 Drone, Shot 7 Heartbeats & Chimes ─────────────────────────────
+priv fn build_cinema_score() -> sounds.AudioBuffer {
+    let g = sounds.Groove.straight(120.0).with_seed(0xBEEF_1337u64)
+    let sc = sounds.Score.new(g, sounds.Key.d_minor(), f_ns(F_TOTAL))
+    sc.space(2.8, 22.0, 0.82, 1.08)
+    sc.mono_below(120.0)
+    let sub = sounds.Rack.warm_analog_sub().tight(0.45).warm(0.76).room(0.18)
+    let glass = sounds.Rack.glass_fm_pluck().tight(0.20).bright(0.55).warm(0.45).room(0.68)
+
+    let dark_drone = sounds.ReeseTone {
+        cutoff_hz: 135.0, resonance: 0.28, grit: 0.22, warm: 0.82
+        detune_cents: 9.0, reese_mix: 0.36, sub_mix: 0.96, env_amt: 0.35
+    }
+    // Shot 1 (0.00..2.92 s): low ominous D1 drone only — NO music!
+    sc.reese_note_ns(sub, ms(20.0), ms(2820.0), 26.0, 0.50, 0.0, dark_drone, 0.0)
+    // Shot 2 (3.00..15.00 s): battle explosions & monster roar braams!
+    sc.cinema_boom_ns(f_ns(F_SHOT2), 26.0, 1.18, 920.0, 0.95, 0.72, 0.65)
+    sc.braam_ns(f_ns(F_SHOT2), ms(1100.0), 26.0, 0.74, 300.0, 0.58, 0.0, 0.60)
+    sc.cinema_boom_ns(f_ns(F_S2_B), 29.0, 1.05, 680.0, 0.90, 0.65, 0.55)
+    sc.braam_ns(f_ns(F_S2_B) + ms(220.0), ms(820.0), 29.0, 0.62, 260.0, 0.60, 1.0, 0.52)
+    sc.cinema_boom_ns(f_ns(F_S2_C), 26.0, 1.24, 960.0, 0.96, 0.76, 0.70)
+    sc.cinema_boom_ns(f_ns(F_S2_C) + ms(1200.0), 24.0, 0.92, 540.0, 0.85, 0.62, 0.50)
+    sc.cinema_boom_ns(f_ns(F_S2_D), 26.0, 1.12, 860.0, 0.92, 0.68, 0.62)
+
+    // Shot 7: 3 deep Vein heartbeats (lub-dub!) + 3 soft crystalline price chimes!
+    let hbs: [u64; 3] = [F_S7_HB1, F_S7_HB2, F_S7_HB3]
+    let chime_notes: [f32; 3] = [69.0, 74.0, 76.0]
+    for i in 0..3 {
+        let bt = f_ns(hbs[i])
+        sc.cinema_boom_ns(bt, 31.0, 0.96, 260.0, 0.65, 0.18, 0.25)
+        sc.cinema_boom_ns(bt + ms(150.0), 26.0, 0.72, 240.0, 0.45, 0.12, 0.28)
+        sc.glass_ns(glass, bt + ms(110.0), chime_notes[i], 0.40, if i == 1 { 0.18 } else { -0.18 }, 6.0, 1.8, 0.0)
+        sc.glass_ns(glass, bt + ms(150.0), chime_notes[i] + 7.0, 0.24, if i == 1 { -0.22 } else { 0.22 }, 8.0, 1.8, 0.0)
+    }
+
+    // End Card (87.292 s): ONE resonant heartbeat pulse + deep resolve
+    sc.cinema_boom_ns(f_ns(F_ENDCARD) + ms(220.0), 26.0, 1.04, 520.0, 0.72, 0.22, 0.48)
+    sc.cinema_boom_ns(f_ns(F_ENDCARD) + ms(390.0), 26.0, 0.68, 380.0, 0.42, 0.12, 0.42)
+    sc.glass_ns(glass, f_ns(F_ENDCARD) + ms(240.0), 62.0, 0.28, 0.0, 12.0, 2.4, 0.0)
+
+    sc.bounce_raw(sounds.KitBank.procedural())
+}
+
+// ── Procedural Whooshes & Tactile Foley Across All 9 Shots ──────────────────────────────────
+priv fn build_whooshes() -> sounds.AudioBuffer {
+    let tl = sounds.SfxTimeline.new(TOTAL_S)
+    let whip = sounds.WhooshPreset.WhipSnap.to_u16()
+    let swish = sounds.WhooshPreset.Swish.to_u16()
+    let deep = sounds.WhooshPreset.DeepSubPass.to_u16()
+
+    // Shot 2 sword slashes & explosions
+    tl.push(sounds.WhooshSynth.cue_at_peak(3.40, 0.34, 0.45, whip, 0.90, 0.65, -0.7, 0.7, 10))
+    tl.push(sounds.WhooshSynth.cue_at_peak(4.60, 0.38, 0.45, swish, 0.84, 0.70, 0.7, -0.7, 11))
+    tl.push(sounds.WhooshSynth.cue_at_peak(6.15, 0.30, 0.40, whip, 0.96, 0.75, -0.8, 0.8, 12))
+    tl.push(sounds.WhooshSynth.cue_at_peak(7.10, 0.28, 0.40, whip, 0.92, 0.72, 0.8, -0.8, 13))
+    tl.push(sounds.WhooshSynth.cue_at_peak(8.10, 0.32, 0.42, swish, 0.86, 0.68, -0.6, 0.6, 14))
+    tl.push(sounds.WhooshSynth.cue_at_peak(9.10, 0.65, 0.38, deep, 0.98, 0.95, 0.0, 0.0, 15))
+    tl.push(sounds.WhooshSynth.cue_at_peak(10.80, 0.30, 0.42, whip, 0.88, 0.70, 0.6, -0.6, 16))
+    tl.push(sounds.WhooshSynth.cue_at_peak(12.20, 0.55, 0.40, deep, 0.86, 0.88, -0.3, 0.3, 17))
+
+    // Shot 3 single swift slash finishing the crawling beast
+    tl.push(sounds.WhooshSynth.cue_at_peak(f_s(F_SHOT3).to_f32() + 1.48, 0.28, 0.42, whip, 0.92, 0.65, -0.65, 0.65, 20))
+
+    // Shot 6 twin blades sweeping and crossing like giant scissors!
+    let s6 = f_s(F_SHOT6).to_f32()
+    tl.push(sounds.WhooshSynth.cue_at_peak(s6 + 0.48, 0.34, 0.55, whip, 0.98, 0.78, -0.90, 0.15, 30))
+    tl.push(sounds.WhooshSynth.cue_at_peak(s6 + 0.50, 0.34, 0.55, whip, 0.98, 0.78, 0.90, -0.15, 31))
+
+    // Shot 9 twin swords drawn simultaneously + blood flicks!
+    let s9 = f_s(F_SHOT9).to_f32()
+    tl.push(sounds.WhooshSynth.cue_at_peak(s9 + 1.15, 0.52, 0.52, swish, 0.86, 0.62, -0.55, -0.15, 40))
+    tl.push(sounds.WhooshSynth.cue_at_peak(s9 + 1.18, 0.52, 0.52, swish, 0.86, 0.62, 0.55, 0.15, 41))
+    tl.push(sounds.WhooshSynth.cue_at_peak(s9 + 1.92, 0.24, 0.40, whip, 0.78, 0.50, -0.45, -0.85, 42))
+    tl.push(sounds.WhooshSynth.cue_at_peak(s9 + 1.96, 0.24, 0.40, whip, 0.78, 0.50, 0.45, 0.85, 43))
+
+    // End card twin diagonal crimson blade slashes forming V!
+    let ec = f_s(F_ENDCARD).to_f32()
+    tl.push(sounds.WhooshSynth.cue_at_peak(ec + 0.16, 0.26, 0.45, whip, 0.92, 0.62, -0.75, 0.0, 50))
+    tl.push(sounds.WhooshSynth.cue_at_peak(ec + 0.28, 0.26, 0.45, whip, 0.92, 0.62, 0.75, 0.0, 51))
+
+    tl.sort()
+    let synth = sounds.WhooshSynth.new()
+    sounds.render_sfx_timeline(mut synth, tl, 707)
+}
+
+priv fn build_tactile_foley() -> sounds.AudioBuffer {
+    let tl = sounds.SfxTimeline.new(TOTAL_S)
+
+    // Shot 1: blood zigzag creep + shadow ripple
+    tl.push(sounds.tactile_cue(.PaperSlide, 0.28, 0.22, 100))
+    tl.push(sounds.tactile_cue(.PopBubble, 2.28, 0.42, 101))
+
+    // Shot 2: loot explosion scatter (rings, coins, gems)
+    for k in 0u64..18u64 {
+        let t = 4.2 + k.to_f64() * 0.48
+        let preset: sounds.TactilePreset = if k % 3 == 0 { .MetalTap } else if k % 3 == 1 { .GlassTap } else { .Detent }
+        let vel: f32 = 0.34 + ((k % 4).to_f32() * 0.08)
+        tl.push(sounds.tactile_cue(preset, t, vel, 200u32 + k.to_u32()))
+    }
+
+    // Shot 3: settling debris + crawling beast thud + gold coin spinning to a stop!
+    let s3 = f_s(F_SHOT3)
+    tl.push(sounds.tactile_cue(.SoftThud, s3 + 0.40, 0.45, 300))
+    tl.push(sounds.tactile_cue(.WoodTap, s3 + 0.85, 0.30, 301))
+    tl.push(sounds.tactile_cue(.SoftThud, s3 + 1.56, 0.65, 302))
+    let spin_t = s3 + 0.55
+    let dt = 0.16
+    for sp in 0u64..10u64 {
+        let v: f32 = (0.34 - sp.to_f32() * 0.025)
+        tl.push(sounds.tactile_cue(.MetalTap, spin_t, if v < 0.08 { 0.08 } else { v }, 310u32 + sp.to_u32()))
+        spin_t += dt
+        dt *= 0.86
+    }
+
+    // Shot 4: lowered sword tips tapping stone + armor creak + claw carving V - E - I - N!
+    let s4 = f_s(F_SHOT4)
+    tl.push(sounds.tactile_cue(.MetalTap, s4 + 0.18, 0.48, 400))
+    tl.push(sounds.tactile_cue(.MetalTap, s4 + 0.24, 0.46, 401))
+    tl.push(sounds.tactile_cue(.LockLatch, s4 + 6.50, 0.22, 402))
+    // 4 distinct claw scratches timed to V, E, I, N appearing
+    tl.push(sounds.tactile_cue(.PaperSlide, s4 + 10.0, 0.34, 410))
+    tl.push(sounds.tactile_cue(.PaperSlide, s4 + 13.0, 0.34, 411))
+    tl.push(sounds.tactile_cue(.PaperSlide, s4 + 15.8, 0.32, 412))
+    tl.push(sounds.tactile_cue(.PaperSlide, s4 + 18.4, 0.36, 413))
+
+    // Shot 5: single drop falling from sword tip during long stare
+    tl.push(sounds.tactile_cue(.PopBubble, f_s(F_BLOOD_DROP) + 0.18, 0.58, 500))
+
+    // Shot 6: steel cross ring -> SILENCE -> rolling curved horn tip bouncing to a stop!
+    tl.push(sounds.tactile_cue(.MetalTap, f_s(F_SHOT6) + 0.50, 0.88, 600))
+    let h0 = f_s(F_S6_C) + 0.12
+    tl.push(sounds.tactile_cue(.WoodTap, h0, 0.68, 610))
+    tl.push(sounds.tactile_cue(.SoftThud, h0 + 0.05, 0.48, 611))
+    tl.push(sounds.tactile_cue(.WoodTap, h0 + 0.38, 0.50, 612))
+    tl.push(sounds.tactile_cue(.WoodTap, h0 + 0.68, 0.38, 613))
+    tl.push(sounds.tactile_cue(.WoodTap, h0 + 0.94, 0.28, 614))
+    tl.push(sounds.tactile_cue(.WoodTap, h0 + 1.18, 0.19, 615))
+    tl.push(sounds.tactile_cue(.WoodTap, h0 + 1.38, 0.12, 616))
+
+    // Shot 7: hideout stash clinks
+    let s7 = f_s(F_SHOT7)
+    tl.push(sounds.tactile_cue(.MetalTap, s7 + 0.90, 0.28, 700))
+    tl.push(sounds.tactile_cue(.GlassTap, s7 + 1.45, 0.26, 701))
+    tl.push(sounds.tactile_cue(.Detent, s7 + 2.30, 0.28, 702))
+
+    // Shot 8: heavy iron helmet CLONK over the severed head!
+    let cl = f_s(F_CLONK)
+    tl.push(sounds.tactile_cue(.SoftThud, cl, 1.0, 800))
+    tl.push(sounds.tactile_cue(.MetalTap, cl, 0.94, 801))
+    tl.push(sounds.tactile_cue(.LockLatch, cl + 0.04, 0.85, 802))
+    tl.push(sounds.tactile_cue(.BgrepThock, cl + 0.01, 0.90, 803))
+
+    // Shot 9: stash lid thud, helmet settle, armored footsteps fading away!
+    let s9 = f_s(F_SHOT9)
+    tl.push(sounds.tactile_cue(.WoodTap, s9 + 0.25, 0.72, 900))
+    tl.push(sounds.tactile_cue(.LockLatch, s9 + 0.30, 0.64, 901))
+    tl.push(sounds.tactile_cue(.Detent, s9 + 0.78, 0.50, 902))
+    for st in 0u64..5u64 {
+        let fv: f32 = 0.58 - st.to_f32() * 0.10
+        tl.push(sounds.tactile_cue(.SoftThud, s9 + 2.25 + st.to_f64() * 0.46, if fv < 0.14 { 0.14 } else { fv }, 910u32 + st.to_u32()))
+    }
+
+    tl.sort()
+    let synth = sounds.TactileSynth.new()
+    sounds.render_sfx_timeline(mut synth, tl, 909)
+}
+
+priv fn load_and_mix_dialogue(mut master: sounds.AudioBuffer, repo_root: str) needs { std.sys.Fs } fails { sounds.SoundError } {
+    let dir = "${repo_root}/intro_film/build/voices/clean"
+    let cues: [(str, u64, f32, f32); 23] = [
+        ("v01_m_turn_tight.wav",        418u64, 1.05,  0.14),
+        ("v02_w_feeling_q_tight.wav",   471u64, 0.98, -0.14),
+        ("v03_m_no_tight.wav",          530u64, 1.12,  0.16),
+        ("v04_w_every_tab_tight.wav",   554u64, 0.98, -0.14),
+        ("v05_w_came_kill_tight.wav",   839u64, 0.98, -0.14),
+        ("v06_m_tragic_tight.wav",      908u64, 1.06,  0.16),
+        ("v07_w_stash_admin_tight.wav", 929u64, 0.98, -0.14),
+        ("v08_m_kill_me_tight.wav",     971u64, 1.10,  0.16),
+        ("v09_m_heard_vein_tight.wav", 1018u64, 1.06,  0.12),
+        ("v10_w_no_tight.wav",         1055u64, 1.02, -0.10),
+        ("v11_m_dont_know_tight.wav",  1070u64, 1.06,  0.12),
+        ("v12_w_vibecoded_tight.wav",  1125u64, 1.00, -0.10),
+        ("v13_m_different_tight.wav",  1261u64, 1.06,  0.12),
+        ("v14_w_a_feeling_tight.wav",  1313u64, 1.00, -0.10),
+        ("v15_m_native_fast_tight.wav",1333u64, 1.08,  0.12),
+        ("v16_w_thanks_tight.wav",     1459u64, 1.02, -0.06),
+        ("v17_m_now_please_tight.wav", 1477u64, 1.06,  0.12),
+        ("v18_w_hm_tight.wav",         1806u64, 1.04,  0.00),
+        ("v19_m_so_tight.wav",         1860u64, 1.12,  0.22),
+        ("v20_w_its_fast_tight.wav",   1880u64, 1.00, -0.18),
+        ("v21_m_linux_tight.wav",      1903u64, 1.14,  0.22),
+        ("v22_w_native_tight.wav",     1923u64, 1.02, -0.18),
+        ("v23_m_told_you_tight.wav",   1941u64, 1.14,  0.22),
+    ]
+    for i in 0..cues.len() {
+        let (fname, frame, gain, pan) = cues[i]
+        let wav = sounds.io.read_wav("${dir}/${fname}")?
+        mix_into(mut master, wav, f_s(frame), gain, pan)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let repo_root = std.sys.Env.var("VEIN_REPO_ROOT") ?? "."
+        let out_path = sounds_examples.runner.resolve_out_path("${repo_root}/dist/vein_intro_soundtrack.wav")
+        let frames = (TOTAL_S * SR_U.to_f64() + 0.5).to_u64()
+        let mix = sounds.AudioBuffer.silent(SR_U, frames)
+
+        let s2_res = try { build_shot2_piece()? } catch { e => { std.sys.Stdio.eprintln("s2 piece: ${e.detail}"); return 1u8 } }
+        apply_fade_window(mut s2_res, 0.0, 11.98, 0.02, 0.14)
+        mix_stereo_into(mut mix, s2_res, f_s(F_SHOT2), 0.72)
+
+        let s9_res = try { build_shot9_piece()? } catch { e => { std.sys.Stdio.eprintln("s9 piece: ${e.detail}"); return 1u8 } }
+        apply_fade_window(mut s9_res, 0.0, 8.15, 0.25, 0.90)
+        mix_stereo_into(mut mix, s9_res, f_s(F_SHOT9), 0.72)
+
+        let cine = build_cinema_score()
+        mix_stereo_into(mut mix, cine, 0.0, 0.68)
+
+        let whoosh = build_whooshes()
+        mix_stereo_into(mut mix, whoosh, 0.0, 0.58)
+
+        let tactile = build_tactile_foley()
+        mix_stereo_into(mut mix, tactile, 0.0, 0.62)
+
+        if (try load_and_mix_dialogue(mut mix, repo_root)) is .Err(e) {
+            std.sys.Stdio.eprintln("dialogue error: ${e.detail}")
+            return 1u8
+        }
+
+        // Enforce strict absolute silence during Shot 6 statue spray insert!
+        zero_window(mut mix, f_s(F_S6_B) + 0.08, f_s(F_S6_C) + 0.08, 0.03)
+        // Enforce clean head/tail fades to digital zero well before EOF.
+        apply_fade_window(mut mix, 0.0, TOTAL_S - 0.35, 0.02, 0.85)
+        center_lows_mono(mut mix, 120.0)
+
+        let mastered = sounds.master_buffer_lufs(mix, -16.5, -2.0)
+        // Re-assert exact zero in Shot 6 silence window & EOF tail after limiter
+        zero_window(mut mastered, f_s(F_S6_B) + 0.12, f_s(F_S6_C) + 0.04, 0.02)
+        apply_fade_window(mut mastered, 0.0, TOTAL_S - 0.30, 0.01, 0.35)
+
+        if (try sounds.io.write_wav(out_path, mastered)) is .Err(e) {
+            std.sys.Stdio.eprintln("write_wav error: ${e.detail}")
+            return 1u8
+        }
+        let qa = sounds.verify.analyze_qa(mastered, -16.5, 0.45, -1.8)
+        sounds.stage.io.println(qa.to_table())
+        sounds.stage.io.println(qa.to_json())
+        0u8
+    }
+}

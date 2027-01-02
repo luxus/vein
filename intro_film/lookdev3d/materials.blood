@@ -1,0 +1,378 @@
+/// SI-metre OpenPBR material bank for Vein 3D lookdev: procedural mineral tiles,
+/// `pkg/materials` baked textures, woven crimson satin/velvet, dark forged iron
+/// with shader-time `Weathering` crevice AO, wet blood pool, charred demon horn,
+/// glowing Vein fissure, physical sky HDRI, and optional clay diagnostic override.
+namespace bloodshot.vein_lookdev3d
+
+priv fn mv(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+pub struct MaterialBank {
+    pub helmet_iron: bloodshot.Material3D
+    pub helmet_liner: bloodshot.Material3D
+    pub brass_trim: bloodshot.Material3D
+    pub sword_steel: bloodshot.Material3D
+    pub sword_leather: bloodshot.Material3D
+    pub crimson_cloth: bloodshot.Material3D
+    pub banner_cloth: bloodshot.Material3D
+    pub limestone_floor: bloodshot.Material3D
+    pub limestone_arch: bloodshot.Material3D
+    pub rubble_stone: bloodshot.Material3D
+    pub mortar_basalt: bloodshot.Material3D
+    pub blood_wet: bloodshot.Material3D
+    pub demon_horn: bloodshot.Material3D
+    pub beast_chitin: bloodshot.Material3D
+    pub vein_ember: bloodshot.Material3D
+    pub clay_mat: bloodshot.Material3D
+    pub sky_map: bloodshot.Map3D
+}
+
+priv fn make_crimson_weave(mut g: bloodshot.Geometry3D, uv_scale: f32, rough_warp: f32) -> bloodshot.Material3D
+    fails { bloodshot.Error } {
+    let yarn = bloodshot.weave_satin(512u32, 512u32, bloodshot.WeaveSpec {
+        warp_count: 60u32,
+        weft_count: 60u32,
+        yarn_width: 0.88,
+        rough_warp,
+        rough_weft: 0.62,
+        ao_depth: 0.42,
+        seed: 19u32,
+    })
+    let cover = yarn.warp.upload_linear(mut g)?
+    let norm = yarn.height.to_slope(0.55, .Repeat).upload_normal16(mut g)?
+    bloodshot.Material3D {
+        albedo: mv(0.145, 0.0055, 0.0095),
+        roughness: 0.48,
+        anisotropy: 0.58,
+        base_ior: 1.85,
+        specular_tint: mv(1.0, 0.30, 0.32),
+        weave: bloodshot.Weave {
+            warp: cover.r(),
+            weft_tint: mv(0.68, 0.28, 0.34),
+            weft_roughness: 0.68,
+            weft_anisotropy: 0.52,
+        },
+        normal_map: norm,
+        normal_strength: 0.90,
+        specular_aa: 1.0,
+        diffuse_transmission: 0.14,
+        diffuse_roughness: 0.52,
+        fuzz_weight: 0.24,
+        fuzz_roughness: 0.55,
+        fuzz_color: mv(0.45, 0.04, 0.055),
+        uv_scale,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.72,
+            ao_radius: 0.08,
+            ao_color: mv(0.03, 0.004, 0.005),
+            mottle: 0.30,
+            roughness_breakup: 0.22,
+            scale: 6.0,
+        },
+    }
+}
+
+pub fn build_materials(mut g: bloodshot.Geometry3D) -> MaterialBank
+    needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    // 1. Procedural seamless mineral tiles (SI metres, darker moody gothic travertine).
+    let lime_tile = bloodshot.mineral_tile(.Limestone, bloodshot.MineralSpec {
+        px: 1024u32,
+        size_m: .Some(0.95),
+        tint: mv(0.46, 0.44, 0.43),
+        age: 0.72,
+        seed: 42u32,
+    })
+    let lime_base = lime_tile.material(mut g)?
+
+    let rubble_tile = bloodshot.mineral_tile(.ConcreteBroken, bloodshot.MineralSpec {
+        px: 512u32,
+        size_m: .Some(0.55),
+        tint: mv(0.42, 0.40, 0.39),
+        age: 0.78,
+        seed: 109u32,
+    })
+    let rubble_base = rubble_tile.material(mut g)?
+
+    let basalt_tile = bloodshot.mineral_tile(.Basalt, bloodshot.MineralSpec {
+        px: 512u32,
+        size_m: .Some(0.70),
+        tint: mv(0.72, 0.70, 0.74),
+        age: 0.52,
+        seed: 77u32,
+    })
+    let basalt_base = basalt_tile.material(mut g)?
+
+    // 2. Baked OpenPBR recipes (`pkg/materials`).
+    let steel_spec = materials.find("steel_brushed") ?? fail bloodshot.err(bloodshot.ErrorKind.Verify, "missing steel_brushed")
+    let (steel_raw, _) = bloodshot.materials.bake_material(mut g, steel_spec, 256, 256, 1.0, 17u32)?
+
+    let brass_spec = materials.find("brass_brushed") ?? fail bloodshot.err(bloodshot.ErrorKind.Verify, "missing brass_brushed")
+    let (brass_raw, _) = bloodshot.materials.bake_material(mut g, brass_spec, 256, 256, 1.0, 29u32)?
+
+    let leather_spec = materials.find("leather_oxblood") ?? fail bloodshot.err(bloodshot.ErrorKind.Verify, "missing leather_oxblood")
+    let (leather_raw, _) = bloodshot.materials.bake_material(mut g, leather_spec, 256, 256, 1.0, 53u32)?
+
+    // 3. Dark forged gothic helmet iron (silky brushed plate steel, battle-worn patina & crevice AO).
+    let helmet_iron = bloodshot.Material3D {
+        albedo: mv(0.28, 0.30, 0.34),
+        metallic: 0.94,
+        roughness: 0.30,
+        anisotropy: 0.40,
+        specular_aa: 1.0,
+        normal_map: steel_raw.normal_map,
+        normal_strength: 0.24,
+        triplanar_scale: 2.4,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.88,
+            ao_radius: 0.048,
+            ao_color: mv(0.025, 0.022, 0.020),
+            mottle: 0.32,
+            roughness_breakup: 0.42,
+            micro_bump: 0.055,
+            scale: 14.0,
+            top_amount: 0.09,
+            top_color: mv(0.24, 0.22, 0.20),
+            top_roughness: 0.86,
+            top_threshold: 0.62,
+            grime_amount: 0.34,
+            grime_color: mv(0.035, 0.026, 0.022),
+            grime_height: 0.10,
+            grime_base_y: 0.0,
+        },
+    }
+
+    let helmet_liner = bloodshot.Material3D {
+        albedo: mv(0.012, 0.011, 0.013),
+        roughness: 0.96,
+        diffuse_roughness: 0.90,
+        specular_weight: 0.08,
+    }
+
+    // 4. Tarnished antique brass/gold trim & rivets.
+    let brass_trim = bloodshot.Material3D {
+        albedo: mv(0.68, 0.47, 0.19),
+        metallic: 0.98,
+        roughness: 0.32,
+        anisotropy: 0.52,
+        specular_aa: 1.0,
+        normal_map: brass_raw.normal_map,
+        normal_strength: 0.48,
+        triplanar_scale: 6.0,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.82,
+            ao_radius: 0.025,
+            ao_color: mv(0.08, 0.055, 0.022),
+            mottle: 0.32,
+            roughness_breakup: 0.35,
+            scale: 22.0,
+        },
+    }
+
+    // 5. Brushed forged arming sword steel (bright crisp reflection along fuller ridge).
+    let sword_steel = bloodshot.Material3D {
+        albedo: mv(0.62, 0.64, 0.68),
+        metallic: 0.97,
+        roughness: 0.20,
+        anisotropy: 0.65,
+        specular_aa: 1.0,
+        normal_map: steel_raw.normal_map,
+        normal_strength: 0.18,
+        triplanar_scale: 3.5,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.72,
+            ao_radius: 0.035,
+            ao_color: mv(0.04, 0.035, 0.032),
+            mottle: 0.18,
+            roughness_breakup: 0.24,
+            micro_bump: 0.04,
+            scale: 16.0,
+        },
+    }
+
+    let sword_leather = bloodshot.Material3D {
+        roughness: 0.72,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.75,
+            ao_radius: 0.020,
+            ao_color: mv(0.03, 0.012, 0.010),
+            mottle: 0.25,
+            roughness_breakup: 0.25,
+            scale: 24.0,
+        },
+        ..leather_raw
+    }
+
+    // 6. Woven crimson battle cloak & cathedral banners.
+    let crimson_cloth = make_crimson_weave(mut g, 18.0, 0.42)?
+    let banner_cloth = make_crimson_weave(mut g, 10.0, 0.56)?
+
+    // 7. Darkened honed travertine limestone flagstones with crevice AO & damp specular sheen.
+    let limestone_floor = bloodshot.Material3D {
+        normal_strength: 1.25,
+        specular_aa: 1.0,
+        wetness: 0.24,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.90,
+            ao_radius: 0.16,
+            ao_color: mv(0.04, 0.035, 0.032),
+            mottle: 0.48,
+            roughness_breakup: 0.44,
+            micro_bump: 0.30,
+            scale: 3.4,
+            top_amount: 0.14,
+            top_color: mv(0.24, 0.22, 0.20),
+            top_roughness: 0.88,
+            top_threshold: 0.65,
+        },
+        ..lime_base.clone()
+    }
+
+    // 8. Towering cathedral columns & lancet arch walls with rising damp grime & rain streaks.
+    let limestone_arch = bloodshot.Material3D {
+        normal_strength: 1.10,
+        specular_aa: 1.0,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.88,
+            ao_radius: 0.35,
+            ao_color: mv(0.04, 0.042, 0.048),
+            mottle: 0.38,
+            roughness_breakup: 0.35,
+            micro_bump: 0.22,
+            scale: 1.2,
+            grime_amount: 0.55,
+            grime_color: mv(0.035, 0.032, 0.030),
+            grime_height: 2.2,
+            grime_base_y: 0.0,
+            streak_amount: 0.42,
+            streak_scale: 1.4,
+        },
+        ..lime_base
+    }
+
+    let rubble_stone = bloodshot.Material3D {
+        normal_strength: 1.25,
+        specular_aa: 1.0,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.82,
+            ao_radius: 0.06,
+            ao_color: mv(0.06, 0.05, 0.04),
+            mottle: 0.34,
+            roughness_breakup: 0.30,
+            scale: 9.0,
+        },
+        ..rubble_base
+    }
+
+    let mortar_basalt = bloodshot.Material3D {
+        normal_strength: 1.0,
+        specular_aa: 1.0,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.90,
+            ao_radius: 0.12,
+            ao_color: mv(0.015, 0.015, 0.018),
+            mottle: 0.25,
+            scale: 4.0,
+        },
+        ..basalt_base
+    }
+
+    // 9. Glossy wet dark blood pool reflecting the helmet & cold cathedral arch light.
+    let blood_wet = bloodshot.Material3D {
+        albedo: mv(0.045, 0.0018, 0.0026),
+        roughness: 0.07,
+        base_ior: 1.38,
+        clearcoat: 1.0,
+        coat_roughness: 0.025,
+        coat_ior: 1.40,
+        specular_weight: 1.0,
+    }
+
+    // 10. Charred keratin demon horn & slain beast chitin.
+    let demon_horn = bloodshot.Material3D {
+        albedo: mv(0.11, 0.090, 0.076),
+        roughness: 0.56,
+        diffuse_roughness: 0.72,
+        specular_weight: 0.68,
+        clearcoat: 0.14,
+        coat_roughness: 0.38,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.88,
+            ao_radius: 0.032,
+            ao_color: mv(0.02, 0.016, 0.014),
+            mottle: 0.45,
+            roughness_breakup: 0.38,
+            micro_bump: 0.42,
+            scale: 28.0,
+        },
+    }
+
+    let beast_chitin = bloodshot.Material3D {
+        albedo: mv(0.038, 0.036, 0.042),
+        roughness: 0.52,
+        diffuse_roughness: 0.65,
+        specular_weight: 0.75,
+        clearcoat: 0.18,
+        coat_roughness: 0.34,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.85,
+            ao_radius: 0.18,
+            ao_color: mv(0.012, 0.012, 0.016),
+            mottle: 0.38,
+            roughness_breakup: 0.32,
+            micro_bump: 0.30,
+            scale: 6.5,
+        },
+    }
+
+    // 11. Subtle crimson Vein ember tucked deep inside the dark flagstone seam (pure emitter).
+    let vein_ember = bloodshot.Material3D {
+        albedo: mv(0.0, 0.0, 0.0),
+        emission: mv(1.85, 0.032, 0.022),
+    }
+
+    // 12. Neutral matte clay diagnostic shader (`--set clay=1`).
+    let clay_mat = bloodshot.Material3D {
+        albedo: mv(0.42, 0.40, 0.37),
+        roughness: 0.82,
+        diffuse_roughness: 0.70,
+        weather: bloodshot.Weathering {
+            ao_strength: 0.80,
+            ao_radius: 0.12,
+            ao_color: mv(0.08, 0.08, 0.08),
+        },
+    }
+
+    // 13. Physical cold-overcast cathedral sky HDRI for realistic metallic reflections.
+    let sky_img = bloodshot.bake_physical_sky(1024u32, 512u32, bloodshot.PhysicalSkyOptions {
+        sun_elevation_deg: 24.0,
+        sun_azimuth_deg: -58.0,
+        turbidity: 4.5,
+        air_density: 1.0,
+        dust_density: 1.6,
+        ozone_density: 1.4,
+        altitude_m: 0.0,
+        ground_albedo: mv(0.08, 0.06, 0.05),
+        sun_disc: false,
+        exposure: 0.46,
+    })
+    let sky_map = sky_img.upload_env_hdr(mut g)?
+
+    MaterialBank {
+        helmet_iron,
+        helmet_liner,
+        brass_trim,
+        sword_steel,
+        sword_leather,
+        crimson_cloth,
+        banner_cloth,
+        limestone_floor,
+        limestone_arch,
+        rubble_stone,
+        mortar_basalt,
+        blood_wet,
+        demon_horn,
+        beast_chitin,
+        vein_ember,
+        clay_mat,
+        sky_map,
+    }
+}

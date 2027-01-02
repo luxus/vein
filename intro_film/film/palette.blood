@@ -1,0 +1,120 @@
+/// Gothic Monochrome-Iron & Crimson-Backlit Palette + `CinemaGrade` presets.
+/// Fuses Storyboard v3 (Berserk rough ink + Fall of Innocence scale) with the user's
+/// uploaded reference vibe (`Execratus Poleaxe` / `Bloodbound Archer`): near-monochrome
+/// charcoal/weathered-iron/ash-silver silhouettes backlit by brooding crimson mist,
+/// ornate dark obsidian-iron frames, tarnished antique gold accents, and bone-ivory serif type.
+namespace bloodshot.vein_intro
+
+// Custom registered font slots (`Scene.fonts`, resolved via `VEIN_SERIF_*` and `VEIN_REPO_ROOT`).
+pub const FACE_SERIF_BOLD: u8   = 16u8
+pub const FACE_SERIF_ITALIC: u8 = 17u8
+pub const FACE_SERIF_REG: u8    = 18u8
+pub const FACE_SUB: u8          = 19u8
+
+// Deep obsidian & monochrome iron ramp (primary world & character values)
+pub const OBS_VOID: ui.Color       = ui.Color.srgb(8u8, 4u8, 6u8, 1.0)
+pub const INK_BLACK: ui.Color      = ui.Color.srgb(11u8, 10u8, 12u8, 1.0)
+pub const STONE_DEEP: ui.Color     = ui.Color.srgb(20u8, 21u8, 25u8, 1.0)
+pub const IRON_DARK: ui.Color      = ui.Color.srgb(30u8, 29u8, 34u8, 1.0)
+pub const IRON_MID: ui.Color       = ui.Color.srgb(52u8, 51u8, 58u8, 1.0)
+pub const STONE_MID: ui.Color      = ui.Color.srgb(66u8, 68u8, 76u8, 1.0)
+pub const IRON_HI: ui.Color        = ui.Color.srgb(98u8, 97u8, 104u8, 1.0)
+pub const ASH_MID: ui.Color        = ui.Color.srgb(132u8, 129u8, 132u8, 1.0)
+pub const ASH_LIGHT: ui.Color      = ui.Color.srgb(172u8, 168u8, 164u8, 1.0)
+pub const BONE_RIM: ui.Color       = ui.Color.srgb(218u8, 212u8, 200u8, 1.0)
+pub const PAPER_IVORY: ui.Color    = ui.Color.srgb(240u8, 234u8, 222u8, 1.0)
+
+// Brooding dark-crimson mist & backlight (signature reference vibe!)
+pub const CRIMSON_DEEP: ui.Color   = ui.Color.srgb(42u8, 7u8, 12u8, 1.0)
+pub const CRIMSON_MIST: ui.Color   = ui.Color.srgb(104u8, 16u8, 24u8, 1.0)
+pub const CRIMSON_GLOW: ui.Color   = ui.Color.srgb(162u8, 24u8, 34u8, 1.0)
+pub const CRIMSON_CLOTH: ui.Color  = ui.Color.srgb(92u8, 18u8, 24u8, 1.0)
+pub const CRIMSON_RIM: ui.Color    = ui.Color.srgb(198u8, 42u8, 52u8, 1.0)
+pub const CRIMSON_TEXT: ui.Color   = ui.Color.srgb(236u8, 108u8, 114u8, 1.0)
+pub const BLOOD_DARK: ui.Color     = ui.Color.srgb(64u8, 10u8, 15u8, 1.0)
+
+// Shot 1 Ilias cold open (stark flat matte white + flat crimson)
+pub const WHITE_GROUND: ui.Color   = ui.Color.srgb(236u8, 231u8, 221u8, 1.0)
+pub const CRACK_INK: ui.Color      = ui.Color.srgb(26u8, 24u8, 25u8, 1.0)
+pub const BLOOD_FLAT: ui.Color     = ui.Color.srgb(196u8, 24u8, 34u8, 1.0)
+pub const BLOOD_OUTLINE: ui.Color  = ui.Color.srgb(88u8, 10u8, 16u8, 1.0)
+
+// Surgical accent colors (kept rare!)
+pub const VEIN_RED: ui.Color       = ui.Color.srgb(214u8, 31u8, 44u8, 1.0)
+pub const VEIN_CORE: ui.Color      = ui.Color.srgb(245u8, 29u8, 34u8, 1.0)
+pub const GOLD_DARK: ui.Color      = ui.Color.srgb(122u8, 102u8, 66u8, 1.0)
+pub const GOLD_TARNISH: ui.Color   = ui.Color.srgb(201u8, 181u8, 138u8, 1.0)
+pub const GOLD_GLINT: ui.Color     = ui.Color.srgb(240u8, 208u8, 107u8, 1.0)
+pub const COLD_RAY: ui.Color       = ui.Color.srgb(142u8, 162u8, 184u8, 1.0)
+pub const COLD_BLAZE: ui.Color     = ui.Color.srgb(212u8, 226u8, 238u8, 1.0)
+pub const FIRE_CORE: ui.Color      = ui.Color.srgb(244u8, 188u8, 96u8, 1.0)
+pub const FIRE_AMBER: ui.Color     = ui.Color.srgb(198u8, 86u8, 32u8, 1.0)
+
+// Creature & skin desaturated tones
+pub const HIDE_DARK: ui.Color      = ui.Color.srgb(34u8, 35u8, 40u8, 1.0)
+pub const HIDE_MID: ui.Color       = ui.Color.srgb(58u8, 60u8, 67u8, 1.0)
+pub const HIDE_HI: ui.Color        = ui.Color.srgb(94u8, 95u8, 102u8, 1.0)
+pub const HORN_DARK: ui.Color      = ui.Color.srgb(56u8, 52u8, 48u8, 1.0)
+pub const HORN_MID: ui.Color       = ui.Color.srgb(96u8, 90u8, 82u8, 1.0)
+pub const HORN_HI: ui.Color        = ui.Color.srgb(148u8, 140u8, 128u8, 1.0)
+pub const SKIN_ASH: ui.Color       = ui.Color.srgb(154u8, 146u8, 140u8, 1.0)
+pub const SKIN_SHADOW: ui.Color    = ui.Color.srgb(88u8, 82u8, 80u8, 1.0)
+pub const EYE_PALE: ui.Color       = ui.Color.srgb(216u8, 220u8, 204u8, 1.0)
+pub const WOOD_DARK: ui.Color      = ui.Color.srgb(36u8, 26u8, 22u8, 1.0)
+pub const WOOD_MID: ui.Color       = ui.Color.srgb(62u8, 44u8, 34u8, 1.0)
+pub const GEM_EMERALD: ui.Color    = ui.Color.srgb(68u8, 168u8, 118u8, 1.0)
+pub const GEM_SAPPHIRE: ui.Color   = ui.Color.srgb(74u8, 128u8, 204u8, 1.0)
+pub const SUB_BG: ui.Color         = ui.Color.srgb(10u8, 7u8, 9u8, 0.78)
+pub const CARD_EDGE: ui.Color      = ui.Color.srgb(78u8, 68u8, 64u8, 1.0)
+pub const CARD_INNER: ui.Color     = ui.Color.srgb(20u8, 16u8, 18u8, 0.94)
+
+pub fn grade_cold_open(frame: u64) -> bloodshot.gpu.CinemaGrade {
+    let g = bloodshot.gpu.CinemaGrade {
+        bloom_intensity: 0.0
+        halation_intensity: 0.0
+        ca_px: 0.0
+        vignette: 0.09
+        grain: 0.010
+        print_tooth: 0.30
+        ambient_strength: 0.0
+    }
+    g.with_grain_frame(frame, 0u64)
+}
+
+pub fn grade_gothic_crimson(frame: u64, halation: f32) -> bloodshot.gpu.CinemaGrade {
+    let g = bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 0.76
+        bloom_radius_px: 24.0
+        bloom_intensity: 0.055
+        halation_intensity: halation
+        ca_px: 0.30
+        vignette: 0.28
+        grain: 0.022
+        print_tooth: 0.26
+        ambient_rgb: ui.Color.srgb(46u8, 10u8, 14u8, 1.0)
+        ambient_strength: 0.34
+        ambient_u: 0.50
+        ambient_v: 0.46
+        ambient_radius: 0.92
+    }
+    g.with_grain_frame(frame, 0u64)
+}
+
+pub fn grade_endcard(frame: u64, pulse: f32) -> bloodshot.gpu.CinemaGrade {
+    let g = bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 0.58
+        bloom_radius_px: 30.0
+        bloom_intensity: 0.08 + pulse * 0.14
+        halation_intensity: 0.06 + pulse * 0.14
+        ca_px: 0.25
+        vignette: 0.32
+        grain: 0.018
+        print_tooth: 0.28
+        ambient_rgb: ui.Color.srgb(48u8, 8u8, 12u8, 1.0)
+        ambient_strength: 0.26 + pulse * 0.24
+        ambient_u: 0.50
+        ambient_v: 0.36
+        ambient_radius: 0.72
+    }
+    g.with_grain_frame(frame, 0u64)
+}

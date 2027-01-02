@@ -1,0 +1,371 @@
+/// Shots 1–5 of Vein Intro Film ("One Last Problem") — Dark Gothic Anime Polish Pass.
+/// Split cleanly into `*_bg` (architecture/atmosphere -> `sk_bg`) and `*_fg` (characters/props -> `sk_fg`)
+/// so background ink outlines NEVER bleed X-ray lines across foreground silhouettes!
+namespace bloodshot.vein_intro
+
+// ── Shot 1: Blood on white (0.000..3.000 s = f0..f72) ────────────────────────────────────────
+pub fn draw_shot1_bg(frame: u64, _t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    if frame >= 69u64 {
+        fill_box(mut stage, 0.0, 0.0, 960.0, 540.0, OBS_VOID, 1.0)
+        return
+    }
+    fill_box(mut stage, 0.0, 0.0, 960.0, 540.0, WHITE_GROUND, 1.0)
+    // Crisp sparse Ilias-style hairline ground cracks
+    let c_st = ink_style(CRACK_INK, 1.3, 0.52)
+    stroke_chain(mut sk_bg, [pt(0.0, 312.0), pt(220.0, 338.0), pt(390.0, 312.0), pt(640.0, 362.0)], CRACK_INK, 1.3, 0.52)
+    sk_bg.line(pt(220.0, 338.0), pt(164.0, 474.0), c_st)
+    stroke_chain(mut sk_bg, [pt(490.0, 0.0), pt(438.0, 148.0), pt(522.0, 224.0)], CRACK_INK, 1.2, 0.45)
+    sk_bg.line(pt(680.0, 48.0), pt(612.0, 198.0), c_st)
+    sk_bg.line(pt(280.0, 180.0), pt(342.0, 244.0), c_st)
+}
+
+pub fn draw_shot1_fg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    if frame >= 69u64 { return }
+    // Sculpted kneeling armored figure shadow along right edge (cloak hood + shoulder + knee)
+    stage.fill_polygon([
+        pt(764.0, 540.0), pt(732.0, 466.0), pt(702.0, 360.0),
+        pt(698.0, 322.0), pt(714.0, 268.0), pt(734.0, 224.0),
+        pt(764.0, 194.0), pt(796.0, 148.0), pt(828.0, 132.0),
+        pt(868.0, 144.0), pt(910.0, 168.0), pt(960.0, 174.0),
+        pt(960.0, 540.0),
+    ], INK_BLACK, 1.0)
+    // Hilt silhouette resting quietly beside the kneeling shadow
+    sk_fg.line(pt(726.0, 304.0), pt(778.0, 246.0), ink_style(INK_BLACK, 5.0, 1.0))
+
+    // Seamless continuous mitered crimson blood root ribbon (ZERO corner gaps or diamonds!)
+    let u = ease_out_quint(seg_u(t_ns, 180_000_000u64, 1_950_000_000u64))
+    let nodes: [ui.canvas.Pt; 11] = [
+        pt(-8.0, 360.0), pt(84.0, 342.0), pt(156.0, 378.0), pt(248.0, 324.0),
+        pt(318.0, 354.0), pt(404.0, 302.0), pt(476.0, 348.0), pt(554.0, 314.0),
+        pt(622.0, 344.0), pt(668.0, 326.0), pt(698.0, 322.0),
+    ]
+    let reach = u * 10.0
+    if reach > 0.02 {
+        let spine: Vec<ui.canvas.Pt> = []
+        let widths: Vec<f32> = []
+        spine.push(nodes[0])
+        widths.push(13.5)
+        for i in 0..10u64 {
+            if i.to_f32() >= reach { break }
+            let a = nodes[i]
+            let b_raw = nodes[i + 1]
+            let frac = clamp01(reach - i.to_f32())
+            spine.push(pt(lerp(a.x, b_raw.x, frac), lerp(a.y, b_raw.y, frac)))
+            widths.push(13.5 - (i.to_f32() + frac) * 0.90)
+        }
+        fill_tapered_strip(mut stage, mut sk_fg, spine.view_of(), widths.view_of(), BLOOD_FLAT, BLOOD_OUTLINE, 1.4, 1.0)
+
+        // Organic tapering capillary side-splinters branching off the root
+        if reach > 2.2 {
+            fill_tapered_strip(mut stage, mut sk_fg, [nodes[2], pt(180.0, 412.0), pt(204.0, 434.0)], [4.2, 2.4, 0.7], BLOOD_FLAT, BLOOD_OUTLINE, 1.0, 1.0)
+        }
+        if reach > 5.2 {
+            fill_tapered_strip(mut stage, mut sk_fg, [nodes[5], pt(426.0, 268.0), pt(448.0, 250.0)], [3.6, 2.0, 0.6], BLOOD_FLAT, BLOOD_OUTLINE, 1.0, 1.0)
+        }
+        if reach > 7.2 {
+            fill_tapered_strip(mut stage, mut sk_fg, [nodes[7], pt(576.0, 344.0), pt(596.0, 358.0)], [3.0, 1.6, 0.5], BLOOD_FLAT, BLOOD_OUTLINE, 1.0, 1.0)
+        }
+        // Small drawn crimson ripple stopping abruptly at the shadow border!
+        if reach >= 9.95 {
+            let ru = ease_out_expo(seg_u(t_ns, 2_140_000_000u64, 560_000_000u64))
+            let rad = 9.0 + ru * 34.0
+            let alpha_r = 1.0 - ru * 0.72
+            sk_fg.arc(bloodshot.ArcSpec { center: pt(698.0, 322.0), radius: rad, start_rad: 1.55, end_rad: 4.75 }, ink_style(BLOOD_OUTLINE, 2.0, alpha_r))
+            sk_fg.arc(bloodshot.ArcSpec { center: pt(698.0, 322.0), radius: rad * 0.60, start_rad: 1.65, end_rad: 4.65 }, ink_style(BLOOD_FLAT, 1.7, alpha_r))
+        }
+    }
+}
+
+/// Loot scatter burst (rings, coins, faceted gems) for Shot 2 massacre.
+priv fn draw_loot_explosion(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, u: f32, count: i32) {
+    let e = ease_out_quint(u)
+    for i in 0..count {
+        let fi = i.to_f32()
+        let ang = fi * 2.39996 + 0.4
+        let dist = (45.0 + (i % 5).to_f32() * 58.0) * e + 24.0
+        let lx = cx + std.f32.cos(ang) * dist * 1.45
+        let ly = cy + std.f32.sin(ang) * dist * 0.65 + u * u * 108.0
+        if i % 4 == 0 {
+            sk.arc(bloodshot.ArcSpec { center: pt(lx, ly), radius: 6.2, start_rad: 0.0, end_rad: 6.283 }, ink_style(GOLD_GLINT, 2.0, 0.92))
+        } else if i % 4 == 1 {
+            fill_disc(mut stage, lx, ly, 4.4, 4.4, 10, GOLD_TARNISH, 0.95)
+        } else if i % 4 == 2 {
+            fill_inked_poly(mut stage, mut sk, [pt(lx, ly - 7.0), pt(lx + 5.0, ly), pt(lx, ly + 7.0), pt(lx - 5.0, ly)], GEM_EMERALD, INK_BLACK, 1.0, 0.95)
+        } else {
+            let gc = if i % 8 == 3 { VEIN_RED } else { GEM_SAPPHIRE }
+            fill_inked_poly(mut stage, mut sk, [pt(lx, ly - 6.0), pt(lx + 4.5, ly), pt(lx, ly + 6.0), pt(lx - 4.5, ly)], gc, INK_BLACK, 1.0, 0.95)
+        }
+    }
+}
+
+/// Real horned beast silhouette flung through the air in Shot 2 (NOT a dark rectangle!).
+priv fn draw_flung_beast(mut stage: bloodshot.Stage, mut sk: bloodshot.Sketch, cx: f32, cy: f32, scale: f32, rot_deg: f32) {
+    let rad = rot_deg * 3.14159265 / 180.0
+    let cs = std.f32.cos(rad)
+    let sn = std.f32.sin(rad)
+    let s = scale
+    // Hunched muscular torso & ragged limbs
+    fill_inked_poly(mut stage, mut sk, [
+        rot_pt(cx, cy, cs, sn, s, -34.0, -8.0),
+        rot_pt(cx, cy, cs, sn, s, -12.0, -24.0),
+        rot_pt(cx, cy, cs, sn, s, 22.0, -20.0),
+        rot_pt(cx, cy, cs, sn, s, 38.0, 6.0),
+        rot_pt(cx, cy, cs, sn, s, 18.0, 26.0),
+        rot_pt(cx, cy, cs, sn, s, -18.0, 20.0),
+    ], HIDE_DARK, INK_BLACK, 1.8, 1.0)
+    // Snarling horned head & jaw silhouette
+    fill_inked_poly(mut stage, mut sk, [
+        rot_pt(cx, cy, cs, sn, s, 14.0, -24.0),
+        rot_pt(cx, cy, cs, sn, s, 34.0, -30.0),
+        rot_pt(cx, cy, cs, sn, s, 44.0, -10.0),
+        rot_pt(cx, cy, cs, sn, s, 28.0, 2.0),
+    ], HIDE_MID, INK_BLACK, 1.4, 1.0)
+    // Flailing claws
+    sk.line(rot_pt(cx, cy, cs, sn, s, -28.0, 10.0), rot_pt(cx, cy, cs, sn, s, -52.0, 28.0), ink_style(HIDE_DARK, 5.0 * s, 1.0))
+    sk.line(rot_pt(cx, cy, cs, sn, s, 28.0, 18.0), rot_pt(cx, cy, cs, sn, s, 50.0, 34.0), ink_style(HIDE_DARK, 5.0 * s, 1.0))
+    // Curved tapered ram horns with crisp crimson rim!
+    fill_tapered_strip(mut stage, mut sk, [
+        rot_pt(cx, cy, cs, sn, s, 20.0, -26.0),
+        rot_pt(cx, cy, cs, sn, s, 8.0, -48.0),
+        rot_pt(cx, cy, cs, sn, s, -14.0, -52.0),
+    ], [5.5 * s, 3.6 * s, 1.0 * s], HORN_MID, INK_BLACK, 1.2, 1.0)
+    fill_tapered_strip(mut stage, mut sk, [
+        rot_pt(cx, cy, cs, sn, s, 32.0, -28.0),
+        rot_pt(cx, cy, cs, sn, s, 44.0, -52.0),
+        rot_pt(cx, cy, cs, sn, s, 60.0, -48.0),
+    ], [5.5 * s, 3.6 * s, 1.0 * s], CRIMSON_RIM, INK_BLACK, 1.2, 1.0)
+}
+
+/// Sharp anime impact starburst flare (no octagon fireballs!).
+priv fn draw_impact_flare(mut stage: bloodshot.Stage, cx: f32, cy: f32, r_out: f32, color: ui.Color, alpha: f32) {
+    fill_soft_glow(mut stage, cx, cy, r_out * 1.15, r_out * 0.85, FIRE_AMBER, alpha * 0.72)
+    fill_soft_glow(mut stage, cx, cy, r_out * 0.56, r_out * 0.44, color, alpha * 0.65)
+    let pts: Vec<ui.canvas.Pt> = []
+    let spikes: i32 = 16
+    let tau: f32 = 6.2831853
+    for i in 0..spikes {
+        let a = tau * i.to_f32() / spikes.to_f32()
+        let rr = if i % 2 == 0 { r_out * 0.78 } else { r_out * 0.24 }
+        pts.push(pt(cx + std.f32.cos(a) * rr, cy + std.f32.sin(a) * rr * 0.72))
+    }
+    stage.fill_polygon(pts.view_of(), color, alpha * 0.42)
+}
+
+// ── Shot 2: Massacre in the palace (3.000..15.000 s = f72..f360) ─────────────────────────────
+pub fn draw_shot2_bg(t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let p0 = bloodshot.gpu.InkPulse.fired(480.0, 310.0, 3.0, t_s, 0.95)
+    let p1 = if t_ns >= T_S2_C {
+        bloodshot.gpu.InkPulse.fired(480.0, 270.0, 9.0, t_s, 1.0)
+    } else {
+        bloodshot.gpu.InkPulse.fired(480.0, 270.0, 6.0, t_s, 0.9)
+    }
+    draw_ink_backdrop(mut stage, 480.0, 300.0, 1.8, 0.85, t_s, p0, p1)
+
+    if t_ns < T_S2_B {
+        let u = seg_u(t_ns, T_SHOT2, T_S2_B - T_SHOT2)
+        let pan = lerp(-24.0, 18.0, ease_out_quint(u))
+        draw_palace_backdrop(mut stage, mut sk_bg, pan, 0.0, t_s, 1.15, 0.90)
+        draw_impact_flare(mut stage, 480.0, 320.0, 175.0 + u * 45.0, FIRE_CORE, 0.72)
+    } else if t_ns < T_S2_C {
+        let u = seg_u(t_ns, T_S2_B, T_S2_C - T_S2_B)
+        draw_crimson_mist_backdrop(mut stage, 480.0, 270.0, 520.0, 320.0, 1.35, t_s)
+        let sl_st = ink_style(PAPER_IVORY, 1.4, 0.28)
+        let dr_st = ink_style(INK_BLACK, 2.8, 0.56)
+        for i in 0..18 {
+            let a = i.to_f32() * 0.349 + u * 0.35
+            sk_bg.line(
+                pt(480.0 + std.f32.cos(a) * 195.0, 270.0 + std.f32.sin(a) * 120.0),
+                pt(480.0 + std.f32.cos(a) * 560.0, 270.0 + std.f32.sin(a) * 340.0),
+                if i % 2 == 0 { sl_st } else { dr_st },
+            )
+        }
+    } else if t_ns < T_S2_D {
+        let u = seg_u(t_ns, T_S2_C, T_S2_D - T_S2_C)
+        draw_palace_backdrop(mut stage, mut sk_bg, 0.0, 18.0 - u * 22.0, t_s, 1.30, 1.0)
+        draw_impact_flare(mut stage, 480.0, 265.0, 225.0 * (0.7 + u * 0.3), FIRE_CORE, 0.76)
+    } else {
+        let u = seg_u(t_ns, T_S2_D, T_SHOT3 - T_S2_D)
+        draw_palace_backdrop(mut stage, mut sk_bg, lerp(16.0, 0.0, ease_out_quint(u)), 0.0, t_s, 1.0, 0.45 * (1.0 - u * 0.6))
+        fill_soft_glow(mut stage, 480.0, 420.0, 240.0, 44.0, BLOOD_DARK, 0.78)
+    }
+}
+
+pub fn draw_shot2_fg(t_ns: u64, cel_s: f32, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    if t_ns < T_S2_B {
+        let u = seg_u(t_ns, T_SHOT2, T_S2_B - T_SHOT2)
+        draw_flung_beast(mut stage, mut sk_fg, 220.0 - u * 86.0, 270.0 - u * 60.0, 1.05, -28.0 - u * 45.0)
+        draw_flung_beast(mut stage, mut sk_fg, 730.0 + u * 82.0, 250.0 - u * 70.0, 1.12, 34.0 + u * 50.0)
+        draw_flung_beast(mut stage, mut sk_fg, 305.0 - u * 56.0, 368.0 - u * 18.0, 0.88, -14.0)
+        draw_flung_beast(mut stage, mut sk_fg, 660.0 + u * 60.0, 374.0 - u * 22.0, 0.94, 18.0)
+        sk_fg.arc(bloodshot.ArcSpec { center: pt(480.0, 320.0), radius: 142.0, start_rad: -2.4, end_rad: -0.2 }, ink_style(PAPER_IVORY, 5.2, 0.85))
+        sk_fg.arc(bloodshot.ArcSpec { center: pt(480.0, 320.0), radius: 164.0, start_rad: 0.4, end_rad: 2.5 }, ink_style(CRIMSON_RIM, 4.2, 0.82))
+        draw_warrior_action(mut stage, mut sk_fg, 480.0, 336.0, 1.12, cel_s, cel_s * 6.0, false)
+        draw_loot_explosion(mut stage, mut sk_fg, 480.0, 310.0, u, 20)
+        draw_sword(mut stage, mut sk_fg, 336.0 - u * 110.0, 178.0 - u * 38.0, 72.0, -52.0 - u * 120.0, 0.6)
+        draw_sword(mut stage, mut sk_fg, 634.0 + u * 90.0, 165.0 - u * 35.0, 72.0, 64.0 + u * 110.0, 0.6)
+        draw_dust_motes(mut stage, 2u64, t_s, 18, GOLD_GLINT, 0.55)
+    } else if t_ns < T_S2_C {
+        let u = seg_u(t_ns, T_S2_B, T_S2_C - T_S2_B)
+        draw_flung_beast(mut stage, mut sk_fg, 165.0 - u * 50.0, 290.0, 1.48, -40.0 - u * 35.0)
+        draw_flung_beast(mut stage, mut sk_fg, 795.0 + u * 55.0, 260.0, 1.42, 38.0 + u * 35.0)
+        sk_fg.arc(bloodshot.ArcSpec { center: pt(480.0, 280.0), radius: 222.0, start_rad: -2.8, end_rad: -0.5 }, ink_style(PAPER_IVORY, 8.5, 0.88))
+        sk_fg.arc(bloodshot.ArcSpec { center: pt(480.0, 280.0), radius: 252.0, start_rad: -0.4, end_rad: 1.9 }, ink_style(CRIMSON_RIM, 6.0, 0.85))
+        draw_warrior_action(mut stage, mut sk_fg, 480.0, 326.0, 1.76, cel_s, cel_s * 9.0, false)
+        draw_loot_explosion(mut stage, mut sk_fg, 480.0, 270.0, u, 16)
+    } else if t_ns < T_S2_D {
+        let u = seg_u(t_ns, T_S2_C, T_S2_D - T_S2_C)
+        draw_flung_beast(mut stage, mut sk_fg, 185.0 - u * 70.0, 195.0 - u * 50.0, 1.16, -58.0)
+        draw_flung_beast(mut stage, mut sk_fg, 775.0 + u * 70.0, 210.0 - u * 60.0, 1.22, 62.0)
+        draw_warrior_action(mut stage, mut sk_fg, 480.0, 344.0, 1.32, cel_s, cel_s * 7.0, false)
+        draw_loot_explosion(mut stage, mut sk_fg, 480.0, 250.0, u, 26)
+        draw_sword(mut stage, mut sk_fg, 278.0, 405.0, 92.0, 165.0, 0.5)
+        draw_sword(mut stage, mut sk_fg, 692.0, 398.0, 92.0, -162.0, 0.5)
+    } else {
+        let u = seg_u(t_ns, T_S2_D, T_SHOT3 - T_S2_D)
+        draw_flung_beast(mut stage, mut sk_fg, 196.0, 422.0, 1.08, 8.0)
+        draw_flung_beast(mut stage, mut sk_fg, 756.0, 418.0, 1.12, -6.0)
+        draw_flung_beast(mut stage, mut sk_fg, 340.0, 402.0, 0.85, 174.0)
+        draw_loot_explosion(mut stage, mut sk_fg, 480.0, 396.0, 0.92, 22)
+        draw_warrior_action(mut stage, mut sk_fg, 480.0, 336.0, 1.02, cel_s, 0.0, true)
+        fill_soft_glow(mut stage, 340.0, 330.0 - u * 60.0, 175.0, 88.0, IRON_DARK, 0.45 + u * 0.16)
+        fill_soft_glow(mut stage, 630.0, 315.0 - u * 55.0, 185.0, 94.0, IRON_DARK, 0.42 + u * 0.16)
+        draw_dust_motes(mut stage, 5u64, t_s, 22, ASH_LIGHT, 0.42)
+    }
+}
+
+// ── Shot 3: The last ones (15.000..19.208 s = f360..f461) ────────────────────────────────────
+pub fn draw_shot3_bg(t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let push = ease_out_quint(seg_u(t_ns, T_SHOT3, T_SHOT4 - T_SHOT3))
+    draw_ink_backdrop(mut stage, 480.0, 260.0, 1.3, 0.25, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    draw_palace_backdrop(mut stage, mut sk_bg, lerp(0.0, -34.0, push), lerp(0.0, 14.0, push), t_s, 0.85, 0.14)
+    fill_soft_glow(mut stage, 510.0, 430.0, 240.0, 36.0, BLOOD_DARK, 0.72)
+}
+
+pub fn draw_shot3_fg(frame: u64, t_ns: u64, cel_s: f32, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let u = seg_u(t_ns, T_SHOT3, T_SHOT4 - T_SHOT3)
+    let t_s = ns_to_s(t_ns)
+    let push = ease_out_quint(u)
+    draw_flung_beast(mut stage, mut sk_fg, 152.0, 424.0, 1.02, 12.0)
+    draw_loot_explosion(mut stage, mut sk_fg, 490.0, 412.0, 0.96, 16)
+
+    let slash_t = T_SHOT3 + 1_480_000_000u64
+    if t_ns < slash_t + 350_000_000u64 {
+        let cu = seg_u(t_ns, T_SHOT3, 1_480_000_000u64)
+        let bx = lerp(236.0, 352.0, cu)
+        draw_flung_beast(mut stage, mut sk_fg, bx, 432.0, 0.62, 0.0)
+        if t_ns >= slash_t {
+            let su = seg_u(t_ns, slash_t, 280_000_000u64)
+            sk_fg.line(pt(bx - 56.0, 382.0), pt(bx + 62.0, 466.0), ink_style(PAPER_IVORY, 4.5, 1.0 - su))
+        }
+    }
+
+    draw_monster_face(mut stage, mut sk_fg, lerp(642.0, 616.0, push), lerp(368.0, 356.0, push), lerp(0.84, 1.04, push), mouth_open(frame, .Monster), blink_amt(frame, 11u64, 96u64), 0.0, false)
+    draw_warrior_action(mut stage, mut sk_fg, lerp(346.0, 372.0, push), lerp(338.0, 326.0, push), lerp(1.06, 1.18, push), cel_s, 0.0, true)
+    draw_dust_motes(mut stage, 7u64, t_s, 18, COLD_RAY, 0.36)
+}
+
+// ── Shot 4: The wrong time for feelings (19.208..42.125 s = f461..f1011) ─────────────────────
+pub fn draw_shot4_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    draw_ink_backdrop(mut stage, 480.0, 260.0, 1.45, 0.18, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    let is_w_cu = (frame >= 554u64 && frame < 720u64) || (frame >= 839u64 && frame < 906u64) || (frame >= 929u64 && frame < 968u64)
+    let is_m_cu = (frame >= 526u64 && frame < 554u64) || (frame >= 720u64 && frame < 839u64) || (frame >= 906u64 && frame < 929u64) || (frame >= 968u64)
+    if is_w_cu {
+        draw_crimson_mist_backdrop(mut stage, 500.0, 250.0, 410.0, 270.0, 0.92, t_s)
+        draw_god_ray(mut stage, 120.0, 140.0, 20.0, 260.0, COLD_RAY, 0.15)
+    } else if is_m_cu {
+        draw_crimson_mist_backdrop(mut stage, 450.0, 265.0, 440.0, 280.0, 1.0, t_s)
+        fill_inked_poly(mut stage, mut sk_bg, [pt(668.0, 256.0), pt(942.0, 256.0), pt(942.0, 446.0), pt(650.0, 446.0)], STONE_DEEP, INK_BLACK, 2.0, 0.94)
+        add_crosshatch(mut sk_bg, 678.0, 274.0, 240.0, 152.0, 24.0, INK_BLACK, 0.30, 9)
+    } else {
+        draw_palace_backdrop(mut stage, mut sk_bg, -14.0, 12.0, t_s, 0.90, 0.10)
+        fill_soft_glow(mut stage, 480.0, 424.0, 220.0, 38.0, BLOOD_DARK, 0.72)
+    }
+}
+
+pub fn draw_shot4_fg(frame: u64, t_ns: u64, cel_s: f32, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    let is_w_cu = (frame >= 554u64 && frame < 720u64) || (frame >= 839u64 && frame < 906u64) || (frame >= 929u64 && frame < 968u64)
+    let is_m_cu = (frame >= 526u64 && frame < 554u64) || (frame >= 720u64 && frame < 839u64) || (frame >= 906u64 && frame < 929u64) || (frame >= 968u64)
+    let carve_p = clamp01((frame.to_f32() - 680.0) / 260.0)
+
+    if is_w_cu {
+        draw_warrior_closeup(mut stage, mut sk_fg, 480.0, 278.0, 1.20, mouth_open(frame, .Warrior), blink_amt(frame, 19u64, 88u64), 0.0, 0.0)
+        draw_dust_motes(mut stage, 11u64, t_s, 14, ASH_LIGHT, 0.32)
+    } else if is_m_cu {
+        draw_carved_vein(mut sk_fg, 704.0, 324.0, 48.0, carve_p, BONE_RIM, 0.92)
+        draw_monster_face(mut stage, mut sk_fg, 434.0, 266.0, 1.30, mouth_open(frame, .Monster), blink_amt(frame, 7u64, 82u64), 0.0, false)
+        // Lowered sword blade tips framing the Monster's face cleanly on left & right!
+        draw_sword(mut stage, mut sk_fg, 174.0, 290.0, 240.0, 174.0, 0.45)
+        draw_sword(mut stage, mut sk_fg, 682.0, 290.0, 240.0, -174.0, 0.45)
+        // Sculpted beast claw hand scratching stone while carving `VEIN`
+        if frame >= 720u64 && frame < 839u64 {
+            let cx = lerp(708.0, 846.0, clamp01((frame.to_f32() - 720.0) / 115.0))
+            fill_tapered_strip(mut stage, mut sk_fg, [pt(cx + 88.0, 468.0), pt(cx + 38.0, 412.0), pt(cx + 8.0, 372.0)], [18.0, 14.0, 10.0], HIDE_DARK, INK_BLACK, 1.8, 1.0)
+            fill_tapered_strip(mut stage, mut sk_fg, [pt(cx + 8.0, 372.0), pt(cx - 2.0, 354.0)], [4.2, 0.9], BONE_RIM, INK_BLACK, 1.2, 1.0)
+            fill_tapered_strip(mut stage, mut sk_fg, [pt(cx + 18.0, 380.0), pt(cx + 14.0, 360.0)], [3.6, 0.8], ASH_LIGHT, INK_BLACK, 1.1, 1.0)
+        }
+        draw_dust_motes(mut stage, 13u64, t_s, 14, ASH_LIGHT, 0.28)
+    } else {
+        draw_monster_face(mut stage, mut sk_fg, 628.0, 360.0, 1.05, mouth_open(frame, .Monster), blink_amt(frame, 3u64, 90u64), 0.0, false)
+        draw_warrior_action(mut stage, mut sk_fg, 336.0, 318.0, 1.24, cel_s, 0.0, true)
+        draw_carved_vein(mut sk_fg, 742.0, 422.0, 26.0, carve_p, BONE_RIM, 0.82)
+        draw_dust_motes(mut stage, 15u64, t_s, 12, COLD_RAY, 0.30)
+    }
+}
+
+// ── Shot 5: Advice in self-defense (42.125..62.667 s = f1011..f1504) ─────────────────────────
+pub fn draw_shot5_bg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_bg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    draw_ink_backdrop(mut stage, 480.0, 260.0, 1.5, 0.16, t_s, bloodshot.gpu.InkPulse.none(), bloodshot.gpu.InkPulse.none())
+    if frame >= 1435u64 && frame < 1459u64 {
+        draw_crimson_mist_backdrop(mut stage, 480.0, 260.0, 340.0, 220.0, 0.65, t_s)
+        return
+    }
+    let is_warrior = (frame >= 1054u64 && frame < 1070u64) || (frame >= 1122u64 && frame < 1259u64) || (frame >= 1311u64 && frame < 1332u64) || (frame >= 1459u64 && frame < 1477u64)
+    if is_warrior {
+        draw_crimson_mist_backdrop(mut stage, 500.0, 250.0, 410.0, 260.0, 0.90, t_s)
+        draw_god_ray(mut stage, 90.0, 130.0, 0.0, 240.0, COLD_RAY, 0.16)
+    } else {
+        draw_crimson_mist_backdrop(mut stage, 450.0, 265.0, 440.0, 270.0, 1.0, t_s)
+        fill_inked_poly(mut stage, mut sk_bg, [pt(668.0, 250.0), pt(942.0, 250.0), pt(942.0, 442.0), pt(650.0, 442.0)], STONE_DEEP, INK_BLACK, 2.0, 0.94)
+    }
+}
+
+pub fn draw_shot5_fg(frame: u64, t_ns: u64, mut stage: bloodshot.Stage, mut sk_fg: bloodshot.Sketch) {
+    let t_s = ns_to_s(t_ns)
+    if frame >= 1435u64 && frame < 1459u64 {
+        let u = seg_u(t_ns, f_ns(1435u64), f_ns(24u64))
+        // Detailed beveled blade tip silhouette + crimson bead swelling & dropping
+        stage.fill_polygon([pt(430.0, -20.0), pt(480.0, -20.0), pt(480.0, 242.0)], ASH_LIGHT, 1.0)
+        stage.fill_polygon([pt(480.0, -20.0), pt(528.0, -20.0), pt(480.0, 242.0)], IRON_MID, 1.0)
+        sk_fg.line(pt(430.0, -20.0), pt(480.0, 242.0), ink_style(COLD_BLAZE, 2.2, 0.85))
+        sk_fg.line(pt(480.0, -20.0), pt(480.0, 242.0), ink_style(INK_BLACK, 1.4, 0.8))
+        sk_fg.line(pt(528.0, -20.0), pt(480.0, 242.0), ink_style(CRIMSON_RIM, 2.0, 0.82))
+        // Dark dried smear down edge
+        stage.fill_polygon([pt(480.0, 88.0), pt(496.0, 140.0), pt(480.0, 242.0), pt(468.0, 156.0)], BLOOD_DARK, 0.82)
+        // Falling teardrop
+        let drop_y = 248.0 + ease_in_quad(u) * 265.0
+        fill_inked_poly(mut stage, mut sk_fg, [
+            pt(480.0, drop_y - 18.0), pt(489.0, drop_y + 2.0),
+            pt(486.0, drop_y + 12.0), pt(480.0, drop_y + 15.0),
+            pt(474.0, drop_y + 12.0), pt(471.0, drop_y + 2.0),
+        ], BLOOD_FLAT, BLOOD_OUTLINE, 1.4, 1.0)
+        return
+    }
+
+    let is_warrior = (frame >= 1054u64 && frame < 1070u64) || (frame >= 1122u64 && frame < 1259u64) || (frame >= 1311u64 && frame < 1332u64) || (frame >= 1459u64 && frame < 1477u64)
+    if is_warrior {
+        let u = seg_u(t_ns, f_ns(1122u64), f_ns(140u64))
+        draw_warrior_closeup(mut stage, mut sk_fg, 480.0, 276.0, 1.24 + u * 0.06, mouth_open(frame, .Warrior), blink_amt(frame, 5u64, 96u64), 0.0, 0.0)
+    } else {
+        let u = seg_u(t_ns, T_SHOT5, T_SHOT6 - T_SHOT5)
+        draw_carved_vein(mut sk_fg, 704.0, 322.0, 50.0, 1.0, BONE_RIM, 0.95)
+        let sc = lerp(1.26, 1.44, ease_out_quint(u))
+        draw_monster_face(mut stage, mut sk_fg, 434.0, 272.0, sc, mouth_open(frame, .Monster), blink_amt(frame, 23u64, 78u64), 0.0, false)
+    }
+    draw_dust_motes(mut stage, 17u64, t_s, 14, ASH_LIGHT, 0.28)
+}
