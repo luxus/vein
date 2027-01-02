@@ -231,6 +231,23 @@ priv fn read_attn_block(data: [u8], mut rd: ByteReader, d: u64, ff: u64, is_comp
     .Ok(MrwtAttnBlock { norm1_gamma, wq, wk, wv, wo, norm2_gamma, w_gate, w_up, w_down })
 }
 
+priv fn read_and_validate_quantile_cfg(data: [u8], mut rd: ByteReader) -> Result<(f32, f32, f32), MrwtError> {
+    let tau_lo = read_f32(data, mut rd)?
+    let tau_mid = read_f32(data, mut rd)?
+    let tau_hi = read_f32(data, mut rd)?
+    let smooth_delta = read_f32(data, mut rd)?
+    let decouple_b = read_u8(data, mut rd)?
+    let mid_weight = read_f32(data, mut rd)?
+    if !(tau_lo > 0.0f32 && tau_lo < tau_mid && tau_mid < tau_hi && tau_hi < 1.0f32)
+        || !(smooth_delta >= 0.0f32 && smooth_delta.is_finite())
+        || decouple_b > 1u8
+        || !(mid_weight > 0.0f32 && mid_weight.is_finite())
+    {
+        return .Err(.InvalidShape)
+    }
+    .Ok((tau_lo, tau_mid, tau_hi))
+}
+
 priv fn read_modset_shape(data: [u8], mut rd: ByteReader) -> Result<MrwtShape, MrwtError> {
     let n_num_features = read_u64_le(data, mut rd)?
     let num_ple_bins = read_u64_le(data, mut rd)?
@@ -244,9 +261,7 @@ priv fn read_modset_shape(data: [u8], mut rd: ByteReader) -> Result<MrwtShape, M
     let k_ensemble = read_u64_le(data, mut rd)?
     let n_tabm_blocks = read_u64_le(data, mut rd)?
     let dropout_p = read_f32(data, mut rd)?
-    let tau_lo = read_f32(data, mut rd)?
-    let tau_mid = read_f32(data, mut rd)?
-    let tau_hi = read_f32(data, mut rd)?
+    let (tau_lo, tau_mid, tau_hi) = read_and_validate_quantile_cfg(data, mut rd)?
     let flags = read_u8(data, mut rd)?
     let shape = MrwtShape {
         n_num_features, num_ple_bins, mod_vocab_size, mod_val_dim, max_mods,
@@ -297,9 +312,7 @@ priv fn read_tabm_section(
         let kh = read_u64_le(data, mut rd)?
         let _dropout = read_f32(data, mut rd)?
         let _max_batch = read_u64_le(data, mut rd)?
-        let _tlo = read_f32(data, mut rd)?
-        let _tmid = read_f32(data, mut rd)?
-        let _thi = read_f32(data, mut rd)?
+        let _qcfg = read_and_validate_quantile_cfg(data, mut rd)?
         let _rad = read_u8(data, mut rd)?
         if d_in != exp_in || dh != d_hidden || nb != n_blocks || kh != k_heads {
             return .Err(.InvalidShape)
