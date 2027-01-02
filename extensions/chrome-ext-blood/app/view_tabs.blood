@@ -1,0 +1,263 @@
+namespace vein_chrome_ext
+
+pub fn draw_bulk_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    v.cls("div", "bulk-sellers-page") { v =>
+        if model.bulk_sellers.is_empty() {
+            v.cls("div", "empty-state") { v =>
+                v.cls("div", "empty-state__icon") { v => draw_icon(mut v, "layers", 22u32) }
+                v.cls_text("div", "empty-state__eyebrow", "BULK")
+                v.cls_text("h3", "empty-state__title", "No bulk sellers yet")
+                v.cls_text("p", "empty-state__desc", "Run a trade search to group sellers listing multiple items on this page.")
+                v.button("bk_ref_e", "Refresh", .RefreshBulkSellers, web.ButtonOptions { class: "vt-btn vt-btn--primary" })
+            }
+            return
+        }
+        v.cls("div", "groups") { v =>
+            for i in 0..model.bulk_sellers.len() {
+                let grp = model.bulk_sellers[i]
+                let sname = grp.seller.clone()
+                let has_visited = false
+                for j in 0..grp.items.len() {
+                    if grp.items[j].visited { has_visited = true }
+                }
+                v.cls("section", "seller-group") { v =>
+                    v.button_with("sg_$i", .ToggleSellerCollapse(sname.clone()), web.ButtonOptions { class: "seller-header" }) { v =>
+                        v.cls("div", "seller-header-main") { v =>
+                            v.cls_text("span", "seller-caret", if grp.collapsed { "▶" } else { "▼" })
+                            v.cls_text("span", "seller-name", grp.seller)
+                        }
+                        v.cls("div", "seller-header-meta") { v =>
+                            if has_visited {
+                                v.cls_text("span", "visited-badge", "VISITED")
+                            }
+                            v.cls_text("span", "seller-count", "(${grp.items.len()})")
+                        }
+                    }
+                    if !grp.collapsed {
+                        v.cls("div", "seller-items") { v =>
+                            for j in 0..grp.items.len() {
+                                let it = grp.items[j]
+                                let rid = it.row_id.clone()
+                                v.cls("div", "seller-item") { v =>
+                                    v.attr("title", it.title)
+                                    v.cls("div", "item-price") { v =>
+                                        v.cls_text("span", "price-prefix", "Price")
+                                        if !it.currency_icon_url.is_empty() {
+                                            if !it.price_amount.is_empty() {
+                                                v.cls_text("span", "price-amount", it.price_amount)
+                                            }
+                                            v.el("img", web.Attrs { class: "currency-icon" }) { v =>
+                                                v.attr("src", it.currency_icon_url)
+                                                v.attr("alt", it.price_currency)
+                                            }
+                                        } else if !it.price_amount.is_empty() && !it.price_currency.is_empty() {
+                                            v.cls_text("span", "price-amount", it.price_amount)
+                                            v.cls_text("span", "price-fallback", it.price_currency)
+                                        } else {
+                                            v.cls_text("span", "price-fallback", it.price_label)
+                                        }
+                                    }
+                                    v.cls("div", "item-actions") { v =>
+                                        v.button("bf_${i}_$j", "Find", .FindSellerItem(rid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--ghost vt-btn--sm" })
+                                        v.button("bb_${i}_$j", "Buy", .BuySellerItem(sname.clone(), rid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--primary vt-btn--sm" })
+                                        if it.visited {
+                                            v.cls_text("span", "visited-badge", "VISITED")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_pinned_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    v.cls("div", "pinned-items-page") { v =>
+        if model.pinned.is_empty() {
+            v.cls("div", "alert-message is-warning") { v =>
+                v.cls_text("p", "", "No items pinned for this search. Click the Pin icon on any trade listing to compare it here.")
+            }
+            return
+        }
+        v.cls("div", "items-grid") { v =>
+            for i in 0..model.pinned.len() {
+                let pin = model.pinned[i]
+                let rid = pin.row_id.clone()
+                let hdr_cls = if pin.rarity == "unique" {
+                    "pinned-item-card__header is-unique"
+                } else if pin.rarity == "rare" {
+                    "pinned-item-card__header is-rare"
+                } else {
+                    "pinned-item-card__header"
+                }
+                v.cls("article", "pinned-item-card") { v =>
+                    v.cls("header", hdr_cls) { v =>
+                        v.cls_text("h3", "", pin.title)
+                        if !pin.ilvl.is_empty() {
+                            v.cls_text("span", "pill muted", "ilvl ${pin.ilvl}")
+                        }
+                    }
+                    v.cls("div", "pinned-item-body") { v =>
+                        if !pin.icon_url.is_empty() {
+                            v.cls("div", "rendered-wrapper") { v =>
+                                v.el("img", web.Attrs { class: "pinned-item-art" }) { v =>
+                                    v.attr("src", pin.icon_url)
+                                    v.attr("alt", pin.title)
+                                }
+                            }
+                        }
+                        if !pin.base_type.is_empty() {
+                            v.cls_text("div", "pinned-base", pin.base_type)
+                        }
+                        if !pin.mods.is_empty() {
+                            v.cls("ul", "pinned-mods") { v =>
+                                for mi in 0..pin.mods.len() {
+                                    v.cls_text("li", "", pin.mods[mi])
+                                }
+                            }
+                        }
+                        v.cls("div", "pricing-wrapper") { v =>
+                            if !pin.price_icon_url.is_empty() {
+                                if !pin.price_amount.is_empty() {
+                                    v.cls_text("span", "price-amount", pin.price_amount)
+                                }
+                                v.el("img", web.Attrs { class: "currency-icon" }) { v =>
+                                    v.attr("src", pin.price_icon_url)
+                                    v.attr("alt", pin.price_currency)
+                                }
+                            } else if !pin.price_amount.is_empty() && !pin.price_currency.is_empty() {
+                                v.cls_text("span", "price-amount", pin.price_amount)
+                                v.text(" ")
+                                v.cls_text("span", "price-fallback", pin.price_currency)
+                            } else if !pin.price_label.is_empty() {
+                                v.cls_text("span", "price-fallback", pin.price_label)
+                            }
+                            if !pin.eq_label.is_empty() {
+                                v.cls_text("div", "pinned-eq", pin.eq_label)
+                            }
+                        }
+                    }
+                    v.cls("div", "pinned-card-actions") { v =>
+                        v.button("pj_$rid", "Scroll to item", .JumpToRow(rid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--ghost vt-btn--sm" })
+                        v.button_with("pu_$rid", .UnpinRow(rid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--danger vt-btn--sm" }) { v =>
+                            draw_icon(mut v, "pin-off", 12u32)
+                            v.text(" Unpin")
+                        }
+                    }
+                }
+            }
+        }
+        v.button("p_clr", "Clear All Pins", .ClearPins, web.ButtonOptions { class: "vt-btn vt-btn--primary full" })
+        v.cls("div", "alert-message is-warning") { v =>
+            v.cls_text("p", "", "Pinned items are session-only and clear automatically on a new search or reload.")
+        }
+    }
+}
+
+pub fn draw_history_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let q_low = std.text.ascii_lower_str(model.history_query.trim())
+    let active_ver = active_trade_version(model)
+    let groups_seen: Vec<str> = []
+    let filtered: Vec<HistoryEntry> = []
+    for i in 0..model.history.len() {
+        let e = model.history[i]
+        let ver_ok = e.version == active_ver || (e.version.is_empty() && active_ver == "2")
+        if !ver_ok { continue }
+        if !q_low.is_empty() {
+            let tl = std.text.ascii_lower_str(e.title)
+            let ll = std.text.ascii_lower_str(e.league)
+            if !tl.contains(q_low) && !ll.contains(q_low) { continue }
+        }
+        let g = if e.day_group.is_empty() { "Today" } else { e.day_group.clone() }
+        if !groups_seen.contains(g) { groups_seen.push(g) }
+        filtered.push(e.clone())
+    }
+    v.cls("div", "history-page") { v =>
+        v.field("h_q", "Filter history", model.history_query, web.FieldOptions { class: "vt-input", kind: .Search, placeholder: "Filter by search or league…" }) { move q => .SetHistoryQuery(move q) }
+        if filtered.is_empty() {
+            v.cls("div", "empty-state") { v =>
+                v.cls("div", "empty-state__icon") { v => draw_icon(mut v, "history", 22u32) }
+                v.cls_text("div", "empty-state__eyebrow", "HISTORY")
+                v.cls_text("h3", "empty-state__title", "No PoE $active_ver history yet")
+                v.cls_text("p", "empty-state__desc", "Searches you visit are recorded here automatically by day and league.")
+            }
+            return
+        }
+        v.cls("div", "history-groups") { v =>
+            for gi in 0..groups_seen.len() {
+                let gname = groups_seen[gi]
+                v.cls("section", "history-group") { v =>
+                    v.cls("header", "history-group__header") { v =>
+                        v.cls_text("h3", "", gname)
+                    }
+                    v.cls("ul", "history-list") { v =>
+                        for ei in 0..filtered.len() {
+                            let e = filtered[ei]
+                            let eg = if e.day_group.is_empty() { "Today" } else { e.day_group.clone() }
+                            if eg != gname { continue }
+                            let eid = e.id.clone()
+                            v.cls("li", "history-item") { v =>
+                                v.button_with("hl_$eid", .OpenHistory(eid.clone(), false), web.ButtonOptions { class: "history-link" }) { v =>
+                                    v.cls("div", "history-link__topline") { v =>
+                                        v.cls_text("span", "history-league", if e.league.is_empty() { "Standard" } else { e.league })
+                                        v.cls_text("span", "history-relative", e.relative_time)
+                                    }
+                                    v.cls("div", "history-link__headline") { v =>
+                                        v.cls_text("span", "history-title", e.title)
+                                        if !e.formatted_time.is_empty() {
+                                            v.cls_text("span", "history-meta", e.formatted_time)
+                                        }
+                                    }
+                                }
+                                v.cls("div", "history-actions-bar") { v =>
+                                    v.button("hb_$eid", "+ Bookmark", .BookmarkHistory(eid.clone()), web.ButtonOptions { class: "mini-gold" })
+                                    v.button("ht_$eid", "+ Tab", .OpenHistory(eid.clone(), true), web.ButtonOptions { class: "mini-ghost" })
+                                    v.button("hd_$eid", "×", .DeleteHistory(eid.clone()), web.ButtonOptions { class: "mini-danger push-right" })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.button("h_clr", "Clear History", .ClearHistory, web.ButtonOptions { class: "vt-btn vt-btn--primary full" })
+    }
+}
+
+pub fn draw_about_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    v.cls("section", "about-page") { v =>
+        v.cls("header", "about-hero") { v =>
+            v.cls_text("div", "eyebrow", "PURE BLOOD WASM · OBSIDIAN BLOOD")
+            v.cls_text("h1", "", "Vein Trade & Sync")
+            v.cls_text("p", "", "A zero-import Blood-WASM companion overlay for Path of Exile 2 trade, combining PoeTradePlus workflows, PoE2 Filter Plus controls, and local Vein cookie sync.")
+        }
+        draw_sync_card(model.clone(), mut v)
+        v.cls("section", "about-section") { v =>
+            v.cls_text("h2", "", "What's New in v0.3.3")
+            v.cls_text("p", "", "Floating overlay default, zero-404 Blood hydration, PoE 2 1.0 folder icon picker, categories, Classic/Compact/Minimal layouts with customizable actions, live /live search, active stat highlight color picker, Filter Plus group merge/duplicate, and rich pinned item cards.")
+            v.button("ab_wn", if model.whats_new_open { "Hide Notes" } else { "Show Feature Guide" }, .ToggleWhatsNew, web.ButtonOptions { class: "vt-btn vt-btn--primary" })
+            if model.whats_new_open {
+                v.cls("ul", "about-list") { v =>
+                    v.cls_text("li", "", "Alt+V toggles the floating overlay from anywhere on trade2.")
+                    v.cls_text("li", "", "Drag the edge handle vertically when minimized to place it where you prefer.")
+                    v.cls_text("li", "", "Ctrl/Cmd/Middle-click opens a bookmark in a background tab; Shift-click opens a new window.")
+                    v.cls_text("li", "", "Better Trading v1–v5 strings, legacy .txt, and Vein JSON backups are all supported.")
+                }
+            }
+        }
+        v.cls("footer", "about-footer") { v =>
+            v.cls("p", "about-footer__credit") { v =>
+                v.link("https://github.com/luxus/vein", web.Attrs { class: "about-link" }) { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("GitHub · Vein")
+                }
+            }
+            v.cls_text("p", "about-footer__meta", "Folder icons & workflow inspiration: PoeTradePlus (MIT, KroxiLabs) & poe2-filter-plus.")
+            v.cls_text("p", "about-footer__meta", "Version 0.3.3 · zero-import ext.wasm")
+        }
+    }
+}

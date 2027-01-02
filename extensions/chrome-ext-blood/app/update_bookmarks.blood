@@ -1,0 +1,552 @@
+namespace vein_chrome_ext
+
+pub fn show_toast(mut m: ExtModel, msg: str, is_error: bool) {
+    m.toast = msg.clone()
+    m.toast_is_error = is_error
+}
+
+pub fn push_save_state(mut m: ExtModel) {
+    let payload = export_full_backup(m.settings, m.folders)
+    m.pending_actions.push(HostAction { kind: "save_state", payload })
+}
+
+pub fn alloc_id(mut m: ExtModel, prefix: str) -> str {
+    let id = "${prefix}_${m.next_id}"
+    m.next_id += 1u64
+    id
+}
+
+pub fn find_folder_idx(folders: [BookmarkFolder], id: str) -> Option<u64> {
+    for i in 0..folders.len() {
+        if folders[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn find_item_idx(items: [BookmarkItem], id: str) -> Option<u64> {
+    for i in 0..items.len() {
+        if items[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn find_cat_idx(cats: [BookmarkCategory], id: str) -> Option<u64> {
+    for i in 0..cats.len() {
+        if cats[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn active_trade_version(m: ExtModel) -> str {
+    if m.page.version == "1" { "1" } else { "2" }
+}
+
+priv fn make_target(m: ExtModel) -> TradeTarget {
+    TradeTarget {
+        host: m.page.host.clone()
+        realm: m.page.realm.clone()
+        league: m.page.league.clone()
+    }
+}
+
+priv fn open_trade_url(mut m: ExtModel, url: str, mode: str) {
+    let target = rewrite_trade_url(url, make_target(m))
+    if !is_allowed_url(target) {
+        show_toast(mut m, "Blocked disallowed trade URL", true)
+        return
+    }
+    let kind = match mode {
+        "bg" | "tab" => "open_bg_tab"
+        "window" => "open_window"
+        _ => "navigate_tab"
+    }
+    m.pending_actions.push(HostAction { kind, url: target, open_mode: mode.clone() })
+}
+
+priv fn apply_folder_create_edit(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    match move msg {
+        .NewFolder => {
+            let fid = alloc_id(mut m, "fld")
+            let ver = active_trade_version(m)
+            let default_icon = if ver == "1" { "poe1-divine" } else { "poe2-divine" }
+            m.folders.push(BookmarkFolder {
+                id: fid.clone()
+                title: "New Folder"
+                icon: default_icon.clone()
+                version: ver
+            })
+            m.editing_folder_id = fid
+            m.editing_folder_is_new = true
+            m.folder_edit_title = "New Folder"
+            m.folder_edit_icon = default_icon
+            m.open_menu_key = ""
+            push_save_state(mut m)
+            true
+        }
+        .StartEditFolder(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.editing_folder_id = id
+                m.editing_folder_is_new = false
+                m.folder_edit_title = m.folders[fi].title.clone()
+                m.folder_edit_icon = m.folders[fi].icon.clone()
+                m.open_menu_key = ""
+            }
+            true
+        }
+        .SetFolderEditTitle(t) => { m.folder_edit_title = t; true }
+        .SetFolderEditIcon(ic) => { m.folder_edit_icon = ic; true }
+        .SaveFolderEdit => {
+            let title = m.folder_edit_title.trim().clone()
+            if !title.is_empty() {
+                if find_folder_idx(m.folders.view_of(), m.editing_folder_id) is .Some(fi) {
+                    m.folders[fi].title = title
+                    m.folders[fi].icon = m.folder_edit_icon.clone()
+                    push_save_state(mut m)
+                    show_toast(mut m, "Folder saved", false)
+                }
+            }
+            m.editing_folder_id = ""
+            m.editing_folder_is_new = false
+            true
+        }
+        .CancelFolderEdit => {
+            if m.editing_folder_is_new {
+                if find_folder_idx(m.folders.view_of(), m.editing_folder_id) is .Some(fi) {
+                    if (try m.folders.remove(fi)) is .Ok(_) {
+                        push_save_state(mut m)
+                    }
+                }
+            }
+            m.editing_folder_id = ""
+            m.editing_folder_is_new = false
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn apply_folder_actions(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    match move msg {
+        .CollapseAllFolders => {
+            for i in 0..m.folders.len() { m.folders[i].collapsed = true }
+            push_save_state(mut m)
+            true
+        }
+        .ToggleFolderCollapse(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.folders[fi].collapsed = !m.folders[fi].collapsed
+                push_save_state(mut m)
+            }
+            true
+        }
+        .DuplicateFolder(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                let copy = m.folders[fi].clone()
+                copy.id = alloc_id(mut m, "fld")
+                copy.title = "${copy.title} (Copy)"
+                for j in 0..copy.items.len() { copy.items[j].id = alloc_id(mut m, "bm") }
+                m.folders.push(copy)
+                m.open_menu_key = ""
+                push_save_state(mut m)
+                show_toast(mut m, "Folder duplicated", false)
+            }
+            true
+        }
+        .ArchiveFolderToggle(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.folders[fi].archived_at = if m.folders[fi].archived_at > 0u64 { 0u64 } else { m.now_ms }
+                m.open_menu_key = ""
+                push_save_state(mut m)
+                show_toast(mut m, if m.folders[fi].archived_at > 0u64 { "Folder archived" } else { "Folder restored" }, false)
+            }
+            true
+        }
+        .ToggleFolderArchivedTrades(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.folders[fi].show_archived_trades = !m.folders[fi].show_archived_trades
+                m.open_menu_key = ""
+            }
+            true
+        }
+        .RestoreArchivedTrades(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                for j in 0..m.folders[fi].items.len() {
+                    if m.folders[fi].items[j].archived_at > 0u64 {
+                        m.folders[fi].items[j].archived_at = 0u64
+                    }
+                }
+                m.folders[fi].show_archived_trades = false
+                m.open_menu_key = ""
+                push_save_state(mut m)
+                show_toast(mut m, "Archived searches restored", false)
+            }
+            true
+        }
+        .RequestArchiveCompleted(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.confirm_kind = .ArchiveCompleted
+                m.confirm_folder_id = id
+                m.confirm_title = "Archive Completed Searches"
+                m.confirm_message = "Archive all completed searches inside \"${m.folders[fi].title}\"?"
+                m.open_menu_key = ""
+            }
+            true
+        }
+        .ExportFolder(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                let encoded = export_better_trading_folder(m.folders[fi].clone())
+                m.pending_actions.push(HostAction { kind: "copy_text", text: encoded })
+                m.open_menu_key = ""
+                show_toast(mut m, "Folder export copied (5:...)", false)
+            }
+            true
+        }
+        .OpenFolderInBg(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                let urls: Vec<str> = []
+                let target = make_target(m)
+                for i in 0..m.folders[fi].items.len() {
+                    let it = m.folders[fi].items[i]
+                    if it.archived_at > 0u64 { continue }
+                    let u = rewrite_trade_url(it.url, target)
+                    if is_allowed_url(u) { urls.push(u) }
+                }
+                if !urls.is_empty() {
+                    let opened_count = urls.len()
+                    m.pending_actions.push(HostAction { kind: "open_bg_tabs", urls })
+                    show_toast(mut m, "Opened $opened_count tab(s)", false)
+                }
+                m.open_menu_key = ""
+            }
+            true
+        }
+        .RequestDeleteFolder(id) => {
+            if find_folder_idx(m.folders.view_of(), id) is .Some(fi) {
+                m.confirm_kind = .DeleteFolder
+                m.confirm_folder_id = id
+                m.confirm_title = "Delete Folder"
+                m.confirm_message = "Delete folder \"${m.folders[fi].title}\" and all its searches?"
+                m.open_menu_key = ""
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn apply_trade_msg(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    match move msg {
+        .StartDraftTrade(fid) => {
+            m.draft_trade_folder_id = fid
+            m.draft_trade_title = if !m.page.recommended_title.is_empty() {
+                m.page.recommended_title.clone()
+            } else if !m.page.page_title.is_empty() {
+                m.page.page_title.clone()
+            } else {
+                "Trade Search"
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .SetDraftTradeTitle(t) => { m.draft_trade_title = t; true }
+        .CommitDraftTrade => {
+            let title = m.draft_trade_title.trim().clone()
+            if !title.is_empty() {
+                if find_folder_idx(m.folders.view_of(), m.draft_trade_folder_id) is .Some(fi) {
+                    let raw_url = if m.page.url.is_empty() {
+                        "https://www.pathofexile.com/trade2/search/poe2"
+                    } else {
+                        m.page.url.clone()
+                    }
+                    let parsed = parse_trade_url(raw_url)
+                    let id = alloc_id(mut m, "bm")
+                    m.folders[fi].items.push(BookmarkItem {
+                        id: id.clone()
+                        title
+                        url: raw_url
+                        version: if parsed.ok { parsed.version } else { active_trade_version(m) }
+                        route: if parsed.ok { parsed.route } else { "search" }
+                        slug: parsed.query_id
+                        league: m.page.league.clone()
+                        created_at_ms: m.now_ms
+                    })
+                    m.active_bookmark_id = id
+                    push_save_state(mut m)
+                    show_toast(mut m, "Search saved", false)
+                }
+            }
+            m.draft_trade_folder_id = ""
+            m.draft_trade_title = ""
+            true
+        }
+        .CancelDraftTrade => {
+            m.draft_trade_folder_id = ""
+            m.draft_trade_title = ""
+            true
+        }
+        .StartEditTrade(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    m.editing_trade_folder_id = fid
+                    m.editing_trade_id = iid
+                    m.trade_edit_title = m.folders[fi].items[ii].title.clone()
+                    m.open_menu_key = ""
+                }
+            }
+            true
+        }
+        .SetTradeEditTitle(t) => { m.trade_edit_title = t; true }
+        .SaveTradeEdit => {
+            let title = m.trade_edit_title.trim().clone()
+            if !title.is_empty() {
+                if find_folder_idx(m.folders.view_of(), m.editing_trade_folder_id) is .Some(fi) {
+                    if find_item_idx(m.folders[fi].items.view_of(), m.editing_trade_id) is .Some(ii) {
+                        m.folders[fi].items[ii].title = title
+                        push_save_state(mut m)
+                    }
+                }
+            }
+            m.editing_trade_folder_id = ""
+            m.editing_trade_id = ""
+            true
+        }
+        .CancelTradeEdit => {
+            m.editing_trade_folder_id = ""
+            m.editing_trade_id = ""
+            true
+        }
+        .ReplaceTradeWithCurrent(fid, iid) => {
+            if !m.page.url.is_empty() && is_allowed_url(m.page.url) {
+                if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                    if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                        let parsed = parse_trade_url(m.page.url)
+                        m.folders[fi].items[ii].url = m.page.url.clone()
+                        m.folders[fi].items[ii].route = if parsed.ok { parsed.route } else { "search" }
+                        m.folders[fi].items[ii].slug = parsed.query_id
+                        m.folders[fi].items[ii].league = m.page.league.clone()
+                        m.active_bookmark_id = iid
+                        push_save_state(mut m)
+                        show_toast(mut m, "Search updated with current URL", false)
+                    }
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .CopyTradeUrl(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    let u = rewrite_trade_url(m.folders[fi].items[ii].url, make_target(m))
+                    m.pending_actions.push(HostAction { kind: "copy_text", text: u })
+                    show_toast(mut m, "Search URL copied", false)
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .OpenBookmark(fid, iid, mode) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    m.active_bookmark_id = iid
+                    open_trade_url(mut m, m.folders[fi].items[ii].url.clone(), mode)
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .OpenBookmarkLive(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    let live = build_live_trade_url(m.folders[fi].items[ii].url, make_target(m))
+                    if is_allowed_url(live) {
+                        m.pending_actions.push(HostAction { kind: "open_bg_tab", url: live })
+                    }
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .DuplicateBookmark(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    let copy = m.folders[fi].items[ii].clone()
+                    copy.id = alloc_id(mut m, "bm")
+                    copy.title = "${copy.title} (Copy)"
+                    m.folders[fi].items.push(copy)
+                    push_save_state(mut m)
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .ToggleTradeCompleted(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    let cur = m.folders[fi].items[ii].completed_at
+                    m.folders[fi].items[ii].completed_at = if cur > 0u64 { 0u64 } else { m.now_ms }
+                    push_save_state(mut m)
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .ToggleTradeArchived(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    let cur = m.folders[fi].items[ii].archived_at
+                    m.folders[fi].items[ii].archived_at = if cur > 0u64 { 0u64 } else { m.now_ms }
+                    push_save_state(mut m)
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .RequestDeleteTrade(fid, iid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    m.confirm_kind = .DeleteTrade
+                    m.confirm_folder_id = fid
+                    m.confirm_target_id = iid
+                    m.confirm_title = "Delete Search"
+                    m.confirm_message = "Delete \"${m.folders[fi].items[ii].title}\"?"
+                    m.open_menu_key = ""
+                }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn apply_category_msg(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    match move msg {
+        .SetTradeCategory(fid, iid, cid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                    m.folders[fi].items[ii].category_id = cid
+                    push_save_state(mut m)
+                }
+            }
+            m.open_menu_key = ""
+            m.show_new_cat_form = false
+            true
+        }
+        .ToggleNewCatForm => {
+            m.show_new_cat_form = !m.show_new_cat_form
+            m.new_cat_input = ""
+            true
+        }
+        .SetNewCatInput(t) => { m.new_cat_input = t; true }
+        .CreateCategoryForTrade(fid, iid) => {
+            let title = m.new_cat_input.trim().clone()
+            if !title.is_empty() {
+                if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                    let cid = alloc_id(mut m, "cat")
+                    m.folders[fi].categories.push(BookmarkCategory { id: cid.clone(), title })
+                    if find_item_idx(m.folders[fi].items.view_of(), iid) is .Some(ii) {
+                        m.folders[fi].items[ii].category_id = cid
+                    }
+                    push_save_state(mut m)
+                }
+            }
+            m.new_cat_input = ""
+            m.show_new_cat_form = false
+            m.open_menu_key = ""
+            true
+        }
+        .AddStandaloneCategory(fid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                let cid = alloc_id(mut m, "cat")
+                m.folders[fi].categories.push(BookmarkCategory { id: cid.clone(), title: "New Category" })
+                m.editing_cat_folder_id = fid
+                m.editing_cat_id = cid
+                m.cat_edit_title = "New Category"
+                m.open_menu_key = ""
+                push_save_state(mut m)
+            }
+            true
+        }
+        .ToggleCategoryCollapse(fid, cid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_cat_idx(m.folders[fi].categories.view_of(), cid) is .Some(ci) {
+                    m.folders[fi].categories[ci].collapsed = !m.folders[fi].categories[ci].collapsed
+                    push_save_state(mut m)
+                }
+            }
+            true
+        }
+        .StartEditCategory(fid, cid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_cat_idx(m.folders[fi].categories.view_of(), cid) is .Some(ci) {
+                    m.editing_cat_folder_id = fid
+                    m.editing_cat_id = cid
+                    m.cat_edit_title = m.folders[fi].categories[ci].title.clone()
+                    m.open_menu_key = ""
+                }
+            }
+            true
+        }
+        .SetCatEditTitle(t) => { m.cat_edit_title = t; true }
+        .SaveCategoryEdit => {
+            let title = m.cat_edit_title.trim().clone()
+            if !title.is_empty() {
+                if find_folder_idx(m.folders.view_of(), m.editing_cat_folder_id) is .Some(fi) {
+                    if find_cat_idx(m.folders[fi].categories.view_of(), m.editing_cat_id) is .Some(ci) {
+                        m.folders[fi].categories[ci].title = title
+                        push_save_state(mut m)
+                    }
+                }
+            }
+            m.editing_cat_folder_id = ""
+            m.editing_cat_id = ""
+            true
+        }
+        .CancelCategoryEdit => {
+            m.editing_cat_folder_id = ""
+            m.editing_cat_id = ""
+            true
+        }
+        .MoveCategory(fid, cid, move_up) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_cat_idx(m.folders[fi].categories.view_of(), cid) is .Some(ci) {
+                    let target = if move_up && ci > 0u64 {
+                        ci - 1u64
+                    } else if !move_up && ci + 1u64 < m.folders[fi].categories.len() {
+                        ci + 1u64
+                    } else {
+                        ci
+                    }
+                    if target != ci {
+                        let tmp = m.folders[fi].categories[ci].clone()
+                        m.folders[fi].categories[ci] = m.folders[fi].categories[target].clone()
+                        m.folders[fi].categories[target] = tmp
+                        push_save_state(mut m)
+                    }
+                }
+            }
+            m.open_menu_key = ""
+            true
+        }
+        .RequestDeleteCategory(fid, cid) => {
+            if find_folder_idx(m.folders.view_of(), fid) is .Some(fi) {
+                if find_cat_idx(m.folders[fi].categories.view_of(), cid) is .Some(ci) {
+                    m.confirm_kind = .DeleteCategory
+                    m.confirm_folder_id = fid
+                    m.confirm_target_id = cid
+                    m.confirm_title = "Delete Category"
+                    m.confirm_message = "Delete category \"${m.folders[fi].categories[ci].title}\"? Searches will become uncategorized."
+                    m.open_menu_key = ""
+                }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+pub fn apply_bookmark_domain_msg(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    if apply_folder_create_edit(mut m, msg.clone()) { return true }
+    if apply_folder_actions(mut m, msg.clone()) { return true }
+    if apply_trade_msg(mut m, msg.clone()) { return true }
+    apply_category_msg(mut m, move msg)
+}

@@ -1,0 +1,607 @@
+namespace vein_chrome_ext
+
+priv fn draw_menu_item(
+    mut v: web.View<ExtMsg>,
+    key: str,
+    icon_name: str,
+    label: str,
+    danger: bool,
+    move msg: ExtMsg,
+) {
+    let cls = if danger { "action-menu__item is-danger" } else { "action-menu__item" }
+    v.button_with(key, move msg, web.ButtonOptions { class: cls, stop: true }) { v =>
+        v.cls("span", "action-menu__icon") { v =>
+            draw_icon(mut v, icon_name, 13u32)
+        }
+        v.cls_text("span", "action-menu__label", label)
+    }
+}
+
+priv fn draw_icon_btn(
+    mut v: web.View<ExtMsg>,
+    key: str,
+    icon_name: str,
+    title: str,
+    danger: bool,
+    move msg: ExtMsg,
+) {
+    let cls = if danger { "trade-action-btn is-danger" } else { "trade-action-btn" }
+    v.button_with(key, move msg, web.ButtonOptions { class: cls, title, label: title, stop: true }) { v =>
+        v.cls("span", "trade-action-btn__icon") { v =>
+            draw_icon(mut v, icon_name, 13u32)
+        }
+    }
+}
+
+priv fn draw_trade_inline_action(
+    mut v: web.View<ExtMsg>,
+    bit: u32,
+    fid: str,
+    item: BookmarkItem,
+) {
+    let fid_c = fid.clone()
+    let iid = item.id.clone()
+    match bit {
+        1u32 => draw_icon_btn(mut v, "ta_ed_$iid", "pencil", "Edit search name", false, .StartEditTrade(fid_c, iid))
+        2u32 => draw_icon_btn(mut v, "ta_rp_$iid", "refresh", "Replace with current search", false, .ReplaceTradeWithCurrent(fid_c, iid))
+        4u32 => draw_icon_btn(mut v, "ta_cp_$iid", "link", "Copy URL", false, .CopyTradeUrl(fid_c, iid))
+        8u32 => draw_icon_btn(mut v, "ta_nt_$iid", "external-link", "Open in new tab", false, .OpenBookmark(fid_c, iid, "tab"))
+        16u32 => draw_icon_btn(mut v, "ta_dp_$iid", "copy", "Duplicate search", false, .DuplicateBookmark(fid_c, iid))
+        32u32 => draw_icon_btn(mut v, "ta_lv_$iid", "activity", "Open live search", false, .OpenBookmarkLive(fid_c, iid))
+        64u32 => {
+            let ic = if item.archived_at > 0u64 { "archive-restore" } else { "archive" }
+            let tl = if item.archived_at > 0u64 { "Restore search" } else { "Archive search" }
+            draw_icon_btn(mut v, "ta_ar_$iid", ic, tl, false, .ToggleTradeArchived(fid_c, iid))
+        }
+        128u32 => {
+            let tl = if item.completed_at > 0u64 { "Mark pending" } else { "Mark complete" }
+            draw_icon_btn(mut v, "ta_ck_$iid", "check", tl, false, .ToggleTradeCompleted(fid_c, iid))
+        }
+        _ => draw_icon_btn(mut v, "ta_dl_$iid", "trash", "Delete search", true, .RequestDeleteTrade(fid_c, iid))
+    }
+}
+
+priv fn draw_trade_actions(
+    model: ExtModel,
+    folder: BookmarkFolder,
+    item: BookmarkItem,
+    is_preview: bool,
+    mut v: web.View<ExtMsg>,
+) {
+    let fid = folder.id.clone()
+    let iid = item.id.clone()
+    let bits: [u32; 9] = [
+        ACTION_EDIT, ACTION_REPLACE, ACTION_COPY, ACTION_OPEN_NEW_TAB,
+        ACTION_DUPLICATE, ACTION_OPEN_LIVE, ACTION_ARCHIVE, ACTION_TOGGLE, ACTION_DELETE,
+    ]
+    let menu_key = "tr:${fid}:$iid"
+    let is_open = !is_preview && model.open_menu_key == menu_key
+    let has_hidden = false
+    for i in 0..bits.len() {
+        if !layout_has_action(model.settings, bits[i]) { has_hidden = true }
+    }
+    let show_more = has_hidden || (model.settings.bookmark_categories_enabled && !is_preview)
+    v.cls("div", "trade-actions-menu") { v =>
+        v.cls("div", "trade-actions-menu__inline") { v =>
+            for i in 0..bits.len() {
+                if layout_has_action(model.settings, bits[i]) {
+                    draw_trade_inline_action(mut v, bits[i], fid.clone(), item.clone())
+                }
+            }
+            if show_more {
+                draw_icon_btn(mut v, "ta_mo_$iid", "more", "More actions", false, .ToggleMenu(menu_key.clone()))
+            }
+        }
+        if is_open {
+            v.cls("div", "action-menu-dropdown") { v =>
+                if !layout_has_action(model.settings, ACTION_EDIT) {
+                    draw_menu_item(mut v, "tm_ed_$iid", "pencil", "Edit search name", false, .StartEditTrade(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_REPLACE) {
+                    draw_menu_item(mut v, "tm_rp_$iid", "refresh", "Replace with current", false, .ReplaceTradeWithCurrent(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_COPY) {
+                    draw_menu_item(mut v, "tm_cp_$iid", "link", "Copy URL", false, .CopyTradeUrl(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_OPEN_NEW_TAB) {
+                    draw_menu_item(mut v, "tm_nt_$iid", "external-link", "Open in new tab", false, .OpenBookmark(fid.clone(), iid.clone(), "tab"))
+                }
+                if !layout_has_action(model.settings, ACTION_DUPLICATE) {
+                    draw_menu_item(mut v, "tm_dp_$iid", "copy", "Duplicate", false, .DuplicateBookmark(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_OPEN_LIVE) {
+                    draw_menu_item(mut v, "tm_lv_$iid", "activity", "Open live search", false, .OpenBookmarkLive(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_ARCHIVE) {
+                    let lbl = if item.archived_at > 0u64 { "Restore search" } else { "Archive search" }
+                    let ic = if item.archived_at > 0u64 { "archive-restore" } else { "archive" }
+                    draw_menu_item(mut v, "tm_ar_$iid", ic, lbl, false, .ToggleTradeArchived(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_TOGGLE) {
+                    let lbl = if item.completed_at > 0u64 { "Mark pending" } else { "Mark complete" }
+                    draw_menu_item(mut v, "tm_ck_$iid", "check", lbl, false, .ToggleTradeCompleted(fid.clone(), iid.clone()))
+                }
+                if !layout_has_action(model.settings, ACTION_DELETE) {
+                    draw_menu_item(mut v, "tm_dl_$iid", "trash", "Delete search", true, .RequestDeleteTrade(fid.clone(), iid.clone()))
+                }
+                if model.settings.bookmark_categories_enabled {
+                    v.void_tag("div", "action-menu__divider")
+                    v.cls_text("div", "action-menu__heading", "CATEGORY")
+                    let none_cls = if item.category_id.is_empty() { "action-menu__item is-selected" } else { "action-menu__item" }
+                    v.button_with("tcat_none_$iid", .SetTradeCategory(fid.clone(), iid.clone(), ""), web.ButtonOptions { class: none_cls, stop: true }) { v =>
+                        v.cls_text("span", "action-menu__label", "Uncategorized")
+                    }
+                    for ci in 0..folder.categories.len() {
+                        let cat = folder.categories[ci]
+                        let sel = item.category_id == cat.id
+                        let ccls = if sel { "action-menu__item is-selected" } else { "action-menu__item" }
+                        v.button_with("tcat_${iid}_${cat.id}", .SetTradeCategory(fid.clone(), iid.clone(), cat.id.clone()), web.ButtonOptions { class: ccls, stop: true }) { v =>
+                            v.cls_text("span", "action-menu__label", cat.title)
+                        }
+                    }
+                    if model.show_new_cat_form {
+                        v.cls("div", "category-create-form") { v =>
+                            v.field("nc_in_$iid", "New category", model.new_cat_input, web.FieldOptions { class: "inline-edit-input", placeholder: "Category name" }) { move t => .SetNewCatInput(move t) }
+                            v.button("nc_ok_$iid", "Add Category", .CreateCategoryForTrade(fid.clone(), iid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--crimson-sm full", stop: true })
+                        }
+                    } else {
+                        v.button_with("nc_op_$iid", .ToggleNewCatForm, web.ButtonOptions { class: "action-menu__item is-new", stop: true }) { v =>
+                            v.cls("span", "action-menu__icon") { v => draw_icon(mut v, "plus", 12u32) }
+                            v.cls_text("span", "action-menu__label", "New category…")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_trade_row(
+    model: ExtModel,
+    folder: BookmarkFolder,
+    item: BookmarkItem,
+    is_preview: bool,
+    mut v: web.View<ExtMsg>,
+) {
+    let fid = folder.id.clone()
+    let iid = item.id.clone()
+    let is_compact = model.settings.layout is .Compact || model.settings.layout is .Minimal
+    let is_active = !is_preview && !model.active_bookmark_id.is_empty() && model.active_bookmark_id == iid
+    let is_editing = !is_preview && model.editing_trade_folder_id == fid && model.editing_trade_id == iid
+    let cls = "trade-item"
+    if item.completed_at > 0u64 { cls = "$cls is-completed" }
+    if item.archived_at > 0u64 { cls = "$cls is-archived" }
+    if is_active { cls = "$cls is-current" }
+    v.cls("li", "trade-li") { v =>
+        if !is_preview {
+            v.attr("draggable", "true")
+            v.attr("data-drag-bm", iid)
+            v.attr("data-drag-folder-id", fid)
+        }
+        v.cls("div", cls) { v =>
+            v.attr("data-trade-card", "1")
+            v.attr("data-folder-id", fid)
+            v.attr("data-trade-id", iid)
+            v.cls_text("span", "drag-handle", "≡")
+            v.cls("div", "trade-content") { v =>
+                v.cls("div", "trade-top") { v =>
+                    if is_editing {
+                        v.field("te_$iid", "Search name", model.trade_edit_title, web.FieldOptions { class: "inline-edit-input trade-edit", attrs: [("data-inline-submit", "1")] }) { move t => .SetTradeEditTitle(move t) }
+                        v.button("tes_$iid", "Save", .SaveTradeEdit, web.ButtonOptions { class: "mini-gold", stop: true })
+                        v.button("tec_$iid", "×", .CancelTradeEdit, web.ButtonOptions { class: "mini-ghost", stop: true })
+                    } else {
+                        v.cls("div", "trade-copy") { v =>
+                            v.cls("div", "trade-title-row") { v =>
+                                v.cls_text("span", "trade-link", item.title)
+                                if item.archived_at > 0u64 {
+                                    v.cls_text("span", "archive-status", "ARCHIVED")
+                                }
+                            }
+                        }
+                    }
+                    if is_compact {
+                        v.cls("div", "trade-actions trade-actions--compact") { v =>
+                            draw_trade_actions(model.clone(), folder.clone(), item.clone(), is_preview, mut v)
+                        }
+                    }
+                }
+                if !is_compact {
+                    v.cls("div", "trade-actions trade-actions--classic") { v =>
+                        draw_trade_actions(model.clone(), folder.clone(), item.clone(), is_preview, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_icon_picker_group(
+    mut v: web.View<ExtMsg>,
+    opts: Vec<FolderIconOption>,
+    selected_id: str,
+) {
+    for i in 0..opts.len() {
+        let opt = opts[i]
+        let sel = selected_id == opt.id
+        let cls = if sel { "folder-icon-option is-selected" } else { "folder-icon-option" }
+        v.button_with("fic_${opt.id}", .SetFolderEditIcon(opt.id.clone()), web.ButtonOptions { class: cls, title: opt.label, label: opt.label, stop: true }) { v =>
+            v.el("img") { v =>
+                v.attr("src", opt.path)
+                v.attr("alt", opt.label)
+            }
+        }
+    }
+}
+
+priv fn draw_folder_edit_panel(model: ExtModel, ver: str, mut v: web.View<ExtMsg>) {
+    let cur_icons = if ver == "1" { poe1_currency_icons() } else { poe2_currency_icons() }
+    let asc_groups = if ver == "1" { poe1_ascendancy_groups() } else { poe2_ascendancy_groups() }
+    let preview_url = resolve_folder_icon_url(model.folder_edit_icon)
+    v.cls("div", "folder-edit-panel") { v =>
+        v.cls_text("div", "folder-edit-panel__title", "Choose folder icon")
+        v.cls("div", "folder-edit-panel__top") { v =>
+            v.cls("div", "folder-icon-divider") { v =>
+                v.cls_text("span", "", "Currencies")
+            }
+            draw_icon_picker_group(mut v, cur_icons, model.folder_edit_icon)
+        }
+        v.cls("div", "folder-icon-divider") { v =>
+            v.cls_text("span", "", "Ascendancies")
+        }
+        v.cls("div", "folder-icon-classes") { v =>
+            for gi in 0..asc_groups.len() {
+                let grp = asc_groups[gi]
+                v.cls("div", "folder-icon-class-column") { v =>
+                    v.attr("title", grp.class_name)
+                    v.cls_text("span", "folder-icon-class-label", grp.class_name)
+                    v.cls("div", "folder-icon-class-grid") { v =>
+                        draw_icon_picker_group(mut v, grp.icons, model.folder_edit_icon)
+                    }
+                }
+            }
+        }
+        v.cls("div", "folder-edit-panel__actions") { v =>
+            v.cls("div", "folder-edit-panel__preview") { v =>
+                if !preview_url.is_empty() {
+                    v.cls("span", "folder-icon folder-icon--preview") { v =>
+                        v.el("img") { v =>
+                            v.attr("src", preview_url)
+                            v.attr("alt", "")
+                        }
+                    }
+                    v.button_with("fic_clr", .SetFolderEditIcon(""), web.ButtonOptions { class: "category-action is-danger", title: "Remove icon", stop: true }) { v =>
+                        draw_icon(mut v, "x", 12u32)
+                    }
+                } else {
+                    v.cls("span", "folder-icon folder-icon--preview folder-icon--placeholder") { v =>
+                        draw_icon(mut v, "image", 15u32)
+                    }
+                }
+            }
+            v.cls("div", "folder-edit-panel__buttons") { v =>
+                v.button("f_cancel", "Cancel", .CancelFolderEdit, web.ButtonOptions { class: "vt-btn vt-btn--ghost", stop: true })
+                v.button("f_save", "Save Folder", .SaveFolderEdit, web.ButtonOptions { class: "vt-btn vt-btn--primary", stop: true })
+            }
+        }
+    }
+}
+
+priv struct CategoryHeadingMeta {
+    fid: str
+    cid: str
+    title: str
+    count: u64
+    collapsed: bool
+    idx: u64
+    total: u64
+    is_real: bool
+}
+
+priv fn draw_category_heading(
+    model: ExtModel,
+    meta: CategoryHeadingMeta,
+    mut v: web.View<ExtMsg>,
+) {
+    let fid = meta.fid
+    let cid = meta.cid
+    let is_real = meta.is_real
+    let is_editing = is_real && model.editing_cat_folder_id == fid && model.editing_cat_id == cid
+    let menu_key = "cat:${fid}:$cid"
+    let is_open = is_real && model.open_menu_key == menu_key
+    v.cls("li", "category-row") { v =>
+        if is_real {
+            v.attr("draggable", "true")
+            v.attr("data-drag-category", cid)
+            v.attr("data-drag-folder-id", fid)
+        }
+        v.cls("div", "category-heading") { v =>
+            if is_real {
+                v.cls("span", "category-drag-handle") { v =>
+                    draw_icon(mut v, "grip", 12u32)
+                }
+                v.button("ct_tg_$cid", if meta.collapsed { "▸" } else { "▾" }, .ToggleCategoryCollapse(fid.clone(), cid.clone()), web.ButtonOptions { class: "category-toggle", stop: true })
+            }
+            v.void_tag("span", "category-heading__rule")
+            if is_editing {
+                v.field("ce_$cid", "Category name", model.cat_edit_title, web.FieldOptions { class: "inline-edit-input", attrs: [("data-inline-submit", "1")] }) { move t => .SetCatEditTitle(move t) }
+                v.button("ces_$cid", "Save", .SaveCategoryEdit, web.ButtonOptions { class: "mini-gold", stop: true })
+            } else {
+                v.cls_text("span", "category-heading__title", meta.title)
+            }
+            v.cls_text("span", "category-heading__count", "${meta.count}")
+            v.void_tag("span", "category-heading__rule")
+            if is_real {
+                v.cls("div", "category-heading__actions") { v =>
+                    draw_icon_btn(mut v, "ct_mo_$cid", "more", "Category actions", false, .ToggleMenu(menu_key.clone()))
+                    if is_open {
+                        v.cls("div", "action-menu-dropdown") { v =>
+                            if meta.idx > 0u64 {
+                                draw_menu_item(mut v, "cm_up_$cid", "arrow-up", "Move up", false, .MoveCategory(fid.clone(), cid.clone(), true))
+                            }
+                            if meta.idx + 1u64 < meta.total {
+                                draw_menu_item(mut v, "cm_dn_$cid", "arrow-down", "Move down", false, .MoveCategory(fid.clone(), cid.clone(), false))
+                            }
+                            draw_menu_item(mut v, "cm_rn_$cid", "pencil", "Rename category", false, .StartEditCategory(fid.clone(), cid.clone()))
+                            draw_menu_item(mut v, "cm_dl_$cid", "trash", "Delete category", true, .RequestDeleteCategory(fid.clone(), cid.clone()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn trade_matches_query(item: BookmarkItem, query_low: str) -> bool {
+    if query_low.is_empty() { return true }
+    std.text.ascii_lower_str(item.title).contains(query_low)
+}
+
+priv fn draw_folder_trades(
+    model: ExtModel,
+    folder: BookmarkFolder,
+    query_low: str,
+    is_preview: bool,
+    mut v: web.View<ExtMsg>,
+) {
+    let fid = folder.id.clone()
+    let show_cats = model.settings.bookmark_categories_enabled && !folder.categories.is_empty()
+    v.cls("ul", "trades-list") { v =>
+        if show_cats {
+            for ci in 0..folder.categories.len() {
+                let cat = folder.categories[ci]
+                let cat_count: u64 = 0u64
+                for ti in 0..folder.items.len() {
+                    let it = folder.items[ti]
+                    if it.category_id == cat.id && (it.archived_at == 0u64 || folder.show_archived_trades) && trade_matches_query(it, query_low) {
+                        cat_count += 1u64
+                    }
+                }
+                draw_category_heading(model.clone(), CategoryHeadingMeta {
+                    fid: fid.clone()
+                    cid: cat.id.clone()
+                    title: cat.title.clone()
+                    count: cat_count
+                    collapsed: cat.collapsed
+                    idx: ci
+                    total: folder.categories.len()
+                    is_real: !is_preview
+                }, mut v)
+                if !cat.collapsed {
+                    for ti in 0..folder.items.len() {
+                        let it = folder.items[ti]
+                        if it.category_id == cat.id && (it.archived_at == 0u64 || folder.show_archived_trades) && trade_matches_query(it, query_low) {
+                            draw_trade_row(model.clone(), folder.clone(), it, is_preview, mut v)
+                        }
+                    }
+                }
+            }
+            let uncat_count: u64 = 0u64
+            for ti in 0..folder.items.len() {
+                let it = folder.items[ti]
+                if it.category_id.is_empty() && (it.archived_at == 0u64 || folder.show_archived_trades) && trade_matches_query(it, query_low) {
+                    uncat_count += 1u64
+                }
+            }
+            if uncat_count > 0u64 {
+                draw_category_heading(model.clone(), CategoryHeadingMeta {
+                    fid: fid.clone()
+                    cid: "uncat"
+                    title: "Uncategorized"
+                    count: uncat_count
+                    collapsed: false
+                    idx: 0u64
+                    total: 0u64
+                    is_real: false
+                }, mut v)
+                for ti in 0..folder.items.len() {
+                    let it = folder.items[ti]
+                    if it.category_id.is_empty() && (it.archived_at == 0u64 || folder.show_archived_trades) && trade_matches_query(it, query_low) {
+                        draw_trade_row(model.clone(), folder.clone(), it, is_preview, mut v)
+                    }
+                }
+            }
+        } else {
+            for ti in 0..folder.items.len() {
+                let it = folder.items[ti]
+                if (it.archived_at == 0u64 || folder.show_archived_trades) && trade_matches_query(it, query_low) {
+                    draw_trade_row(model.clone(), folder.clone(), it, is_preview, mut v)
+                }
+            }
+        }
+        if !is_preview && model.draft_trade_folder_id == fid {
+            v.cls("li", "trade-li") { v =>
+                v.cls("div", "trade-item") { v =>
+                    v.field("dt_$fid", "Search title", model.draft_trade_title, web.FieldOptions { class: "inline-edit-input trade-edit", placeholder: "Search name…", attrs: [("data-inline-submit", "1")] }) { move t => .SetDraftTradeTitle(move t) }
+                    v.button("dts_$fid", "Save", .CommitDraftTrade, web.ButtonOptions { class: "mini-gold", stop: true })
+                    v.button("dtc_$fid", "×", .CancelDraftTrade, web.ButtonOptions { class: "mini-ghost", stop: true })
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_folder_card(
+    model: ExtModel,
+    folder: BookmarkFolder,
+    query_low: str,
+    is_preview: bool,
+    mut v: web.View<ExtMsg>,
+) {
+    let fid = folder.id.clone()
+    let is_editing = !is_preview && model.editing_folder_id == fid
+    let is_expanded = is_preview || !folder.collapsed
+    let is_archived = folder.archived_at > 0u64
+    let is_ultra = model.settings.layout is .Minimal
+    let cls = "folder"
+    if is_expanded { cls = "$cls is-expanded" }
+    if is_editing { cls = "$cls is-editing" }
+    if is_archived { cls = "$cls is-archived" }
+    if is_ultra { cls = "$cls is-ultra-compact" }
+    let icon_url = resolve_folder_icon_url(folder.icon)
+    let menu_key = "fld:$fid"
+    let menu_open = !is_preview && model.open_menu_key == menu_key
+    let has_archived_trades = false
+    for i in 0..folder.items.len() {
+        if folder.items[i].archived_at > 0u64 { has_archived_trades = true }
+    }
+    v.cls("div", cls) { v =>
+        if !is_preview {
+            v.attr("data-drag-folder", fid)
+        }
+        v.cls("div", "folder-header") { v =>
+            if !is_preview {
+                v.cls("div", "folder-drag-handle") { v =>
+                    v.attr("draggable", "true")
+                    v.attr("data-drag-folder", fid)
+                    v.attr("title", "Drag to reorder folder")
+                    draw_icon(mut v, "grip", 13u32)
+                }
+            }
+            v.button_with("fh_$fid", if is_editing || is_preview { .Noop } else { .ToggleFolderCollapse(fid.clone()) }, web.ButtonOptions { class: "expansion-wrapper" }) { v =>
+                if is_editing {
+                    v.field("fe_$fid", "Folder title", model.folder_edit_title, web.FieldOptions { class: "inline-edit-input", attrs: [("data-inline-submit", "1")] }) { move t => .SetFolderEditTitle(move t) }
+                } else {
+                    v.cls("div", "header-main") { v =>
+                        if !icon_url.is_empty() {
+                            v.cls("span", "folder-icon") { v =>
+                                v.el("img") { v => v.attr("src", icon_url); v.attr("alt", "") }
+                            }
+                        }
+                        v.cls_text("span", "header-label", folder.title)
+                        if is_archived {
+                            v.cls_text("span", "archive-status", "ARCHIVED")
+                        }
+                    }
+                }
+                if !is_archived {
+                    v.cls_text("span", "indicator", if is_expanded { "▼" } else { "▶" })
+                }
+            }
+            if !is_preview {
+                v.cls("div", "header-actions") { v =>
+                    draw_icon_btn(mut v, "fm_$fid", "more", "Folder actions", false, .ToggleMenu(menu_key.clone()))
+                    if menu_open {
+                        v.cls("div", "action-menu-dropdown") { v =>
+                            draw_menu_item(mut v, "fd_ed_$fid", "pencil", "Edit folder & icon", false, .StartEditFolder(fid.clone()))
+                            draw_menu_item(mut v, "fd_ac_$fid", "plus", "Add category", false, .AddStandaloneCategory(fid.clone()))
+                            draw_menu_item(mut v, "fd_oa_$fid", "external-link", "Open all in tabs", false, .OpenFolderInBg(fid.clone()))
+                            draw_menu_item(mut v, "fd_ex_$fid", "upload", "Export folder (5:...)", false, .ExportFolder(fid.clone()))
+                            draw_menu_item(mut v, "fd_dp_$fid", "copy", "Duplicate folder", false, .DuplicateFolder(fid.clone()))
+                            draw_menu_item(mut v, "fd_cl_$fid", "list-checks", "Archive completed", false, .RequestArchiveCompleted(fid.clone()))
+                            if has_archived_trades || folder.show_archived_trades {
+                                let tlbl = if folder.show_archived_trades { "Show active searches" } else { "Show archived searches" }
+                                draw_menu_item(mut v, "fd_at_$fid", "archive", tlbl, false, .ToggleFolderArchivedTrades(fid.clone()))
+                            }
+                            if folder.show_archived_trades {
+                                draw_menu_item(mut v, "fd_ra_$fid", "archive-restore", "Restore archived searches", false, .RestoreArchivedTrades(fid.clone()))
+                            }
+                            let albl = if is_archived { "Restore folder" } else { "Archive folder" }
+                            let aic = if is_archived { "archive-restore" } else { "archive" }
+                            draw_menu_item(mut v, "fd_ar_$fid", aic, albl, false, .ArchiveFolderToggle(fid.clone()))
+                            draw_menu_item(mut v, "fd_dl_$fid", "trash", "Delete folder", true, .RequestDeleteFolder(fid.clone()))
+                        }
+                    }
+                }
+            }
+        }
+        if is_editing {
+            draw_folder_edit_panel(model.clone(), folder.version.clone(), mut v)
+        }
+        if is_expanded {
+            v.cls("div", "trades-content") { v =>
+                draw_folder_trades(model.clone(), folder.clone(), query_low, is_preview, mut v)
+                if !is_preview {
+                    v.cls("div", "footer-actions") { v =>
+                        v.button("sv_$fid", "+ Save Current Search", .StartDraftTrade(fid.clone()), web.ButtonOptions { class: "vt-btn vt-btn--primary" })
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_bookmarks_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let query_low = std.text.ascii_lower_str(model.search_query.trim())
+    let active_ver = active_trade_version(model)
+    let shown: u64 = 0u64
+    v.cls("div", "bookmarks-page") { v =>
+        v.cls("div", "toolbar-panel") { v =>
+            v.cls("div", "toolbar-row") { v =>
+                v.cls("div", "toolbar-actions toolbar-actions--primary") { v =>
+                    v.button_with("tb_new", .NewFolder, web.ButtonOptions { class: "toolbar-button", title: "New folder" }) { v =>
+                        v.cls("span", "toolbar-icon") { v => draw_icon(mut v, "folder-plus", 13u32) }
+                        v.cls_text("span", "toolbar-label", "New")
+                    }
+                    let imp_cls = if model.import_drawer_open { "toolbar-button active" } else { "toolbar-button" }
+                    v.button_with("tb_imp", .ToggleImportDrawer, web.ButtonOptions { class: imp_cls, title: "Import folder" }) { v =>
+                        v.cls("span", "toolbar-icon") { v => draw_icon(mut v, if model.import_drawer_open { "x" } else { "download" }, 13u32) }
+                        v.cls_text("span", "toolbar-label", if model.import_drawer_open { "Cancel" } else { "Import" })
+                    }
+                }
+                v.cls("div", "toolbar-actions toolbar-actions--secondary") { v =>
+                    v.button_with("tb_col", .CollapseAllFolders, web.ButtonOptions { class: "toolbar-button", title: "Collapse all folders", label: "Collapse all" }) { v =>
+                        v.cls("span", "toolbar-icon") { v => draw_icon(mut v, "chevrons-up", 13u32) }
+                    }
+                    let ar_cls = if model.show_archived_folders { "toolbar-button active" } else { "toolbar-button" }
+                    v.button_with("tb_arc", .ToggleShowArchivedFolders, web.ButtonOptions { class: ar_cls, title: if model.show_archived_folders { "Show active folders" } else { "Show archived folders" }, label: "Toggle archived folders" }) { v =>
+                        v.cls("span", "toolbar-icon") { v => draw_icon(mut v, if model.show_archived_folders { "archive-restore" } else { "archive" }, 13u32) }
+                    }
+                }
+            }
+            if model.import_drawer_open {
+                v.cls("div", "import-text-area") { v =>
+                    v.cls_text("div", "import-title", "Import Folder or Backup")
+                    v.cls_text("p", "import-description", "Paste Better Trading (2:–5:), legacy .txt (Title | URL), or Vein JSON backup.")
+                    v.field("imp_box", "Import data", model.import_text, web.FieldOptions { kind: .Area, class: "textarea", placeholder: "5:eyJpY24iOiJwb2UyLWRpdmluZSIsLi4ufQ==" }) { move t => .SetImportText(move t) }
+                    if !model.import_error.is_empty() {
+                        v.cls_text("p", "msg err-text", model.import_error)
+                    }
+                    v.cls("div", "import-actions") { v =>
+                        v.button("imp_go", "Confirm Import", .SubmitImport, web.ButtonOptions { class: "vt-btn vt-btn--primary full" })
+                    }
+                }
+            }
+            v.field("bm_filter", "Filter bookmarks", model.search_query, web.FieldOptions { class: "vt-input", kind: .Search, placeholder: "Filter saved searches…" }) { move q => .SetSearchQuery(move q) }
+        }
+        v.cls("div", "folders-list") { v =>
+            for i in 0..model.folders.len() {
+                let folder = model.folders[i]
+                let matches_ver = folder.version == active_ver || (folder.version.is_empty() && active_ver == "2")
+                let matches_arch = (folder.archived_at > 0u64) == model.show_archived_folders
+                if matches_ver && matches_arch {
+                    draw_folder_card(model.clone(), folder, query_low, false, mut v)
+                    shown += 1u64
+                }
+            }
+            if shown == 0u64 {
+                v.cls("div", "empty-state") { v =>
+                    v.cls("div", "empty-state__icon") { v => draw_icon(mut v, "folder-plus", 22u32) }
+                    v.cls_text("div", "empty-state__eyebrow", "BOOKMARKS")
+                    v.cls_text("h3", "empty-state__title", if model.show_archived_folders { "No archived folders" } else { "No bookmark folders yet" })
+                    v.cls_text("p", "empty-state__desc", if model.show_archived_folders { "Archive a folder to store completed leagues or old searches here." } else { "Create a folder to organize and quickly reopen your favorite trade searches." })
+                    v.button("es_new", if model.show_archived_folders { "Show Active Folders" } else { "New Folder" }, if model.show_archived_folders { .ToggleShowArchivedFolders } else { .NewFolder }, web.ButtonOptions { class: "vt-btn vt-btn--primary" })
+                }
+            }
+        }
+    }
+}

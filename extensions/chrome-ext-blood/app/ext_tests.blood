@@ -1,0 +1,275 @@
+namespace vein_chrome_ext
+
+test "parse and rewrite poe2/poe1 trade URLs and live URLs" {
+    let p = parse_trade_url("https://de.pathofexile.com/trade2/search/poe2/Dawn%20of%20the%20Hunt/abc123?sort=price")
+    assert p.ok
+    assert p.host == "de.pathofexile.com"
+    assert p.route == "search"
+    assert p.realm == "poe2"
+    assert p.league == "Dawn of the Hunt"
+    assert p.query_id == "abc123"
+    assert p.version == "2"
+    assert !p.live
+
+    let live_p = parse_trade_url("https://www.pathofexile.com/trade2/search/poe2/Standard/xyz9/live")
+    assert live_p.ok
+    assert live_p.live
+
+    let k = parse_trade_url("https://poe2.kakaogames.com/trade2/exchange/poe2/Standard/xyz")
+    assert k.ok
+    assert k.host == "poe2.kakaogames.com"
+    assert k.route == "exchange"
+
+    let bad = parse_trade_url("https://evil.example/trade2/search/poe2/Standard/abc")
+    assert !bad.ok
+    assert !is_allowed_url("http://www.pathofexile.com/trade2")
+
+    let rw = rewrite_trade_url(
+        "https://www.pathofexile.com/trade2/search/poe2/Old%20League/q99",
+        TradeTarget { host: "pathofexile.tw", realm: "poe2", league: "New League" },
+    )
+    assert rw == "https://pathofexile.tw/trade2/search/poe2/New%20League/q99"
+
+    let live_url = build_live_trade_url(
+        "https://www.pathofexile.com/trade2/search/poe2/Standard/q99",
+        TradeTarget { host: "www.pathofexile.com", realm: "poe2", league: "Standard" },
+    )
+    assert live_url == "https://www.pathofexile.com/trade2/search/poe2/Standard/q99/live"
+    assert build_live_trade_url(live_url, TradeTarget { host: "www.pathofexile.com", realm: "poe2", league: "Standard" }) == live_url
+
+    // pathofexile2.com/trade (Vue 3 host, locale prefix, and poe2.kakaogames.com/trade).
+    let p2d = parse_trade_url("https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc123")
+    assert p2d.ok
+    assert p2d.host == "pathofexile2.com"
+    assert p2d.route == "search"
+    assert p2d.realm == "poe2"
+    assert p2d.league == "Conquerors of Wraeclast"
+    assert p2d.query_id == "abc123"
+    assert p2d.version == "2"
+    assert !p2d.live
+
+    let p2loc = parse_trade_url("https://pathofexile2.com/de/trade/search/poe2/Standard/xyz9/live")
+    assert p2loc.ok
+    assert p2loc.host == "pathofexile2.com"
+    assert p2loc.route == "search"
+    assert p2loc.realm == "poe2"
+    assert p2loc.league == "Standard"
+    assert p2loc.query_id == "xyz9"
+    assert p2loc.version == "2"
+    assert p2loc.live
+
+    let p2k = parse_trade_url("https://poe2.kakaogames.com/trade/search/poe2/Standard/k1")
+    assert p2k.ok
+    assert p2k.host == "poe2.kakaogames.com"
+    assert p2k.version == "2"
+    assert p2k.query_id == "k1"
+
+    // Cross-host rewriting between pathofexile.com/trade2 and pathofexile2.com/trade.
+    assert rewrite_trade_url(
+        "https://www.pathofexile.com/trade2/search/poe2/Standard/q42",
+        TradeTarget { host: "pathofexile2.com", realm: "poe2", league: "Standard" },
+    ) == "https://pathofexile2.com/trade/search/poe2/Standard/q42"
+    assert rewrite_trade_url(
+        "https://pathofexile2.com/trade/search/poe2/Standard/q42",
+        TradeTarget { host: "www.pathofexile.com", realm: "poe2", league: "Standard" },
+    ) == "https://www.pathofexile.com/trade2/search/poe2/Standard/q42"
+    // PoE 1 bookmarks never rewrite host onto a dedicated PoE 2 domain.
+    assert rewrite_trade_url(
+        "https://www.pathofexile.com/trade/search/Settlers/p1",
+        TradeTarget { host: "pathofexile2.com", realm: "poe2", league: "Standard" },
+    ) == "https://www.pathofexile.com/trade/search/Standard/p1"
+}
+
+test "parse poe.ninja PoE2 exchange and PoE1 currencyoverview JSON" {
+    let sample2 = """
+{"items":[{"id":"divine","name":"Divine Orb","image":"/img/div.png"},{"id":"exalted","name":"Exalted Orb","image":"/img/ex.png"}],"lines":[{"id":"divine","primaryValue":100},{"id":"exalted","primaryValue":0.5}]}
+"""
+    let t2 = parse_poe_ninja_exchange(sample2, "Standard", 1234u64)
+    assert t2.entries.len() == 2
+    assert t2.entries[0].icon_url == "https://poe.ninja/img/div.png"
+    let eq_div = format_equivalent_parts(t2, 2.0, "Divine Orb")
+    assert eq_div.text.contains("400 ex")
+    assert eq_div.parts.len() >= 1
+
+    let sample1 = """
+{"currencyDetails":[{"name":"Divine Orb","icon":"https://web.poecdn.com/div.png"}],"lines":[{"currencyTypeName":"Divine Orb","chaosEquivalent":150}]}
+"""
+    let t1 = parse_poe_ninja_exchange(sample1, "Settlers", 5678u64)
+    assert t1.version == "1"
+    assert t1.entries.len() == 1
+    let eq1 = format_equivalent_parts(t1, 1.0, "Divine Orb").text
+    assert eq1.contains("150 c")
+}
+
+test "highlight hex colors and socket breakpoint warnings" {
+    assert format_hex_rgb(0xFF3B52u32) == "#FF3B52"
+    assert parse_hex_rgb("#ff3b52") == .Some(0xFF3B52u32)
+    assert parse_hex_rgb("00FF00") == .Some(0x00FF00u32)
+    assert parse_hex_rgb("bad") == .None
+
+    assert socket_breakpoint_warning(20u32, 1u32, true) == "Max 2 sockets (ilvl 20)"
+    assert socket_breakpoint_warning(30u32, 2u32, true) == "Max 3 sockets (ilvl 30)"
+    assert socket_breakpoint_warning(45u32, 2u32, true) == "Max 4 sockets (ilvl 45)"
+    assert socket_breakpoint_warning(49u32, 4u32, true) == "Max 5 sockets (ilvl 49)"
+    assert socket_breakpoint_warning(60u32, 2u32, true) == ""
+    assert socket_breakpoint_warning(20u32, 1u32, false) == ""
+}
+
+test "format craft of exile honors desecrated flag and unsupported mods" {
+    let input = CoeItemInput {
+        header_lines: ["Doom Veil", "Hubris Circlet"]
+        quality: "20"
+        item_level: "82"
+        corrupted: true
+        include_desecrated: false
+        mods: [
+            CoeModInput { text: "+25% to Fire Resistance", kind: "implicit" },
+            CoeModInput { text: "+95 to maximum Life", kind: "explicit", tier_label: "P1", fractured: true },
+            CoeModInput { text: "+12% to Chaos Resistance", kind: "desecrated", tier_label: "S2" },
+        ]
+    }
+    let r1 = format_craft_of_exile(input)
+    assert r1.supported
+    assert r1.text.contains("Rarity: Rare")
+    assert r1.text.contains("{ Fractured Prefix Modifier }")
+    assert !r1.text.contains("Chaos Resistance")
+    assert r1.text.contains("Fractured Item")
+    assert r1.text.contains("Corrupted")
+
+    input.include_desecrated = true
+    let r2 = format_craft_of_exile(input)
+    assert r2.text.contains("Chaos Resistance")
+
+    let bad = CoeItemInput {
+        header_lines: ["Test"]
+        mods: [CoeModInput { text: "+1 Prefix Modifier allowed" }]
+    }
+    assert !format_craft_of_exile(bad).supported
+}
+
+test "better trading v5 export/import preserves icon and categories" {
+    let folder = BookmarkFolder {
+        id: "f1"
+        title: "Rings"
+        icon: "poe2-blood-mage"
+        version: "2"
+        categories: [BookmarkCategory { id: "c1", title: "Fire" }]
+        items: [BookmarkItem { id: "i1", title: "Ruby Ring", url: "https://www.pathofexile.com/trade2/search/poe2/Standard/abc12", league: "Standard", category_id: "c1" }]
+    }
+    let encoded = export_better_trading_folder(folder)
+    assert encoded.starts_with("5:")
+    let dec = decode_import_payload(encoded)
+    assert dec.ok
+    assert dec.kind == "better_trading"
+    assert dec.folders.len() == 1
+    assert dec.folders[0].icon == "poe2-blood-mage"
+    assert dec.folders[0].categories.len() == 1
+    assert dec.folders[0].items[0].category_id == "c1"
+
+    let backup = export_full_backup(ExtSettings { auto_fuzzy: false, panel_mode: .Push }, [folder])
+    let bdec = decode_import_payload(backup)
+    assert bdec.ok
+    assert bdec.kind == "backup_v3"
+    assert bdec.has_settings
+    assert !bdec.settings.auto_fuzzy
+    assert bdec.settings.panel_mode is .Push
+
+    let env = chunk_sync_payload(backup, 64u64)
+    assert env.count >= 2u32
+    assert std.text.join(env.chunks, "") == backup
+}
+
+test "folder, category, trade inline lifecycle, icon resolution, and SSR across all views" {
+    assert resolve_folder_icon_url("poe2-divine") == "icons/folders/poe2/currencies/divine.webp"
+    assert resolve_folder_icon_url("poe2-blood-mage") == "icons/folders/poe2/ascendancies/blood-mage.webp"
+    assert resolve_folder_icon_url("poe2-oracle") == "icons/folders/poe2/ascendancies/oracle.webp"
+    assert resolve_folder_icon_url("poe2-shaman") == "icons/folders/poe2/ascendancies/shaman.webp"
+    assert resolve_folder_icon_url("poe2-assassin") == "icons/folders/poe2/ascendancies/assassin.webp"
+    assert resolve_folder_icon_url("poe2-infiltrator") == "icons/folders/poe2/ascendancies/infiltrator.webp"
+    assert resolve_folder_icon_url("poe2-master-at-arms") == "icons/folders/poe2/ascendancies/master-at-arms.webp"
+    assert resolve_folder_icon_url("poe2-knight") == "icons/folders/poe2/ascendancies/knight.webp"
+    assert resolve_folder_icon_url("poe2-abyssal-lich") == "icons/folders/poe2/ascendancies/abyssal-lich.webp"
+    assert resolve_folder_icon_url("poe1-chaos") == "icons/folders/poe1/currencies/chaos.webp"
+
+    let m = initial_model(.Sidebar)
+    assert m.settings.panel_mode is .Overlay
+
+    // Create & cancel new folder deletes it cleanly.
+    let base_count = m.folders.len()
+    apply_msg(mut m, .NewFolder)
+    assert m.folders.len() == base_count + 1
+    assert m.editing_folder_is_new
+    apply_msg(mut m, .CancelFolderEdit)
+    assert m.folders.len() == base_count
+
+    // Create & save new folder with icon.
+    apply_msg(mut m, .NewFolder)
+    apply_msg(mut m, .SetFolderEditTitle("Endgame Gear"))
+    apply_msg(mut m, .SetFolderEditIcon("poe2-blood-mage"))
+    apply_msg(mut m, .SaveFolderEdit)
+    assert m.folders.len() == base_count + 1
+    let fid = m.folders[m.folders.len() - 1].id.clone()
+    assert m.folders[m.folders.len() - 1].title == "Endgame Gear"
+    assert m.folders[m.folders.len() - 1].icon == "poe2-blood-mage"
+
+    // Draft save trade inside new folder.
+    apply_msg(mut m, .StartDraftTrade(fid.clone()))
+    apply_msg(mut m, .SetDraftTradeTitle("Tri-Res Boots"))
+    apply_msg(mut m, .CommitDraftTrade)
+    assert m.folders[m.folders.len() - 1].items.len() == 1
+    let tid = m.folders[m.folders.len() - 1].items[0].id.clone()
+
+    // Toggle completed & create category.
+    apply_msg(mut m, .ToggleTradeCompleted(fid.clone(), tid.clone()))
+    assert m.folders[m.folders.len() - 1].items[0].completed_at > 0u64
+    apply_msg(mut m, .SetNewCatInput("Boots"))
+    apply_msg(mut m, .CreateCategoryForTrade(fid.clone(), tid.clone()))
+    assert m.folders[m.folders.len() - 1].categories.len() == 1
+
+    // Toggle popup shortcuts.
+    let pop = initial_model(.Popup)
+    apply_msg(mut pop, .TogglePopupShortcuts)
+    assert pop.popup_shortcuts_open
+    let pop_html = web.render_view { mut v => draw_popup(pop, mut v) }
+    assert pop_html.contains("PoE 2 Trade")
+    assert !pop_html.contains("PoE 1 Trade")
+    assert !poe1_shortcuts().is_empty()
+    assert pop_html.contains("poe2scout")
+
+    // Verify SSR across all 6 sidebar tabs + all 4 settings tabs.
+    let bm_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert bm_html.contains("Endgame Gear")
+    assert bm_html.contains("Tri-Res Boots")
+    assert bm_html.contains("Bookmarks")
+    assert bm_html.contains("OVERLAY")
+
+    m.tab = .BulkSellers
+    let bk_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert bk_html.contains("No bulk sellers yet")
+
+    m.tab = .Pinned
+    let pi_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert pi_html.contains("No items pinned")
+
+    m.tab = .History
+    let hi_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert hi_html.contains("No PoE 2 history yet")
+
+    m.tab = .About
+    let ab_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert ab_html.contains("Vein Trade &amp; Sync")
+
+    m.tab = .Settings
+    m.settings_tab = .Interface
+    assert web.render_view { mut v => draw_sidebar(m.clone(), mut v) }.contains("Panel Mode")
+    m.settings_tab = .Sidebar
+    assert web.render_view { mut v => draw_sidebar(m.clone(), mut v) }.contains("Sidebar Modules")
+    m.settings_tab = .Results
+    let rs_html = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert rs_html.contains("Active Mod Highlight Color")
+    assert !rs_html.contains("Valdo Reward Pricing")
+    m.settings_tab = .Bookmarks
+    let sb_bm = web.render_view { mut v => draw_sidebar(m.clone(), mut v) }
+    assert sb_bm.contains("Live Preview")
+    assert sb_bm.contains("Blood Mage Gear")
+}

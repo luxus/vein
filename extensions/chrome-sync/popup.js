@@ -1,103 +1,121 @@
-function setPill(id, text, cls) {
-  const el = document.getElementById(id);
-  el.textContent = text;
-  el.className = `pill ${cls}`;
+const decoder = new TextDecoder();
+let replyToBlood = null;
+const pendingEvents = [];
+
+function flushEvents() {
+  if (!replyToBlood) return;
+  while (pendingEvents.length > 0) {
+    const ev = pendingEvents.shift();
+    replyToBlood(JSON.stringify(ev));
+  }
 }
 
-function formatTime(iso) {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+function sendHostEvent(ev) {
+  pendingEvents.push(ev);
+  flushEvents();
 }
 
-function renderStatus(status) {
-  if (!status || typeof status !== "object") {
-    const msgEl = document.getElementById("status-msg");
-    msgEl.textContent = "No response from extension background worker.";
-    msgEl.className = "msg error";
+function showFatalError(err) {
+  const root = document.getElementById("vein-popup");
+  if (!root) return;
+  root.innerHTML = "";
+  const box = document.createElement("div");
+  box.style.cssText =
+    "margin:14px;padding:12px;border:1px solid #ff3b52;border-radius:10px;background:#171014;color:#f4ecee;font:12px/1.45 Inter,system-ui,sans-serif;";
+  const title = document.createElement("strong");
+  title.style.color = "#ff3b52";
+  title.textContent = "Vein popup failed to start";
+  const detail = document.createElement("p");
+  detail.style.cssText = "margin:6px 0 0;color:#bba6ad;word-break:break-word;";
+  detail.textContent = err instanceof Error ? err.message : String(err);
+  box.append(title, detail);
+  root.appendChild(box);
+}
+
+async function pushStatus() {
+  try {
+    const [raw, stored] = await Promise.all([
+      chrome.runtime.sendMessage({ type: "get-status" }),
+      chrome.storage.local.get("popupShortcutsOpen"),
+    ]);
+    sendHostEvent({
+      kind: "popup_shortcuts",
+      message: stored?.popupShortcutsOpen ? "1" : "0",
+    });
+    sendHostEvent({
+      kind: "sync_status",
+      sync_status: {
+        has_poesessid: Boolean(raw?.has_poesessid),
+        has_cf_clearance: Boolean(raw?.has_cf_clearance),
+        host_ok: Boolean(raw?.host_ok),
+        daemon_running: Boolean(raw?.daemon_running),
+        host_error: raw?.host_error || "",
+        last_sync_time: raw?.last_sync?.time || "",
+        last_sync_error: raw?.last_sync?.error || "",
+        daemon_notified: Boolean(raw?.last_sync?.daemon_notified),
+      },
+    });
+  } catch (err) {
+    sendHostEvent({
+      kind: "error",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function handleAction(action) {
+  if (!action || typeof action !== "object") return;
+  if (action.kind === "ready") {
+    await pushStatus();
     return;
   }
-  setPill(
-    "poesessid",
-    status.has_poesessid ? "present" : "missing",
-    status.has_poesessid ? "ok" : "err",
-  );
-  setPill(
-    "cf",
-    status.has_cf_clearance ? "present" : "optional",
-    status.has_cf_clearance ? "ok" : "muted",
-  );
-  if (!status.host_ok) {
-    setPill("daemon", "host error", "err");
-  } else if (status.daemon_running) {
-    setPill("daemon", "running", "ok");
-  } else {
-    setPill("daemon", "stopped", "warn");
+  if (action.kind === "save_popup_shortcuts") {
+    await chrome.storage.local.set({ popupShortcutsOpen: action.payload === "1" });
+    return;
   }
-
-  const msgEl = document.getElementById("status-msg");
-  if (status.host_error) {
-    msgEl.textContent = status.host_error;
-    msgEl.className = "msg error";
-  } else if (status.last_sync && status.last_sync.error) {
-    msgEl.textContent = status.last_sync.error;
-    msgEl.className = "msg error";
-  } else if (status.last_sync && status.last_sync.time) {
-    const t = formatTime(status.last_sync.time);
-    msgEl.textContent = status.last_sync.daemon_notified
-      ? `Last sync: ${t} (daemon reloaded)`
-      : `Last sync: ${t} (saved to disk)`;
-    msgEl.className = "msg";
-  } else {
-    msgEl.textContent = "Ready. Auto-syncs when cookies change.";
-    msgEl.className = "msg";
-  }
-}
-
-async function refresh() {
-  try {
-    const status = await chrome.runtime.sendMessage({ type: "get-status" });
-    renderStatus(status);
-  } catch (err) {
-    const msgEl = document.getElementById("status-msg");
-    msgEl.textContent = err instanceof Error ? err.message : String(err);
-    msgEl.className = "msg error";
-  }
-}
-
-document.getElementById("sync-btn").addEventListener("click", async () => {
-  const btn = document.getElementById("sync-btn");
-  const msgEl = document.getElementById("status-msg");
-  btn.disabled = true;
-  msgEl.textContent = "Syncing…";
-  msgEl.className = "msg";
-  try {
-    const result = await chrome.runtime.sendMessage({ type: "sync-now" });
-    if (result && result.ok) {
-      msgEl.textContent = result.daemon_notified
-        ? "Synced and reloaded in vein."
-        : "Saved locally (start vein to use).";
-      msgEl.className = "msg";
-    } else {
-      msgEl.textContent = (result && result.error) || "Sync failed";
-      msgEl.className = "msg error";
+  if (action.kind === "sync_now") {
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "sync-now" });
+      if (res && res.ok) {
+        sendHostEvent({
+          kind: "toast",
+          message: res.daemon_notified ? "Synced & vein reloaded." : "Saved locally (mode 0600).",
+        });
+      } else {
+        sendHostEvent({ kind: "error", message: (res && res.error) || "Sync failed" });
+      }
+      await pushStatus();
+    } catch (err) {
+      sendHostEvent({ kind: "error", message: err instanceof Error ? err.message : String(err) });
     }
-    await refresh();
-  } catch (err) {
-    msgEl.textContent = err instanceof Error ? err.message : String(err);
-    msgEl.className = "msg error";
-  } finally {
-    btn.disabled = false;
+    return;
   }
-});
+  if (action.kind === "open_url" && action.url) {
+    void chrome.runtime.sendMessage({ type: "open-tab", url: action.url });
+  }
+}
 
-document.getElementById("trade-btn").addEventListener("click", () => {
-  void chrome.tabs.create({ url: "https://www.pathofexile.com/trade2" });
-});
+window.__bw_caps = {
+  audio(bytes, sendReply) {
+    replyToBlood = sendReply;
+    flushEvents();
+    try {
+      const action = JSON.parse(decoder.decode(bytes));
+      void handleAction(action);
+    } catch {
+      // Ignore malformed capability payloads.
+    }
+  },
+};
 
-void refresh();
+try {
+  const { bootIsland } = await import("./blood-boot-prod.min.js");
+  const root = document.getElementById("vein-popup");
+  if (!root) throw new Error("Missing #vein-popup root element");
+  const handle = await bootIsland(root);
+  if (!handle || root.getAttribute("data-bw-hydrated") !== "1") {
+    throw new Error("Vein WASM failed to hydrate. Open chrome://extensions, click Reload on Vein (confirm v0.3.1), then refresh this page.");
+  }
+} catch (err) {
+  showFatalError(err);
+}

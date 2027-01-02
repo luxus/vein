@@ -1,0 +1,245 @@
+namespace vein_chrome_ext
+
+priv fn draw_toggle_row(
+    mut v: web.View<ExtMsg>,
+    key: str,
+    title: str,
+    desc: str,
+    enabled: bool,
+    setting_key: str,
+) {
+    v.cls("div", "settings-row") { v =>
+        v.cls("div", "settings-row__copy") { v =>
+            v.cls_text("div", "settings-row__title", title)
+            v.cls_text("div", "settings-row__hint", desc)
+        }
+        let cls = if enabled { "toggle-switch is-on" } else { "toggle-switch" }
+        v.button_with(key, .ToggleSetting(setting_key.clone()), web.ButtonOptions { class: cls, label: title }) { v =>
+            v.void_tag("span", "toggle-switch__thumb")
+            v.cls_text("span", "toggle-switch__state", if enabled { "ON" } else { "OFF" })
+        }
+    }
+}
+
+priv fn draw_settings_interface(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let st = model.settings
+    v.cls("section", "settings-section settings-section--feature") { v =>
+        v.cls_text("h3", "section-title", "Panel Mode & Position")
+        v.cls_text("p", "section-desc", "Overlay floats cleanly above the trade site without squeezing the page. Push mode shifts the page layout.")
+        v.cls("div", "side-selector") { v =>
+            v.button("pm_ov", "Overlay", .SetPanelMode(.Overlay), web.ButtonOptions { class: if st.panel_mode is .Overlay { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("pm_pu", "Push Page", .SetPanelMode(.Push), web.ButtonOptions { class: if st.panel_mode is .Push { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+        }
+        v.cls("div", "side-selector") { v =>
+            v.button("ds_l", "Left", .SetDockSide(.Left), web.ButtonOptions { class: if st.dock is .Left { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ds_r", "Right", .SetDockSide(.Right), web.ButtonOptions { class: if st.dock is .Right { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ds_rst", "Reset Width", .ResetWidth, web.ButtonOptions { class: "vt-btn vt-btn--ghost" })
+        }
+    }
+    v.cls("section", "settings-section") { v =>
+        v.cls_text("h3", "section-title", "Text Size")
+        v.cls("div", "side-selector") { v =>
+            v.button("ts_s", "Small", .SetTextScale(.Small), web.ButtonOptions { class: if st.text_scale is .Small { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ts_m", "Medium", .SetTextScale(.Medium), web.ButtonOptions { class: if st.text_scale is .Medium { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ts_l", "Large", .SetTextScale(.Large), web.ButtonOptions { class: if st.text_scale is .Large { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ts_x", "XL", .SetTextScale(.Extra), web.ButtonOptions { class: if st.text_scale is .Extra { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+        }
+    }
+    v.cls("section", "settings-section") { v =>
+        draw_toggle_row(mut v, "st_fz", "Auto-Fuzzy Search (~)", "Prefix ~ automatically in trade stat inputs.", st.auto_fuzzy, "auto_fuzzy")
+        draw_toggle_row(mut v, "st_fp", "Filter Plus Controls", "Duplicate filter groups and merge selected groups.", st.filter_plus_controls, "filter_plus_controls")
+        draw_toggle_row(mut v, "st_qf", "Quick Filter Presets", "One-click res/life/weapon stat and buyout presets.", st.show_quick_filters, "show_quick_filters")
+        if st.show_quick_filters {
+            v.cls("div", "settings-placement") { v =>
+                v.cls_text("div", "settings-placement__label", "Preset Placement")
+                v.cls("div", "side-selector") { v =>
+                    v.button("qp_p", "In-Page", .SetQuickFilterPlacement(.Page), web.ButtonOptions { class: if st.quick_filters_placement is .Page { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+                    v.button("qp_s", "Sidebar", .SetQuickFilterPlacement(.Sidebar), web.ButtonOptions { class: if st.quick_filters_placement is .Sidebar { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+                }
+            }
+        }
+    }
+    v.cls("section", "settings-section") { v =>
+        v.cls_text("h3", "section-title", "Backup & Sync")
+        draw_toggle_row(mut v, "st_sy", "Browser Sync", "Automatically chunk bookmarks into chrome.storage.sync.", st.browser_sync_enabled, "browser_sync_enabled")
+        v.cls("div", "side-selector") { v =>
+            v.button("bk_exp", "Save Backup File", .ExportBackupFile, web.ButtonOptions { class: "vt-btn vt-btn--primary grow" })
+            v.button("bk_imp", "Restore File", .TriggerRestoreFile, web.ButtonOptions { class: "vt-btn vt-btn--ghost grow" })
+        }
+        v.cls_text("p", "settings-last-sync", if model.last_sync_display.is_empty() { "Last browser sync: not yet recorded." } else { "Last browser sync: ${model.last_sync_display}" })
+    }
+    draw_sync_card(model, mut v)
+}
+
+priv fn draw_settings_sidebar(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let st = model.settings
+    v.cls("section", "settings-section") { v =>
+        v.cls_text("h3", "section-title", "Sidebar Modules")
+        v.cls_text("p", "section-desc", "Choose which navigation tabs appear inside the overlay.")
+        draw_toggle_row(mut v, "sm_bk", "Bulk Sellers Tab", "Group sellers with multiple matching listings.", st.show_bulk_sellers, "show_bulk_sellers")
+        draw_toggle_row(mut v, "sm_pi", "Pinned Items Tab", "Pin listings to compare during your current search.", st.show_pinned_items, "show_pinned_items")
+        draw_toggle_row(mut v, "sm_hi", "History Tab", "Automatically record visited searches by day.", st.show_history, "show_history")
+    }
+}
+
+priv fn draw_highlight_color_control(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let cur_hex = format_hex_rgb(model.settings.highlight_color_rgb)
+    let presets = highlight_color_presets()
+    v.cls("div", "settings-row") { v =>
+        v.cls("div", "settings-row__copy") { v =>
+            v.cls_text("div", "settings-row__title", "Active Mod Highlight Color")
+            v.cls_text("div", "settings-row__hint", cur_hex)
+        }
+        v.cls("div", "highlight-color-control") { v =>
+            v.button_with("hc_btn", .ToggleHighlightPicker, web.ButtonOptions { class: "highlight-color-picker", label: "Choose highlight color" }) { v =>
+                v.el("span") { v => v.attr("style", "background-color:$cur_hex") }
+            }
+            if model.highlight_picker_open {
+                v.cls("div", "highlight-color-popover") { v =>
+                    v.cls("div", "highlight-color-presets") { v =>
+                        for i in 0..presets.len() {
+                            let c = presets[i]
+                            let hx = format_hex_rgb(c)
+                            let cls = if c == model.settings.highlight_color_rgb { "active-color" } else { "" }
+                            v.button_with("hc_$i", .SelectHighlightColor(c), web.ButtonOptions { class: cls, title: hx, label: hx }) { v =>
+                                v.el("span") { v => v.attr("style", "background-color:$hx") }
+                            }
+                        }
+                    }
+                    v.cls("div", "highlight-color-hex") { v =>
+                        v.field("hc_hex", "Hex color", model.highlight_hex_draft, web.FieldOptions { class: "vt-input", placeholder: "#FF3B52" }) { move s => .SetHighlightHexDraft(move s) }
+                        v.button("hc_ok", "OK", .CommitHighlightHex, web.ButtonOptions { class: "vt-btn vt-btn--primary vt-btn--sm" })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_settings_results(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let st = model.settings
+    v.cls("section", "settings-section") { v =>
+        v.cls_text("h3", "section-title", "Search Results")
+        v.cls("div", "settings-row") { v =>
+            v.cls("div", "settings-row__copy") { v =>
+                v.cls_text("div", "settings-row__title", "Equivalent Pricing")
+                let rate_txt = if model.rates_count > 0u32 { "${model.rates_count} rates · ${model.rates_league}" } else { "Powered by poe.ninja" }
+                v.cls("div", "settings-row__hint settings-row__hint--actions") { v =>
+                    v.text(rate_txt)
+                    v.button("rt_ref", "Refresh Ratios", .RefreshRates, web.ButtonOptions { class: "mini-gold" })
+                }
+            }
+            let eq_cls = if st.equivalent_pricing { "toggle-switch is-on" } else { "toggle-switch" }
+            v.button_with("sr_eq", .ToggleSetting("equivalent_pricing"), web.ButtonOptions { class: eq_cls, label: "Equivalent Pricing" }) { v =>
+                v.void_tag("span", "toggle-switch__thumb")
+                v.cls_text("span", "toggle-switch__state", if st.equivalent_pricing { "ON" } else { "OFF" })
+            }
+        }
+        if ENABLE_POE1_UI {
+            draw_toggle_row(mut v, "sr_vl", "Valdo Reward Pricing (PoE 1)", "Show unique reward value and profit margin.", st.valdo_reward_pricing, "valdo_reward_pricing")
+        }
+        draw_toggle_row(mut v, "sr_ra", "Always Show Result Actions", "Keep copy, CoE, wiki, and DB buttons visible.", st.always_show_result_actions, "always_show_result_actions")
+        draw_toggle_row(mut v, "sr_hi", "Highlight Active Stats", "Tint result mods matching active search filters.", st.highlight_active_stats, "highlight_active_stats")
+        draw_highlight_color_control(model.clone(), mut v)
+        draw_toggle_row(mut v, "sr_ff", "Finer Filters (+/−)", "Add hover AND/NOT filter buttons on result mods.", st.finer_filters, "finer_filters")
+        draw_toggle_row(mut v, "sr_p2", "PoE 2 Copy for PoB", "Enable clean item text copy on PoE 2 listings.", st.poe2_copy, "poe2_copy")
+        if ENABLE_POE1_UI {
+            draw_toggle_row(mut v, "sr_mb", "Mageblood Legacy Notes", "Show flask legacy descriptions and multiplier.", st.mageblood_legacy, "mageblood_legacy")
+        }
+        draw_toggle_row(mut v, "sr_co", "Craft of Exile Button", "Show CoE export button on listing rows.", st.coe_copy, "coe_copy")
+        if st.coe_copy {
+            draw_toggle_row(mut v, "sr_cd", "Include Desecrated Mods", "Keep desecrated affixes in CoE clipboard export.", st.coe_include_desecrated, "coe_include_desecrated")
+        }
+        draw_toggle_row(mut v, "sr_wk", "Wiki & PoE2DB Links", "Show Wiki / DB buttons on unique listings.", st.wiki_links, "wiki_links")
+        if ENABLE_POE1_UI {
+            draw_toggle_row(mut v, "sr_sk", "Socket Breakpoint Warnings", "Warn on PoE 1 armour ilvl max sockets.", st.socket_warnings, "socket_warnings")
+        }
+    }
+}
+
+priv fn draw_action_checkbox(
+    mut v: web.View<ExtMsg>,
+    st: ExtSettings,
+    bit: u32,
+    icon_name: str,
+    label: str,
+) {
+    let checked = layout_has_action(st, bit)
+    let cls = if checked { "compact-option is-selected" } else { "compact-option" }
+    v.button_with("ac_$bit", .ToggleLayoutAction(bit), web.ButtonOptions { class: cls, title: label, label }) { v =>
+        v.cls("span", "compact-option__icon") { v =>
+            draw_icon(mut v, icon_name, 14u32)
+        }
+    }
+}
+
+priv fn draw_settings_bookmarks(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let st = model.settings
+    v.cls("section", "settings-section") { v =>
+        draw_toggle_row(mut v, "sb_cat", "Bookmark Categories", "Group saved searches inside collapsible category dividers.", st.bookmark_categories_enabled, "bookmark_categories_enabled")
+    }
+    v.cls("section", "settings-section") { v =>
+        v.cls_text("h3", "section-title", "Bookmark Layout")
+        v.cls_text("p", "section-desc", "Choose density and customize visible inline buttons for each layout.")
+        v.cls("div", "side-selector") { v =>
+            v.button("ly_cl", "Classic", .SetLayout(.Classic), web.ButtonOptions { class: if st.layout is .Classic { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ly_co", "Compact", .SetLayout(.Compact), web.ButtonOptions { class: if st.layout is .Compact { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+            v.button("ly_mi", "Minimal", .SetLayout(.Minimal), web.ButtonOptions { class: if st.layout is .Minimal { "vt-btn vt-btn--primary grow" } else { "vt-btn vt-btn--ghost grow" } })
+        }
+        v.cls("div", "compact-options") { v =>
+            v.cls_text("div", "compact-options__title", "Visible Trade Actions")
+            v.cls("div", "compact-options__grid") { v =>
+                draw_action_checkbox(mut v, st, ACTION_EDIT, "pencil", "Edit")
+                draw_action_checkbox(mut v, st, ACTION_REPLACE, "refresh", "Replace")
+                draw_action_checkbox(mut v, st, ACTION_COPY, "link", "Copy URL")
+                draw_action_checkbox(mut v, st, ACTION_OPEN_NEW_TAB, "external-link", "Open in new tab")
+                draw_action_checkbox(mut v, st, ACTION_DUPLICATE, "copy", "Duplicate")
+                draw_action_checkbox(mut v, st, ACTION_OPEN_LIVE, "activity", "Live search")
+                draw_action_checkbox(mut v, st, ACTION_ARCHIVE, "archive", "Archive")
+                draw_action_checkbox(mut v, st, ACTION_TOGGLE, "check", "Mark complete")
+                draw_action_checkbox(mut v, st, ACTION_DELETE, "trash", "Delete")
+            }
+        }
+        v.cls("div", "bookmark-layout-preview") { v =>
+            v.cls("div", "bookmark-layout-preview__heading") { v =>
+                v.cls_text("div", "compact-options__title", "Live Preview")
+                let mode_lbl = match st.layout { .Classic => "CLASSIC", .Compact => "COMPACT", .Minimal => "MINIMAL" }
+                v.cls_text("span", "bookmark-layout-preview__mode", mode_lbl)
+            }
+            let preview_folder = BookmarkFolder {
+                id: "preview"
+                title: "Blood Mage Gear"
+                icon: "poe2-blood-mage"
+                version: "2"
+                categories: [BookmarkCategory { id: "pcat", title: "Jewellery" }]
+                items: [
+                    BookmarkItem { id: "p1", title: "Tri-Res Amethyst Ring", url: "https://www.pathofexile.com/trade2/search/poe2", category_id: "pcat" },
+                    BookmarkItem { id: "p2", title: "+3 Spell Crit Focus", url: "https://www.pathofexile.com/trade2/search/poe2", category_id: "pcat", completed_at: 1u64 },
+                ]
+            }
+            v.cls("div", "bookmark-layout-preview__live") { v =>
+                draw_folder_card(model.clone(), preview_folder, "", true, mut v)
+            }
+        }
+    }
+}
+
+pub fn draw_settings_tab(model: ExtModel, mut v: web.View<ExtMsg>) {
+    v.cls("div", "settings-page") { v =>
+        v.cls("div", "settings-tabs") { v =>
+            v.attr("role", "tablist")
+            v.button("st_if", "Interface", .SetSettingsTab(.Interface), web.ButtonOptions { class: if model.settings_tab is .Interface { "settings-tab is-active" } else { "settings-tab" } })
+            v.button("st_sb", "Sidebar", .SetSettingsTab(.Sidebar), web.ButtonOptions { class: if model.settings_tab is .Sidebar { "settings-tab is-active" } else { "settings-tab" } })
+            v.button("st_rs", "Results", .SetSettingsTab(.Results), web.ButtonOptions { class: if model.settings_tab is .Results { "settings-tab is-active" } else { "settings-tab" } })
+            v.button("st_bm", "Bookmarks", .SetSettingsTab(.Bookmarks), web.ButtonOptions { class: if model.settings_tab is .Bookmarks { "settings-tab is-active" } else { "settings-tab" } })
+        }
+        v.cls("div", "settings-grid") { v =>
+            match model.settings_tab {
+                .Interface => draw_settings_interface(model.clone(), mut v)
+                .Sidebar => draw_settings_sidebar(model.clone(), mut v)
+                .Results => draw_settings_results(model.clone(), mut v)
+                .Bookmarks => draw_settings_bookmarks(model.clone(), mut v)
+            }
+        }
+    }
+}

@@ -1,0 +1,21 @@
+Package {
+    name: "vein_chrome_ext"
+    src: "."
+    entry: "vein_chrome_ext.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: [
+            "bw_call",
+            "vein_ext_parse_poe_ninja",
+            "vein_ext_convert_price",
+            "vein_ext_format_coe",
+            "vein_ext_socket_warning",
+            "vein_ext_parse_trade_url",
+            "vein_ext_rewrite_trade_url",
+            "vein_ext_decode_import",
+            "vein_ext_chunk_sync",
+        ]
+    }
+}

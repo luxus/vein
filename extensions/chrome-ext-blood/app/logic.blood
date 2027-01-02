@@ -1,0 +1,364 @@
+namespace vein_chrome_ext
+
+pub struct QuickFilterPreset {
+    pub name: str
+    pub types: str
+    pub prefix: str
+}
+
+pub fn quick_filter_presets() -> Vec<QuickFilterPreset> {
+    [
+        QuickFilterPreset {
+            name: "Pseudo Res/Life"
+            types: "life,cold,fire,light,chaos"
+            prefix: "pseudo.pseudo_"
+        },
+        QuickFilterPreset {
+            name: "Explicit Res/Life"
+            types: "explicit_life,explicit_cold,explicit_fire,explicit_light,explicit_chaos"
+            prefix: "explicit.stat_"
+        },
+        QuickFilterPreset {
+            name: "Attack Weapon"
+            types: "explicit_inc_phy_dmg,explicit_add_phy_local,explicit_add_fire_local,explicit_add_cold_local,explicit_add_light_local,explicit_add_chaos_local,explicit_inc_attack_speed_local,explicit_inc_crit_chance,explicit_global_crit_mult"
+            prefix: "explicit.stat_"
+        },
+        QuickFilterPreset {
+            name: "Spell Weapon"
+            types: "explicit_inc_spell_dmg,explicit_inc_fire_spell_dmg,explicit_inc_cold_spell_dmg,explicit_inc_light_spell_dmg,explicit_add_fire_spell_dmg,explicit_add_cold_spell_dmg,explicit_add_light_spell_dmg,explicit_gain_extra_fire_damage,explicit_gain_extra_cold_damage,explicit_gain_extra_light_damage,explicit_level_all_spells,explicit_level_all_fire_spells,explicit_level_all_cold_spells,explicit_level_all_light_spells,explicit_level_all_physical_spells,explicit_level_all_chaos_spells,explicit_inc_cast_speed,explicit_global_crit_mult"
+            prefix: "explicit.stat_"
+        },
+    ]
+}
+
+pub fn highlight_color_presets() -> [u32; 12] {
+    [
+        0xFF3B52u32,
+        0xD91E36u32,
+        0xE8C15Au32,
+        0x3DD68Cu32,
+        0x28A745u32,
+        0x38BDF8u32,
+        0x818CF8u32,
+        0xC084FCu32,
+        0xF472B6u32,
+        0xFB923Cu32,
+        0xFACC15u32,
+        0xE2E8F0u32,
+    ]
+}
+
+priv fn hex_digit(n: u32) -> u8 {
+    let v = n & 0xFu32
+    let zero: u8 = '0'
+    let alpha: u8 = 'A'
+    if v < 10u32 { (zero.to_u32() + v).to_u8() } else { (alpha.to_u32() + (v - 10u32)).to_u8() }
+}
+
+priv fn parse_hex_nibble(ch: u8) -> Option<u32> {
+    if ch >= '0' && ch <= '9' { return .Some((ch - '0').to_u32()) }
+    if ch >= 'a' && ch <= 'f' { return .Some((ch - 'a').to_u32() + 10u32) }
+    if ch >= 'A' && ch <= 'F' { return .Some((ch - 'A').to_u32() + 10u32) }
+    .None
+}
+
+pub fn format_hex_rgb(rgb: u32) -> str {
+    let b = std.bytes.Bytes.with_capacity(7u64)
+    b.push_byte('#')
+    b.push_byte(hex_digit(rgb >> 20))
+    b.push_byte(hex_digit(rgb >> 16))
+    b.push_byte(hex_digit(rgb >> 12))
+    b.push_byte(hex_digit(rgb >> 8))
+    b.push_byte(hex_digit(rgb >> 4))
+    b.push_byte(hex_digit(rgb))
+    (try b.to_str()).ok() ?? "#FF3B52"
+}
+
+pub fn parse_hex_rgb(raw: str) -> Option<u32> {
+    let t = raw.trim()
+    let clean: view str = if t.starts_with("#") { t[1..t.len()] } else { t[0..t.len()] }
+    if clean.len() != 6u64 {
+        return .None
+    }
+    let acc: u32 = 0u32
+    for i in 0..6u64 {
+        let .Some(n) = parse_hex_nibble(clean.byte(i)) else { return .None }
+        acc = (acc << 4) | n
+    }
+    .Some(acc)
+}
+
+pub fn slugify_currency(raw: str) -> str {
+    let low = std.text.ascii_lower_str(raw.trim())
+    let b = std.bytes.Bytes.with_capacity(low.len())
+    let raw_b: [u8] = low
+    let prev_dash = true
+    for i in 0..raw_b.len() {
+        let ch = raw_b[i]
+        let is_alnum = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+        if is_alnum {
+            b.push_byte(ch)
+            prev_dash = false
+        } else if !prev_dash {
+            b.push_byte('-')
+            prev_dash = true
+        }
+    }
+    let s = (try b.to_str()).ok() ?? ""
+    if s.ends_with("-") {
+        let v: view str = s[0..(s.len() - 1)]
+        return v.to_owned()
+    }
+    s
+}
+
+pub fn resolve_currency_slug(raw: str) -> str {
+    let base = slugify_currency(raw)
+    match base {
+        "chaos" => "chaos-orb"
+        "divine" => "divine-orb"
+        "exalted" | "exalt" => "exalted-orb"
+        "regal" => "regal-orb"
+        "vaal" => "vaal-orb"
+        "alchemy" => "orb-of-alchemy"
+        "annul" | "annulment" | "annullment" => "orb-of-annulment"
+        "transmute" | "transmutation" => "orb-of-transmutation"
+        "augment" | "augmentation" => "orb-of-augmentation"
+        "chance" => "orb-of-chance"
+        _ => base
+    }
+}
+
+priv fn json_str_field(obj: view std.json.Value, key: str) -> str {
+    let .Some(v) = obj.get_view(key) else { return "" }
+    match v {
+        std.json.Value.Str { value } => value.clone()
+        _ => ""
+    }
+}
+
+priv fn json_f64_field(obj: view std.json.Value, key: str) -> f64 {
+    let .Some(v) = obj.get_view(key) else { return 0.0 }
+    match v {
+        std.json.Value.Number { value } => (try std.num.parse_f64(value.text)).ok() ?? 0.0
+        _ => 0.0
+    }
+}
+
+priv fn normalize_ninja_icon(raw_icon: str) -> str {
+    if raw_icon.is_empty() { return "" }
+    if raw_icon.starts_with("https://") { return raw_icon.clone() }
+    if raw_icon.starts_with("/") { return "https://poe.ninja$raw_icon" }
+    ""
+}
+
+priv fn build_item_meta_map(doc: view std.json.Value) -> (Map<str, str>, Map<str, str>) {
+    let names: Map<str, str> = Map.new()
+    let icons: Map<str, str> = Map.new()
+    if doc.get_view("items") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let id = json_str_field(entry, "id")
+            let name = json_str_field(entry, "name")
+            let icon = normalize_ninja_icon(json_str_field(entry, "image"))
+            if !id.is_empty() && !name.is_empty() {
+                names.insert(id.clone(), name)
+                if !icon.is_empty() { icons.insert(id, icon) }
+            }
+        }
+    }
+    if doc.get_view("currencyDetails") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let name = json_str_field(entry, "name")
+            let icon = normalize_ninja_icon(json_str_field(entry, "icon"))
+            if !name.is_empty() && !icon.is_empty() {
+                icons.insert(name, icon)
+            }
+        }
+    }
+    (names, icons)
+}
+
+pub fn parse_poe_ninja_exchange(raw_json: str, league: str, now_ms: u64) -> RateTable {
+    let doc = match (try std.json.decode_value_bytes(raw_json, 32)) {
+        .Ok(d) => d
+        .Err(_) => return RateTable { league: league.clone(), updated_ms: now_ms }
+    }
+    let (names, icons) = build_item_meta_map(doc)
+    let entries: Vec<RateEntry> = []
+    let version = "2"
+    if doc.get_view("lines") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let line = items.get(i)
+            let id = json_str_field(line, "id")
+            if !id.is_empty() {
+                let val = json_f64_field(line, "primaryValue")
+                if val <= 0.0 { continue }
+                let .Some(name) = names.lookup(id) else { continue }
+                let icon_url = icons.lookup(id) ?? ""
+                entries.push(RateEntry { slug: resolve_currency_slug(name), name, chaos_value: val, icon_url })
+            } else {
+                let type_name = json_str_field(line, "currencyTypeName")
+                let eq = json_f64_field(line, "chaosEquivalent")
+                if type_name.is_empty() || eq <= 0.0 { continue }
+                version = "1"
+                let icon_url = icons.lookup(type_name) ?? ""
+                entries.push(RateEntry { slug: resolve_currency_slug(type_name), name: type_name, chaos_value: eq, icon_url })
+            }
+        }
+    }
+    RateTable { league: league.clone(), version, updated_ms: now_ms, entries }
+}
+
+priv fn find_rate_entry(table: RateTable, slug: str) -> (f64, str) {
+    for i in 0..table.entries.len() {
+        if table.entries[i].slug == slug {
+            return (table.entries[i].chaos_value, table.entries[i].icon_url.clone())
+        }
+    }
+    if slug == "chaos-orb" {
+        return (1.0, "https://web.poecdn.com/image/Art/2DItems/Currency/CurrencyRerollRare.png?scale=1&w=1&h=1")
+    }
+    (0.0, "")
+}
+
+priv fn fmt_compact(v: f64) -> str {
+    let scaled = if v >= 100.0 { (v + 0.5).to_i64() } else { (v * 10.0 + 0.5).to_i64() }
+    if v >= 100.0 { return "$scaled" }
+    let whole = scaled / 10i64
+    let frac = scaled % 10i64
+    if frac == 0i64 { return "$whole" }
+    "$whole.$frac"
+}
+
+pub fn format_equivalent_parts(table: RateTable, amount: f64, currency_text: str) -> EqPriceResult {
+    if amount <= 0.0 || table.entries.is_empty() {
+        return EqPriceResult {}
+    }
+    let slug = resolve_currency_slug(currency_text)
+    let (src_rate, _) = find_rate_entry(table, slug)
+    if src_rate <= 0.0 {
+        return EqPriceResult {}
+    }
+    let chaos_total = amount * src_rate
+    let (div_rate, div_icon) = find_rate_entry(table, "divine-orb")
+    let (ex_rate, ex_icon) = find_rate_entry(table, "exalted-orb")
+    let (_, chaos_icon) = find_rate_entry(table, "chaos-orb")
+    let parts: Vec<EqPricePart> = []
+    let labels: Vec<str> = []
+    if slug != "divine-orb" && div_rate > 0.0 {
+        let divs = chaos_total / div_rate
+        if divs >= 0.1 {
+            let txt = fmt_compact(divs)
+            parts.push(EqPricePart { amount: txt.clone(), slug: "divine-orb", icon_url: div_icon })
+            labels.push("$txt div")
+        }
+    }
+    if slug != "exalted-orb" && ex_rate > 0.0 {
+        let exs = chaos_total / ex_rate
+        if exs >= 0.5 {
+            let txt = fmt_compact(exs)
+            parts.push(EqPricePart { amount: txt.clone(), slug: "exalted-orb", icon_url: ex_icon })
+            labels.push("$txt ex")
+        }
+    }
+    if slug != "chaos-orb" && parts.len() < 2 && chaos_total >= 0.5 {
+        let txt = fmt_compact(chaos_total)
+        parts.push(EqPricePart { amount: txt.clone(), slug: "chaos-orb", icon_url: chaos_icon })
+        labels.push("$txt c")
+    }
+    if parts.is_empty() {
+        return EqPriceResult {}
+    }
+    EqPriceResult { text: "≈ ${std.text.join(labels, " · ")}", parts }
+}
+
+pub fn socket_breakpoint_warning(ilvl: u32, sockets: u32, is_armour: bool) -> str {
+    if !is_armour || ilvl == 0u32 { return "" }
+    let max_s = if ilvl < 24u32 {
+        2u32
+    } else if ilvl < 34u32 {
+        3u32
+    } else if ilvl < 49u32 {
+        4u32
+    } else if ilvl == 49u32 {
+        5u32
+    } else {
+        6u32
+    }
+    if max_s >= 6u32 || sockets >= max_s { return "" }
+    "Max $max_s sockets (ilvl $ilvl)"
+}
+
+priv fn has_unsupported_coe_pattern(text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    (low.contains("prefix modifier") || low.contains("suffix modifier"))
+        && low.contains("allowed")
+}
+
+priv fn format_coe_mod(m: CoeModInput) -> str {
+    let label = if m.kind == "implicit" {
+        "Implicit"
+    } else {
+        let t = m.tier_label.trim()
+        if t.starts_with("S") || t.starts_with("s") { "Suffix" } else { "Prefix" }
+    }
+    let tags: Vec<str> = []
+    if m.fractured { tags.push("Fractured") }
+    if m.crafted { tags.push("Crafted") }
+    tags.push(label)
+    tags.push("Modifier")
+    "{ ${std.text.join(tags, " ")} }\n${m.text.trim()}"
+}
+
+pub fn format_craft_of_exile(input: CoeItemInput) -> CoeResult {
+    if input.header_lines.is_empty() {
+        return CoeResult { supported: false, reason: "Missing item header" }
+    }
+    let implicits: Vec<str> = []
+    let explicits: Vec<str> = []
+    let has_fractured = false
+    for i in 0..input.mods.len() {
+        let m = input.mods[i]
+        if m.text.trim().is_empty() { continue }
+        if has_unsupported_coe_pattern(m.text) {
+            return CoeResult {
+                supported: false
+                reason: "Unsupported affix-limit modifier for Craft of Exile"
+            }
+        }
+        if m.fractured { has_fractured = true }
+        if m.kind == "implicit" {
+            implicits.push(format_coe_mod(m))
+        } else if m.kind == "desecrated" && !input.include_desecrated {
+            continue
+        } else {
+            explicits.push(format_coe_mod(m))
+        }
+    }
+    let rarity = if input.header_lines.len() >= 2 {
+        "Rare"
+    } else if !explicits.is_empty() {
+        "Magic"
+    } else {
+        "Normal"
+    }
+    let head: Vec<str> = ["Rarity: $rarity"]
+    for i in 0..input.header_lines.len() {
+        let line = input.header_lines[i].trim()
+        if !line.is_empty() { head.push(line) }
+    }
+    let sections: Vec<str> = [std.text.join(head, "\n")]
+    if !input.quality.trim().is_empty() {
+        sections.push("Quality: +${input.quality.trim()}% (augmented)")
+    }
+    if !input.item_level.trim().is_empty() {
+        sections.push("Item Level: ${input.item_level.trim()}")
+    }
+    if !implicits.is_empty() { sections.push(std.text.join(implicits, "\n")) }
+    if !explicits.is_empty() { sections.push(std.text.join(explicits, "\n")) }
+    if has_fractured { sections.push("Fractured Item") }
+    if input.corrupted { sections.push("Corrupted") }
+    CoeResult { supported: true, text: std.text.join(sections, "\n--------\n") }
+}

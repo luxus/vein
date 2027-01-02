@@ -1,0 +1,281 @@
+namespace vein_chrome_ext
+
+pub struct ShortcutLink {
+    pub label: str
+    pub url: str
+    pub icon: str
+}
+
+priv const ALLOWED_TRADE_HOSTS: [str; 22] = [
+    "www.pathofexile.com",
+    "pathofexile.com",
+    "br.pathofexile.com",
+    "ru.pathofexile.com",
+    "th.pathofexile.com",
+    "de.pathofexile.com",
+    "fr.pathofexile.com",
+    "es.pathofexile.com",
+    "jp.pathofexile.com",
+    "pathofexile.tw",
+    "poe.kakaogames.com",
+    "poe2.kakaogames.com",
+    "pathofexile2.com",
+    "www.pathofexile2.com",
+    "br.pathofexile2.com",
+    "ru.pathofexile2.com",
+    "th.pathofexile2.com",
+    "de.pathofexile2.com",
+    "fr.pathofexile2.com",
+    "es.pathofexile2.com",
+    "jp.pathofexile2.com",
+    "tr.pathofexile2.com",
+]
+
+pub fn is_poe2_dedicated_host(host: str) -> bool {
+    let low = std.text.ascii_lower_str(host)
+    low == "pathofexile2.com" || low.ends_with(".pathofexile2.com") || low == "poe2.kakaogames.com"
+}
+
+priv fn is_locale_prefix(seg: str) -> bool {
+    match seg {
+        "br" | "ru" | "th" | "de" | "fr" | "es" | "jp" | "tr" | "pt" | "ko" | "zh" | "tw" => true
+        _ => false
+    }
+}
+
+priv const ALLOWED_EXTERNAL_HOSTS: [str; 11] = [
+    "www.poe2wiki.net",
+    "www.poewiki.net",
+    "poe2db.tw",
+    "poedb.tw",
+    "www.craftofexile.com",
+    "poe.ninja",
+    "poe2scout.com",
+    "poe.re",
+    "poe2.re",
+    "vein.luxus.ai",
+    "github.com",
+]
+
+pub fn is_allowed_trade_host(host: str) -> bool {
+    let low = std.text.ascii_lower_str(host)
+    for i in 0..ALLOWED_TRADE_HOSTS.len() {
+        if low == ALLOWED_TRADE_HOSTS[i] {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_allowed_url(url: str) -> bool {
+    if !url.starts_with("https://") {
+        return false
+    }
+    let rest: view str = url[8..url.len()]
+    let end = if (try rest.find("/")) is .Ok(pos) { pos } else { rest.len() }
+    let host_raw: view str = rest[0..end]
+    let host = if (try host_raw.find("?")) is .Ok(qp) {
+        let hv: view str = host_raw[0..qp]
+        hv.to_owned()
+    } else {
+        host_raw.to_owned()
+    }
+    let low = std.text.ascii_lower_str(host)
+    if is_allowed_trade_host(low) {
+        return true
+    }
+    for i in 0..ALLOWED_EXTERNAL_HOSTS.len() {
+        if low == ALLOWED_EXTERNAL_HOSTS[i] {
+            return true
+        }
+    }
+    false
+}
+
+priv fn strip_query_and_fragment(path: str) -> str {
+    let end = path.len()
+    if (try path.find("?")) is .Ok(qp) && qp < end {
+        end = qp
+    }
+    if (try path.find("#")) is .Ok(hp) && hp < end {
+        end = hp
+    }
+    let v: view str = path[0..end]
+    v.to_owned()
+}
+
+priv fn decode_percent_space(raw: str) -> str {
+    raw.replace("%20", " ").replace("+", " ")
+}
+
+priv fn encode_percent_space(raw: str) -> str {
+    raw.replace(" ", "%20")
+}
+
+pub fn parse_trade_url(raw_url: str) -> ParsedTradeUrl {
+    let trimmed = raw_url.trim()
+    if !trimmed.starts_with("https://") {
+        return ParsedTradeUrl {}
+    }
+    let after_scheme: view str = trimmed[8..trimmed.len()]
+    let slash_pos = match (try after_scheme.find("/")) {
+        .Ok(p) => p
+        .Err(_) => return ParsedTradeUrl {}
+    }
+    let host_v: view str = after_scheme[0..slash_pos]
+    let host = std.text.ascii_lower_str(host_v.to_owned())
+    if !is_allowed_trade_host(host) {
+        return ParsedTradeUrl {}
+    }
+    let path_raw: view str = after_scheme[slash_pos..after_scheme.len()]
+    let path = strip_query_and_fragment(path_raw.to_owned())
+    let parts = path.split("/")
+    let segs: Vec<str> = []
+    for i in 0..parts.len() {
+        if !parts[i].is_empty() {
+            segs.push(parts[i].clone())
+        }
+    }
+    if segs.len() < 2 {
+        return ParsedTradeUrl {}
+    }
+    let base: u64 = if segs.len() >= 3 && is_locale_prefix(segs[0]) && (segs[1] == "trade" || segs[1] == "trade2") {
+        1u64
+    } else {
+        0u64
+    }
+    if segs.len() < base + 2u64 {
+        return ParsedTradeUrl {}
+    }
+    let head = segs[base].clone()
+    let is_trade2_path = head == "trade2"
+    if !is_trade2_path && head != "trade" {
+        return ParsedTradeUrl {}
+    }
+    let is_poe2 = is_trade2_path
+        || is_poe2_dedicated_host(host)
+        || (segs.len() > base + 2u64 && segs[base + 2u64] == "poe2")
+    let route = segs[base + 1u64].clone()
+    let realm = if is_poe2 { "poe2" } else { "pc" }
+    let league = ""
+    let query_id = ""
+    let live = false
+    if segs.len() >= base + 3u64 {
+        let s2 = segs[base + 2u64].clone()
+        if s2 == "poe2" || s2 == "xbox" || s2 == "sony" {
+            realm = s2
+            if segs.len() >= base + 4u64 {
+                league = decode_percent_space(segs[base + 3u64].clone())
+            }
+            if segs.len() >= base + 5u64 {
+                query_id = segs[base + 4u64].clone()
+            }
+            if segs.len() >= base + 6u64 && segs[base + 5u64] == "live" {
+                live = true
+            }
+        } else {
+            league = decode_percent_space(s2)
+            if segs.len() >= base + 4u64 {
+                query_id = segs[base + 3u64].clone()
+            }
+            if segs.len() >= base + 5u64 && segs[base + 4u64] == "live" {
+                live = true
+            }
+        }
+    }
+    ParsedTradeUrl {
+        ok: true
+        host
+        route
+        realm
+        league
+        query_id
+        version: if is_poe2 { "2" } else { "1" }
+        live
+    }
+}
+
+pub struct TradeTarget {
+    pub host: str
+    pub realm: str
+    pub league: str
+}
+
+pub fn rewrite_trade_url(saved_url: str, target: TradeTarget) -> str {
+    let parsed = parse_trade_url(saved_url)
+    if !parsed.ok {
+        return saved_url.clone()
+    }
+    let is_p2 = parsed.version == "2"
+    let host = if is_allowed_trade_host(target.host) && (is_p2 || !is_poe2_dedicated_host(target.host)) {
+        target.host.clone()
+    } else {
+        parsed.host.clone()
+    }
+    let realm = if is_p2 {
+        if target.realm == "poe2" || target.realm == "xbox" || target.realm == "sony" {
+            target.realm.clone()
+        } else {
+            parsed.realm.clone()
+        }
+    } else {
+        "pc"
+    }
+    let league = if !target.league.is_empty() { target.league.clone() } else { parsed.league.clone() }
+    let prefix = if is_p2 && !is_poe2_dedicated_host(host) { "trade2" } else { "trade" }
+    let route = if parsed.route.is_empty() { "search" } else { parsed.route.clone() }
+    let out = if is_p2 {
+        "https://$host/$prefix/$route/$realm"
+    } else {
+        "https://$host/$prefix/$route"
+    }
+    if !league.is_empty() {
+        out.push("/")
+        out.push(encode_percent_space(league))
+    }
+    if !parsed.query_id.is_empty() {
+        out.push("/")
+        out.push(parsed.query_id)
+    }
+    if parsed.live {
+        out.push("/live")
+    }
+    out
+}
+
+pub fn build_live_trade_url(saved_url: str, target: TradeTarget) -> str {
+    let base = rewrite_trade_url(saved_url, target)
+    if base.ends_with("/live") {
+        return base
+    }
+    if base.ends_with("/") {
+        return "${base}live"
+    }
+    "$base/live"
+}
+
+pub fn poe2_shortcuts() -> Vec<ShortcutLink> {
+    [
+        ShortcutLink { label: "PoE2 Wiki", url: "https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", icon: "book-open" },
+        ShortcutLink { label: "Path of Regex", url: "https://poe2.re/", icon: "search" },
+        ShortcutLink { label: "Craft of Exile", url: "https://www.craftofexile.com/?game=poe2", icon: "hammer" },
+        ShortcutLink { label: "PoE2DB", url: "https://poe2db.tw/us/", icon: "package-search" },
+        ShortcutLink { label: "poe2scout", url: "https://poe2scout.com/", icon: "chart-line" },
+    ]
+}
+
+pub fn poe1_shortcuts() -> Vec<ShortcutLink> {
+    [
+        ShortcutLink { label: "PoE Wiki", url: "https://www.poewiki.net/wiki/Path_of_Exile_Wiki", icon: "book-open" },
+        ShortcutLink { label: "Path of Regex", url: "https://poe.re/", icon: "search" },
+        ShortcutLink { label: "Craft of Exile", url: "https://www.craftofexile.com/?game=poe1", icon: "hammer" },
+        ShortcutLink { label: "PoEDB", url: "https://poedb.tw/us/", icon: "package-search" },
+    ]
+}
+
+pub fn shared_shortcuts() -> Vec<ShortcutLink> {
+    [
+        ShortcutLink { label: "poe.ninja", url: "https://poe.ninja/", icon: "chart-line" },
+        ShortcutLink { label: "Vein Web", url: "https://vein.luxus.ai/", icon: "external-link" },
+    ]
+}

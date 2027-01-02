@@ -1,0 +1,263 @@
+namespace vein_chrome_ext
+
+@derive(std.Json)
+priv struct ExportedCat {
+    pub id: str = ""
+    pub tit: str = ""
+}
+
+@derive(std.Json)
+priv struct ExportedTrade {
+    pub tit: str = ""
+    pub loc: str = ""
+    @std.Json(omit_empty: true) pub cat: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ExportedFolder {
+    pub icn: str = "poe2-divine"
+    pub tit: str = ""
+    pub ver: str = "2"
+    pub cats: Vec<ExportedCat> = []
+    pub trs: Vec<ExportedTrade> = []
+}
+
+@derive(std.Json)
+pub struct SyncChunkEnvelope {
+    pub count: u32
+    pub chunks: Vec<str>
+}
+
+pub const SYNC_CHUNK_BYTES: u64 = 7000u64
+
+priv fn encode_loc_url(loc: str, ver_default: str, export_ver: u32) -> (str, str, str, str, str) {
+    let parts = loc.split(":")
+    let version = ver_default.clone()
+    let route = "search"
+    let league = ""
+    let slug = ""
+    if export_ver >= 4u32 && parts.len() >= 4 {
+        version = parts[0].clone()
+        route = parts[1].clone()
+        league = parts[2].clone()
+        slug = parts[3].clone()
+    } else if export_ver >= 3u32 && parts.len() >= 3 {
+        version = parts[0].clone()
+        route = parts[1].clone()
+        slug = parts[2].clone()
+    } else if parts.len() >= 2 {
+        route = parts[0].clone()
+        slug = parts[1].clone()
+    } else {
+        slug = loc.clone()
+    }
+    let is_p2 = version == "2"
+    let prefix = if is_p2 { "trade2" } else { "trade" }
+    let url = if is_p2 {
+        "https://www.pathofexile.com/$prefix/$route/poe2"
+    } else {
+        "https://www.pathofexile.com/$prefix/$route"
+    }
+    if !league.is_empty() {
+        url.push("/")
+        url.push(league.replace(" ", "%20"))
+    }
+    if !slug.is_empty() {
+        url.push("/")
+        url.push(slug)
+    }
+    (url, version, route, league, slug)
+}
+
+pub fn export_better_trading_folder(folder: BookmarkFolder) -> str {
+    let cats: Vec<ExportedCat> = []
+    for i in 0..folder.categories.len() {
+        let c = folder.categories[i]
+        cats.push(ExportedCat { id: c.id.clone(), tit: c.title.clone() })
+    }
+    let trs: Vec<ExportedTrade> = []
+    for i in 0..folder.items.len() {
+        let item = folder.items[i]
+        let parsed = parse_trade_url(item.url)
+        let ver = if parsed.ok { parsed.version } else { item.version.clone() }
+        let route = if parsed.ok { parsed.route } else { item.route.clone() }
+        let league = if !item.league.is_empty() { item.league.clone() } else { parsed.league }
+        let slug = if !item.slug.is_empty() { item.slug.clone() } else { parsed.query_id }
+        let loc = "$ver:$route:$league:$slug"
+        let cat_opt: Option<str> = if item.category_id.is_empty() { .None } else { .Some(item.category_id.clone()) }
+        trs.push(ExportedTrade { tit: item.title.clone(), loc, cat: cat_opt })
+    }
+    let payload = ExportedFolder {
+        icn: folder.icon.clone()
+        tit: folder.title.clone()
+        ver: folder.version.clone()
+        cats
+        trs
+    }
+    let json = std.json.encode(payload)
+    let raw = std.bytes.of_str(json)
+    "5:${std.enc.base64_str(raw.view_of(), .Standard)}"
+}
+
+priv fn decode_bt_json(trimmed: str) -> Option<(u32, str)> {
+    let version = 1u32
+    let b64 = trimmed.clone()
+    if trimmed.starts_with("5:") {
+        version = 5u32
+        let v: view str = trimmed[2..trimmed.len()]
+        b64 = v.to_owned()
+    } else if trimmed.starts_with("4:") {
+        version = 4u32
+        let v: view str = trimmed[2..trimmed.len()]
+        b64 = v.to_owned()
+    } else if trimmed.starts_with("3:") {
+        version = 3u32
+        let v: view str = trimmed[2..trimmed.len()]
+        b64 = v.to_owned()
+    } else if trimmed.starts_with("2:") {
+        version = 2u32
+        let v: view str = trimmed[2..trimmed.len()]
+        b64 = v.to_owned()
+    }
+    let decoded = (try std.enc.base64_decode_vec(b64, .Standard)).ok() ?? return .None
+    let text = (try std.text.from_utf8(decoded)).ok() ?? return .None
+    .Some((version, text))
+}
+
+priv fn parse_bt_folder(trimmed: str, idx: u64) -> Option<BookmarkFolder> {
+    let .Some((ver, json)) = decode_bt_json(trimmed) else { return .None }
+    let payload = (try std.json.decode<ExportedFolder>(json)).ok() ?? return .None
+    if payload.tit.trim().is_empty() {
+        return .None
+    }
+    let cats: Vec<BookmarkCategory> = []
+    for i in 0..payload.cats.len() {
+        let ct = payload.cats[i].tit.trim()
+        if !ct.is_empty() {
+            let cid = if payload.cats[i].id.is_empty() { "cat_imp_${idx}_$i" } else { payload.cats[i].id.clone() }
+            cats.push(BookmarkCategory { id: cid, title: ct.clone() })
+        }
+    }
+    let items: Vec<BookmarkItem> = []
+    let folder_ver = if ver >= 3u32 && !payload.ver.is_empty() { payload.ver } else { "2" }
+    for i in 0..payload.trs.len() {
+        let tr = payload.trs[i]
+        let (url, item_ver, route, league, slug) = encode_loc_url(tr.loc, folder_ver, ver)
+        let cat_id = tr.cat.clone() ?? ""
+        items.push(BookmarkItem {
+            id: "imp_${idx}_$i"
+            title: tr.tit.trim().clone()
+            url
+            version: item_ver
+            route
+            slug
+            league
+            category_id: cat_id
+        })
+    }
+    .Some(BookmarkFolder {
+        id: "fld_imp_$idx"
+        title: payload.tit.trim().clone()
+        icon: if payload.icn.is_empty() { "poe2-divine" } else { payload.icn }
+        version: folder_ver
+        categories: cats
+        items
+    })
+}
+
+priv fn parse_legacy_txt_import(trimmed: str) -> Option<BookmarkFolder> {
+    let items: Vec<BookmarkItem> = []
+    let lines = trimmed.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let .Ok(sep) = (try line.find("|")) else { continue }
+        let title_v: view str = line[0..sep]
+        let url_v: view str = line[(sep + 1)..line.len()]
+        let title = title_v.trim().clone()
+        let url = url_v.trim().clone()
+        if !title.is_empty() && is_allowed_url(url) {
+            let parsed = parse_trade_url(url)
+            items.push(BookmarkItem {
+                id: "txt_$i"
+                title
+                url
+                version: parsed.version
+                route: parsed.route
+                slug: parsed.query_id
+                league: parsed.league
+            })
+        }
+    }
+    if items.is_empty() { return .None }
+    .Some(BookmarkFolder {
+        id: "fld_txt_import"
+        title: "Imported Searches"
+        icon: "poe2-waystone"
+        version: "2"
+        items
+    })
+}
+
+pub fn decode_import_payload(raw: str) -> ImportResult {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return ImportResult { ok: false, error: "Paste a backup JSON, Better Trading string (2:–5:), or legacy .txt list." }
+    }
+    if trimmed.starts_with("{") {
+        if (try std.json.decode<PersistedState>(trimmed)) is .Ok(state) {
+            return ImportResult {
+                ok: true
+                kind: "backup_v3"
+                folders: state.folders
+                has_settings: true
+                settings: state.settings
+            }
+        }
+        return ImportResult { ok: false, error: "Invalid Vein JSON backup format." }
+    }
+    let folders: Vec<BookmarkFolder> = []
+    let lines = trimmed.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        if parse_bt_folder(line, i) is .Some(folder) {
+            folders.push(folder)
+        }
+    }
+    if !folders.is_empty() {
+        return ImportResult { ok: true, kind: "better_trading", folders }
+    }
+    if parse_legacy_txt_import(trimmed) is .Some(folder) {
+        return ImportResult { ok: true, kind: "legacy_txt", folders: [folder] }
+    }
+    ImportResult { ok: false, error: "Unrecognized import format." }
+}
+
+pub fn export_full_backup(settings: ExtSettings, folders: Vec<BookmarkFolder>) -> str {
+    std.json.encode(PersistedState {
+        schema: 3u32
+        version: "0.3.3"
+        settings
+        folders: folders.clone()
+    })
+}
+
+pub fn chunk_sync_payload(raw: str, max_bytes: u64) -> SyncChunkEnvelope {
+    let cap = if max_bytes == 0u64 { SYNC_CHUNK_BYTES } else { max_bytes }
+    let chunks: Vec<str> = []
+    let cursor: u64 = 0u64
+    while cursor < raw.len() {
+        let target = cursor + cap
+        let end = if target >= raw.len() {
+            raw.len()
+        } else {
+            let safe = raw.floor_char_boundary(target)
+            if safe <= cursor { cursor + 1u64 } else { safe }
+        }
+        let slice: view str = raw[cursor..end]
+        chunks.push(slice.to_owned())
+        cursor = end
+    }
+    SyncChunkEnvelope { count: chunks.len().to_u32(), chunks }
+}

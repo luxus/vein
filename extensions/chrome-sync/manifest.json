@@ -1,10 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Vein Sync",
-  "version": "0.1.0",
-  "description": "Syncs Path of Exile 2 session cookies locally to vein via Chrome Native Messaging.",
+  "name": "Vein — PoE 2 Trade & Sync",
+  "version": "0.3.3",
+  "description": "Pure-Blood WASM PoE 2 Trade companion overlay (Filter Plus, bookmarks, categories, history, pins, bulk sellers, live rates, CoE/PoB) and local session sync via Chrome Native Messaging.",
   "homepage_url": "https://github.com/luxus/vein",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAprGiD+uFZcrU3FGOQKsnYOTVPr1qNl1wGBIZcriJkGrQrtwMCJb1OyQzo9m5MXQLZY3vjM5N0cmVDVaSepNopBRHFKPnBeZ19xOdMFSWaKMEgNlwOVNmw8J7F+rpFdzuxa+7fpJtU6MLbgTT85zeLXbQ0FKQugf5dQiXII+oN7f91YBLhldxHu8NMzdbwpdYinO54xnjZoCqkqOysFrmlxBExTOxJVDgoJxpzNVZF45v4gjojuYnm7KJ61vWIasamL6SxlmdOoG/vvBv2WVEf9/R3rheKnewWU3GzwliUKGi7OC8yFMfo2ukWAHPF7nhByXKCdr54rp0vmOE7SFUrwIDAQAB",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "permissions": [
     "cookies",
     "nativeMessaging",
@@ -12,13 +15,18 @@
   ],
   "host_permissions": [
     "https://*.pathofexile.com/*",
-    "https://*.pathofexile2.com/*"
+    "https://*.pathofexile2.com/*",
+    "https://pathofexile.tw/*",
+    "https://poe.kakaogames.com/*",
+    "https://poe2.kakaogames.com/*",
+    "https://poe.ninja/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "action": {
-    "default_title": "Vein Sync",
+    "default_title": "Vein — PoE 2 Trade & Sync",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -30,5 +38,85 @@
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "overlay.html",
+        "overlay.js",
+        "ext.wasm",
+        "blood-boot-prod.min.js",
+        "blood-host.min.js",
+        "blood-motion.min.js",
+        "blood-net.min.js",
+        "obsidian.css",
+        "icons/*",
+        "icons/folders/*/*/*.webp"
+      ],
+      "matches": [
+        "https://www.pathofexile.com/*",
+        "https://pathofexile.com/*",
+        "https://br.pathofexile.com/*",
+        "https://ru.pathofexile.com/*",
+        "https://th.pathofexile.com/*",
+        "https://de.pathofexile.com/*",
+        "https://fr.pathofexile.com/*",
+        "https://es.pathofexile.com/*",
+        "https://jp.pathofexile.com/*",
+        "https://pathofexile.tw/*",
+        "https://poe.kakaogames.com/*",
+        "https://poe2.kakaogames.com/*",
+        "https://pathofexile2.com/*",
+        "https://*.pathofexile2.com/*"
+      ]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.pathofexile.com/trade2*",
+        "https://pathofexile.com/trade2*",
+        "https://br.pathofexile.com/trade2*",
+        "https://ru.pathofexile.com/trade2*",
+        "https://th.pathofexile.com/trade2*",
+        "https://de.pathofexile.com/trade2*",
+        "https://fr.pathofexile.com/trade2*",
+        "https://es.pathofexile.com/trade2*",
+        "https://jp.pathofexile.com/trade2*",
+        "https://pathofexile.tw/trade2*",
+        "https://poe.kakaogames.com/trade2*",
+        "https://poe2.kakaogames.com/trade*",
+        "https://pathofexile2.com/trade*",
+        "https://pathofexile2.com/*/trade*",
+        "https://*.pathofexile2.com/trade*",
+        "https://*.pathofexile2.com/*/trade*"
+      ],
+      "js": ["content_isolated.js"],
+      "css": ["trade2_obsidian.css"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.pathofexile.com/trade2*",
+        "https://pathofexile.com/trade2*",
+        "https://br.pathofexile.com/trade2*",
+        "https://ru.pathofexile.com/trade2*",
+        "https://th.pathofexile.com/trade2*",
+        "https://de.pathofexile.com/trade2*",
+        "https://fr.pathofexile.com/trade2*",
+        "https://es.pathofexile.com/trade2*",
+        "https://jp.pathofexile.com/trade2*",
+        "https://pathofexile.tw/trade2*",
+        "https://poe.kakaogames.com/trade2*",
+        "https://poe2.kakaogames.com/trade*",
+        "https://pathofexile2.com/trade*",
+        "https://pathofexile2.com/*/trade*",
+        "https://*.pathofexile2.com/trade*",
+        "https://*.pathofexile2.com/*/trade*"
+      ],
+      "js": ["content_main.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ]
 }

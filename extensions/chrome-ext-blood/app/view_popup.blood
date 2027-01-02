@@ -1,0 +1,140 @@
+namespace vein_chrome_ext
+
+priv fn sync_status_message(sync: SyncStatus) -> (str, bool) {
+    if !sync.host_error.is_empty() {
+        return (sync.host_error.clone(), true)
+    }
+    if !sync.last_sync_error.is_empty() {
+        return (sync.last_sync_error.clone(), true)
+    }
+    if !sync.last_sync_time.is_empty() {
+        if sync.daemon_notified {
+            return ("Synced · vein daemon reloaded", false)
+        }
+        return ("Synced · saved locally (mode 0600)", false)
+    }
+    ("Ready. Auto-syncs when PoE cookies change.", false)
+}
+
+pub fn draw_sync_card(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let sync = model.sync
+    let (msg, is_err) = sync_status_message(sync)
+    v.cls("section", "sync-card") { v =>
+        v.cls("div", "sync-pills") { v =>
+            v.cls("div", "sync-pill-row") { v =>
+                v.cls_text("span", "lbl", "POESESSID")
+                v.cls_text("span", if sync.has_poesessid { "pill ok" } else { "pill err" }, if sync.has_poesessid { "OK" } else { "MISSING" })
+            }
+            v.cls("div", "sync-pill-row") { v =>
+                v.cls_text("span", "lbl", "cf_clearance")
+                v.cls_text("span", if sync.has_cf_clearance { "pill ok" } else { "pill muted" }, if sync.has_cf_clearance { "OK" } else { "OPT" })
+            }
+            v.cls("div", "sync-pill-row") { v =>
+                v.cls_text("span", "lbl", "vein")
+                let (lbl, cls) = if !sync.host_ok {
+                    ("HOST ERR", "pill err")
+                } else if sync.daemon_running {
+                    ("RUNNING", "pill ok")
+                } else {
+                    ("IDLE", "pill warn")
+                }
+                v.cls_text("span", cls, lbl)
+            }
+        }
+        v.cls("div", "sync-footer") { v =>
+            v.cls_text("p", if is_err { "msg err-text grow" } else { "msg grow" }, msg)
+            v.button("sync_now", "Sync Now", .RequestSyncNow, web.ButtonOptions { class: "vt-btn vt-btn--primary vt-btn--sm" })
+        }
+    }
+}
+
+priv fn draw_shortcut_group(mut v: web.View<ExtMsg>, title: str, links: Vec<ShortcutLink>) {
+    v.cls("section", "shortcut-group") { v =>
+        v.cls_text("div", "shortcut-group__title", title)
+        v.cls("div", "shortcut-grid") { v =>
+            for i in 0..links.len() {
+                let lnk = links[i]
+                v.link(lnk.url, web.Attrs { class: "shortcut-button", title: lnk.label }) { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.cls("span", "shortcut-button__icon") { v =>
+                        v.attr("aria-hidden", "true")
+                        draw_icon(mut v, lnk.icon, 15u32)
+                    }
+                    v.cls_text("span", "shortcut-button__label", lnk.label)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_popup(model: ExtModel, mut v: web.View<ExtMsg>) {
+    v.cls("div", "shell popup-shell") { v =>
+        v.attr("data-scale", text_scale_name(model.settings.text_scale))
+        v.void_tag("div", "glint")
+        v.cls("div", "popup-inner") { v =>
+            v.cls("div", "popup-hero") { v =>
+                v.cls("div", "popup-brand-row") { v =>
+                    v.el("img", web.Attrs { class: "popup-crest" }) { v =>
+                        v.attr("src", "icons/icon48.png")
+                        v.attr("alt", "Vein")
+                    }
+                    v.cls("div", "grow") { v =>
+                        v.cls_text("div", "popup-title", "Vein — Trade & Sync")
+                        v.cls_text("p", "popup-desc", "Pure-Blood Trade2 overlay, bookmarks, Filter Plus & local cookie sync.")
+                    }
+                    v.cls_text("span", "pill muted", "v0.3.3")
+                }
+            }
+            draw_sync_card(model.clone(), mut v)
+            v.cls("div", if ENABLE_POE1_UI { "trade-grid" } else { "trade-grid trade-grid--single" }) { v =>
+                v.link("https://pathofexile2.com/trade/search/poe2", web.Attrs { class: "trade-launch" }) { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.cls("span", "trade-launch__logo-wrap") { v =>
+                        v.el("img", web.Attrs { class: "trade-launch__logo" }) { v =>
+                            v.attr("src", "icons/logo-trade2.webp")
+                            v.attr("alt", "Path of Exile 2 Trade")
+                        }
+                    }
+                    v.cls_text("span", "trade-launch__label", "PoE 2 Trade")
+                }
+                if ENABLE_POE1_UI {
+                    v.link("https://www.pathofexile.com/trade/search", web.Attrs { class: "trade-launch" }) { v =>
+                        v.attr("target", "_blank")
+                        v.attr("rel", "noreferrer")
+                        v.cls("span", "trade-launch__logo-wrap") { v =>
+                            v.el("img", web.Attrs { class: "trade-launch__logo" }) { v =>
+                                v.attr("src", "icons/logo-trade.webp")
+                                v.attr("alt", "Path of Exile 1 Trade")
+                            }
+                        }
+                        v.cls_text("span", "trade-launch__label", "PoE 1 Trade")
+                    }
+                }
+            }
+            v.cls("div", "shortcut-panel") { v =>
+                v.cls("div", "section-header") { v =>
+                    v.cls_text("div", "section-title", "Shortcuts")
+                    v.button("sc_tg", if model.popup_shortcuts_open { "Hide Shortcuts" } else { "Show Shortcuts" }, .TogglePopupShortcuts, web.ButtonOptions { class: "shortcut-toggle" })
+                }
+                if model.popup_shortcuts_open {
+                    v.cls("div", "shortcut-groups") { v =>
+                        draw_shortcut_group(mut v, "Path of Exile 2", poe2_shortcuts())
+                        if ENABLE_POE1_UI {
+                            draw_shortcut_group(mut v, "Path of Exile 1", poe1_shortcuts())
+                        }
+                        draw_shortcut_group(mut v, "Shared", shared_shortcuts())
+                    }
+                }
+            }
+            if !model.toast.is_empty() {
+                let cls = if model.toast_is_error { "flash flash-error" } else { "flash flash-success" }
+                v.button_with("toast_x", .DismissToast, web.ButtonOptions { class: cls, label: "Dismiss" }) { v =>
+                    v.cls_text("span", "grow", model.toast)
+                    v.cls_text("span", "flash-x", "×")
+                }
+            }
+        }
+    }
+}

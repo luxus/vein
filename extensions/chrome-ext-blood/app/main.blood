@@ -1,0 +1,117 @@
+/// Pure-Blood `blood-web` Chrome MV3 extension entry (`ext.wasm`).
+/// Mounts `"popup"` and `"sidebar"` HTML DOM islands and exports stateless trade helpers.
+namespace vein_chrome_ext
+
+priv fn flush_actions(mut m: ExtModel, mut cmds: web.Cmds<ExtMsg>) {
+    let actions = std.mem.replace(mut m.pending_actions, [])
+    for i in 0..actions.len() {
+        let payload = std.json.encode(actions[i])
+        cmds.audio(std.bytes.of_str(payload))
+    }
+}
+
+priv fn ext_listen(_m: ExtModel, mut sub: web.Subs<ExtMsg>) {
+    sub.audio_msg { move raw => .HostEvent(move raw) }
+}
+
+priv fn ext_on(mut m: ExtModel, move msg: ExtMsg, mut cmds: web.Cmds<ExtMsg>) {
+    apply_msg(mut m, move msg)
+    flush_actions(mut m, mut cmds)
+}
+
+priv fn popup_on_mount(mut m: ExtModel, _env: web.Env, mut cmds: web.Cmds<ExtMsg>) {
+    m.mode = .Popup
+    cmds.audio(std.bytes.of_str("{\"kind\":\"ready\",\"mode\":\"popup\"}"))
+}
+
+priv fn sidebar_on_mount(mut m: ExtModel, _env: web.Env, mut cmds: web.Cmds<ExtMsg>) {
+    m.mode = .Sidebar
+    cmds.audio(std.bytes.of_str("{\"kind\":\"ready\",\"mode\":\"sidebar\"}"))
+}
+
+pub fn popup_app() -> web.App<ExtModel, ExtMsg, ()> {
+    web.App.new<ExtModel, ExtMsg>("popup", draw_popup, ext_on)
+        .on_mount(popup_on_mount)
+        .listen(ext_listen)
+}
+
+pub fn sidebar_app() -> web.App<ExtModel, ExtMsg, ()> {
+    web.App.new<ExtModel, ExtMsg>("sidebar", draw_sidebar, ext_on)
+        .on_mount(sidebar_on_mount)
+        .listen(ext_listen)
+}
+
+priv fn islands(mut m: web.Mounts) {
+    m.mount_prod(popup_app())
+    m.mount_prod(sidebar_app())
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.host.dispatch_all_prod(islands, op, h, arg, input, mut out, true)
+}
+
+priv fn copy_str_to_out(s: str, mut out: [u8]) -> u32 {
+    let src = std.bytes.of_str(s)
+    if src.len() > out.len() { return 0u32 }
+    for i in 0..src.len() { out[i] = src[i] }
+    src.len().to_u32()
+}
+
+@export("vein_ext_parse_poe_ninja")
+pub fn vein_ext_parse_poe_ninja(raw: [u8], league: [u8], now_ms: u64, mut out: [u8]) -> u32 {
+    let table = parse_poe_ninja_exchange(std.text.from_utf8_lossy(raw), std.text.from_utf8_lossy(league), now_ms)
+    copy_str_to_out(std.json.encode(table), mut out)
+}
+
+@export("vein_ext_convert_price")
+pub fn vein_ext_convert_price(table_json: [u8], amount: f64, currency: [u8], mut out: [u8]) -> u32 {
+    let table = (try std.json.decode<RateTable>(std.text.from_utf8_lossy(table_json))).ok() ?? return 0u32
+    let res = format_equivalent_parts(table, amount, std.text.from_utf8_lossy(currency))
+    copy_str_to_out(std.json.encode(res), mut out)
+}
+
+@export("vein_ext_format_coe")
+pub fn vein_ext_format_coe(item_json: [u8], mut out: [u8]) -> u32 {
+    let item = (try std.json.decode<CoeItemInput>(std.text.from_utf8_lossy(item_json))).ok() ?? return 0u32
+    copy_str_to_out(std.json.encode(format_craft_of_exile(item)), mut out)
+}
+
+@export("vein_ext_socket_warning")
+pub fn vein_ext_socket_warning(ilvl: u32, sockets: u32, is_armour: bool, mut out: [u8]) -> u32 {
+    copy_str_to_out(socket_breakpoint_warning(ilvl, sockets, is_armour), mut out)
+}
+
+@export("vein_ext_parse_trade_url")
+pub fn vein_ext_parse_trade_url(url: [u8], mut out: [u8]) -> u32 {
+    copy_str_to_out(std.json.encode(parse_trade_url(std.text.from_utf8_lossy(url))), mut out)
+}
+
+@export("vein_ext_rewrite_trade_url")
+pub fn vein_ext_rewrite_trade_url(
+    url: [u8], host: [u8], realm: [u8], league: [u8], mut out: [u8],
+) -> u32 {
+    let rewritten = rewrite_trade_url(
+        std.text.from_utf8_lossy(url),
+        TradeTarget {
+            host: std.text.from_utf8_lossy(host)
+            realm: std.text.from_utf8_lossy(realm)
+            league: std.text.from_utf8_lossy(league)
+        },
+    )
+    copy_str_to_out(rewritten, mut out)
+}
+
+@export("vein_ext_decode_import")
+pub fn vein_ext_decode_import(raw: [u8], mut out: [u8]) -> u32 {
+    copy_str_to_out(std.json.encode(decode_import_payload(std.text.from_utf8_lossy(raw))), mut out)
+}
+
+@export("vein_ext_chunk_sync")
+pub fn vein_ext_chunk_sync(raw: [u8], max_bytes: u64, mut out: [u8]) -> u32 {
+    copy_str_to_out(std.json.encode(chunk_sync_payload(std.text.from_utf8_lossy(raw), max_bytes)), mut out)
+}
+
+pub fn root() -> u8 {
+    0u8
+}

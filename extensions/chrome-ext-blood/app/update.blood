@@ -1,0 +1,453 @@
+namespace vein_chrome_ext
+
+priv fn submit_import_text(mut m: ExtModel, raw: str) {
+    let res = decode_import_payload(raw)
+    if !res.ok {
+        m.import_error = res.error
+        show_toast(mut m, m.import_error.clone(), true)
+        return
+    }
+    let added = res.folders.len()
+    for i in 0..res.folders.len() {
+        let f = res.folders[i].clone()
+        f.id = alloc_id(mut m, "fld")
+        for j in 0..f.items.len() {
+            f.items[j].id = alloc_id(mut m, "bm")
+        }
+        m.folders.push(f)
+    }
+    if res.has_settings {
+        m.settings = res.settings
+        m.highlight_hex_draft = format_hex_rgb(m.settings.highlight_color_rgb)
+    }
+    m.import_drawer_open = false
+    m.import_text = ""
+    m.import_error = ""
+    push_save_state(mut m)
+    show_toast(mut m, "Imported $added folder(s)", false)
+}
+
+priv fn apply_confirm_action(mut m: ExtModel) {
+    match m.confirm_kind {
+        .DeleteFolder => {
+            if find_folder_idx(m.folders.view_of(), m.confirm_folder_id) is .Some(fi) {
+                if (try m.folders.remove(fi)) is .Ok(_) {
+                    push_save_state(mut m)
+                    show_toast(mut m, "Folder deleted", false)
+                }
+            }
+        }
+        .DeleteTrade => {
+            if find_folder_idx(m.folders.view_of(), m.confirm_folder_id) is .Some(fi) {
+                if find_item_idx(m.folders[fi].items.view_of(), m.confirm_target_id) is .Some(ii) {
+                    if (try m.folders[fi].items.remove(ii)) is .Ok(_) {
+                        push_save_state(mut m)
+                        show_toast(mut m, "Search deleted", false)
+                    }
+                }
+            }
+        }
+        .DeleteCategory => {
+            if find_folder_idx(m.folders.view_of(), m.confirm_folder_id) is .Some(fi) {
+                for j in 0..m.folders[fi].items.len() {
+                    if m.folders[fi].items[j].category_id == m.confirm_target_id {
+                        m.folders[fi].items[j].category_id = ""
+                    }
+                }
+                if find_cat_idx(m.folders[fi].categories.view_of(), m.confirm_target_id) is .Some(ci) {
+                    if (try m.folders[fi].categories.remove(ci)) is .Ok(_) {
+                        push_save_state(mut m)
+                        show_toast(mut m, "Category deleted", false)
+                    } else {
+                        show_toast(mut m, "Failed to delete category", true)
+                    }
+                }
+            }
+        }
+        .ArchiveCompleted => {
+            if find_folder_idx(m.folders.view_of(), m.confirm_folder_id) is .Some(fi) {
+                let count: u64 = 0u64
+                for j in 0..m.folders[fi].items.len() {
+                    if m.folders[fi].items[j].completed_at > 0u64 && m.folders[fi].items[j].archived_at == 0u64 {
+                        m.folders[fi].items[j].archived_at = m.now_ms
+                        count += 1u64
+                    }
+                }
+                push_save_state(mut m)
+                show_toast(mut m, "Archived $count completed search(es)", false)
+            }
+        }
+        .Closed => ()
+    }
+    m.confirm_kind = .Closed
+    m.confirm_folder_id = ""
+    m.confirm_target_id = ""
+}
+
+priv fn apply_toggle_setting(mut m: ExtModel, key: str) {
+    match key {
+        "auto_fuzzy" => m.settings.auto_fuzzy = !m.settings.auto_fuzzy
+        "filter_plus_controls" => m.settings.filter_plus_controls = !m.settings.filter_plus_controls
+        "show_quick_filters" => m.settings.show_quick_filters = !m.settings.show_quick_filters
+        "show_bulk_sellers" => {
+            m.settings.show_bulk_sellers = !m.settings.show_bulk_sellers
+            if !m.settings.show_bulk_sellers && m.tab is .BulkSellers { m.tab = .Bookmarks }
+        }
+        "show_pinned_items" => {
+            m.settings.show_pinned_items = !m.settings.show_pinned_items
+            if !m.settings.show_pinned_items && m.tab is .Pinned { m.tab = .Bookmarks }
+        }
+        "show_history" => {
+            m.settings.show_history = !m.settings.show_history
+            if !m.settings.show_history && m.tab is .History { m.tab = .Bookmarks }
+        }
+        "equivalent_pricing" => m.settings.equivalent_pricing = !m.settings.equivalent_pricing
+        "valdo_reward_pricing" => m.settings.valdo_reward_pricing = !m.settings.valdo_reward_pricing
+        "always_show_result_actions" => m.settings.always_show_result_actions = !m.settings.always_show_result_actions
+        "highlight_active_stats" => m.settings.highlight_active_stats = !m.settings.highlight_active_stats
+        "finer_filters" => m.settings.finer_filters = !m.settings.finer_filters
+        "poe2_copy" => m.settings.poe2_copy = !m.settings.poe2_copy
+        "mageblood_legacy" => m.settings.mageblood_legacy = !m.settings.mageblood_legacy
+        "coe_copy" => m.settings.coe_copy = !m.settings.coe_copy
+        "coe_include_desecrated" => m.settings.coe_include_desecrated = !m.settings.coe_include_desecrated
+        "wiki_links" => m.settings.wiki_links = !m.settings.wiki_links
+        "socket_warnings" => m.settings.socket_warnings = !m.settings.socket_warnings
+        "bookmark_categories_enabled" => m.settings.bookmark_categories_enabled = !m.settings.bookmark_categories_enabled
+        "browser_sync_enabled" => m.settings.browser_sync_enabled = !m.settings.browser_sync_enabled
+        _ => return
+    }
+    push_save_state(mut m)
+}
+
+priv fn toggle_layout_action_bit(mut m: ExtModel, bit: u32) {
+    match m.settings.layout {
+        .Classic => m.settings.classic_actions = m.settings.classic_actions ^ bit
+        .Compact => m.settings.compact_actions = m.settings.compact_actions ^ bit
+        .Minimal => m.settings.minimal_actions = m.settings.minimal_actions ^ bit
+    }
+    push_save_state(mut m)
+}
+
+priv fn apply_history_and_results(mut m: ExtModel, move msg: ExtMsg) -> bool {
+    match move msg {
+        .OpenHistory(id, bg) => {
+            for i in 0..m.history.len() {
+                if m.history[i].id == id {
+                    let u = rewrite_trade_url(m.history[i].url, TradeTarget { host: m.page.host.clone(), realm: m.page.realm.clone(), league: m.page.league.clone() })
+                    if is_allowed_url(u) {
+                        m.pending_actions.push(HostAction { kind: if bg { "open_bg_tab" } else { "navigate_tab" }, url: u })
+                    }
+                    break
+                }
+            }
+            true
+        }
+        .BookmarkHistory(id) => {
+            for i in 0..m.history.len() {
+                if m.history[i].id == id {
+                    let entry = m.history[i].clone()
+                    if m.folders.is_empty() { m.folders = default_folders() }
+                    let bm_id = alloc_id(mut m, "bm")
+                    m.folders[0].items.push(BookmarkItem {
+                        id: bm_id
+                        title: entry.title
+                        url: entry.url
+                        version: entry.version
+                        league: entry.league
+                        slug: entry.query_id
+                        created_at_ms: m.now_ms
+                    })
+                    push_save_state(mut m)
+                    show_toast(mut m, "Saved to ${m.folders[0].title}", false)
+                    break
+                }
+            }
+            true
+        }
+        .DeleteHistory(id) => {
+            for i in 0..m.history.len() {
+                if m.history[i].id == id {
+                    if (try m.history.remove(i)) is .Ok(_) {
+                        m.pending_actions.push(HostAction { kind: "save_history", payload: std.json.encode(m.history) })
+                    }
+                    break
+                }
+            }
+            true
+        }
+        .ClearHistory => {
+            m.history = []
+            m.pending_actions.push(HostAction { kind: "save_history", payload: "[]" })
+            show_toast(mut m, "History cleared", false)
+            true
+        }
+        .JumpToRow(row_id) => { m.pending_actions.push(HostAction { kind: "scroll_to_row", row_id }); true }
+        .UnpinRow(row_id) => { m.pending_actions.push(HostAction { kind: "unpin_row", row_id }); true }
+        .ClearPins => { m.pinned = []; m.pending_actions.push(HostAction { kind: "clear_pins" }); true }
+        .ToggleSellerCollapse(seller) => {
+            for i in 0..m.bulk_sellers.len() {
+                if m.bulk_sellers[i].seller == seller {
+                    m.bulk_sellers[i].collapsed = !m.bulk_sellers[i].collapsed
+                }
+            }
+            true
+        }
+        .FindSellerItem(row_id) => { m.pending_actions.push(HostAction { kind: "scroll_to_row", row_id }); true }
+        .BuySellerItem(seller, row_id) => {
+            for i in 0..m.bulk_sellers.len() {
+                if m.bulk_sellers[i].seller == seller {
+                    for j in 0..m.bulk_sellers[i].items.len() {
+                        if m.bulk_sellers[i].items[j].row_id == row_id {
+                            m.bulk_sellers[i].items[j].visited = true
+                        }
+                    }
+                }
+            }
+            m.pending_actions.push(HostAction { kind: "direct_buy_row", row_id })
+            true
+        }
+        .RefreshBulkSellers => { m.pending_actions.push(HostAction { kind: "refresh_bulk_sellers" }); true }
+        _ => false
+    }
+}
+
+priv fn close_menus_and_dialogs(mut m: ExtModel) {
+    m.open_menu_key = ""
+    m.show_new_cat_form = false
+    m.highlight_picker_open = false
+    if m.confirm_kind != .Closed {
+        m.confirm_kind = .Closed
+        return
+    }
+    if !m.draft_trade_folder_id.is_empty() {
+        m.draft_trade_folder_id = ""
+        return
+    }
+    if !m.editing_trade_id.is_empty() {
+        m.editing_trade_id = ""
+        m.editing_trade_folder_id = ""
+        return
+    }
+    if !m.editing_cat_id.is_empty() {
+        m.editing_cat_id = ""
+        m.editing_cat_folder_id = ""
+        return
+    }
+    if !m.editing_folder_id.is_empty() {
+        let _ = apply_bookmark_domain_msg(mut m, .CancelFolderEdit)
+    }
+}
+
+pub fn apply_msg(mut m: ExtModel, move msg: ExtMsg) {
+    if apply_bookmark_domain_msg(mut m, msg.clone()) { return }
+    if apply_history_and_results(mut m, msg.clone()) { return }
+    match move msg {
+        .SetTab(t) => { m.tab = t; m.open_menu_key = ""; m.highlight_picker_open = false }
+        .SetSettingsTab(st) => { m.settings_tab = st; m.highlight_picker_open = false }
+        .SetPanelMode(pm) => { m.settings.panel_mode = pm; push_save_state(mut m) }
+        .SetDockSide(ds) => { m.settings.dock = ds; push_save_state(mut m) }
+        .ResetWidth => { m.settings.width_px = 430u32; push_save_state(mut m) }
+        .CollapseSidebar => { m.settings.collapsed = true; push_save_state(mut m) }
+        .ToggleFinerDock => m.finer_dock_open = !m.finer_dock_open
+        .TogglePopupShortcuts => {
+            m.popup_shortcuts_open = !m.popup_shortcuts_open
+            let flag = if m.popup_shortcuts_open { "1" } else { "0" }
+            m.pending_actions.push(HostAction { kind: "save_popup_shortcuts", payload: flag })
+        }
+        .ToggleWhatsNew => m.whats_new_open = !m.whats_new_open
+        .CloseMenusAndDialogs => close_menus_and_dialogs(mut m)
+        .SetSearchQuery(q) => m.search_query = q
+        .SetHistoryQuery(q) => m.history_query = q
+        .SetLayout(l) => { m.settings.layout = l; push_save_state(mut m) }
+        .ToggleLayoutAction(bit) => toggle_layout_action_bit(mut m, bit)
+        .ToggleShowArchivedFolders => m.show_archived_folders = !m.show_archived_folders
+        .ToggleImportDrawer => { m.import_drawer_open = !m.import_drawer_open; m.import_error = "" }
+        .SetImportText(t) => { m.import_text = t; m.import_error = "" }
+        .SubmitImport => submit_import_text(mut m, m.import_text.clone())
+        .ToggleMenu(key) => {
+            m.open_menu_key = if m.open_menu_key == key { "" } else { key }
+            m.show_new_cat_form = false
+            m.new_cat_input = ""
+        }
+        .ConfirmAction => apply_confirm_action(mut m)
+        .CancelConfirm => { m.confirm_kind = .Closed }
+        .ApplyPreset(action, types, prefix) => {
+            m.pending_actions.push(HostAction {
+                kind: "apply_preset"
+                preset_action: action
+                preset_types: types
+                preset_prefix: prefix
+            })
+        }
+        .SetBuyoutPreset(currency) => m.pending_actions.push(HostAction { kind: "set_buyout_preset", currency })
+        .ClearBuyout => m.pending_actions.push(HostAction { kind: "clear_buyout" })
+        .TriggerMergeFilters => m.pending_actions.push(HostAction { kind: "merge_filters" })
+        .ToggleSetting(key) => apply_toggle_setting(mut m, key)
+        .SetTextScale(sc) => { m.settings.text_scale = sc; push_save_state(mut m) }
+        .SetQuickFilterPlacement(pl) => { m.settings.quick_filters_placement = pl; push_save_state(mut m) }
+        .ToggleHighlightPicker => m.highlight_picker_open = !m.highlight_picker_open
+        .SelectHighlightColor(rgb) => {
+            m.settings.highlight_color_rgb = rgb
+            m.highlight_hex_draft = format_hex_rgb(rgb)
+            m.highlight_picker_open = false
+            push_save_state(mut m)
+        }
+        .SetHighlightHexDraft(s) => m.highlight_hex_draft = s
+        .CommitHighlightHex => {
+            if parse_hex_rgb(m.highlight_hex_draft) is .Some(rgb) {
+                m.settings.highlight_color_rgb = rgb
+                m.highlight_hex_draft = format_hex_rgb(rgb)
+                m.highlight_picker_open = false
+                push_save_state(mut m)
+            } else {
+                show_toast(mut m, "Invalid hex color (use #RRGGBB)", true)
+            }
+        }
+        .ExportBackupFile => {
+            let payload = export_full_backup(m.settings, m.folders)
+            m.pending_actions.push(HostAction { kind: "download_backup_file", payload, filename: "vein-trade-backup.json" })
+            show_toast(mut m, "Backup downloaded", false)
+        }
+        .TriggerRestoreFile => m.pending_actions.push(HostAction { kind: "trigger_restore_file" })
+        .RequestSyncNow => m.pending_actions.push(HostAction { kind: "sync_now" })
+        .RefreshRates => m.pending_actions.push(HostAction { kind: "refresh_rates" })
+        .OpenUrl(url) => {
+            if is_allowed_url(url) {
+                m.pending_actions.push(HostAction { kind: "open_url", url })
+            }
+        }
+        .DismissToast => m.toast = ""
+        .HostEvent(raw) => {
+            if (try std.json.decode<HostEvent>(raw)) is .Ok(ev) {
+                apply_host_event(mut m, move ev)
+            }
+        }
+        .Noop => ()
+        _ => ()
+    }
+}
+
+priv fn apply_inline_submit(mut m: ExtModel) {
+    if !m.draft_trade_folder_id.is_empty() {
+        let _ = apply_bookmark_domain_msg(mut m, .CommitDraftTrade)
+    } else if !m.editing_trade_id.is_empty() {
+        let _ = apply_bookmark_domain_msg(mut m, .SaveTradeEdit)
+    } else if !m.editing_cat_id.is_empty() {
+        let _ = apply_bookmark_domain_msg(mut m, .SaveCategoryEdit)
+    } else if !m.editing_folder_id.is_empty() {
+        let _ = apply_bookmark_domain_msg(mut m, .SaveFolderEdit)
+    }
+}
+
+pub fn apply_host_event(mut m: ExtModel, move ev: HostEvent) {
+    if ev.now_ms is .Some(t) { m.now_ms = t }
+    match ev.kind {
+        "sync_status" => if ev.sync_status is .Some(st) { m.sync = st.clone() }
+        "page_context" => if ev.page_context is .Some(ctx) { m.page = ctx.clone() }
+        "state" => {
+            if ev.settings is .Some(s) {
+                m.settings = s
+                m.highlight_hex_draft = format_hex_rgb(s.highlight_color_rgb)
+            }
+            if ev.folders is .Some(f) { m.folders = f.clone() }
+            if ev.history is .Some(h) { m.history = h.clone() }
+            if ev.sync_status is .Some(st) { m.sync = st.clone() }
+            if ev.last_sync_display is .Some(d) { m.last_sync_display = d.clone() }
+            if ev.active_bookmark_id is .Some(id) { m.active_bookmark_id = id.clone() }
+        }
+        "popup_shortcuts" => {
+            if ev.message is .Some(flag) { m.popup_shortcuts_open = flag == "1" }
+        }
+        "history" => if ev.history is .Some(h) { m.history = h.clone() }
+        "pinned" => if ev.pinned is .Some(pins) { m.pinned = pins.clone() }
+        "bulk_sellers" => if ev.bulk_sellers is .Some(groups) { m.bulk_sellers = groups.clone() }
+        "rates" => {
+            if ev.rates_count is .Some(c) { m.rates_count = c }
+            if ev.rates_league is .Some(l) { m.rates_league = l.clone() }
+        }
+        "last_sync_display" => if ev.last_sync_display is .Some(d) { m.last_sync_display = d.clone() }
+        "active_bookmark" => if ev.active_bookmark_id is .Some(id) { m.active_bookmark_id = id.clone() }
+        "restore_top_pct" => if ev.restore_top_pct is .Some(p) { m.settings.restore_top_pct = p; push_save_state(mut m) }
+        "import_backup_text" => if ev.import_payload is .Some(raw) { submit_import_text(mut m, raw) }
+        "toast" => if ev.message is .Some(msg) { show_toast(mut m, msg, false) }
+        "error" => if ev.message is .Some(msg) { show_toast(mut m, msg, true) }
+        "escape_key" => close_menus_and_dialogs(mut m)
+        "inline_submit" => apply_inline_submit(mut m)
+        "open_bookmark_mod" => {
+            let .Some(fid) = ev.folder_id else { return }
+            let .Some(iid) = ev.source_id else { return }
+            let mode = ev.open_mode.clone() ?? "current"
+            let _ = apply_bookmark_domain_msg(mut m, .OpenBookmark(fid, iid, mode))
+        }
+        "reorder_folder" => apply_reorder_folder(mut m, ev)
+        "reorder_category" => apply_reorder_category(mut m, ev)
+        "reorder_bookmark" => apply_reorder_bookmark(mut m, ev)
+        "move_bookmark_to_folder" => apply_move_bm_to_folder(mut m, ev)
+        "move_bookmark_to_category" => apply_move_bm_to_category(mut m, ev)
+        _ => ()
+    }
+}
+
+priv fn apply_reorder_folder(mut m: ExtModel, ev: HostEvent) {
+    let .Some(src_id) = ev.source_id else { return }
+    let .Some(dst_id) = ev.target_id else { return }
+    if src_id == dst_id { return }
+    let .Some(si) = find_folder_idx(m.folders.view_of(), src_id) else { return }
+    let .Some(di) = find_folder_idx(m.folders.view_of(), dst_id) else { return }
+    let .Ok(moved) = (try m.folders.remove(si)) else { return }
+    let at = if di > m.folders.len() { m.folders.len() } else { di }
+    if (try m.folders.insert(at, moved)) is .Ok(_) { push_save_state(mut m) }
+}
+
+priv fn apply_reorder_category(mut m: ExtModel, ev: HostEvent) {
+    let .Some(fid) = ev.folder_id else { return }
+    let .Some(src_id) = ev.source_id else { return }
+    let .Some(dst_id) = ev.target_id else { return }
+    if src_id == dst_id { return }
+    let .Some(fi) = find_folder_idx(m.folders.view_of(), fid) else { return }
+    let .Some(si) = find_cat_idx(m.folders[fi].categories.view_of(), src_id) else { return }
+    let .Some(di) = find_cat_idx(m.folders[fi].categories.view_of(), dst_id) else { return }
+    let .Ok(moved) = (try m.folders[fi].categories.remove(si)) else { return }
+    let at = if di > m.folders[fi].categories.len() { m.folders[fi].categories.len() } else { di }
+    if (try m.folders[fi].categories.insert(at, moved)) is .Ok(_) { push_save_state(mut m) }
+}
+
+priv fn apply_reorder_bookmark(mut m: ExtModel, ev: HostEvent) {
+    let .Some(fid) = ev.folder_id else { return }
+    let .Some(src_id) = ev.source_id else { return }
+    let .Some(dst_id) = ev.target_id else { return }
+    if src_id == dst_id { return }
+    let .Some(fi) = find_folder_idx(m.folders.view_of(), fid) else { return }
+    let .Some(si) = find_item_idx(m.folders[fi].items.view_of(), src_id) else { return }
+    let .Some(di) = find_item_idx(m.folders[fi].items.view_of(), dst_id) else { return }
+    let target_cat = m.folders[fi].items[di].category_id.clone()
+    let .Ok(moved) = (try m.folders[fi].items.remove(si)) else { return }
+    moved.category_id = target_cat
+    let at = if di > m.folders[fi].items.len() { m.folders[fi].items.len() } else { di }
+    if (try m.folders[fi].items.insert(at, moved)) is .Ok(_) { push_save_state(mut m) }
+}
+
+priv fn apply_move_bm_to_folder(mut m: ExtModel, ev: HostEvent) {
+    let .Some(src_fid) = ev.folder_id else { return }
+    let .Some(dst_fid) = ev.target_folder_id else { return }
+    let .Some(src_id) = ev.source_id else { return }
+    if src_fid == dst_fid { return }
+    let .Some(sfi) = find_folder_idx(m.folders.view_of(), src_fid) else { return }
+    let .Some(dfi) = find_folder_idx(m.folders.view_of(), dst_fid) else { return }
+    let .Some(si) = find_item_idx(m.folders[sfi].items.view_of(), src_id) else { return }
+    let .Ok(moved) = (try m.folders[sfi].items.remove(si)) else { return }
+    moved.category_id = ""
+    m.folders[dfi].items.push(moved)
+    push_save_state(mut m)
+    show_toast(mut m, "Moved to ${m.folders[dfi].title}", false)
+}
+
+priv fn apply_move_bm_to_category(mut m: ExtModel, ev: HostEvent) {
+    let .Some(fid) = ev.folder_id else { return }
+    let .Some(src_id) = ev.source_id else { return }
+    let dst_cat = ev.target_category_id.clone() ?? ""
+    let .Some(fi) = find_folder_idx(m.folders.view_of(), fid) else { return }
+    let .Some(si) = find_item_idx(m.folders[fi].items.view_of(), src_id) else { return }
+    m.folders[fi].items[si].category_id = dst_cat
+    push_save_state(mut m)
+}

@@ -1,0 +1,585 @@
+namespace vein_chrome_ext
+
+pub const ENABLE_POE1_UI: bool = false
+
+@derive(Copy, Eq, std.Json)
+pub enum SurfaceMode {
+    Popup
+    Sidebar
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum SidebarTab {
+    Bookmarks
+    BulkSellers
+    Pinned
+    History
+    Settings
+    About
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum SettingsTab {
+    Interface
+    Sidebar
+    Results
+    Bookmarks
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum PanelMode {
+    Overlay
+    Push
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum DockSide {
+    Left
+    Right
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TextScale {
+    Small
+    Medium
+    Large
+    Extra
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum BookmarkLayout {
+    Classic
+    Compact
+    Minimal
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum QuickFilterPlacement {
+    Page
+    Sidebar
+}
+
+@derive(Copy, Eq)
+pub enum ConfirmKind {
+    Closed
+    DeleteFolder
+    DeleteTrade
+    DeleteCategory
+    ArchiveCompleted
+}
+
+pub const ACTION_EDIT: u32 = 1u32
+pub const ACTION_REPLACE: u32 = 2u32
+pub const ACTION_COPY: u32 = 4u32
+pub const ACTION_OPEN_NEW_TAB: u32 = 8u32
+pub const ACTION_DUPLICATE: u32 = 16u32
+pub const ACTION_OPEN_LIVE: u32 = 32u32
+pub const ACTION_ARCHIVE: u32 = 64u32
+pub const ACTION_TOGGLE: u32 = 128u32
+pub const ACTION_DELETE: u32 = 256u32
+
+priv const DEFAULT_CLASSIC_ACTIONS: u32 = 1u32 | 2u32 | 4u32 | 8u32 | 32u32 | 128u32 | 256u32
+priv const DEFAULT_COMPACT_ACTIONS: u32 = 8u32 | 32u32 | 128u32
+priv const DEFAULT_MINIMAL_ACTIONS: u32 = 32u32 | 128u32
+
+@derive(Copy, std.Json)
+pub struct ExtSettings {
+    pub panel_mode: PanelMode = .Overlay
+    pub dock: DockSide = .Right
+    pub collapsed: bool = false
+    pub width_px: u32 = 430u32
+    pub restore_top_pct: u32 = 50u32
+    pub text_scale: TextScale = .Medium
+    pub auto_fuzzy: bool = true
+    pub filter_plus_controls: bool = true
+    pub show_quick_filters: bool = true
+    pub quick_filters_placement: QuickFilterPlacement = .Page
+    pub show_bulk_sellers: bool = true
+    pub show_pinned_items: bool = true
+    pub show_history: bool = true
+    pub equivalent_pricing: bool = true
+    pub valdo_reward_pricing: bool = false
+    pub always_show_result_actions: bool = false
+    pub highlight_active_stats: bool = true
+    pub highlight_color_rgb: u32 = 0xFF3B52u32
+    pub finer_filters: bool = true
+    pub poe2_copy: bool = true
+    pub mageblood_legacy: bool = true
+    pub coe_copy: bool = true
+    pub coe_include_desecrated: bool = false
+    pub wiki_links: bool = true
+    pub socket_warnings: bool = true
+    pub bookmark_categories_enabled: bool = true
+    pub layout: BookmarkLayout = .Classic
+    pub classic_actions: u32 = DEFAULT_CLASSIC_ACTIONS
+    pub compact_actions: u32 = DEFAULT_COMPACT_ACTIONS
+    pub minimal_actions: u32 = DEFAULT_MINIMAL_ACTIONS
+    pub browser_sync_enabled: bool = true
+}
+
+@derive(std.Json)
+pub struct BookmarkCategory {
+    pub id: str
+    pub title: str
+    pub collapsed: bool = false
+}
+
+@derive(std.Json)
+pub struct BookmarkItem {
+    pub id: str
+    pub title: str
+    pub url: str
+    pub version: str = "2"
+    pub route: str = "search"
+    pub slug: str = ""
+    pub league: str = ""
+    pub category_id: str = ""
+    pub completed_at: u64 = 0u64
+    pub archived_at: u64 = 0u64
+    pub created_at_ms: u64 = 0u64
+}
+
+@derive(std.Json)
+pub struct BookmarkFolder {
+    pub id: str
+    pub title: str
+    pub icon: str = "poe2-divine"
+    pub version: str = "2"
+    pub archived_at: u64 = 0u64
+    pub collapsed: bool = false
+    pub show_archived_trades: bool = false
+    pub categories: Vec<BookmarkCategory> = []
+    pub items: Vec<BookmarkItem> = []
+}
+
+@derive(std.Json)
+pub struct HistoryEntry {
+    pub id: str
+    pub title: str
+    pub url: str
+    pub version: str = "2"
+    pub league: str = ""
+    pub query_id: str = ""
+    pub visited_at_ms: u64 = 0u64
+    pub day_group: str = "Today"
+    pub relative_time: str = ""
+    pub formatted_time: str = ""
+}
+
+@derive(std.Json)
+pub struct PinnedItem {
+    pub row_id: str
+    pub title: str
+    pub base_type: str = ""
+    pub rarity: str = ""
+    pub ilvl: str = ""
+    pub icon_url: str = ""
+    pub mods: Vec<str> = []
+    pub price_amount: str = ""
+    pub price_currency: str = ""
+    pub price_icon_url: str = ""
+    pub price_label: str = ""
+    pub eq_label: str = ""
+    pub seller: str = ""
+}
+
+@derive(std.Json)
+pub struct BulkSellerItem {
+    pub row_id: str
+    pub title: str
+    pub price_amount: str = ""
+    pub price_currency: str = ""
+    pub currency_icon_url: str = ""
+    pub price_label: str = ""
+    pub eq_label: str = ""
+    pub visited: bool = false
+}
+
+@derive(std.Json)
+pub struct BulkSellerGroup {
+    pub seller: str
+    pub collapsed: bool = false
+    pub items: Vec<BulkSellerItem> = []
+}
+
+@derive(std.Json)
+pub struct SyncStatus {
+    pub has_poesessid: bool = false
+    pub has_cf_clearance: bool = false
+    pub host_ok: bool = false
+    pub daemon_running: bool = false
+    pub host_error: str = ""
+    pub last_sync_time: str = ""
+    pub last_sync_error: str = ""
+    pub daemon_notified: bool = false
+}
+
+@derive(std.Json)
+pub struct PageContext {
+    pub url: str = ""
+    pub host: str = "www.pathofexile.com"
+    pub realm: str = "poe2"
+    pub league: str = ""
+    pub query_id: str = ""
+    pub route: str = "search"
+    pub version: str = "2"
+    pub page_title: str = ""
+    pub recommended_title: str = ""
+}
+
+@derive(std.Json)
+pub struct ParsedTradeUrl {
+    pub ok: bool = false
+    pub host: str = ""
+    pub route: str = "search"
+    pub realm: str = "poe2"
+    pub league: str = ""
+    pub query_id: str = ""
+    pub version: str = "2"
+    pub live: bool = false
+}
+
+@derive(std.Json)
+pub struct RateEntry {
+    pub slug: str
+    pub name: str
+    pub chaos_value: f64
+    pub icon_url: str = ""
+}
+
+@derive(std.Json)
+pub struct RateTable {
+    pub league: str = ""
+    pub version: str = "2"
+    pub updated_ms: u64 = 0u64
+    pub entries: Vec<RateEntry> = []
+}
+
+@derive(std.Json)
+pub struct EqPricePart {
+    pub amount: str
+    pub slug: str
+    pub icon_url: str = ""
+}
+
+@derive(std.Json)
+pub struct EqPriceResult {
+    pub text: str = ""
+    pub parts: Vec<EqPricePart> = []
+}
+
+@derive(std.Json)
+pub struct CoeModInput {
+    pub text: str
+    pub kind: str = "explicit"
+    pub tier_label: str = ""
+    pub fractured: bool = false
+    pub crafted: bool = false
+    pub desecrated: bool = false
+}
+
+@derive(std.Json)
+pub struct CoeItemInput {
+    pub header_lines: Vec<str> = []
+    pub quality: str = ""
+    pub item_level: str = ""
+    pub corrupted: bool = false
+    pub include_desecrated: bool = false
+    pub mods: Vec<CoeModInput> = []
+}
+
+@derive(std.Json)
+pub struct CoeResult {
+    pub supported: bool = true
+    pub reason: str = ""
+    pub text: str = ""
+}
+
+@derive(std.Json)
+pub struct PersistedState {
+    pub schema: u32 = 3u32
+    pub version: str = "0.3.3"
+    pub settings: ExtSettings = ExtSettings {}
+    pub folders: Vec<BookmarkFolder> = []
+}
+
+@derive(std.Json)
+pub struct ImportResult {
+    pub ok: bool = false
+    pub kind: str = ""
+    pub error: str = ""
+    pub folders: Vec<BookmarkFolder> = []
+    pub has_settings: bool = false
+    pub settings: ExtSettings = ExtSettings {}
+}
+
+@derive(std.Json)
+pub struct HostAction {
+    pub kind: str
+    pub url: str = ""
+    pub urls: Vec<str> = []
+    pub text: str = ""
+    pub filename: str = ""
+    pub row_id: str = ""
+    pub open_mode: str = ""
+    pub preset_action: str = ""
+    pub preset_types: str = ""
+    pub preset_prefix: str = ""
+    pub currency: str = ""
+    pub payload: str = ""
+}
+
+@derive(std.Json)
+pub struct HostEvent {
+    pub kind: str
+    pub sync_status: Option<SyncStatus> = .None
+    pub page_context: Option<PageContext> = .None
+    pub settings: Option<ExtSettings> = .None
+    pub folders: Option<Vec<BookmarkFolder>> = .None
+    pub history: Option<Vec<HistoryEntry>> = .None
+    pub pinned: Option<Vec<PinnedItem>> = .None
+    pub bulk_sellers: Option<Vec<BulkSellerGroup>> = .None
+    pub rates_count: Option<u32> = .None
+    pub rates_league: Option<str> = .None
+    pub last_sync_display: Option<str> = .None
+    pub active_bookmark_id: Option<str> = .None
+    pub import_payload: Option<str> = .None
+    pub restore_top_pct: Option<u32> = .None
+    pub message: Option<str> = .None
+    pub mode: Option<SurfaceMode> = .None
+    pub source_id: Option<str> = .None
+    pub target_id: Option<str> = .None
+    pub folder_id: Option<str> = .None
+    pub target_folder_id: Option<str> = .None
+    pub category_id: Option<str> = .None
+    pub target_category_id: Option<str> = .None
+    pub open_mode: Option<str> = .None
+    pub now_ms: Option<u64> = .None
+}
+
+pub struct ExtModel {
+    pub mode: SurfaceMode = .Popup
+    pub tab: SidebarTab = .Bookmarks
+    pub settings_tab: SettingsTab = .Interface
+    pub settings: ExtSettings = ExtSettings {}
+    pub sync: SyncStatus = SyncStatus {}
+    pub page: PageContext = PageContext {}
+    pub folders: Vec<BookmarkFolder> = []
+    pub history: Vec<HistoryEntry> = []
+    pub pinned: Vec<PinnedItem> = []
+    pub bulk_sellers: Vec<BulkSellerGroup> = []
+    pub rates_count: u32 = 0u32
+    pub rates_league: str = ""
+    pub last_sync_display: str = ""
+    pub active_bookmark_id: str = ""
+    pub search_query: str = ""
+    pub history_query: str = ""
+    pub show_archived_folders: bool = false
+    pub import_drawer_open: bool = false
+    pub import_text: str = ""
+    pub import_error: str = ""
+    pub finer_dock_open: bool = false
+    pub popup_shortcuts_open: bool = false
+    pub highlight_picker_open: bool = false
+    pub highlight_hex_draft: str = "#FF3B52"
+    pub whats_new_open: bool = false
+    pub editing_folder_id: str = ""
+    pub editing_folder_is_new: bool = false
+    pub folder_edit_title: str = ""
+    pub folder_edit_icon: str = ""
+    pub editing_trade_folder_id: str = ""
+    pub editing_trade_id: str = ""
+    pub trade_edit_title: str = ""
+    pub draft_trade_folder_id: str = ""
+    pub draft_trade_title: str = ""
+    pub editing_cat_folder_id: str = ""
+    pub editing_cat_id: str = ""
+    pub cat_edit_title: str = ""
+    pub open_menu_key: str = ""
+    pub new_cat_input: str = ""
+    pub show_new_cat_form: bool = false
+    pub confirm_kind: ConfirmKind = .Closed
+    pub confirm_folder_id: str = ""
+    pub confirm_target_id: str = ""
+    pub confirm_title: str = ""
+    pub confirm_message: str = ""
+    pub toast: str = ""
+    pub toast_is_error: bool = false
+    pub now_ms: u64 = 1u64
+    pub next_id: u64 = 10u64
+    pub pending_actions: Vec<HostAction> = []
+}
+
+pub enum ExtMsg {
+    SetTab(SidebarTab)
+    SetSettingsTab(SettingsTab)
+    SetPanelMode(PanelMode)
+    SetDockSide(DockSide)
+    ResetWidth
+    CollapseSidebar
+    ToggleFinerDock
+    TogglePopupShortcuts
+    ToggleWhatsNew
+    CloseMenusAndDialogs
+    SetSearchQuery(str)
+    SetHistoryQuery(str)
+    SetLayout(BookmarkLayout)
+    ToggleLayoutAction(u32)
+    ToggleShowArchivedFolders
+    ToggleImportDrawer
+    SetImportText(str)
+    SubmitImport
+    CollapseAllFolders
+    NewFolder
+    StartEditFolder(str)
+    SetFolderEditTitle(str)
+    SetFolderEditIcon(str)
+    SaveFolderEdit
+    CancelFolderEdit
+    ToggleFolderCollapse(str)
+    DuplicateFolder(str)
+    ArchiveFolderToggle(str)
+    ToggleFolderArchivedTrades(str)
+    RestoreArchivedTrades(str)
+    RequestArchiveCompleted(str)
+    ExportFolder(str)
+    OpenFolderInBg(str)
+    RequestDeleteFolder(str)
+    ToggleMenu(str)
+    StartDraftTrade(str)
+    SetDraftTradeTitle(str)
+    CommitDraftTrade
+    CancelDraftTrade
+    StartEditTrade(str, str)
+    SetTradeEditTitle(str)
+    SaveTradeEdit
+    CancelTradeEdit
+    ReplaceTradeWithCurrent(str, str)
+    CopyTradeUrl(str, str)
+    OpenBookmark(str, str, str)
+    OpenBookmarkLive(str, str)
+    DuplicateBookmark(str, str)
+    ToggleTradeCompleted(str, str)
+    ToggleTradeArchived(str, str)
+    RequestDeleteTrade(str, str)
+    SetTradeCategory(str, str, str)
+    ToggleNewCatForm
+    SetNewCatInput(str)
+    CreateCategoryForTrade(str, str)
+    AddStandaloneCategory(str)
+    ToggleCategoryCollapse(str, str)
+    StartEditCategory(str, str)
+    SetCatEditTitle(str)
+    SaveCategoryEdit
+    CancelCategoryEdit
+    MoveCategory(str, str, bool)
+    RequestDeleteCategory(str, str)
+    ConfirmAction
+    CancelConfirm
+    OpenHistory(str, bool)
+    BookmarkHistory(str)
+    DeleteHistory(str)
+    ClearHistory
+    JumpToRow(str)
+    UnpinRow(str)
+    ClearPins
+    ToggleSellerCollapse(str)
+    FindSellerItem(str)
+    BuySellerItem(str, str)
+    RefreshBulkSellers
+    ApplyPreset(str, str, str)
+    SetBuyoutPreset(str)
+    ClearBuyout
+    TriggerMergeFilters
+    ToggleSetting(str)
+    SetTextScale(TextScale)
+    SetQuickFilterPlacement(QuickFilterPlacement)
+    ToggleHighlightPicker
+    SelectHighlightColor(u32)
+    SetHighlightHexDraft(str)
+    CommitHighlightHex
+    ExportBackupFile
+    TriggerRestoreFile
+    RequestSyncNow
+    RefreshRates
+    OpenUrl(str)
+    DismissToast
+    HostEvent(str)
+    Noop
+}
+
+impl std.Default for ExtModel {
+    fn default() -> Self {
+        initial_model(.Popup)
+    }
+}
+
+pub fn active_layout_actions(st: ExtSettings) -> u32 {
+    match st.layout {
+        .Classic => st.classic_actions
+        .Compact => st.compact_actions
+        .Minimal => st.minimal_actions
+    }
+}
+
+pub fn layout_has_action(st: ExtSettings, bit: u32) -> bool {
+    (active_layout_actions(st) & bit) != 0u32
+}
+
+pub fn default_folders() -> Vec<BookmarkFolder> {
+    let folders: Vec<BookmarkFolder> = [
+        BookmarkFolder {
+            id: "fld_poe2_starter"
+            title: "PoE 2 Starter"
+            icon: "poe2-divine"
+            version: "2"
+            categories: [
+                BookmarkCategory { id: "cat_core2", title: "Core" }
+            ]
+            items: [
+                BookmarkItem {
+                    id: "bm_trade2"
+                    title: "Trade2 Search"
+                    url: "https://pathofexile2.com/trade/search/poe2"
+                    version: "2"
+                    route: "search"
+                    category_id: "cat_core2"
+                },
+                BookmarkItem {
+                    id: "bm_exchange2"
+                    title: "Currency Exchange"
+                    url: "https://pathofexile2.com/trade/exchange/poe2"
+                    version: "2"
+                    route: "exchange"
+                    category_id: "cat_core2"
+                },
+            ]
+        },
+    ]
+    if ENABLE_POE1_UI {
+        folders.push(BookmarkFolder {
+            id: "fld_poe1_starter"
+            title: "PoE 1 Starter"
+            icon: "poe1-chaos"
+            version: "1"
+            items: [
+                BookmarkItem {
+                    id: "bm_trade1"
+                    title: "PoE 1 Trade Search"
+                    url: "https://www.pathofexile.com/trade/search"
+                    version: "1"
+                    route: "search"
+                },
+            ]
+        })
+    }
+    folders
+}
+
+pub fn initial_model(mode: SurfaceMode) -> ExtModel {
+    ExtModel {
+        mode
+        folders: default_folders()
+        highlight_hex_draft: "#FF3B52"
+    }
+}

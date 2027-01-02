@@ -1,0 +1,184 @@
+namespace vein_chrome_ext
+
+pub fn text_scale_name(scale: TextScale) -> str {
+    match scale {
+        .Small => "small"
+        .Medium => "medium"
+        .Large => "large"
+        .Extra => "extra"
+    }
+}
+
+priv struct NavTabSpec {
+    key: str
+    icon_name: str
+    label: str
+    active: bool
+    icon_only: bool = false
+}
+
+priv fn draw_nav_tab(
+    mut v: web.View<ExtMsg>,
+    spec: NavTabSpec,
+    move msg: ExtMsg,
+) {
+    let cls = if spec.icon_only {
+        if spec.active { "nav-item nav-item--icon-only is-active" } else { "nav-item nav-item--icon-only" }
+    } else if spec.active {
+        "nav-item is-active"
+    } else {
+        "nav-item"
+    }
+    v.button_with(spec.key, move msg, web.ButtonOptions { class: cls, title: spec.label, label: spec.label }) { v =>
+        v.cls("span", "nav-item__icon") { v =>
+            v.attr("aria-hidden", "true")
+            draw_icon(mut v, spec.icon_name, 14u32)
+        }
+        if !spec.icon_only {
+            v.cls_text("span", "nav-item__label", spec.label)
+        }
+    }
+}
+
+priv fn draw_finer_dock(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let presets = quick_filter_presets()
+    let expanded = model.finer_dock_open
+    v.cls("section", "finer-filters-container") { v =>
+        v.button_with("finer_hdr", .ToggleFinerDock, web.ButtonOptions { class: "finer-header" }) { v =>
+            v.cls_text("span", "finer-header__title", "QUICK FILTER PRESETS")
+            v.cls_text("span", if expanded { "finer-chevron" } else { "finer-chevron is-collapsed" }, "▼")
+        }
+        if expanded {
+            v.cls("div", "finer-body") { v =>
+                v.cls_text("div", "finer-section-title", "— MODIFIER PRESETS —")
+                v.cls("div", "finer-modifiers-list") { v =>
+                    for i in 0..presets.len() {
+                        let pr = presets[i]
+                        v.cls("div", "finer-global-btn") { v =>
+                            v.cls_text("span", "finer-mod-name", pr.name)
+                            let dec_title = "Decrease ${pr.name}"
+                            let inc_title = "Increase ${pr.name}"
+                            v.button("fd_m_$i", "−", .ApplyPreset("global-minus", pr.types.clone(), pr.prefix.clone()), web.ButtonOptions { class: "finer-action-btn minus", title: dec_title })
+                            v.button("fd_p_$i", "+", .ApplyPreset("global-plus", pr.types.clone(), pr.prefix.clone()), web.ButtonOptions { class: "finer-action-btn plus", title: inc_title })
+                        }
+                    }
+                }
+                v.cls_text("div", "finer-section-title finer-buyout-title", "— BUYOUT PRICE —")
+                v.cls("div", "finer-buyout-controls") { v =>
+                    v.button("fd_ex", "Ex", .SetBuyoutPreset("Exalted Orb"), web.ButtonOptions { class: "finer-action-btn buyout", title: "Exalted Orb" })
+                    v.button("fd_div", "Div", .SetBuyoutPreset("Divine Orb"), web.ButtonOptions { class: "finer-action-btn buyout", title: "Divine Orb" })
+                    v.button("fd_ch", "Chaos", .SetBuyoutPreset("Chaos Orb"), web.ButtonOptions { class: "finer-action-btn buyout", title: "Chaos Orb" })
+                    v.button("fd_clr", "Clear", .ClearBuyout, web.ButtonOptions { class: "finer-action-btn buyout-clear", title: "Clear buyout currency" })
+                }
+                v.button("fd_merge", "Merge Selected Filter Groups", .TriggerMergeFilters, web.ButtonOptions { class: "vt-btn vt-btn--ghost full" })
+            }
+        }
+    }
+}
+
+priv fn draw_confirm_dialog(model: ExtModel, mut v: web.View<ExtMsg>) {
+    if model.confirm_kind is .Closed { return }
+    v.cls("div", "confirm-dialog-backdrop") { v =>
+        v.attr("role", "presentation")
+        v.cls("div", "confirm-dialog") { v =>
+            v.attr("role", "dialog")
+            v.attr("aria-modal", "true")
+            v.cls("div", "confirm-dialog__header") { v =>
+                v.cls_text("h3", "", model.confirm_title)
+            }
+            v.cls("div", "confirm-dialog__body") { v =>
+                v.cls_text("p", "", model.confirm_message)
+            }
+            v.cls("div", "confirm-dialog__actions") { v =>
+                v.button("cf_cancel", "Cancel", .CancelConfirm, web.ButtonOptions { class: "vt-btn vt-btn--ghost" })
+                let ok_lbl = if model.confirm_kind is .ArchiveCompleted { "Archive" } else { "Delete" }
+                v.button("cf_ok", ok_lbl, .ConfirmAction, web.ButtonOptions { class: "vt-btn vt-btn--danger" })
+            }
+        }
+    }
+}
+
+pub fn draw_header(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let league_lbl = if model.page.league.is_empty() {
+        if model.page.version == "1" { "PoE 1 Trade" } else { "PoE 2 Trade" }
+    } else {
+        model.page.league.clone()
+    }
+    let sync_dot = if model.sync.has_poesessid && model.sync.host_ok {
+        "sync-dot is-ok"
+    } else if model.sync.has_poesessid {
+        "sync-dot is-warn"
+    } else {
+        "sync-dot"
+    }
+    let chev = match model.settings.dock { .Left => "◀", .Right => "▶" }
+    v.cls("header", "sidebar-header") { v =>
+        v.cls("div", "brand") { v =>
+            v.el("img", web.Attrs { class: "brand-logo" }) { v =>
+                v.attr("src", "icons/icon48.png")
+                v.attr("alt", "Vein Trade")
+            }
+            v.cls("div", "brand-copy") { v =>
+                v.cls("div", "title-row") { v =>
+                    v.cls_text("h1", "", "Vein Trade")
+                    v.cls_text("span", "mode-badge", if model.settings.panel_mode is .Overlay { "OVERLAY" } else { "DOCKED" })
+                }
+                v.cls("div", "subtitle-row") { v =>
+                    v.void_tag("span", sync_dot)
+                    v.cls_text("span", "subtitle truncate", league_lbl)
+                }
+            }
+        }
+        v.cls("div", "toolbar") { v =>
+            v.button_with("hdr_min", .CollapseSidebar, web.ButtonOptions { class: "minimize-toggle", title: "Minimize (Alt+V)", label: "Minimize panel" }) { v =>
+                v.cls_text("span", "chev-icon", chev)
+            }
+        }
+    }
+}
+
+pub fn draw_sidebar(model: ExtModel, mut v: web.View<ExtMsg>) {
+    let st = model.settings
+    let bulk_lbl = if model.bulk_sellers.is_empty() { "Bulk" } else { "Bulk (${model.bulk_sellers.len()})" }
+    let pin_lbl = if model.pinned.is_empty() { "Pinned" } else { "Pinned (${model.pinned.len()})" }
+    v.cls("div", "shell sidebar-shell") { v =>
+        v.attr("data-scale", text_scale_name(st.text_scale))
+        v.void_tag("div", "glint")
+        draw_header(model.clone(), mut v)
+        v.cls("nav", "main-nav") { v =>
+            draw_nav_tab(mut v, NavTabSpec { key: "t_bm", icon_name: "bookmark", label: "Bookmarks", active: model.tab is .Bookmarks }, .SetTab(.Bookmarks))
+            if st.show_bulk_sellers {
+                draw_nav_tab(mut v, NavTabSpec { key: "t_bu", icon_name: "layers", label: bulk_lbl.clone(), active: model.tab is .BulkSellers }, .SetTab(.BulkSellers))
+            }
+            if st.show_pinned_items {
+                draw_nav_tab(mut v, NavTabSpec { key: "t_pi", icon_name: "pin", label: pin_lbl.clone(), active: model.tab is .Pinned }, .SetTab(.Pinned))
+            }
+            if st.show_history {
+                draw_nav_tab(mut v, NavTabSpec { key: "t_hi", icon_name: "history", label: "History", active: model.tab is .History }, .SetTab(.History))
+            }
+            draw_nav_tab(mut v, NavTabSpec { key: "t_se", icon_name: "settings", label: "Settings", active: model.tab is .Settings }, .SetTab(.Settings))
+            draw_nav_tab(mut v, NavTabSpec { key: "t_ab", icon_name: "info", label: "About", active: model.tab is .About, icon_only: true }, .SetTab(.About))
+        }
+        if !model.toast.is_empty() {
+            let cls = if model.toast_is_error { "flash flash-error" } else { "flash flash-success" }
+            v.button_with("toast_dismiss", .DismissToast, web.ButtonOptions { class: cls, label: "Dismiss notification" }) { v =>
+                v.cls_text("span", "grow", model.toast)
+                v.cls_text("span", "flash-x", "×")
+            }
+        }
+        v.cls("main", "sidebar-main") { v =>
+            match model.tab {
+                .Bookmarks => draw_bookmarks_tab(model.clone(), mut v)
+                .BulkSellers => draw_bulk_tab(model.clone(), mut v)
+                .Pinned => draw_pinned_tab(model.clone(), mut v)
+                .History => draw_history_tab(model.clone(), mut v)
+                .Settings => draw_settings_tab(model.clone(), mut v)
+                .About => draw_about_tab(model.clone(), mut v)
+            }
+        }
+        if st.show_quick_filters && st.quick_filters_placement is .Sidebar {
+            draw_finer_dock(model.clone(), mut v)
+        }
+        draw_confirm_dialog(model.clone(), mut v)
+    }
+}
