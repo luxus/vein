@@ -146,6 +146,45 @@ pub fn TradeClient.search(
     decode_text<TradeSearchResponse>(text, 200)
 }
 
+priv fn fetch_chunk_response(
+    mut client: TradeClient,
+    url: str,
+    browser_url: str,
+) -> Result<TradeFetchResponse, TradeError> needs { http.Client, std.sys.Clock } {
+    let text = send_text(mut client, "GET", url, "fetch", .None, DEFAULT_MAX_BODY_BYTES, .Some(browser_url.clone()))?
+    decode_text<TradeFetchResponse>(text, 200)
+}
+
+/// Fetches listing details for `ids` without a `query=` parameter, preserving `None` slots
+/// and `gone` flags positionally for delisting / sold re-checks.
+pub fn TradeClient.fetch_listings_raw(
+    mut client: TradeClient,
+    league: str,
+    ids: [str],
+) -> Result<Vec<Option<TradeFetchEntry>>, TradeError> needs { http.Client, std.sys.Clock } {
+    let out: Vec<Option<TradeFetchEntry>> = []
+    if ids.is_empty() {
+        return .Ok(out)
+    }
+    let browser_url = trade2_browser_url_with_query(league, .None)
+    let start: u64 = 0
+    while start < ids.len() {
+        let end = if start + FETCH_CHUNK_SIZE < ids.len() {
+            start + FETCH_CHUNK_SIZE
+        } else {
+            ids.len()
+        }
+        let joined = join_with(ids[start..end], ",")
+        let url = "${client.base_url}/api/trade2/fetch/${joined}?realm=poe2"
+        let resp = fetch_chunk_response(mut client, url, browser_url)?
+        for i in 0..resp.result.len() {
+            out.push(resp.result[i].clone())
+        }
+        start = end
+    }
+    .Ok(out)
+}
+
 pub fn TradeClient.fetch_listings(
     mut client: TradeClient,
     league: str,
@@ -167,8 +206,7 @@ pub fn TradeClient.fetch_listings(
         }
         let joined = join_with(ids[start..end], ",")
         let url = "${client.base_url}/api/trade2/fetch/${joined}?query=${encoded_query}&realm=poe2"
-        let text = send_text(mut client, "GET", url, "fetch", .None, DEFAULT_MAX_BODY_BYTES, .Some(browser_url.clone()))?
-        let resp = decode_text<TradeFetchResponse>(text, 200)?
+        let resp = fetch_chunk_response(mut client, url, browser_url)?
         for i in 0..resp.result.len() {
             if resp.result[i] is .Some(entry) {
                 entries.push(entry.clone())

@@ -184,6 +184,7 @@ pub struct TradeFetchEntry {
     pub id: str
     pub listing: TradeListingDetails
     @std.Json(omit_empty: true) pub item: Option<std.json.Value> = .None
+    pub gone: bool = false
 }
 
 /// Flattened item preview ready for hover / keyboard-selection tooltip display.

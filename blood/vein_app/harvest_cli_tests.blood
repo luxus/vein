@@ -9,6 +9,7 @@ test "parse_harvest_args supports defaults, overrides, and rejects invalid flags
     assert d.league == "Conquerors of Wraeclast"
     assert d.per_slice == 100u64
     assert d.max_slices == 0u64
+    assert d.skip_slices == 0u64
     assert d.indexed == "3days"
     assert d.status == "securable"
     assert d.delay_ms == 2500u64
@@ -16,7 +17,7 @@ test "parse_harvest_args supports defaults, overrides, and rejects invalid flags
     assert !d.resume
 
     let custom = (parse_harvest_args(
-        ["harvest", "--kind", "tablets", "--league", "Standard", "--out", "/tmp/t.jsonl", "--per-slice", "25", "--max-slices", "3", "--indexed", "1day", "--delay-ms", "150", "--items-per-hour", "200", "--resume"],
+        ["harvest", "--kind", "tablets", "--league", "Standard", "--out", "/tmp/t.jsonl", "--per-slice", "25", "--max-slices", "3", "--skip-slices", "32", "--indexed", "1day", "--delay-ms", "150", "--items-per-hour", "200", "--resume"],
         "Fallback",
     )).ok() ?? {
         assert false
@@ -27,6 +28,7 @@ test "parse_harvest_args supports defaults, overrides, and rejects invalid flags
     assert custom.out_path == "/tmp/t.jsonl"
     assert custom.per_slice == 25u64
     assert custom.max_slices == 3u64
+    assert custom.skip_slices == 32u64
     assert custom.indexed == "1day"
     assert custom.delay_ms == 150u64
     assert custom.items_per_hour == 200u64
@@ -54,7 +56,21 @@ test "parse_harvest_args supports defaults, overrides, and rejects invalid flags
     assert parse_harvest_args(["harvest", "--per-slice", "101"], "Standard").is_err()
     assert parse_harvest_args(["harvest", "--per-slice", "0"], "Standard").is_err()
     assert parse_harvest_args(["harvest", "--max-slices", "2001"], "Standard").is_err()
+    assert parse_harvest_args(["harvest", "--skip-slices", "2001"], "Standard").is_err()
+    assert parse_harvest_args(["harvest", "--min-age-hours", "721"], "Standard").is_err()
+    assert parse_harvest_args(["harvest", "--max-records", "200001"], "Standard").is_err()
     assert parse_harvest_args(["harvest", "--items-per-hour", "2001"], "Standard").is_err()
+    let rc = (parse_harvest_args(["harvest", "--recheck", "/tmp/in.jsonl", "--min-age-hours", "2", "--max-records", "50"], "Standard")).ok() ?? {
+        assert false
+        HarvestSpec {}
+    }
+    assert rc.recheck_path == "/tmp/in.jsonl"
+    assert rc.min_age_hours == 2u64
+    assert rc.max_records == 50u64
+    assert default_recheck_out_path("/tmp/phase2.jsonl") == "/tmp/phase2_recheck.jsonl"
+    assert harvest_slice_start_index(0u64, 106u64) == 0u64
+    assert harvest_slice_start_index(32u64, 106u64) == 32u64
+    assert harvest_slice_start_index(200u64, 106u64) == 106u64
     assert parse_harvest_args(["harvest", "--bogus", "1"], "Standard").is_err()
     assert parse_harvest_args(["harvest", "--league"], "Standard").is_err()
 }
@@ -105,9 +121,9 @@ test "build_waystone_slices and build_tablet_slices emit unbiased covariate phas
     assert capped.len() == 3u64
 }
 
-test "build_item_slices covers all 21 phase 2 categories with zero price truncation" {
+test "build_item_slices covers all 28 phase 2 categories with zero price truncation" {
     let items = build_item_slices("securable", "3days")
-    assert items.len() == 106u64
+    assert items.len() == 141u64
     let seen_cats = Set.new<str>()
     for i in 0u64..items.len() {
         let tf = items[i].request.query.filters.type_filters ?? {
@@ -122,13 +138,21 @@ test "build_item_slices covers all 21 phase 2 categories with zero price truncat
         }
         assert tr.filters.price.is_none()
     }
-    assert seen_cats.len() == 21u64
+    assert seen_cats.len() == 28u64
+    assert seen_cats.contains("weapon.onesword")
+    assert seen_cats.contains("weapon.twosword")
+    assert seen_cats.contains("weapon.dagger")
+    assert seen_cats.contains("weapon.onemace")
+    assert seen_cats.contains("weapon.trap")
+    assert seen_cats.contains("armour.targe")
+    assert seen_cats.contains("armour.crestshield")
+    assert items[106u64].name == "onesword_rare_recent"
 
     assert build_harvest_slices(HarvestSpec { kind: "jewels", status: "securable", indexed: "3days" }).len() == 6u64
     assert build_harvest_slices(HarvestSpec { kind: "jewellery", status: "securable", indexed: "3days" }).len() == 15u64
-    assert build_harvest_slices(HarvestSpec { kind: "armour", status: "securable", indexed: "3days" }).len() == 40u64
-    assert build_harvest_slices(HarvestSpec { kind: "weapons", status: "securable", indexed: "3days" }).len() == 45u64
-    assert build_harvest_slices(HarvestSpec { kind: "items", status: "securable", indexed: "any" }).len() == 106u64
+    assert build_harvest_slices(HarvestSpec { kind: "armour", status: "securable", indexed: "3days" }).len() == 50u64
+    assert build_harvest_slices(HarvestSpec { kind: "weapons", status: "securable", indexed: "3days" }).len() == 70u64
+    assert build_harvest_slices(HarvestSpec { kind: "items", status: "securable", indexed: "any" }).len() == 141u64
 }
 
 test "harvest pacing and rate-limit safety brake stop before penalties" {
@@ -218,4 +242,61 @@ test "load_seen_listing_ids deduplicates existing jsonl lines via MemFs" {
         assert seen.contains("id_2")
         assert !seen.contains("id_3")
     }
+}
+
+test "load_recheck_candidates filters age, dedups, and caps max_records" {
+    provide { std.sys.MemFs } {
+        let rows = "{\"listing_id\":\"old_1\",\"kind\":\"armour\",\"stratum\":\"s\",\"league\":\"L\",\"fetched_at_unix\":1000,\"price_amount\":5.0,\"price_currency\":\"exalted\"}\n{\"listing_id\":\"old_1\",\"kind\":\"armour\",\"stratum\":\"s\",\"league\":\"L\",\"fetched_at_unix\":1000,\"price_amount\":5.0,\"price_currency\":\"exalted\"}\n{\"listing_id\":\"seen_1\",\"kind\":\"armour\",\"stratum\":\"s\",\"league\":\"L\",\"fetched_at_unix\":1000,\"price_amount\":5.0,\"price_currency\":\"exalted\"}\n{\"listing_id\":\"fresh_1\",\"kind\":\"armour\",\"stratum\":\"s\",\"league\":\"L\",\"fetched_at_unix\":9000,\"price_amount\":5.0,\"price_currency\":\"exalted\"}\n{\"listing_id\":\"old_2\",\"kind\":\"armour\",\"stratum\":\"s\",\"league\":\"L\",\"fetched_at_unix\":1200,\"price_amount\":10.0,\"price_currency\":\"exalted\"}\n"
+        assert (try std.sys.Fs.write_atomic("/recheck_in.jsonl", rows)).is_ok()
+        let seen = Set.new<str>()
+        seen.insert("seen_1")
+        let picked = load_recheck_candidates("/recheck_in.jsonl", seen, 10_000u64, 2u64, 0u64)
+        assert picked.len() == 2u64
+        assert picked[0].listing_id == "old_1" && picked[1].listing_id == "old_2"
+        assert load_recheck_candidates("/recheck_in.jsonl", seen, 10_000u64, 2u64, 1u64).len() == 1u64
+    }
+}
+
+test "recheck_record_from_result handles gone, evicted, active, and repriced entries" {
+    let orig = HarvestRecheckInputRow {
+        listing_id: "l1"
+        kind: "waystone"
+        stratum: "ws_t15"
+        league: "L"
+        fetched_at_unix: 1000u64
+        price_amount: 5.0
+        price_currency: "exalted"
+        price_exalted: .Some(5.0)
+    }
+    let evicted = recheck_record_from_result(orig, .None, 4600u64)
+    assert evicted.gone && evicted.evicted && evicted.verified.is_none() && !evicted.repriced
+    assert std.f64.abs(evicted.elapsed_hours - 1.0) < 1.0e-6
+
+    let unverified_val = (try std.json.decode_value_bytes("{\"verified\":false}", 4)).ok()
+    let gone_entry = vein_trade.TradeFetchEntry {
+        id: "l1"
+        gone: true
+        listing: vein_trade.TradeListingDetails {
+            indexed: .Some("2027-01-02T03:00:00Z")
+            account: vein_trade.ListingAccount { name: "A#1", last_character_name: .None }
+            price: .Some(vein_trade.ListingPrice { kind: .Some("~b/o"), amount: 3.0, currency: "exalted" })
+        }
+        item: unverified_val
+    }
+    let gone_rec = recheck_record_from_result(orig, .Some(gone_entry), 8200u64)
+    assert gone_rec.gone && !gone_rec.evicted && gone_rec.verified == .Some(false) && gone_rec.repriced
+
+    let verified_val = (try std.json.decode_value_bytes("{\"verified\":true}", 4)).ok()
+    let live_entry = vein_trade.TradeFetchEntry {
+        id: "l1"
+        gone: false
+        listing: vein_trade.TradeListingDetails {
+            indexed: .Some("2027-01-02T02:00:00Z")
+            account: vein_trade.ListingAccount { name: "A#1", last_character_name: .None }
+            price: .Some(vein_trade.ListingPrice { kind: .Some("~b/o"), amount: 5.0, currency: "exalted" })
+        }
+        item: verified_val
+    }
+    let live_rec = recheck_record_from_result(orig, .Some(live_entry), 8200u64)
+    assert !live_rec.gone && !live_rec.evicted && live_rec.verified == .Some(true) && !live_rec.repriced
 }

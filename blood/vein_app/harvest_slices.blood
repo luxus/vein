@@ -265,6 +265,15 @@ priv fn item_categories_for_group(group: str) -> Vec<ItemCategorySpec> {
             ItemCategorySpec { slug: "spear", category: "weapon.spear", kind: "weapon" },
             ItemCategorySpec { slug: "twomace", category: "weapon.twomace", kind: "weapon" },
             ItemCategorySpec { slug: "talisman", category: "weapon.talisman", kind: "weapon" },
+            ItemCategorySpec { slug: "onesword", category: "weapon.onesword", kind: "weapon" },
+            ItemCategorySpec { slug: "twosword", category: "weapon.twosword", kind: "weapon" },
+            ItemCategorySpec { slug: "dagger", category: "weapon.dagger", kind: "weapon" },
+            ItemCategorySpec { slug: "onemace", category: "weapon.onemace", kind: "weapon" },
+            ItemCategorySpec { slug: "trap", category: "weapon.trap", kind: "weapon" },
+        ]
+        "armour_extra" => [
+            ItemCategorySpec { slug: "targe", category: "armour.targe", kind: "armour" },
+            ItemCategorySpec { slug: "crestshield", category: "armour.crestshield", kind: "armour" },
         ]
         _ => []
     }
@@ -287,7 +296,9 @@ priv fn push_item_group_slices(mut slices: Vec<HarvestSlice>, ctx: HarvestQueryC
     }
 }
 
-/// Builds 106 unbiased covariate-stratified Phase 2 item slices across all 21 categories.
+/// Builds 141 unbiased covariate-stratified Phase 2 item slices across all 28 categories.
+/// Appends newer 1.0 weapons (`onesword`, `twosword`, `dagger`, `onemace`, `trap`) and shields
+/// (`targe`, `crestshield`) after the original 106 slices so `--skip-slices 106` resumes cleanly.
 priv fn build_item_slices(status: str, indexed: str) -> Vec<HarvestSlice> {
     let ctx = HarvestQueryContext { status: status.clone(), indexed: indexed.clone() }
     let slices: Vec<HarvestSlice> = []
@@ -295,6 +306,7 @@ priv fn build_item_slices(status: str, indexed: str) -> Vec<HarvestSlice> {
     push_item_group_slices(mut slices, ctx, "jewellery")
     push_item_group_slices(mut slices, ctx, "armour")
     push_item_group_slices(mut slices, ctx, "weapons")
+    push_item_group_slices(mut slices, ctx, "armour_extra")
     slices
 }
 
@@ -316,7 +328,11 @@ priv fn build_harvest_slices(spec: HarvestSpec) -> Vec<HarvestSlice> {
             push_all_slices(mut out, build_tablet_slices(spec.status, spec.indexed))
         }
         "items" => push_all_slices(mut out, build_item_slices(spec.status, spec.indexed))
-        "jewels" | "jewellery" | "armour" | "weapons" => push_item_group_slices(mut out, ctx, spec.kind)
+        "armour" => {
+            push_item_group_slices(mut out, ctx, "armour")
+            push_item_group_slices(mut out, ctx, "armour_extra")
+        }
+        "jewels" | "jewellery" | "weapons" => push_item_group_slices(mut out, ctx, spec.kind)
         _ => {}
     }
     if spec.max_slices > 0u64 && spec.max_slices < out.len() {

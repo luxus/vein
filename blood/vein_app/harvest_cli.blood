@@ -23,8 +23,12 @@ pub struct HarvestSpec {
     pub kind: str = "all"
     pub league: str = ""
     pub out_path: str = ""
+    pub recheck_path: str = ""
     pub per_slice: u64 = HARVEST_DEFAULT_PER_SLICE
     pub max_slices: u64 = 0u64
+    pub skip_slices: u64 = 0u64
+    pub min_age_hours: u64 = 0u64
+    pub max_records: u64 = 0u64
     pub indexed: str = "3days"
     pub status: str = "securable"
     pub delay_ms: u64 = HARVEST_DEFAULT_DELAY_MS
@@ -115,8 +119,16 @@ priv fn apply_harvest_value_flag(flag: str, raw: str, mut spec: HarvestSpec) -> 
             if val.is_empty() { return .Err("--out cannot be empty") }
             spec.out_path = val.clone()
         }
+        "--recheck" => {
+            let val = raw.trim()
+            if val.is_empty() { return .Err("--recheck cannot be empty") }
+            spec.recheck_path = val.clone()
+        }
         "--per-slice" => { spec.per_slice = parse_bounded_u64_flag(flag, raw, 1u64, 100u64)? }
         "--max-slices" => { spec.max_slices = parse_bounded_u64_flag(flag, raw, 0u64, 2000u64)? }
+        "--skip-slices" => { spec.skip_slices = parse_bounded_u64_flag(flag, raw, 0u64, 2000u64)? }
+        "--min-age-hours" => { spec.min_age_hours = parse_bounded_u64_flag(flag, raw, 0u64, 720u64)? }
+        "--max-records" => { spec.max_records = parse_bounded_u64_flag(flag, raw, 0u64, 200_000u64)? }
         "--delay-ms" => { spec.delay_ms = parse_bounded_u64_flag(flag, raw, 0u64, 300_000u64)? }
         "--items-per-hour" => { spec.items_per_hour = parse_bounded_u64_flag(flag, raw, 0u64, HARVEST_MAX_ITEMS_PER_HOUR)? }
         "--indexed" => {
@@ -132,6 +144,10 @@ priv fn apply_harvest_value_flag(flag: str, raw: str, mut spec: HarvestSpec) -> 
         other => return .Err("unknown harvest flag: $other")
     }
     .Ok(())
+}
+
+priv fn harvest_slice_start_index(skip: u64, total: u64) -> u64 {
+    if skip < total { skip } else { total }
 }
 
 /// Parses `vein harvest` CLI arguments into a validated `HarvestSpec`.
@@ -565,6 +581,9 @@ priv fn cli_harvest(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.
             return 2u8
         }
     }
+    if !spec.recheck_path.is_empty() {
+        return run_harvest_recheck(spec)
+    }
     let out_path = match default_harvest_out_path(spec) {
         .Ok(p) => p
         .Err(err) => {
@@ -598,9 +617,10 @@ priv fn cli_harvest(args: [str]) -> u8 needs { std.sys.Host, std.sys.Clock, std.
     client.set_auto_retry_429(false)
     client.set_batch_rate_limit(HARVEST_SAFE_MAX_WAIT_SECS, HARVEST_BATCH_CUSHION_MS)
     let slices = build_harvest_slices(spec)
+    let start_i = harvest_slice_start_index(spec.skip_slices, slices.len())
     let summary = HarvestSummary {}
-    write_line("harvesting ${slices.len()} slices (${spec.kind}) in '${spec.league}' -> $out_path (existing_seen=${seen.len()} pace=${spec.items_per_hour}/hr delay=${spec.delay_ms}ms)")
-    for i in 0u64..slices.len() {
+    write_line("harvesting ${slices.len()} slices (${spec.kind}) in '${spec.league}' -> $out_path (existing_seen=${seen.len()} skip=$start_i pace=${spec.items_per_hour}/hr delay=${spec.delay_ms}ms)")
+    for i in start_i..slices.len() {
         if summary.fatal_stop || summary.safety_stop { break }
         harvest_one_slice(mut client, spec, slices[i], i, slices.len(), snapshot, mut seen, mut summary)
     }
