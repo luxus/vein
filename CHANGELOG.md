@@ -4,6 +4,29 @@ All notable changes to `vein` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.9] - 2027-01-02
+
+### Added
+
+- **Local Marrow `MRWT` ML Estimator & Phase 2 Rare-Gear Wiring:** Added caps-free `MRWT` v1 decoder/inference with full `QuantileConfig` serialization, LOO mod-impact attributions, bundled Phase 1 Waystone & Tablet models (`blood/vein_app/data/models/`), and 1:1 Phase 2 feature extractors (`jewel`, `jewellery`, `armour`, `weapon`) wired into `LocalMlBundle` (`blood/vein_overlay/local_ml.blood`, `blood/vein_app/worker.blood`).
+- **Model Provenance & Stale-League Guard:** Added optional provenance fields (`league`, `patch`, `n_train`, `n_val`, `n_sold_eval`, `val_mae_log`, `val_coverage_80`) to vocab JSONs and `manifest.json` (`models_provenance`), Dev Inspector provenance display (`view_popup_triage.blood`), and automatic one-tier reliability downgrade (`High -> Moderate -> Low`) when a model's league differs from the active league.
+- **Counterfactual Craft Oracle & Public Stash Scanner:** Added counterfactual "+1 mod" slam simulation with verified-weight EV, hit probability, break-even hit rate, and Orb of Annulment recovery viability (`blood/vein_overlay/craft_oracle.blood`), plus Public Stash Scanner backed by SQLite `raw_item_text` storage and ML-vs-Live agreement indicators.
+- **Signed OTA Data & Model Sync:** Added Ed25519-signed manifest verification and atomic cache updates (`blood/vein_trade/data_sync.blood`, `blood/vein_app/data_sync_bg.blood`) fetching game data and `MRWT` models from `https://vein.luxus.ai/data/` without requiring app updates.
+- **Headless Trade 2 Harvester & Multi-Pass `--recheck` Tracker:** Added covariate-stratified harvesting across 141 slices / 28 PoE 2 1.0 categories (`--skip-slices`, proactive 70% rolling bucket safety brake, zero 429 retry escalation) and queryless `/api/trade2/fetch` delisting/repricing/relisting tracking (`--recheck`, `--recheck-interval-hours`, `pass_index`, `relisted`).
+- **Pure-Blood `vein-tool` Suite (Zero Python):** Ported all 4 remaining Python scripts into native Blood subcommands in `blood/vein_tool/`: `check-screenshots` (`pkg/image` PNG decoder), `build-manifest` (full `MRWT` checksum verification + native PKCS#8 Ed25519 signing via `std.crypto.ed25519_sign_bytes`), `sync-craft` (RePoE mod pools, craft tools, NeverSink bases), and `prepare-dataset` (1:1 6-kind features, seller dedup, chronological seller-grouped splits, multi-pass lifetimes, `censored_upper`, `--coverage-report`, `--update-provenance`). Deleted `scripts/*.py`.
+- **Pure-Blood Chrome MV3 Extension UI & Intro Film Pipeline:** Rewrote the Chrome MV3 extension UI in pure Blood WASM (`extensions/chrome-ext-blood/`) and added the Blood 3D/2D intro film and audio pipeline (`vein_film/`).
+
+### Changed
+
+- **Blood `v0.0.30` Toolchain Upgrade:** Upgraded `blood/workspace.blood`, `blood/package.lock` (`c28f09053`), `flake.lock` (`grisetio/blood-nix` `v0.11.0` / `099288ef`), `vendor/{ui,abi}`, `site/src/ui-web/`, CI/Release workflows, and docs to Blood `v0.0.30`.
+- **Removed Remote StashSage ML Proxy:** Deleted `stashsage*.blood` and `site/src/ml-proxy.ts` in favor of local Marrow `MRWT` inference and Jev Late-League + Craft-Cost calibration (`blood/vein_overlay/ai_triage.blood`, `blood/vein_trade/jev.blood`).
+- **Item-Anchor Fissure FX:** Refined crimson fissure mask generation (`blood/vein_app/fx/graphics_logo.blood`) and anchor vein rendering (`blood/vein_app/fx/vein_fx_anchor.blood`, `blood/vein_app/views/view_shell.blood`, `blood/vein_app/headless.blood`).
+
+### Fixed
+
+- **Empty-Affix Pseudo Stat ID:** Fixed `PSEUDO_EMPTY_ANY_ID` in `blood/vein_core/parser_model.blood` from `pseudo.pseudo_number_of_empty_mods` to `pseudo.pseudo_number_of_empty_affix_mods` (matching the live GGG `trade2` stats catalogue) and added a regression test asserting all 18 `PSEUDO_*_ID` constants exist verbatim in `trade2_stats.json`.
+- **Weapon Damage Range Parsing:** Fixed unsigned range parsing in `prepare-dataset` so `100-200` averages to `150.0` instead of treating `-200` as negative.
+
 ## [0.9.8] - 2026-12-31
 
 ### Added

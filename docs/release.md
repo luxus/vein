@@ -26,7 +26,6 @@ Update every active version string across:
 - `packaging/ai.luxus.vein.metainfo.xml` (prepend `<release version="X.Y.Z" date="YYYY-MM-DD">`)
 - `site/package.json`
 - `site/src/worker.ts` (fallback release metadata, asset URLs, and `vein-site/X.Y.Z` User-Agents)
-- `site/src/ml-proxy.ts`
 - `site/src/bridge/vein-playground.js`
 - `site/app/release.blood`
 - `site/app/version_badge.blood`

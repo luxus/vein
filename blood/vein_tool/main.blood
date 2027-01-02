@@ -130,14 +130,18 @@ priv fn run_validate_knowledge_cmd(args: [str]) -> u8 needs { std.sys.Fs, std.sy
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 0 {
-        std.sys.Stdio.eprintln("usage: vein-tool <guards [ROOT] | dep-budget [--repo ROOT | --tree-file PATH] | sync-stats [--aliases-only] [--repo ROOT] | validate-knowledge [--repo ROOT] [--allow-unresolved] | sim-craft --plan PATH [--repo ROOT] | mcp>")
+        std.sys.Stdio.eprintln("usage: vein-tool <guards [ROOT] | dep-budget [--repo ROOT | --tree-file PATH] | sync-stats [--aliases-only] [--repo ROOT] | sync-craft [--cache-dir DIR] [--data-dir DIR] [--offline] | validate-knowledge [--repo ROOT] [--allow-unresolved] | check-screenshots [--render] [--bin PATH] [--out-dir DIR] | build-manifest [--src DIR] [--out DIR] [--sign-key PATH] | prepare-dataset --raw PATH [--recheck PATH] [--kind K] [--out PATH --vocab-out PATH] | sim-craft --plan PATH [--repo ROOT] | mcp>")
         return 2
     }
     match args[0] {
         "guards" => run_guards_cmd(args.view_of())
         "dep-budget" => run_dep_budget_cmd(args.view_of())
         "sync-stats" => run_sync_stats_cmd(args.view_of())
+        "sync-craft" => run_sync_craft_cmd(args.view_of())
         "validate-knowledge" => run_validate_knowledge_cmd(args.view_of())
+        "check-screenshots" => run_check_screenshots_cmd(args.view_of())
+        "build-manifest" => run_build_manifest_cmd(args.view_of())
+        "prepare-dataset" => run_prepare_dataset_cmd(args.view_of())
         "sim-craft" => run_sim_craft_cmd(args.view_of())
         "mcp" => vein_trade.run_mcp_stdio()
         other => {

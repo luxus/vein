@@ -1,0 +1,558 @@
+namespace vein_tool
+
+@derive(std.Json)
+priv struct NeverSinkBaseOut {
+    pub base_type: str
+    pub min_ilvl: u64
+    pub tier_rank: u64
+    pub label: str
+    pub is_chancing: bool
+}
+
+priv struct NeverSinkBlockState {
+    pub section: str = ""
+    pub filter_version: str = ""
+    pub in_block: bool = false
+    pub is_show: bool = false
+    pub has_continue: bool = false
+    pub header_comment: str = ""
+    pub base_types: Vec<str> = []
+    pub min_ilvl: u64 = 0u64
+    pub rarity_line: str = ""
+}
+
+@derive(std.Json)
+priv struct CraftToolOut {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub drop_level: u64
+    pub description: str
+    pub desc_sha256: str
+}
+
+@derive(std.Json)
+priv struct BaseSlotOverrideOut {
+    pub base_type: str
+    pub max_prefixes: u64
+    pub max_suffixes: u64
+    pub note: str
+}
+
+priv fn extract_quoted_tokens(line: str) -> Vec<str> {
+    let bytes: [u8] = line
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if bytes[i] == '"' {
+            let start = i + 1u64
+            let j = start
+            while j < bytes.len() && bytes[j] != '"' { j += 1u64 }
+            if j < bytes.len() && j > start {
+                let s: view str = line[start..j]
+                out.push(s.to_owned())
+            }
+            i = j + 1u64
+        } else {
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn parse_ilvl_requirement(code: str) -> u64 {
+    let idx = (try code.find("ItemLevel")).ok() ?? return 0u64
+    let rest: view str = code[(idx + 9u64)..code.len()]
+    let trimmed = rest.trim()
+    let is_gt = trimmed.starts_with(">") && !trimmed.starts_with(">=")
+    let digits = std.bytes.Bytes.new()
+    let rb: [u8] = trimmed
+    let started = false
+    for i in 0u64..rb.len() {
+        if is_ascii_digit_b(rb[i]) {
+            digits.push_byte(rb[i])
+            started = true
+        } else if started {
+            break
+        }
+    }
+    let val = (try std.num.parse_u64((try digits.to_str()).ok() ?? "")).ok() ?? 0u64
+    if is_gt && val > 0u64 { val + 1u64 } else { val }
+}
+
+priv fn classify_neversink_block(sec_low: str, comment_low: str) -> Option<(u64, str, bool)> {
+    if sec_low.contains("[0301]") || comment_low.contains("$$type->chancing ") {
+        return .Some((1u64, "Chancing Base", true))
+    }
+    if sec_low.contains("[[0200]]") || comment_low.contains("exoticbases") {
+        return .Some((1u64, "Exotic Base", false))
+    }
+    if sec_low.contains("[[0300]]") || comment_low.contains("exceptional") {
+        return .Some((2u64, "Exceptional", false))
+    }
+    if sec_low.contains("[[0700]]") || comment_low.contains("normalcraft->economy") {
+        let rank = if comment_low.contains("t1") { 1u64 } else { 2u64 }
+        let lbl = if rank == 1u64 { "Craft T1" } else { "Craft T2" }
+        return .Some((rank, lbl, false))
+    }
+    .None
+}
+
+priv fn flush_neversink_block(st: NeverSinkBlockState, mut bases_map: Map<str, NeverSinkBaseOut>) {
+    if !st.in_block || !st.is_show || st.has_continue || st.base_types.is_empty() { return }
+    let rl = std.text.ascii_lower_str(st.rarity_line)
+    if !rl.is_empty() && rl.contains("unique") && !rl.contains("normal") && !rl.contains("magic") && !rl.contains("rare") {
+        return
+    }
+    let .Some((tier_rank, label, is_chancing)) = classify_neversink_block(
+        std.text.ascii_lower_str(st.section),
+        std.text.ascii_lower_str(st.header_comment),
+    ) else { return }
+    for i in 0u64..st.base_types.len() {
+        let clean = st.base_types[i].trim().clone()
+        if clean.is_empty() { continue }
+        let key = std.text.ascii_lower_str(clean)
+        let replace = match bases_map.lookup(key) {
+            .None => true
+            .Some(prev) => (is_chancing && !prev.is_chancing)
+                || tier_rank < prev.tier_rank
+                || (tier_rank == prev.tier_rank && st.min_ilvl < prev.min_ilvl)
+        }
+        if replace {
+            bases_map.insert(key, NeverSinkBaseOut {
+                base_type: clean
+                min_ilvl: st.min_ilvl
+                tier_rank
+                label: label.clone()
+                is_chancing
+            })
+        }
+    }
+}
+
+priv fn is_neversink_section_line(s: str) -> Option<str> {
+    if !s.starts_with("#") { return .None }
+    let after: view str = s[1..s.len()]
+    let trimmed = after.trim()
+    if !trimmed.starts_with("[") { return .None }
+    let tb: [u8] = trimmed
+    let i: u64 = 0u64
+    while i < tb.len() && tb[i] == '[' { i += 1u64 }
+    let has_digit = false
+    while i < tb.len() && is_ascii_digit_b(tb[i]) {
+        has_digit = true
+        i += 1u64
+    }
+    if has_digit && i < tb.len() && tb[i] == ']' { .Some(trimmed.clone()) } else { .None }
+}
+
+priv fn process_neversink_comment_line(s: str, mut st: NeverSinkBlockState, mut bases_map: Map<str, NeverSinkBaseOut>) {
+    if st.filter_version.is_empty() {
+        if (try s.find("VERSION:")) is .Ok(vp) {
+            let v: view str = s[(vp + 8u64)..s.len()]
+            st.filter_version = v.trim().clone()
+        }
+    }
+    if is_neversink_section_line(s) is .Some(sec) {
+        flush_neversink_block(st, mut bases_map)
+        st.in_block = false
+        st.section = sec
+    }
+}
+
+priv fn process_neversink_rule_line(s: str, mut st: NeverSinkBlockState, mut bases_map: Map<str, NeverSinkBaseOut>) {
+    let (code, comment) = match (try s.find("#")) {
+        .Ok(hp) => {
+            let c: view str = s[0..hp]
+            let cm: view str = s[(hp + 1u64)..s.len()]
+            (c.trim().clone(), cm.trim().clone())
+        }
+        .Err(_) => (s.clone(), "")
+    }
+    if code.is_empty() { return }
+    if code == "Show" || code == "Hide" || code == "Minimal" {
+        flush_neversink_block(st, mut bases_map)
+        st.in_block = true
+        st.is_show = code == "Show"
+        st.has_continue = false
+        st.header_comment = comment
+        st.base_types = []
+        st.min_ilvl = 0u64
+        st.rarity_line = ""
+        return
+    }
+    if !st.in_block { return }
+    if code == "Continue" {
+        st.has_continue = true
+    } else if code.starts_with("BaseType") {
+        let toks = extract_quoted_tokens(code)
+        for ti in 0u64..toks.len() { st.base_types.push(toks[ti].clone()) }
+    } else if code.starts_with("ItemLevel") {
+        let v = parse_ilvl_requirement(code)
+        if v > st.min_ilvl { st.min_ilvl = v }
+    } else if code.starts_with("Rarity") {
+        let rv: view str = code[6..code.len()]
+        st.rarity_line = rv.trim().clone()
+    }
+}
+
+/// Parses NeverSink PoE 2 filter text into `neversink_bases.json` payload + base count.
+pub fn parse_neversink_bases_json(filter_text: str, today: str) -> (str, u64, str) {
+    let st = NeverSinkBlockState {}
+    let bases_map = Map.new<str, NeverSinkBaseOut>()
+    let lines = filter_text.lines()
+    for li in 0u64..lines.len() {
+        let s = lines[li].trim()
+        if s.is_empty() { continue }
+        if s.starts_with("#") {
+            process_neversink_comment_line(s, mut st, mut bases_map)
+        } else {
+            process_neversink_rule_line(s, mut st, mut bases_map)
+        }
+    }
+    flush_neversink_block(st, mut bases_map)
+    let list: Vec<NeverSinkBaseOut> = []
+    bases_map.for_each { _, v => list.push(v.clone()) }
+    list.sort_by { a, b =>
+        if a.tier_rank != b.tier_rank { a.tier_rank.cmp(b.tier_rank) }
+        else { std.text.ascii_lower_str(a.base_type).cmp(std.text.ascii_lower_str(b.base_type)) }
+    }
+    let ver = if st.filter_version.is_empty() { "unknown" } else { st.filter_version.clone() }
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    b.push_str("{\n  \"schema_version\": 1,\n  \"source\": \"NeverSinkDev/NeverSink-Filter-for-PoE2\",\n  \"filter_version\": ")
+    std.json.push_str_with(mut b, ver, std.json.PutStrOptions {})
+    b.push_str(",\n  \"generated\": ")
+    std.json.push_str_with(mut b, today, std.json.PutStrOptions {})
+    b.push_str(",\n  \"bases\": [")
+    for i in 0u64..list.len() {
+        if i > 0u64 { b.push_byte(',') }
+        b.push_str("\n    ")
+        b.push_str(std.json.encode(list[i]))
+    }
+    b.push_str("\n  ]\n}\n")
+    ((try b.to_str()).ok() ?? "{}\n", list.len(), ver)
+}
+
+priv fn contains_any(hay: str, needles: [str]) -> bool {
+    for i in 0u64..needles.len() {
+        if hay.contains(needles[i]) { return true }
+    }
+    false
+}
+
+/// Classifies a RePoE StackableCurrency entry into its Vein craft tool category.
+pub fn classify_currency_tool(name: str, desc: str) -> Option<str> {
+    let nl = std.text.ascii_lower_str(name)
+    let dl = std.text.ascii_lower_str(desc)
+    let skips: [str; 12] = ["shard", "scroll of wisdom", "gold", "splinter", "distilled", "key", "fragment", "seal", "coin", "tablet", "logbook", "breachstone"]
+    if contains_any(nl, skips) { return .None }
+    if nl.contains("essence") { return .Some("essence") }
+    if nl.contains("catalyst") { return .Some("catalyst") }
+    if nl.ends_with("flux") { return .Some("flux") }
+    if nl.contains("alloy") { return .Some("alloy") }
+    if nl.contains("infuser") { return .Some("infuser") }
+    let des_keys: [str; 6] = ["collarbone", "rib", "jawbone", "vertebrae", "cran", "desecrat"]
+    if contains_any(nl, des_keys) || dl.contains("desecrates") { return .Some("desecrate") }
+    let orb_keys: [str; 16] = ["orb of ", "exalted orb", "chaos orb", "divine orb", "regal orb", "vaal orb", "fracturing orb", "mirror of kalandra", "artificer's orb", "bauble", "whetstone", "armourer's scrap", "gemcutter's prism", "jeweller's orb", "chisel", "orb of annulment"]
+    if contains_any(nl, orb_keys) { return .Some("orb") }
+    let verbs: [str; 7] = ["removes", "augments", "rerolls", "fracture", "upgrades", "replaces", "transforms"]
+    if dl.contains("modifier") && contains_any(dl, verbs) { return .Some("orb") }
+    .None
+}
+
+priv fn add_craft_tool(
+    mut map: Map<str, CraftToolOut>,
+    tool_id: str,
+    name: str,
+    category: str,
+    drop_level: u64,
+    desc: str,
+) {
+    let clean_name = name.trim().clone()
+    let clean_desc = clean_repoe_desc(desc)
+    if clean_name.is_empty() || clean_desc.is_empty() { return }
+    let key = std.text.ascii_lower_str(clean_name)
+    if map.lookup(key) is .Some(prev) {
+        if prev.description.len() >= clean_desc.len() { return }
+    }
+    let full_sha = vein_trade.sha256_hex(std.bytes.of_str(clean_desc).view_of())
+    let sha16: view str = full_sha[0..16]
+    map.insert(key, CraftToolOut {
+        id: tool_id.clone()
+        name: clean_name
+        category: category.clone()
+        drop_level
+        description: clean_desc
+        desc_sha256: sha16.to_owned()
+    })
+}
+
+priv fn compute_item_slot_delta(item: view std.json.Value, mods_doc: view std.json.Value) -> Option<BaseSlotOverrideOut> {
+    let name = (obj_str(item, "name") ?? "").trim().clone()
+    if name.is_empty() { return .None }
+    let .Some(std.json.Value.List { items: imps }) = item.get_view("implicits") else { return .None }
+    let dp: i64 = 0i64
+    let ds: i64 = 0i64
+    let src_mod = ""
+    for ii in 0u64..imps.len() {
+        let std.json.Value.Str { value: imp_id } = imps.get(ii) else { continue }
+        let .Some(m) = mods_doc.get_view(imp_id) else { continue }
+        let .Some(std.json.Value.List { items: sts }) = m.get_view("stats") else { continue }
+        for si in 0u64..sts.len() {
+            let st = sts.get(si)
+            let sid = obj_str(st, "id") ?? ""
+            let mx = obj_int(st, "max") ?? 0
+            if sid == "local_maximum_prefixes_allowed_+" {
+                dp += mx
+                src_mod = imp_id.clone()
+            } else if sid == "local_maximum_suffixes_allowed_+" {
+                ds += mx
+                src_mod = imp_id.clone()
+            }
+        }
+    }
+    if dp == 0i64 && ds == 0i64 { return .None }
+    let max_p = if 3i64 + dp > 0i64 { (3i64 + dp).to_u64() } else { 0u64 }
+    let max_s = if 3i64 + ds > 0i64 { (3i64 + ds).to_u64() } else { 0u64 }
+    let dp_s = if dp >= 0i64 { "+$dp" } else { "$dp" }
+    let ds_s = if ds >= 0i64 { "+$ds" } else { "$ds" }
+    .Some(BaseSlotOverrideOut {
+        base_type: name
+        max_prefixes: max_p
+        max_suffixes: max_s
+        note: "${max_p}P/${max_s}S max (${dp_s}P/${ds_s}S from $src_mod)"
+    })
+}
+
+priv fn collect_base_slot_overrides(
+    mods_doc: view std.json.Value,
+    base_texts: [str],
+) -> Vec<BaseSlotOverrideOut> {
+    let map = Map.new<str, BaseSlotOverrideOut>()
+    for bi in 0u64..base_texts.len() {
+        let doc = (try std.json.decode_value_bytes(base_texts[bi], 64)).ok() ?? continue
+        let std.json.Value.Object { values, .. } = doc else { continue }
+        for vi in 0u64..values.len() {
+            if compute_item_slot_delta(values.get(vi), mods_doc) is .Some(ov) {
+                map.insert(std.text.ascii_lower_str(ov.base_type), ov)
+            }
+        }
+    }
+    let out: Vec<BaseSlotOverrideOut> = []
+    map.for_each { _, v => out.push(v.clone()) }
+    out.sort_by { a, b => std.text.ascii_lower_str(a.base_type).cmp(std.text.ascii_lower_str(b.base_type)) }
+    out
+}
+
+priv fn build_augment_desc(v: view std.json.Value) -> str {
+    let .Some(std.json.Value.Object { keys: ck, values: cv }) = v.get_view("categories") else { return "" }
+    let parts: Vec<str> = []
+    for ci in 0u64..ck.len() {
+        let .Some(std.json.Value.List { items: sl }) = cv.get(ci).get_view("stat_text") else { continue }
+        let joined_parts: Vec<str> = []
+        for si in 0u64..sl.len() {
+            let std.json.Value.Str { value: tv } = sl.get(si) else { continue }
+            let cleaned = clean_repoe_desc(tv)
+            if !cleaned.is_empty() { joined_parts.push(cleaned) }
+        }
+        if !joined_parts.is_empty() {
+            parts.push("${ck.get(ci)}: ${std.text.join(joined_parts, "; ")}")
+        }
+    }
+    std.text.join(parts, " | ")
+}
+
+priv fn collect_augments_tools(aug_text: str, mut map: Map<str, CraftToolOut>) {
+    let doc = (try std.json.decode_value_bytes(aug_text, 64)).ok() ?? return
+    let std.json.Value.Object { keys, values } = doc else { return }
+    let aug_keys: [str; 7] = ["kolr", "jiquani", "marksman", "congealed", "instilled", "crafting", "influence"]
+    for i in 0u64..keys.len() {
+        let key_id = keys.get(i)
+        let v = values.get(i)
+        let raw_name = clean_repoe_desc(obj_str(v, "type_name") ?? "")
+        let desc = build_augment_desc(v)
+        let blob = std.text.ascii_lower_str("$key_id $raw_name $desc")
+        if !contains_any(blob, aug_keys) { continue }
+        let lvl = obj_int(v, "required_level") ?? 0
+        let fallback = match (try key_id.rfind("/")) {
+            .Ok(p) => {
+                let s: view str = key_id[(p + 1u64)..key_id.len()]
+                s.to_owned()
+            }
+            .Err(_) => key_id.clone()
+        }
+        let nm = if raw_name.is_empty() { fallback } else { raw_name }
+        let drop_lvl = if lvl > 0 { lvl.to_u64() } else { 0u64 }
+        add_craft_tool(mut map, key_id, nm, "augment", drop_lvl, desc)
+    }
+}
+
+priv struct CraftToolsSources {
+    pub repoe_ver: str
+    pub today: str
+    pub omens_text: str
+    pub currency_text: str
+    pub augments_text: str
+    pub mods_text: str
+}
+
+priv fn build_craft_tools_json(
+    src: CraftToolsSources,
+    base_texts: [str],
+) -> Result<(str, u64, u64), str> {
+    let map = Map.new<str, CraftToolOut>()
+    if (try std.json.decode_value_bytes(src.omens_text, 64)) is .Ok(std.json.Value.Object { keys, values }) {
+        for i in 0u64..keys.len() {
+            let v = values.get(i)
+            let desc = match v.get_view("properties") { .Some(p) => obj_str(p, "description") ?? "", .None => "" }
+            let dl = obj_int(v, "drop_level") ?? 0
+            add_craft_tool(mut map, keys.get(i), obj_str(v, "name") ?? "", "omen", if dl > 0 { dl.to_u64() } else { 0u64 }, desc)
+        }
+    }
+    if (try std.json.decode_value_bytes(src.currency_text, 64)) is .Ok(std.json.Value.Object { keys, values }) {
+        for i in 0u64..keys.len() {
+            let v = values.get(i)
+            let name = obj_str(v, "name") ?? ""
+            let desc = match v.get_view("properties") { .Some(p) => obj_str(p, "description") ?? "", .None => "" }
+            let .Some(cat) = classify_currency_tool(name, desc) else { continue }
+            let dl = obj_int(v, "drop_level") ?? 0
+            add_craft_tool(mut map, keys.get(i), name, cat, if dl > 0 { dl.to_u64() } else { 0u64 }, desc)
+        }
+    }
+    collect_augments_tools(src.augments_text, mut map)
+    let tools: Vec<CraftToolOut> = []
+    map.for_each { _, v => tools.push(v.clone()) }
+    tools.sort_by { a, b =>
+        let cc = a.category.cmp(b.category)
+        if cc is .Equal { std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)) } else { cc }
+    }
+    let mods_doc = (try std.json.decode_value_bytes(src.mods_text, 64)).ok() ?? std.json.Value.Null
+    let overrides = collect_base_slot_overrides(mods_doc, base_texts)
+    let b = std.bytes.Bytes.with_capacity(64 * 1024)
+    b.push_str("{\n  \"schema_version\": 1,\n  \"patch\": \"1.0\",\n  \"repoe_version\": ")
+    std.json.push_str_with(mut b, src.repoe_ver.trim(), std.json.PutStrOptions {})
+    b.push_str(",\n  \"synced_at\": ")
+    std.json.push_str_with(mut b, src.today, std.json.PutStrOptions {})
+    b.push_str(",\n  \"tools\": [")
+    for i in 0u64..tools.len() {
+        if i > 0u64 { b.push_byte(',') }
+        b.push_str("\n    ")
+        b.push_str(std.json.encode(tools[i]))
+    }
+    b.push_str("\n  ],\n  \"base_slot_overrides\": [")
+    for i in 0u64..overrides.len() {
+        if i > 0u64 { b.push_byte(',') }
+        b.push_str("\n    ")
+        b.push_str(std.json.encode(overrides[i]))
+    }
+    b.push_str("\n  ]\n}\n")
+    .Ok(((try b.to_str()).ok() ?? "{}\n", tools.len(), overrides.len()))
+}
+
+priv fn fetch_cached_text(url: str, cache_path: str, offline: bool) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    if is_file(cache_path) {
+        let text_opt: Option<str> = try std.sys.Fs.read_text(cache_path)
+        if text_opt is .Some(text) {
+            if offline || !text.is_empty() {
+                return .Ok(text)
+            }
+        }
+    }
+    if offline {
+        return .Err("offline cache missing: $cache_path")
+    }
+    let body = fetch_https(url)?
+    if (try std.path.parent(cache_path)) is .Ok(parent) {
+        if !parent.is_empty() && (try std.sys.Fs.make_dir_all(parent)) is .Err(_) {
+            return .Err("failed creating cache dir $parent")
+        }
+    }
+    if (try std.sys.write_text(cache_path, body)) is .Err(_) {
+        return .Err("failed writing cache file $cache_path")
+    }
+    .Ok(body)
+}
+
+priv fn parse_sync_craft_args(args: [str]) -> Result<SyncCraftConfig, str> {
+    let cfg = SyncCraftConfig {}
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--offline" {
+            cfg.offline = true
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= args.len() { return .Err("missing value for $a") }
+        match a {
+            "--cache-dir" => cfg.cache_dir = args[i + 1u64].clone()
+            "--data-dir" => cfg.data_dir = args[i + 1u64].clone()
+            other => return .Err("unknown sync-craft flag: $other")
+        }
+        i += 2u64
+    }
+    .Ok(cfg)
+}
+
+priv fn run_sync_craft_impl(cfg: SyncCraftConfig) -> Result<(), str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let stats_text = read_text_file(join_path(cfg.data_dir, "trade2_stats.json"))?
+    let aliases_text = read_text_file(join_path(cfg.data_dir, "stat_aliases.json")).ok() ?? ""
+    let repoe_ver = fetch_cached_text(REPOE_VERSION_URL, join_path(cfg.cache_dir, "exported-version.txt"), cfg.offline)?.trim().clone()
+    let mods_text = fetch_cached_text(REPOE_MODS_URL, join_path(cfg.cache_dir, "mods.json"), cfg.offline)?
+    let omens_text = fetch_cached_text(REPOE_OMENS_URL, join_path(cfg.cache_dir, "Omen.json"), cfg.offline)?
+    let currency_text = fetch_cached_text(REPOE_CURRENCY_URL, join_path(cfg.cache_dir, "StackableCurrency.json"), cfg.offline)?
+    let augments_text = fetch_cached_text(REPOE_AUGMENTS_URL, join_path(cfg.cache_dir, "augments.json"), cfg.offline)?
+    let amulets_text = fetch_cached_text(REPOE_AMULETS_URL, join_path(cfg.cache_dir, "Amulet.json"), cfg.offline)?
+    let rings_text = fetch_cached_text(REPOE_RINGS_URL, join_path(cfg.cache_dir, "Ring.json"), cfg.offline)?
+    let belts_text = fetch_cached_text(REPOE_BELTS_URL, join_path(cfg.cache_dir, "Belt.json"), cfg.offline)?
+    let ns_text = fetch_cached_text(NEVERSINK_REGULAR_URL, join_path(cfg.cache_dir, "neversink_1-REGULAR.filter"), cfg.offline)?
+
+    let today = today_iso_date()
+    let idx = build_stat_index(stats_text, aliases_text)
+    let (mp_json, st) = build_mod_pools_json(mods_text, repoe_ver, today, idx)?
+    let ct_src = CraftToolsSources {
+        repoe_ver: repoe_ver.clone()
+        today: today.clone()
+        omens_text
+        currency_text
+        augments_text
+        mods_text
+    }
+    let (ct_json, n_tools, n_ov) = build_craft_tools_json(ct_src, [amulets_text, rings_text, belts_text])?
+    let (ns_json, n_bases, ns_ver) = parse_neversink_bases_json(ns_text, today)
+
+    let mp_path = join_path(cfg.data_dir, "mod_pools.json")
+    let ct_path = join_path(cfg.data_dir, "craft_tools.json")
+    let ns_path = join_path(cfg.data_dir, "neversink_bases.json")
+    if (try std.sys.write_text(mp_path, mp_json)) is .Err(_) { return .Err("failed writing $mp_path") }
+    if (try std.sys.write_text(ct_path, ct_json)) is .Err(_) { return .Err("failed writing $ct_path") }
+    if (try std.sys.write_text(ns_path, ns_json)) is .Err(_) { return .Err("failed writing $ns_path") }
+
+    let pct = if st.scanned > 0u64 { 100.0 * st.matched_mods.to_f64() / st.scanned.to_f64() } else { 0.0 }
+    write_out_line("RePoE version: $repoe_ver")
+    write_out_line("Mod pools: ${st.matched_mods}/${st.scanned} mods matched (${fmt_fixed2_tool(pct)}%), ${st.groups} groups, ${st.tiers} tiers")
+    write_out_line("Desecrated: ${st.des_matched}/${st.des_scanned} equip mods matched, ${st.des_groups} groups")
+    write_out_line("Wrote $mp_path (${mp_json.len() / 1024u64} KiB)")
+    write_out_line("Craft tools: $n_tools tools, $n_ov base slot overrides")
+    write_out_line("Wrote $ct_path (${ct_json.len() / 1024u64} KiB)")
+    write_out_line("NeverSink bases: $n_bases entries (version $ns_ver)")
+    write_out_line("Wrote $ns_path (${ns_json.len() / 1024u64} KiB)")
+    .Ok(())
+}
+
+priv fn run_sync_craft_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let cfg = match parse_sync_craft_args(args) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("sync-craft: $err")
+            return 2u8
+        }
+    }
+    match run_sync_craft_impl(cfg) {
+        .Ok(()) => 0u8
+        .Err(err) => {
+            std.sys.Stdio.eprintln("sync-craft: $err")
+            1u8
+        }
+    }
+}

@@ -1,0 +1,588 @@
+namespace vein_tool
+
+priv const PREP_TABLET_BASES: [str; 8] = [
+    "Abyss Tablet",
+    "Breach Tablet",
+    "Delirium Tablet",
+    "Expedition Tablet",
+    "Irradiated Tablet",
+    "Overseer Tablet",
+    "Ritual Tablet",
+    "Temple Tablet",
+]
+
+priv const PREP_TABLET_IMP_HASHES: [str; 8] = [
+    "stat.implicit.stat_2369421690",
+    "stat.implicit.stat_3685075083",
+    "stat.implicit.stat_3879011313",
+    "stat.implicit.stat_1714888636",
+    "stat.implicit.stat_4041853756",
+    "stat.implicit.stat_1423639565",
+    "stat.implicit.stat_3166002380",
+    "stat.implicit.stat_108620046",
+]
+
+priv struct ExtractedMod {
+    pub sid: str
+    pub desc: str
+    pub raw_val: f64
+    pub roll_pct: f64
+    pub f_imp: u8
+    pub f_frac: u8
+    pub f_des: u8
+    pub f_craft: u8
+}
+
+priv struct ParsedItemProps {
+    pub scalars: Map<str, f64>
+    pub quality: f64
+    pub phys_avg: f64
+    pub ele_chaos_avg: f64
+    pub first_name: str
+}
+
+priv fn prep_strip_stat_prefix(stat_hash: str) -> str {
+    let s = stat_hash.trim()
+    if s.starts_with("stat.") {
+        let v: view str = s[5..s.len()]
+        v.to_owned()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn prep_signed_log_scale(raw_v: f64) -> f64 {
+    let sign = if raw_v < 0.0 { -1.0 } else { 1.0 }
+    sign * std.f64.ln(1.0 + std.f64.abs(raw_v)) / 5.0
+}
+
+priv fn prep_mod_cap_for_kind(kind: str) -> u64 {
+    match kind {
+        "waystone" => 10u64
+        "tablet" => 6u64
+        _ => 12u64
+    }
+}
+
+priv fn prep_rarity_code(rarity: str) -> f64 {
+    match rarity {
+        "Normal" => 0.0
+        "Magic" => 1.0
+        _ => 2.0
+    }
+}
+
+priv fn prep_tablet_base_idx(base_type: str) -> i64 {
+    for i in 0u64..PREP_TABLET_BASES.len() {
+        if PREP_TABLET_BASES[i] == base_type {
+            return i.to_i64()
+        }
+    }
+    -1i64
+}
+
+priv fn parse_unsigned_f64_at(raw: [u8], start: u64) -> (Option<f64>, u64) {
+    let i = start
+    if i >= raw.len() || !is_ascii_digit_b(raw[i]) {
+        return (.None, i)
+    }
+    while i < raw.len() && is_ascii_digit_b(raw[i]) { i += 1u64 }
+    if i + 1u64 < raw.len() && raw[i] == '.' && is_ascii_digit_b(raw[i + 1u64]) {
+        i += 1u64
+        while i < raw.len() && is_ascii_digit_b(raw[i]) { i += 1u64 }
+    }
+    let slice = std.text.from_utf8_lossy(raw[start..i])
+    ((try std.num.parse_f64(slice)).ok(), i)
+}
+
+priv fn parse_first_signed_f64(text: str) -> Option<f64> {
+    let raw: [u8] = text
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let neg = raw[i] == '-'
+        let pos_sign = raw[i] == '+'
+        let num_start = if neg || pos_sign { i + 1u64 } else { i }
+        if num_start < raw.len() && is_ascii_digit_b(raw[num_start]) {
+            let (v_opt, next_i) = parse_unsigned_f64_at(raw, num_start)
+            if v_opt is .Some(v) {
+                return .Some(if neg { -v } else { v })
+            }
+            i = next_i
+            continue
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn parse_range_avg_in_text(text: str) -> Option<f64> {
+    let raw: [u8] = text
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if !is_ascii_digit_b(raw[i]) {
+            i += 1u64
+            continue
+        }
+        let (a_opt, after_a) = parse_unsigned_f64_at(raw, i)
+        let .Some(a) = a_opt else {
+            i += 1u64
+            continue
+        }
+        let j = after_a
+        while j < raw.len() && raw[j] == ' ' { j += 1u64 }
+        let sep_end: i64 = -1i64
+        if j < raw.len() && raw[j] == '-' {
+            sep_end = (j + 1u64).to_i64()
+        } else if j + 1u64 < raw.len() && raw[j] == 't' && raw[j + 1u64] == 'o' {
+            sep_end = (j + 2u64).to_i64()
+        }
+        if sep_end >= 0i64 {
+            let k = sep_end.to_u64()
+            while k < raw.len() && raw[k] == ' ' { k += 1u64 }
+            let (b_opt, _) = parse_unsigned_f64_at(raw, k)
+            if b_opt is .Some(b) {
+                return .Some(0.5 * (a + b))
+            }
+        }
+        i = after_a
+    }
+    .None
+}
+
+priv fn prop_first_value_str(prop: view std.json.Value) -> Option<str> {
+    let .Some(std.json.Value.List { items: vals }) = prop.get_view("values") else { return .None }
+    if vals.len() == 0u64 { return .None }
+    let std.json.Value.List { items: inner } = vals.get(0u64) else { return .None }
+    if inner.len() == 0u64 { return .None }
+    match inner.get(0u64) {
+        std.json.Value.Str { value } => .Some(value.clone())
+        std.json.Value.Number { value } => .Some(value.text.clone())
+        _ => .None
+    }
+}
+
+priv fn parse_prop_scalar(prop: view std.json.Value) -> f64 {
+    let s = prop_first_value_str(prop) ?? return 0.0
+    parse_first_signed_f64(s) ?? 0.0
+}
+
+priv fn parse_prop_range_avg(prop: view std.json.Value) -> f64 {
+    let s = prop_first_value_str(prop) ?? return 0.0
+    parse_range_avg_in_text(s) ?? parse_first_signed_f64(s) ?? 0.0
+}
+
+priv fn parse_waystone_tier(base_type: str) -> f64 {
+    let idx = (try base_type.find("Tier")).ok() ?? return 0.0
+    let rest: view str = base_type[(idx + 4u64)..base_type.len()]
+    parse_first_signed_f64(rest.trim()) ?? 0.0
+}
+
+priv fn parse_uses_remaining(desc: str) -> Option<f64> {
+    let low = std.text.ascii_lower_str(desc)
+    let pos = (try low.find("use")).ok() ?? return .None
+    if !low.contains("remaining") { return .None }
+    let prefix: view str = low[0..pos]
+    let raw: [u8] = prefix
+    let end = raw.len()
+    while end > 0u64 && !is_ascii_digit_b(raw[end - 1u64]) { end -= 1u64 }
+    let start = end
+    while start > 0u64 && is_ascii_digit_b(raw[start - 1u64]) { start -= 1u64 }
+    if start == end { return .None }
+    let s: view str = prefix[start..end]
+    (try std.num.parse_f64(s)).ok()
+}
+
+priv fn extract_mod_magnitude_bounds(entry: view std.json.Value) -> Option<(f64, f64)> {
+    let .Some(std.json.Value.List { items: mods_arr }) = entry.get_view("mods") else { return .None }
+    if mods_arr.len() == 0u64 { return .None }
+    let .Some(std.json.Value.List { items: mags }) = mods_arr.get(0u64).get_view("magnitudes") else { return .None }
+    if mags.len() == 0u64 { return .None }
+    let m0 = mags.get(0u64)
+    let lo_s = obj_str(m0, "min") ?? ""
+    let hi_s = obj_str(m0, "max") ?? ""
+    let lo = (try std.num.parse_f64(lo_s)).ok() ?? match m0.get_view("min") {
+        .Some(v) => v.as_f64() ?? return .None
+        .None => return .None
+    }
+    let hi = (try std.num.parse_f64(hi_s)).ok() ?? match m0.get_view("max") {
+        .Some(v) => v.as_f64() ?? return .None
+        .None => return .None
+    }
+    .Some((lo, hi))
+}
+
+/// Extracts `(raw_val, roll_pct in [0, 1])` matching `vein_core.mod_effective_value`.
+priv fn prep_extract_mod_vals(entry: view std.json.Value) -> (f64, f64) {
+    let desc = clean_repoe_desc(obj_str(entry, "description") ?? "")
+    let val_opt: Option<f64> = match parse_range_avg_in_text(desc) {
+        .Some(v) => .Some(v)
+        .None => parse_first_signed_f64(desc)
+    }
+    let bounds = extract_mod_magnitude_bounds(entry)
+    let val = match (val_opt, bounds) {
+        (.Some(v), _) => v
+        (.None, .Some((lo, hi))) => 0.5 * (lo + hi)
+        (.None, .None) => 1.0
+    }
+    let roll = match bounds {
+        .Some((lo, hi)) if hi > lo => {
+            let r = (val - lo) / (hi - lo)
+            if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
+        }
+        _ => 1.0
+    }
+    (val, roll)
+}
+
+priv fn skip_decimal_number(bytes: [u8], start: u64) -> u64 {
+    let i = start
+    while i < bytes.len() && is_ascii_digit_b(bytes[i]) { i += 1u64 }
+    if i + 1u64 < bytes.len() && bytes[i] == '.' && is_ascii_digit_b(bytes[i + 1u64]) {
+        i += 1u64
+        while i < bytes.len() && is_ascii_digit_b(bytes[i]) { i += 1u64 }
+    }
+    i
+}
+
+priv fn replace_numbers_and_pct_hash(raw: str) -> str {
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        let neg_or_plus = (bytes[i] == '-' || bytes[i] == '+') && i + 1u64 < bytes.len() && is_ascii_digit_b(bytes[i + 1u64])
+        if neg_or_plus || is_ascii_digit_b(bytes[i]) {
+            let num_start = if neg_or_plus { i + 1u64 } else { i }
+            i = skip_decimal_number(bytes, num_start)
+            if i < bytes.len() && bytes[i] == '%' { i += 1u64 }
+            out.push_byte('#')
+            continue
+        }
+        out.push_byte(bytes[i])
+        i += 1u64
+    }
+    (try out.to_str()).ok() ?? raw.clone()
+}
+
+/// Builds a concise `#`-templated mod label capped at 34 characters.
+pub fn prep_short_mod_label(desc: str) -> str {
+    let s = clean_repoe_desc(desc)
+    if (try std.text.ascii_lower_str(s).find("uses remaining")).ok() is .Some(pos) {
+        let v: view str = s[0..pos]
+        s = v.trim().clone()
+    }
+    s = collapse_spaces(replace_numbers_and_pct_hash(s))
+    let prefixes: [str; 8] = [
+        "Monsters have # increased ",
+        "Monsters have # ",
+        "Map has # increased chance to contain ",
+        "Map has # increased number of ",
+        "Map has # increased ",
+        "Map contains # additional ",
+        "# increased ",
+        "Adds # to a Map",
+    ]
+    for i in 0u64..prefixes.len() {
+        let pfx = prefixes[i]
+        if s.starts_with(pfx) && s.len() > pfx.len() {
+            let v: view str = s[pfx.len()..s.len()]
+            s = v.trim().clone()
+            break
+        }
+    }
+    s = collapse_spaces(s.replace(" in Map", "").replace(" found in Map", "").replace(" on Hit", ""))
+    while s.ends_with(" ") || s.ends_with(",") || s.ends_with(".") {
+        let v: view str = s[0..(s.len() - 1u64)]
+        s = v.to_owned()
+    }
+    if s.len() > 34u64 {
+        let cut = vein_core.str_slice_owned(s, 0u64, 31u64)
+        "${cut.trim()}..."
+    } else {
+        s
+    }
+}
+
+priv fn push_mods_from_field(
+    item: view std.json.Value,
+    field: str,
+    f_imp: u8,
+    f_frac: u8,
+    f_des: u8,
+    f_craft: u8,
+    mut out: Vec<ExtractedMod>,
+) {
+    let .Some(std.json.Value.List { items }) = item.get_view(field) else { return }
+    for i in 0u64..items.len() {
+        let entry = items.get(i)
+        let sid = (obj_str(entry, "hash") ?? "").trim().clone()
+        if sid.is_empty() { continue }
+        let desc = clean_repoe_desc(obj_str(entry, "description") ?? "")
+        let (raw_val, roll_pct) = prep_extract_mod_vals(entry)
+        out.push(ExtractedMod { sid, desc, raw_val, roll_pct, f_imp, f_frac, f_des, f_craft })
+    }
+}
+
+priv fn prep_extract_item_mods(item: view std.json.Value, kind: str) -> Vec<ExtractedMod> {
+    let out: Vec<ExtractedMod> = []
+    if kind == "waystone" {
+        push_mods_from_field(item, "explicitMods", 0u8, 0u8, 0u8, 0u8, mut out)
+        push_mods_from_field(item, "fracturedMods", 0u8, 1u8, 0u8, 0u8, mut out)
+        push_mods_from_field(item, "desecratedMods", 0u8, 0u8, 1u8, 0u8, mut out)
+        push_mods_from_field(item, "craftedMods", 0u8, 0u8, 0u8, 1u8, mut out)
+        return out
+    }
+    if kind == "tablet" {
+        push_mods_from_field(item, "implicitMods", 1u8, 0u8, 0u8, 0u8, mut out)
+        push_mods_from_field(item, "explicitMods", 0u8, 0u8, 0u8, 0u8, mut out)
+        push_mods_from_field(item, "fracturedMods", 0u8, 1u8, 0u8, 0u8, mut out)
+        push_mods_from_field(item, "desecratedMods", 0u8, 0u8, 1u8, 0u8, mut out)
+        push_mods_from_field(item, "craftedMods", 0u8, 0u8, 0u8, 1u8, mut out)
+        let has_imp = for i in 0u64..out.len() {
+            if out[i].f_imp == 1u8 { break true }
+        } else {
+            false
+        }
+        if !has_imp {
+            let base = obj_str(item, "baseType") ?? ""
+            let bidx = prep_tablet_base_idx(base)
+            if bidx >= 0i64 {
+                let imp_mod = ExtractedMod {
+                    sid: PREP_TABLET_IMP_HASHES[bidx.to_u64()]
+                    desc: "$base implicit"
+                    raw_val: 0.0
+                    roll_pct: 1.0
+                    f_imp: 1u8
+                    f_frac: 0u8
+                    f_des: 0u8
+                    f_craft: 0u8
+                }
+                let prepended: Vec<ExtractedMod> = Vec.with_capacity(out.len() + 1u64)
+                prepended.push(imp_mod)
+                for oi in 0u64..out.len() {
+                    prepended.push(out[oi].clone())
+                }
+                out = move prepended
+            }
+        }
+        return out
+    }
+    push_mods_from_field(item, "implicitMods", 1u8, 0u8, 0u8, 0u8, mut out)
+    push_mods_from_field(item, "fracturedMods", 0u8, 1u8, 0u8, 0u8, mut out)
+    push_mods_from_field(item, "desecratedMods", 0u8, 0u8, 1u8, 0u8, mut out)
+    push_mods_from_field(item, "craftedMods", 0u8, 0u8, 0u8, 1u8, mut out)
+    push_mods_from_field(item, "explicitMods", 0u8, 0u8, 0u8, 0u8, mut out)
+    out
+}
+
+priv fn prep_parse_item_props(item: view std.json.Value) -> ParsedItemProps {
+    let parsed = ParsedItemProps {
+        scalars: Map.new()
+        quality: 0.0
+        phys_avg: 0.0
+        ele_chaos_avg: 0.0
+        first_name: ""
+    }
+    let .Some(std.json.Value.List { items: props }) = item.get_view("properties") else { return parsed }
+    for i in 0u64..props.len() {
+        let p = props.get(i)
+        let pname = clean_repoe_desc(obj_str(p, "name") ?? "")
+        if i == 0u64 { parsed.first_name = pname.clone() }
+        let low = std.text.ascii_lower_str(pname)
+        if low.contains("quality") {
+            let q = parse_prop_scalar(p)
+            if q > parsed.quality { parsed.quality = q }
+        } else if low == "physical damage" {
+            parsed.phys_avg = parsed.phys_avg + parse_prop_range_avg(p)
+        } else if low == "fire damage" || low == "cold damage" || low == "lightning damage" || low == "elemental damage" || low == "chaos damage" {
+            parsed.ele_chaos_avg = parsed.ele_chaos_avg + parse_prop_range_avg(p)
+        } else {
+            parsed.scalars.insert(pname, parse_prop_scalar(p))
+        }
+    }
+    parsed
+}
+
+priv fn json_list_len(item: view std.json.Value, key: str) -> u64 {
+    match item.get_view(key) {
+        .Some(std.json.Value.List { items }) => items.len()
+        _ => 0u64
+    }
+}
+
+priv fn prep_jewel_base_code(base_type: str) -> f64 {
+    let low = std.text.ascii_lower_str(base_type)
+    let time_lost = low.contains("time-lost")
+    if low.contains("ruby") { if time_lost { 5.0 } else { 1.0 } }
+    else if low.contains("emerald") { if time_lost { 6.0 } else { 2.0 } }
+    else if low.contains("sapphire") { if time_lost { 7.0 } else { 3.0 } }
+    else if low.contains("diamond") { if time_lost { 8.0 } else { 4.0 } }
+    else { 0.0 }
+}
+
+priv fn push_phase2_common_prefix(item: view std.json.Value, mut num: Vec<f64>) {
+    let ilvl = (obj_int(item, "ilvl") ?? 0).to_f64()
+    let rarity = prep_rarity_code(obj_str(item, "rarity") ?? "")
+    let corrupted = if obj_bool(item, "corrupted") { 1.0 } else { 0.0 }
+    let n_frac = json_list_len(item, "fracturedMods")
+    let n_des = json_list_len(item, "desecratedMods")
+    let n_craft = json_list_len(item, "craftedMods")
+    let n_exp = json_list_len(item, "explicitMods")
+    let n_imp = json_list_len(item, "implicitMods")
+    let fractured = if obj_bool(item, "fractured") || n_frac > 0u64 { 1.0 } else { 0.0 }
+    let desecrated = if obj_bool(item, "desecrated") || n_des > 0u64 { 1.0 } else { 0.0 }
+    let identified = match item.get_view("identified") {
+        .Some(std.json.Value.Bool { value }) => if value { 1.0 } else { 0.0 }
+        _ => 1.0
+    }
+    num.push(ilvl)
+    num.push(rarity)
+    num.push(corrupted)
+    num.push(fractured)
+    num.push(desecrated)
+    num.push(identified)
+    num.push((n_frac + n_des + n_craft + n_exp).to_f64())
+    num.push(n_imp.to_f64())
+}
+
+priv fn stratum_group_prefix(stratum: str, fallback: str) -> str {
+    if stratum.is_empty() { return fallback.clone() }
+    match (try stratum.find("_")) {
+        .Ok(p) if p > 0u64 => {
+            let v: view str = stratum[0..p]
+            v.to_owned()
+        }
+        _ => stratum.clone()
+    }
+}
+
+priv fn push_armour_slot_onehot(low: str, mut num: Vec<f64>) {
+    let is_chest = low.contains("body armour") || low.starts_with("chest") || low.contains(" chest_")
+    let is_shield = contains_any(low, ["towershield", "tower shield", "targe", "crestshield", "crest shield", "buckler"])
+    num.push(if is_chest { 1.0 } else { 0.0 })
+    num.push(if low.contains("helmet") { 1.0 } else { 0.0 })
+    num.push(if low.contains("gloves") { 1.0 } else { 0.0 })
+    num.push(if low.contains("boots") { 1.0 } else { 0.0 })
+    num.push(if is_shield { 1.0 } else { 0.0 })
+    num.push(if low.contains("focus") || low.contains("quiver") { 1.0 } else { 0.0 })
+}
+
+priv fn push_weapon_group_onehot_str(low: str, mut num: Vec<f64>) {
+    let bow_xbow = low.contains("bow") || low.contains("crossbow")
+    let caster_1h = low.contains("wand") || low.contains("sceptre")
+    let caster_2h = low.contains("staff") && !low.contains("quarterstaff") && !low.contains("warstaff")
+    let melee_1h = contains_any(low, ["one hand mace", "onemace", "one hand sword", "onesword", "dagger", "claw", "flail", "one hand axe"])
+    let melee_2h = contains_any(low, ["two hand mace", "twomace", "two hand sword", "twosword", "two hand axe", "talisman"])
+    let spear_qs = contains_any(low, ["spear", "quarterstaff", "warstaff"])
+    let trap = low.contains("trap")
+    num.push(if bow_xbow { 1.0 } else { 0.0 })
+    num.push(if caster_1h { 1.0 } else { 0.0 })
+    num.push(if caster_2h { 1.0 } else { 0.0 })
+    num.push(if melee_1h { 1.0 } else { 0.0 })
+    num.push(if melee_2h { 1.0 } else { 0.0 })
+    num.push(if spear_qs { 1.0 } else { 0.0 })
+    num.push(if trap { 1.0 } else { 0.0 })
+}
+
+priv fn obj_identified_f64(item: view std.json.Value) -> f64 {
+    match item.get_view("identified") {
+        .Some(std.json.Value.Bool { value }) => if value { 1.0 } else { 0.0 }
+        _ => 1.0
+    }
+}
+
+priv fn extract_waystone_num_vec(item: view std.json.Value, props: ParsedItemProps, base: str, mod_count: u64) -> (Vec<f64>, str) {
+    let tier = parse_waystone_tier(base)
+    let ilvl = (obj_int(item, "ilvl") ?? 0).to_f64()
+    let mlvl = props.scalars.lookup("Monster Level") ?? 0.0
+    let revives = props.scalars.lookup("Revives Available") ?? -1.0
+    let drop_ch = props.scalars.lookup("Waystone Drop Chance") ?? 0.0
+    let iir = props.scalars.lookup("Item Rarity") ?? 0.0
+    let pack = props.scalars.lookup("Pack Size") ?? 0.0
+    let m_eff = props.scalars.lookup("Monster Effectiveness") ?? 0.0
+    let m_rar = props.scalars.lookup("Monster Rarity") ?? 0.0
+    let rarity = prep_rarity_code(obj_str(item, "rarity") ?? "")
+    let corrupted = if obj_bool(item, "corrupted") { 1.0 } else { 0.0 }
+    let identified = obj_identified_f64(item)
+    let ti = tier.to_u64()
+    let grp = if ti == 14u64 || ti == 15u64 || ti == 16u64 { "waystone_t$ti" } else { "waystone_t1_13" }
+    ([tier, ilvl, mlvl, revives, drop_ch, iir, pack, m_eff, m_rar, rarity, corrupted, identified, mod_count.to_f64(), iir + pack + m_rar], grp)
+}
+
+priv fn extract_tablet_num_vec(item: view std.json.Value, base: str) -> (Vec<f64>, str) {
+    let rem_uses = 0.0
+    if item.get_view("implicitMods") is .Some(std.json.Value.List { items: imps }) {
+        if imps.len() > 0u64 {
+            let desc0 = clean_repoe_desc(obj_str(imps.get(0u64), "description") ?? "")
+            rem_uses = parse_uses_remaining(desc0) ?? prep_extract_mod_vals(imps.get(0u64)).0
+        }
+    }
+    let ilvl = (obj_int(item, "ilvl") ?? 0).to_f64()
+    let rarity = prep_rarity_code(obj_str(item, "rarity") ?? "")
+    let corrupted = if obj_bool(item, "corrupted") { 1.0 } else { 0.0 }
+    let identified = obj_identified_f64(item)
+    let exp_n = json_list_len(item, "explicitMods").to_f64()
+    let unid_tier = (obj_int(item, "unidentifiedTier") ?? 0).to_f64()
+    let bidx = prep_tablet_base_idx(base)
+    let safe_b = if bidx >= 0i64 { bidx.to_f64() } else { 0.0 }
+    let num: Vec<f64> = [rem_uses, ilvl, rarity, corrupted, identified, exp_n, unid_tier, safe_b]
+    for i in 0u64..8u64 {
+        num.push(if i.to_i64() == bidx { 1.0 } else { 0.0 })
+    }
+    let slug = std.text.ascii_lower_str(base).replace(" tablet", "").replace(" ", "_")
+    (move num, "tablet_$slug")
+}
+
+/// Builds exact 1:1 numeric feature vector matching `blood/vein_overlay/local_ml.blood`.
+priv fn prep_extract_numeric_features(
+    stratum: str,
+    item: view std.json.Value,
+    kind: str,
+    mod_count: u64,
+) -> (Vec<f64>, str) {
+    let base = obj_str(item, "baseType") ?? obj_str(item, "typeLine") ?? ""
+    let props = prep_parse_item_props(item)
+    if kind == "waystone" {
+        return extract_waystone_num_vec(item, props, base, mod_count)
+    }
+    if kind == "tablet" {
+        return extract_tablet_num_vec(item, base)
+    }
+    let num: Vec<f64> = []
+    push_phase2_common_prefix(item, mut num)
+    let low = std.text.ascii_lower_str("${props.first_name} $stratum")
+    if kind == "jewel" {
+        num.push(prep_jewel_base_code(base))
+        return (move num, "jewel")
+    }
+    if kind == "jewellery" {
+        num.push(props.quality)
+        num.push(if low.contains("amulet") { 1.0 } else { 0.0 })
+        num.push(if low.contains("ring") { 1.0 } else { 0.0 })
+        num.push(if low.contains("belt") { 1.0 } else { 0.0 })
+        return (move num, stratum_group_prefix(stratum, "jewellery"))
+    }
+    if kind == "armour" {
+        num.push(props.quality)
+        num.push(json_list_len(item, "sockets").to_f64())
+        num.push(props.scalars.lookup("Armour") ?? 0.0)
+        num.push(props.scalars.lookup("Evasion Rating") ?? 0.0)
+        num.push(props.scalars.lookup("Energy Shield") ?? 0.0)
+        num.push(props.scalars.lookup("Block chance") ?? 0.0)
+        num.push(props.scalars.lookup("Spirit") ?? 0.0)
+        push_armour_slot_onehot(low, mut num)
+        return (move num, stratum_group_prefix(stratum, "armour"))
+    }
+    let aps = props.scalars.lookup("Attacks per Second") ?? 0.0
+    let crit = props.scalars.lookup("Critical Hit Chance") ?? 0.0
+    let pdps = props.phys_avg * aps
+    let edps = props.ele_chaos_avg * aps
+    num.push(props.quality)
+    num.push(json_list_len(item, "sockets").to_f64())
+    num.push(pdps)
+    num.push(edps)
+    num.push(pdps + edps)
+    num.push(aps)
+    num.push(crit)
+    push_weapon_group_onehot_str(low, mut num)
+    (move num, stratum_group_prefix(stratum, "weapon"))
+}

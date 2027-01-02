@@ -14,14 +14,55 @@ pub struct CraftOracleHit {
     pub hit_prob_pct: Option<f64> = .None
 }
 
-/// Summary of counterfactual slam simulations and (when spawn weights are verified) expected value.
+/// Summary of counterfactual slam simulations and (when spawn weights are verified) expected value,
+/// hit probability, break-even rate, and failure-recovery viability.
 pub struct CraftOracleSummary {
     pub open_side: str = ""
     pub top_hits: Vec<CraftOracleHit> = []
     pub expected_delta_ex: Option<f64> = .None
     pub net_ev_ex: Option<f64> = .None
+    pub slam_cost_ex: f64 = CRAFT_ORACLE_EXALT_COST_EX
+    pub hit_prob_pct: Option<f64> = .None
+    pub break_even_hit_pct: Option<f64> = .None
+    pub annul_cost_ex: Option<f64> = .None
+    pub recovery_viable: bool = false
     pub weights_verified: bool = false
     pub summary_line: str = ""
+}
+
+priv struct OracleSimStats {
+    pub top_hits: Vec<CraftOracleHit>
+    pub weighted_delta_sum: f64 = 0.0
+    pub weighted_total: f64 = 0.0
+    pub win_weight_sum: f64 = 0.0
+    pub win_weighted_delta: f64 = 0.0
+}
+
+priv fn lookup_annul_cost_ex(economy: Option<vein_trade.EconomySnapshot>) -> Option<f64> {
+    let .Some(snap) = economy else { return .None }
+    let .Some(entry) = snap.lookup("Orb of Annulment", .None) else { return .None }
+    if std.f64.is_finite(entry.exalted_value) && entry.exalted_value > 0.0 {
+        .Some(entry.exalted_value)
+    } else {
+        .None
+    }
+}
+
+priv fn compute_oracle_break_even_pct(slam_cost_ex: f64, win_weight_sum: f64, win_weighted_delta: f64) -> Option<f64> {
+    if !(slam_cost_ex > 0.0) || !(win_weight_sum > 0.0) || !(win_weighted_delta > 0.0) {
+        return .None
+    }
+    let mean_win = win_weighted_delta / win_weight_sum
+    if !(mean_win > 0.0) { return .None }
+    let be = (slam_cost_ex / mean_win) * 100.0
+    .Some(if be > 100.0 { 100.0 } else { be })
+}
+
+priv fn is_recovery_viable(base_ex: f64, annul_cost_ex: Option<f64>) -> bool {
+    match annul_cost_ex {
+        .Some(ac) => std.f64.is_finite(ac) && ac > 0.0 && base_ex >= ac * 2.0
+        .None => false
+    }
 }
 
 priv struct OracleCandidate {
@@ -224,12 +265,18 @@ priv fn insert_top_oracle_hit(mut hits: Vec<CraftOracleHit>, move cand: CraftOra
 priv fn format_oracle_summary_line(
     hits: [CraftOracleHit],
     net_ev_ex: Option<f64>,
+    hit_prob_pct: Option<f64>,
+    break_even_hit_pct: Option<f64>,
     div_rate: f64,
 ) -> str {
     let parts = ""
     if net_ev_ex is .Some(ev) {
         let sign = if ev >= 0.0 { "+" } else { "" }
         parts.push("Slam EV $sign${format_ex_or_div(if ev >= 0.0 { ev } else { -ev }, div_rate)}")
+        match (hit_prob_pct, break_even_hit_pct) {
+            (.Some(hp), .Some(be)) => parts.push(" (hit ${std.f64.round(hp).to_i64()}%, BE ${std.f64.round(be).to_i64()}%)")
+            _ => {}
+        }
     }
     let lim = if hits.len() > 2 { 2u64 } else { hits.len() }
     for i in 0..lim {
@@ -285,10 +332,8 @@ priv fn simulate_oracle_candidates(
     unit_scale: f64,
     weights_ok: bool,
     total_w: u64,
-) -> (Vec<CraftOracleHit>, f64, f64) {
-    let weighted_delta_sum: f64 = 0.0
-    let weighted_total: f64 = 0.0
-    let top_hits: Vec<CraftOracleHit> = []
+) -> OracleSimStats {
+    let stats = OracleSimStats { top_hits: [] }
     let limit = if cands.len() > CRAFT_ORACLE_MAX_CANDIDATES { CRAFT_ORACLE_MAX_CANDIDATES } else { cands.len() }
     for ci in 0..limit {
         let c = cands[ci]
@@ -297,12 +342,17 @@ priv fn simulate_oracle_candidates(
         let .Ok(pred) = local.model.predict(sim_num, sim_ids.view_of(), sim_vals.view_of()) else { continue }
         let delta_ex = std.f64.exp(pred.q_mid.to_f64()) * unit_scale - base_ex
         if weights_ok && c.verified && c.weight > 0u64 {
-            weighted_delta_sum += delta_ex * c.weight.to_f64()
-            weighted_total += c.weight.to_f64()
+            let wf = c.weight.to_f64()
+            stats.weighted_delta_sum += delta_ex * wf
+            stats.weighted_total += wf
+            if delta_ex > CRAFT_ORACLE_EXALT_COST_EX {
+                stats.win_weight_sum += wf
+                stats.win_weighted_delta += delta_ex * wf
+            }
         }
-        oracle_record_candidate_hit(c, delta_ex, base_ex, weights_ok, total_w, mut top_hits)
+        oracle_record_candidate_hit(c, delta_ex, base_ex, weights_ok, total_w, mut stats.top_hits)
     }
-    (top_hits, weighted_delta_sum, weighted_total)
+    stats
 }
 
 /// Evaluates counterfactual "+1 mod" slams using local `MRWT` inference and (when weights
@@ -339,25 +389,41 @@ pub fn evaluate_craft_oracle(
     let last_id_idx = sim_ids.len()
     let last_val_base = sim_vals.len()
     push_mod_features(local, 0u32, 0.0, 0.75, .Explicit, mut sim_ids, mut sim_vals)
-    let (top_hits, weighted_delta_sum, weighted_total) = simulate_oracle_candidates(
+    let sim = simulate_oracle_candidates(
         local, cands.view_of(), sim_num.view_of(), mut sim_ids, mut sim_vals,
         last_id_idx, last_val_base, base_ml.predicted_exalts, unit_scale, weights_ok, total_w,
     )
-    let has_verified_ev = weights_ok && weighted_total > 0.0
-    let exp_delta: Option<f64> = if has_verified_ev { .Some(weighted_delta_sum / weighted_total) } else { .None }
+    let has_verified_ev = weights_ok && sim.weighted_total > 0.0
+    let exp_delta: Option<f64> = if has_verified_ev { .Some(sim.weighted_delta_sum / sim.weighted_total) } else { .None }
     let net_ev: Option<f64> = match exp_delta {
         .Some(ed) => .Some(ed - CRAFT_ORACLE_EXALT_COST_EX)
         .None => .None
     }
-    if top_hits.is_empty() && net_ev.is_none() {
+    let hit_prob: Option<f64> = if has_verified_ev && total_w > 0u64 {
+        .Some((sim.win_weight_sum / total_w.to_f64()) * 100.0)
+    } else {
+        .None
+    }
+    let break_even: Option<f64> = if has_verified_ev {
+        compute_oracle_break_even_pct(CRAFT_ORACLE_EXALT_COST_EX, sim.win_weight_sum, sim.win_weighted_delta)
+    } else {
+        .None
+    }
+    let annul_cost = lookup_annul_cost_ex(economy)
+    if sim.top_hits.is_empty() && net_ev.is_none() {
         return .None
     }
-    let summary_line = format_oracle_summary_line(top_hits.view_of(), net_ev, base_ml.divine_to_exalt)
+    let summary_line = format_oracle_summary_line(sim.top_hits.view_of(), net_ev, hit_prob, break_even, base_ml.divine_to_exalt)
     .Some(CraftOracleSummary {
         open_side: open.label
-        top_hits
+        top_hits: sim.top_hits
         expected_delta_ex: exp_delta
         net_ev_ex: net_ev
+        slam_cost_ex: CRAFT_ORACLE_EXALT_COST_EX
+        hit_prob_pct: hit_prob
+        break_even_hit_pct: break_even
+        annul_cost_ex: annul_cost
+        recovery_viable: is_recovery_viable(base_ml.predicted_exalts, annul_cost)
         weights_verified: has_verified_ev
         summary_line
     })

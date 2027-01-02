@@ -28,6 +28,7 @@ pub struct HarvestSpec {
     pub max_slices: u64 = 0u64
     pub skip_slices: u64 = 0u64
     pub min_age_hours: u64 = 0u64
+    pub recheck_interval_hours: u64 = 0u64
     pub max_records: u64 = 0u64
     pub indexed: str = "3days"
     pub status: str = "securable"
@@ -128,6 +129,7 @@ priv fn apply_harvest_value_flag(flag: str, raw: str, mut spec: HarvestSpec) -> 
         "--max-slices" => { spec.max_slices = parse_bounded_u64_flag(flag, raw, 0u64, 2000u64)? }
         "--skip-slices" => { spec.skip_slices = parse_bounded_u64_flag(flag, raw, 0u64, 2000u64)? }
         "--min-age-hours" => { spec.min_age_hours = parse_bounded_u64_flag(flag, raw, 0u64, 720u64)? }
+        "--recheck-interval-hours" => { spec.recheck_interval_hours = parse_bounded_u64_flag(flag, raw, 0u64, 720u64)? }
         "--max-records" => { spec.max_records = parse_bounded_u64_flag(flag, raw, 0u64, 200_000u64)? }
         "--delay-ms" => { spec.delay_ms = parse_bounded_u64_flag(flag, raw, 0u64, 300_000u64)? }
         "--items-per-hour" => { spec.items_per_hour = parse_bounded_u64_flag(flag, raw, 0u64, HARVEST_MAX_ITEMS_PER_HOUR)? }

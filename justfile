@@ -49,7 +49,9 @@ vein-app:
 
 # Render and validate canonical preview screenshots (set LIBGL_ALWAYS_SOFTWARE=1 in headless CI).
 screenshot-check:
-    python3 scripts/check_screenshots.py --render --bin blood/target/vein --out-dir blood/target/shots-verify
+    mkdir -p blood/target
+    cd blood && blood build vein_tool.main -o target/vein-tool
+    ./blood/target/vein-tool check-screenshots --render --bin blood/target/vein --out-dir blood/target/shots-verify
 
 # Build and run the overlay.
 run: vein-app
@@ -66,7 +68,9 @@ audit-data: sync-stats ci
 
 # Sync Layer 1/2 RePoE PoE 2 mod pools and NeverSink chancing/crafting bases.
 sync-craft-data *args:
-    python3 scripts/sync_craft_data.py {{args}}
+    mkdir -p blood/target
+    cd blood && blood build vein_tool.main -o target/vein-tool
+    ./blood/target/vein-tool sync-craft {{args}}
 
 # Build the standalone Blood Chrome Native Messaging host.
 vein-chrome-sync:
@@ -74,7 +78,7 @@ vein-chrome-sync:
     cd blood && blood build vein_chrome_sync.main -o target/vein-chrome-sync
 
 # Build the Linux x86_64 single-file Flatpak bundle in dist/.
-flatpak version="0.9.8":
+flatpak version="0.9.9":
     bash packaging/build-flatpak.sh "{{version}}"
 
 # Build the Chrome MV3 extension pure-Blood WASM module (zero host imports via blood-web).

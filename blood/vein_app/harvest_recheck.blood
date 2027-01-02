@@ -35,6 +35,56 @@ pub struct HarvestRecheckRecord {
     @std.Json(omit_empty: true) pub current_price_amount: Option<f64> = .None
     @std.Json(omit_empty: true) pub current_price_currency: Option<str> = .None
     pub repriced: bool
+    pub relisted: bool = false
+    pub pass_index: u32 = 1u32
+}
+
+@derive(std.Json)
+priv struct RecheckHistoryRow {
+    pub listing_id: str = ""
+    pub rechecked_at_unix: u64 = 0u64
+    pub gone: bool = false
+    pub pass_index: u32 = 0u32
+}
+
+@derive(Copy)
+priv struct RecheckHistoryState {
+    pub last_rechecked_unix: u64 = 0u64
+    pub gone: bool = false
+    pub passes: u32 = 0u32
+}
+
+priv fn load_recheck_history(path: str) -> Map<str, RecheckHistoryState> needs { std.sys.Fs } {
+    let out = Map.new<str, RecheckHistoryState>()
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return out }
+    let lines = text.split("\n")
+    for i in 0u64..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() { continue }
+        let .Ok(row) = (try std.json.decode<RecheckHistoryRow>(trimmed)) else { continue }
+        if row.listing_id.is_empty() { continue }
+        let row_pass = if row.pass_index > 0u32 { row.pass_index } else { 1u32 }
+        match out.lookup(row.listing_id) {
+            .Some(prev) => {
+                let latest_ts = if row.rechecked_at_unix > prev.last_rechecked_unix { row.rechecked_at_unix } else { prev.last_rechecked_unix }
+                let max_pass = if row_pass > prev.passes { row_pass } else { prev.passes }
+                out.insert(row.listing_id.clone(), RecheckHistoryState {
+                    last_rechecked_unix: latest_ts
+                    gone: prev.gone || row.gone
+                    passes: max_pass
+                })
+            }
+            .None => {
+                out.insert(row.listing_id.clone(), RecheckHistoryState {
+                    last_rechecked_unix: row.rechecked_at_unix
+                    gone: row.gone
+                    passes: row_pass
+                })
+            }
+        }
+    }
+    out
 }
 
 priv fn default_recheck_out_path(in_path: str) -> str {
@@ -49,30 +99,40 @@ priv fn default_recheck_out_path(in_path: str) -> str {
 
 priv fn load_recheck_candidates(
     path: str,
-    seen: Set<str>,
+    history: Map<str, RecheckHistoryState>,
     now_unix: u64,
     min_age_hours: u64,
+    recheck_interval_hours: u64,
     max_records: u64,
-) -> Vec<HarvestRecheckInputRow> needs { std.sys.Fs } {
-    let out: Vec<HarvestRecheckInputRow> = []
+) -> Vec<(HarvestRecheckInputRow, u32)> needs { std.sys.Fs } {
+    let out: Vec<(HarvestRecheckInputRow, u32)> = []
     let text_opt: Option<str> = try std.sys.Fs.read_text(path)
     let .Some(text) = text_opt else { return out }
     let local_seen = Set.new<str>()
     let min_age_secs = min_age_hours * 3600u64
+    let interval_secs = recheck_interval_hours * 3600u64
     let lines = text.split("\n")
     for i in 0u64..lines.len() {
         if max_records > 0u64 && out.len() >= max_records { break }
         let trimmed = lines[i].trim()
         if trimmed.is_empty() { continue }
         let .Ok(row) = (try std.json.decode<HarvestRecheckInputRow>(trimmed)) else { continue }
-        if row.listing_id.is_empty() || seen.contains(row.listing_id) || local_seen.contains(row.listing_id) {
+        if row.listing_id.is_empty() || local_seen.contains(row.listing_id) {
             continue
         }
-        if now_unix < row.fetched_at_unix + min_age_secs {
-            continue
+        let next_pass = match history.lookup(row.listing_id) {
+            .Some(prev) => {
+                if prev.gone || interval_secs == 0u64 { continue }
+                if now_unix < prev.last_rechecked_unix + interval_secs { continue }
+                prev.passes + 1u32
+            }
+            .None => {
+                if now_unix < row.fetched_at_unix + min_age_secs { continue }
+                1u32
+            }
         }
         local_seen.insert(row.listing_id.clone())
-        out.push(row)
+        out.push((row, next_pass))
     }
     out
 }
@@ -87,6 +147,7 @@ priv fn recheck_record_from_result(
     orig: HarvestRecheckInputRow,
     entry_opt: Option<vein_trade.TradeFetchEntry>,
     now_unix: u64,
+    pass_index: u32,
 ) -> HarvestRecheckRecord {
     let elapsed_secs = if now_unix > orig.fetched_at_unix { now_unix - orig.fetched_at_unix } else { 0u64 }
     let rec = HarvestRecheckRecord {
@@ -104,6 +165,8 @@ priv fn recheck_record_from_result(
         gone: true
         evicted: true
         repriced: false
+        relisted: false
+        pass_index
     }
     let .Some(entry) = entry_opt else { return rec }
     let verified = extract_item_verified_flag(entry.item)
@@ -121,6 +184,10 @@ priv fn recheck_record_from_result(
     rec.current_indexed = entry.listing.indexed.clone()
     rec.current_price_amount = cur_amt
     rec.current_price_currency = cur_cur
+    rec.relisted = match (orig.indexed, entry.listing.indexed) {
+        (.Some(a), .Some(b)) => !a.is_empty() && !b.is_empty() && a != b
+        _ => false
+    }
     rec.repriced = match (rec.current_price_amount, rec.current_price_currency) {
         (.Some(a), .Some(c)) => std.f64.abs(a - orig.price_amount) > 1.0e-6 || c != orig.price_currency
         _ => false
@@ -158,7 +225,7 @@ priv struct RecheckProgress {
 }
 
 priv fn encode_recheck_chunk(
-    chunk: [HarvestRecheckInputRow],
+    chunk: [(HarvestRecheckInputRow, u32)],
     raw_rows: [Option<vein_trade.TradeFetchEntry>],
     now_unix: u64,
     mut prog: RecheckProgress,
@@ -170,7 +237,8 @@ priv fn encode_recheck_chunk(
         } else {
             .None
         }
-        let rec = recheck_record_from_result(chunk[ci], entry_opt, now_unix)
+        let (orig, pass_idx) = chunk[ci]
+        let rec = recheck_record_from_result(orig, entry_opt, now_unix, pass_idx)
         if rec.gone { prog.gone_count += 1u64 }
         if rec.repriced { prog.repriced_count += 1u64 }
         prog.checked += 1u64
@@ -180,7 +248,7 @@ priv fn encode_recheck_chunk(
 }
 
 /// Re-checks previously harvested `listing_id`s using queryless `/api/trade2/fetch` to capture
-/// exact `gone`, `evicted`, `verified`, and `repriced` signals (`--recheck`).
+/// exact `gone`, `evicted`, `verified`, `repriced`, and `relisted` signals (`--recheck`).
 priv fn run_harvest_recheck(
     spec: HarvestSpec,
 ) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, vein_trade.NativeFs } {
@@ -189,17 +257,18 @@ priv fn run_harvest_recheck(
     } else {
         spec.out_path.clone()
     }
-    let seen = match init_harvest_output(out_path, spec.resume) {
+    let _ = match init_harvest_output(out_path, spec.resume) {
         .Ok(s) => s
         .Err(err) => {
             std.sys.Stdio.eprintln("vein harvest --recheck: $err")
             return 1u8
         }
     }
+    let history = if spec.resume { load_recheck_history(out_path) } else { Map.new<str, RecheckHistoryState>() }
     let now_unix = vein_trade.now_unix_secs()
-    let candidates = load_recheck_candidates(spec.recheck_path, seen, now_unix, spec.min_age_hours, spec.max_records)
+    let candidates = load_recheck_candidates(spec.recheck_path, history, now_unix, spec.min_age_hours, spec.recheck_interval_hours, spec.max_records)
     if candidates.is_empty() {
-        write_line("recheck: 0 eligible candidates from ${spec.recheck_path} (seen=${seen.len()} min_age_h=${spec.min_age_hours})")
+        write_line("recheck: 0 eligible candidates from ${spec.recheck_path} (history=${history.len()} min_age_h=${spec.min_age_hours} interval_h=${spec.recheck_interval_hours})")
         return 0u8
     }
     let creds = load_credentials_or_default()
@@ -214,7 +283,7 @@ priv fn run_harvest_recheck(
     client.set_batch_rate_limit(HARVEST_SAFE_MAX_WAIT_SECS, HARVEST_BATCH_CUSHION_MS)
     let summary = HarvestSummary {}
     let prog = RecheckProgress {}
-    write_line("rechecking ${candidates.len()} listings from ${spec.recheck_path} -> $out_path (seen=${seen.len()} min_age_h=${spec.min_age_hours} pace=${spec.items_per_hour}/hr)")
+    write_line("rechecking ${candidates.len()} listings from ${spec.recheck_path} -> $out_path (history=${history.len()} min_age_h=${spec.min_age_hours} interval_h=${spec.recheck_interval_hours} pace=${spec.items_per_hour}/hr)")
     let start: u64 = 0u64
     let last_reported: u64 = 0u64
     while start < candidates.len() && !summary.fatal_stop && !summary.safety_stop {
@@ -225,7 +294,10 @@ priv fn run_harvest_recheck(
         let end = if start + HARVEST_FETCH_CHUNK < candidates.len() { start + HARVEST_FETCH_CHUNK } else { candidates.len() }
         let chunk = candidates.slice(start, end)
         let ids: Vec<str> = []
-        for ci in 0u64..chunk.len() { ids.push(chunk[ci].listing_id.clone()) }
+        for ci in 0u64..chunk.len() {
+            let (orig, _) = chunk[ci]
+            ids.push(orig.listing_id.clone())
+        }
         wait_for_fetch_pace(spec, chunk.len(), mut summary)
         let raw_rows = match fetch_recheck_chunk_with_retry(mut client, spec.league, ids.view_of()) {
             .Ok(r) => r

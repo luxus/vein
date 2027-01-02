@@ -47,5 +47,5 @@ test "islands render valid SSR HTML" {
     let vhtml = web.render_html { v =>
         v.mount(ver_badge_app(), src: "/assets/page.wasm", boot: .Eager, tag: "span", class: "bw-inline")
     }
-    assert vhtml.contains("v0.9.8")
+    assert vhtml.contains("v0.9.9")
 }

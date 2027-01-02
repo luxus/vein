@@ -1,7 +1,7 @@
 namespace vein_site_app
 
 pub struct VerState {
-    pub tag: str = "v0.9.8"
+    pub tag: str = "v0.9.9"
     pub req_id: Option<web.RequestId> = .None
 }
 

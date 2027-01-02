@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.9.9" date="2027-01-02">
+      <description>
+        <p>Upgraded to Blood v0.0.30 (grisetio/blood-nix v0.11.0). Replaced remote ML proxying with a 100% local Marrow MRWT quantile estimator (Waystones and Tablets bundled, Phase 2 rare-gear loader wired for Jewels, Jewellery, Armour, and Weapons) with model provenance tracking and automatic stale-league reliability downgrades, Counterfactual Craft Oracle with hit-probability and break-even economics, Public Stash Scanner with SQLite raw item caching, Jev late-league and craft-cost calibration, and Ed25519-signed OTA data/model sync via vein.luxus.ai/data/. Rewrote the Chrome MV3 extension UI in pure Blood WASM, added the 141-slice headless Trade 2 harvester with multi-pass delisting/repricing/relisting tracking (--recheck), ported all remaining Python scripts into pure-Blood vein-tool subcommands (check-screenshots, build-manifest with native Ed25519 PKCS#8 signing, sync-craft, prepare-dataset — zero Python left in the repo), refined the item-anchor fissure FX, added the Blood intro film pipeline, and fixed PSEUDO_EMPTY_ANY_ID to match the live trade2 stat catalogue.</p>
+      </description>
+    </release>
     <release version="0.9.8" date="2026-12-31">
       <description>
         <p>Upgraded to Blood v0.0.28 (grisetio/blood-nix v0.9.0+ with Linux perf in mkDevShell), synced vendor/ui for smooth discrete mouse-wheel scrolling (WheelEase, UI_WHEEL_NOTCH/UI_WHEEL_PAGE, smooth scrollbar thumb tracking via eph.scroll_at) and Unicode punctuation word boundaries, dropped redundant scroll_metrics clones in Wealth/Widgets views, and renamed four BannedKnobName (*Ctx) structs. Added pinned Ed25519 release signature verification (UPDATE_ED25519_PUBKEY_HEX, fail-closed .sha256.sig checks, release workflow signing), fail-closed non-loopback MCP Bearer auth with auto-generated token and path confinement (11 tools), credentials .bak backups and corruption overwrite guards, atomic parent-directory fsync and EINTR retry hardening in C shims, Cloudflare Workers D1 rate limiting and report deduplication, CF Access JWT and mobile PWA pair-code hardening, 10-language WASM parser parity, AppImage/Flatpak manifest templating, and CI SHA-pin / ui-web sync repository guardrails.</p>

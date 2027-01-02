@@ -86,7 +86,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq '^(blood/|vein_film/|scripts/|flake\.nix$|flake\.lock$|justfile$|packaging/|extensions/|\.github/workflows/ci\.yml$)'; then
             binary="true"
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(site/|blood/vein_web_ui/|blood/vendor/ui/web/|blood/vein_app/data/|scripts/build_data_manifest\.py$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(site/|blood/vein_web_ui/|blood/vendor/ui/web/|blood/vein_app/data/|blood/vein_tool/build_manifest\.blood$|\.github/workflows/ci\.yml$)'; then
             site="true"
           fi
 
@@ -110,7 +110,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            clang lld pkg-config unzip python3 \
+            clang lld pkg-config unzip \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libfreetype-dev libfontconfig1-dev libharfbuzz-dev \
             libegl1 libgles2 libwayland-egl1 libgl1-mesa-dri
@@ -183,7 +183,7 @@ jobs:
           ldd blood/target/vein | tee /dev/stderr | (! grep "not found")
           ./blood/target/vein --help
           printf 'Item Class: Body Armours\nRarity: Rare\nBrood Coat\nSlipstrike Vest\n--------\nQuality: +20%% (augmented)\nItem Level: 79\n--------\n+112(100-119) to maximum Life\n' | ./blood/target/vein parse
-          LIBGL_ALWAYS_SOFTWARE=1 python3 scripts/check_screenshots.py --render --bin blood/target/vein --out-dir "$RUNNER_TEMP/shots"
+          LIBGL_ALWAYS_SOFTWARE=1 ./blood/target/vein-tool check-screenshots --render --bin blood/target/vein --out-dir "$RUNNER_TEMP/shots"
           # Out-of-tree smoke test simulating installed layout
           stage="$RUNNER_TEMP/smoke-linux"
           mkdir -p "$stage/bin" "$stage/share/vein/data" "$stage/share/vein/fonts"

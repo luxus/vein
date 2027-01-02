@@ -9,6 +9,13 @@ priv struct MrwtVocabJson {
     pub trained_at: str = ""
     pub target_unit: str = "exalted"
     pub train_divine_to_exalted: f64 = 0.0
+    pub league: str = ""
+    pub patch: str = ""
+    pub n_train: u64 = 0u64
+    pub n_val: u64 = 0u64
+    pub n_sold_eval: u64 = 0u64
+    pub val_mae_log: f64 = 0.0
+    pub val_coverage_80: f64 = 0.0
     pub stat_ids: Vec<str> = []
     pub short_labels: Vec<str> = []
     pub min_vals: Vec<f32> = []
@@ -27,17 +34,33 @@ pub struct LocalMlModel {
     pub trained_at: str
     pub target_unit: str
     pub train_divine_to_exalted: f64
+    pub league: str = ""
+    pub patch: str = ""
+    pub n_train: u64 = 0u64
+    pub n_val: u64 = 0u64
+    pub n_sold_eval: u64 = 0u64
+    pub val_mae_log: f64 = 0.0
+    pub val_coverage_80: f64 = 0.0
 }
 
-/// Bundle of optional local Phase 1 price-estimation models.
+/// Bundle of optional local Phase 1 & Phase 2 price-estimation models.
 pub struct LocalMlBundle {
     pub waystone: Option<LocalMlModel> = .None
     pub tablet: Option<LocalMlModel> = .None
+    pub jewel: Option<LocalMlModel> = .None
+    pub jewellery: Option<LocalMlModel> = .None
+    pub armour: Option<LocalMlModel> = .None
+    pub weapon: Option<LocalMlModel> = .None
 }
 
 /// Returns `true` when at least one local ML model is loaded.
 pub fn LocalMlBundle.has_any(bundle: LocalMlBundle) -> bool {
-    bundle.waystone.is_some() || bundle.tablet.is_some()
+    bundle.waystone.is_some()
+        || bundle.tablet.is_some()
+        || bundle.jewel.is_some()
+        || bundle.jewellery.is_some()
+        || bundle.armour.is_some()
+        || bundle.weapon.is_some()
 }
 
 priv fn normalize_ml_stat_id(raw: str) -> str {
@@ -83,6 +106,13 @@ pub fn load_local_ml_model(mrwt_bytes: [u8], vocab_bytes: [u8]) -> Result<LocalM
         trained_at: vocab.trained_at
         target_unit: if vocab.target_unit.is_empty() { "exalted" } else { vocab.target_unit }
         train_divine_to_exalted: vocab.train_divine_to_exalted
+        league: vocab.league
+        patch: vocab.patch
+        n_train: vocab.n_train
+        n_val: vocab.n_val
+        n_sold_eval: vocab.n_sold_eval
+        val_mae_log: vocab.val_mae_log
+        val_coverage_80: vocab.val_coverage_80
     })
 }
 
@@ -386,6 +416,177 @@ pub fn local_ml_unit_scale(local: LocalMlModel, economy: Option<vein_trade.Econo
     }
 }
 
+priv fn push_phase2_mod(
+    local: LocalMlModel,
+    m: vein_core.ParsedModifier,
+    origin: vein_core.ModOrigin,
+    mut mod_ids: Vec<u32>,
+    mut mod_vals: Vec<f32>,
+) {
+    if mod_ids.len() >= local.model.shape.max_mods { return }
+    let .Some(sid) = m.stat_id else { return }
+    let id = lookup_mod_vocab_id(local, sid)
+    let (rv, rp) = compute_mod_val_pair(local, id, m)
+    push_mod_features(local, id, rv, rp, origin, mut mod_ids, mut mod_vals)
+}
+
+priv fn extract_phase2_common(
+    item: vein_core.ParsedItem,
+    local: LocalMlModel,
+) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let mod_ids: Vec<u32> = []
+    let mod_vals: Vec<f32> = []
+    let imp_count: u64 = 0u64
+    let exp_count: u64 = 0u64
+    let has_frac = item.flags.fractured
+    let has_des = item.flags.desecrated
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        if m.origin is .Implicit {
+            imp_count += 1u64
+            push_phase2_mod(local, m, .Implicit, mut mod_ids, mut mod_vals)
+        } else if is_explicit_ml_origin(m.origin) {
+            exp_count += 1u64
+            if m.origin is .Fractured { has_frac = true }
+            if m.origin is .Desecrated { has_des = true }
+        }
+    }
+    for i in 0u64..item.modifiers.len() {
+        let m = item.modifiers[i]
+        if is_explicit_ml_origin(m.origin) {
+            push_phase2_mod(local, m, m.origin, mut mod_ids, mut mod_vals)
+        }
+    }
+    let ilvl = (item.item_level ?? 0u32).to_f32()
+    let rcode = rarity_feature_code(item.rarity)
+    let corrupt = if item.flags.corrupted { 1.0f32 } else { 0.0f32 }
+    let frac_f = if has_frac { 1.0f32 } else { 0.0f32 }
+    let des_f = if has_des { 1.0f32 } else { 0.0f32 }
+    let identified = if item.flags.unidentified { 0.0f32 } else { 1.0f32 }
+    let num: Vec<f32> = [ilvl, rcode, corrupt, frac_f, des_f, identified, exp_count.to_f32(), imp_count.to_f32()]
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn jewel_base_feature_code(base_type: str) -> f32 {
+    let low = vein_core.ascii_lower_str(base_type.trim())
+    let time_lost = low.contains("time-lost")
+    if low.contains("ruby") { if time_lost { 5.0f32 } else { 1.0f32 } }
+    else if low.contains("emerald") { if time_lost { 6.0f32 } else { 2.0f32 } }
+    else if low.contains("sapphire") { if time_lost { 7.0f32 } else { 3.0f32 } }
+    else if low.contains("diamond") { if time_lost { 8.0f32 } else { 4.0f32 } }
+    else { 0.0f32 }
+}
+
+priv fn extract_jewel_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    num.push(jewel_base_feature_code(item.base_type ?? ""))
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn extract_jewellery_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    num.push((item.quality ?? 0u32).to_f32())
+    let cat = item.category ?? .Unknown
+    num.push(if cat is .Amulet { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Ring { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Belt { 1.0f32 } else { 0.0f32 })
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn extract_armour_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let cat = item.category ?? .Unknown
+    num.push((item.quality ?? 0u32).to_f32())
+    num.push((item.augment_sockets ?? 0u32).to_f32())
+    num.push((item.armour.armour ?? 0u32).to_f32())
+    num.push((item.armour.evasion ?? 0u32).to_f32())
+    num.push((item.armour.energy_shield ?? 0u32).to_f32())
+    num.push((item.armour.block_chance ?? 0.0).to_f32())
+    num.push((item.armour.spirit ?? 0u32).to_f32())
+    num.push(if cat is .BodyArmour { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Helmet { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Gloves { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Boots { 1.0f32 } else { 0.0f32 })
+    num.push(if vein_core.cat_is_shield(cat) { 1.0f32 } else { 0.0f32 })
+    num.push(if cat is .Focus || cat is .Quiver { 1.0f32 } else { 0.0f32 })
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn weapon_dps_components(w: vein_core.WeaponStats) -> (f32, f32, f32, f32, f32) {
+    let aps = w.attacks_per_second ?? 0.0
+    let crit = (w.crit_chance ?? 0.0).to_f32()
+    let phys_avg = match w.physical_damage {
+        .Some((lo, hi)) => (lo + hi) * 0.5
+        .None => 0.0
+    }
+    let ele_avg = 0.0
+    for i in 0u64..w.elemental_damage.len() {
+        let (lo, hi) = w.elemental_damage[i]
+        ele_avg += (lo + hi) * 0.5
+    }
+    if w.chaos_damage is .Some((lo, hi)) {
+        ele_avg += (lo + hi) * 0.5
+    }
+    let pdps = (phys_avg * aps).to_f32()
+    let edps = (ele_avg * aps).to_f32()
+    (pdps, edps, pdps + edps, aps.to_f32(), crit)
+}
+
+priv fn push_weapon_group_onehot(item: vein_core.ParsedItem, mut num: Vec<f32>) {
+    let cat = item.category ?? .Unknown
+    let is_bow_xbow = match cat { .Bow | .Crossbow => true, _ => false }
+    let is_caster_1h = match cat { .Wand | .Sceptre => true, _ => false }
+    let is_caster_2h = cat is .Staff
+    let is_melee_1h = match cat { .OneHandedMace | .OneHandedSword | .Dagger | .Claw | .Flail | .OneHandedAxe => true, _ => false }
+    let is_melee_2h = match cat { .TwoHandedMace | .TwoHandedSword | .TwoHandedAxe | .Talisman => true, _ => false }
+    let is_spear_qs = match cat { .Spear | .Quarterstaff => true, _ => false }
+    let is_trap = cat is .Unknown && vein_core.ascii_lower_str(item.item_class).contains("trap")
+    num.push(if is_bow_xbow { 1.0f32 } else { 0.0f32 })
+    num.push(if is_caster_1h { 1.0f32 } else { 0.0f32 })
+    num.push(if is_caster_2h { 1.0f32 } else { 0.0f32 })
+    num.push(if is_melee_1h { 1.0f32 } else { 0.0f32 })
+    num.push(if is_melee_2h { 1.0f32 } else { 0.0f32 })
+    num.push(if is_spear_qs { 1.0f32 } else { 0.0f32 })
+    num.push(if is_trap { 1.0f32 } else { 0.0f32 })
+}
+
+priv fn extract_weapon_features(item: vein_core.ParsedItem, local: LocalMlModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let (num, mod_ids, mod_vals) = extract_phase2_common(item, local)
+    let (pdps, edps, total_dps, aps, crit) = weapon_dps_components(item.weapon)
+    num.push((item.quality ?? 0u32).to_f32())
+    num.push((item.augment_sockets ?? 0u32).to_f32())
+    num.push(pdps)
+    num.push(edps)
+    num.push(total_dps)
+    num.push(aps)
+    num.push(crit)
+    push_weapon_group_onehot(item, mut num)
+    (move num, move mod_ids, move mod_vals)
+}
+
+priv fn resolve_local_ml_slot(item: vein_core.ParsedItem, bundle: LocalMlBundle) -> Option<(u8, LocalMlModel, u64)> {
+    let cat = item.category ?? .Unknown
+    if cat is .Waystone {
+        return match bundle.waystone { .Some(m) => .Some((0u8, m.clone(), 12u64)), .None => .None }
+    }
+    if cat is .Tablet {
+        return match bundle.tablet { .Some(m) => .Some((1u8, m.clone(), 5u64)), .None => .None }
+    }
+    if cat is .Jewel {
+        return match bundle.jewel { .Some(m) => .Some((2u8, m.clone(), 6u64)), .None => .None }
+    }
+    if vein_core.cat_is_jewellery(cat) {
+        return match bundle.jewellery { .Some(m) => .Some((3u8, m.clone(), 6u64)), .None => .None }
+    }
+    if vein_core.cat_is_armour_or_shield(cat) || cat is .Quiver {
+        return match bundle.armour { .Some(m) => .Some((4u8, m.clone(), 6u64)), .None => .None }
+    }
+    if vein_core.cat_is_weapon(cat) || (cat is .Unknown && vein_core.ascii_lower_str(item.item_class).contains("trap")) {
+        return match bundle.weapon { .Some(m) => .Some((5u8, m.clone(), 6u64)), .None => .None }
+    }
+    .None
+}
+
 /// Extracts `(model, num_x, mod_ids, mod_vals, exp_count_idx)` for supported items (`caps: []`).
 pub fn extract_local_ml_features(
     item: vein_core.ParsedItem,
@@ -396,19 +597,51 @@ pub fn extract_local_ml_features(
         _ => false
     }
     if !allowed_rarity { return .None }
-    let is_waystone = match item.category {
-        .Some(.Waystone) => true
-        .Some(.Tablet) => false
-        _ => return .None
+    let .Some((slot, local, exp_idx)) = resolve_local_ml_slot(item, bundle) else { return .None }
+    let (num_x, mod_ids, mod_vals) = match slot {
+        0u8 => extract_waystone_features(item, local)
+        1u8 => extract_tablet_features(item, local)
+        2u8 => extract_jewel_features(item, local)
+        3u8 => extract_jewellery_features(item, local)
+        4u8 => extract_armour_features(item, local)
+        _ => extract_weapon_features(item, local)
     }
-    let .Some(local) = (if is_waystone { bundle.waystone } else { bundle.tablet }) else { return .None }
-    if is_waystone {
-        let (num_x, mod_ids, mod_vals) = extract_waystone_features(item, local)
-        .Some((local.clone(), move num_x, move mod_ids, move mod_vals, 12u64))
-    } else {
-        let (num_x, mod_ids, mod_vals) = extract_tablet_features(item, local)
-        .Some((local.clone(), move num_x, move mod_ids, move mod_vals, 5u64))
+    .Some((move local, move num_x, move mod_ids, move mod_vals, exp_idx))
+}
+
+priv fn downgrade_reliability(rel: MrwtReliability) -> MrwtReliability {
+    match rel {
+        .High => .Moderate
+        .Moderate | .Low => .Low
     }
+}
+
+priv fn fmt_fixed2_f64(val: f64) -> str {
+    if !std.f64.is_finite(val) || val < 0.0 {
+        return "0.00"
+    }
+    let scaled = std.f64.round(val * 100.0).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    let pad = if frac < 10u64 { "0" } else { "" }
+    "$whole.$pad$frac"
+}
+
+/// Formats concise training provenance metadata for dev inspector diagnostics (`caps: []`).
+pub fn LocalMlModel.provenance_summary(local: LocalMlModel) -> str {
+    let parts: Vec<str> = []
+    if !local.league.trim().is_empty() { parts.push(local.league.trim().clone()) }
+    if !local.patch.trim().is_empty() { parts.push("p${local.patch.trim()}") }
+    if local.n_train > 0u64 { parts.push("n=${local.n_train}") }
+    if local.n_sold_eval > 0u64 { parts.push("sold=${local.n_sold_eval}") }
+    if std.f64.is_finite(local.val_mae_log) && local.val_mae_log > 0.0 {
+        parts.push("mae=${fmt_fixed2_f64(local.val_mae_log)}")
+    }
+    if std.f64.is_finite(local.val_coverage_80) && local.val_coverage_80 > 0.0 {
+        let pct = std.f64.round(if local.val_coverage_80 <= 1.0 { local.val_coverage_80 * 100.0 } else { local.val_coverage_80 }).to_u64()
+        parts.push("cov80=$pct%")
+    }
+    std.text.join(parts, " · ")
 }
 
 /// Evaluates the local Marrow `MRWT` model for supported Waystone and Tablet checks (`caps: []`).
@@ -424,10 +657,14 @@ pub fn evaluate_local_ml_estimate(
     let (div_ex, ch_ex) = extract_fx_rates(economy)
     let unit_scale = local_ml_unit_scale(local, economy)
     let model_ver = if local.model.shape.use_film || local.model.shape.use_cls_skip { "marrow-modset-v2" } else { "marrow-modset-v1" }
+    let stale_league = !local.league.trim().is_empty()
+        && !check.league.trim().is_empty()
+        && !local.league.trim().eq_ignore_ascii_case(check.league.trim())
+    let eff_rel = if stale_league { downgrade_reliability(pred.reliability) } else { pred.reliability }
     .Some(MlEstimate {
         league_label: check.league.clone()
         predicted_exalts: std.f64.exp(pred.q_mid.to_f64()) * unit_scale
-        reliability: reliability_bucket_label(pred.reliability)
+        reliability: reliability_bucket_label(eff_rel)
         range_low_exalts: std.f64.exp(pred.q_lo.to_f64()) * unit_scale
         range_high_exalts: std.f64.exp(pred.q_hi.to_f64()) * unit_scale
         divine_to_exalt: div_ex
@@ -435,6 +672,8 @@ pub fn evaluate_local_ml_estimate(
         impact_summary: format_loo_summary(local, impacts)
         trained_at: local.trained_at.clone()
         model_version: model_ver
+        provenance: local.provenance_summary()
+        stale_league
         source_label: "Vein ML"
     })
 }

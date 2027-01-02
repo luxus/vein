@@ -239,30 +239,7 @@ priv fn build_preview_model(view: str, hide_topbar: bool) -> Model needs { std.s
             model.anim_now_ms = 3200
         }
         "popup-anchor" | "popup-anchor-grow" => {
-            model.screen = .Popup
-            model.canvas_overlay = true
-            model.canvas_w = 1160.0
-            model.canvas_h = 680.0
-            model.card_w = 620.0
-            model.card_h = 580.0
-            let ax: f32 = 190.0
-            let ay: f32 = 210.0
-            let (cx, cy) = popup_card_origin_beside_anchor(ax, ay, model.card_w, model.card_h, model.canvas_w, model.canvas_h)
-            model.card_x = cx
-            model.card_y = cy
-            model.item_anchor_pos = .Some((ax, ay))
-            model.item_anchor_seed = 7u32
-            if view == "popup-anchor-grow" {
-                model.item_anchor_anim_start_ms = 1000
-                model.anim_now_ms = 1280
-            } else {
-                model.item_anchor_anim_start_ms = 0
-                model.anim_now_ms = 2000
-            }
-            let c = vein_overlay.sample_demo_rare("Conquerors of Wraeclast", "securable", db, now)
-            c.outcome = .ManualReady { browser_url: c.browser_url() }
-            c.search_ms = .None
-            model.phase = .Active { check: c }
+            apply_anchor_preview(view, mut model, db, now)
         }
         "popup-currency" => {
             model.screen = .Popup

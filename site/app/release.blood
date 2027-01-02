@@ -8,9 +8,9 @@ pub struct ReleaseAsset {
 }
 
 pub struct ReleaseState {
-    pub tag: str = "v0.9.8"
+    pub tag: str = "v0.9.9"
     pub linux_flatpak_url: str = FALLBACK_RELEASES_URL
-    pub linux_flatpak_meta: str = "vein-0.9.8-x86_64.flatpak · Sandboxed bundle"
+    pub linux_flatpak_meta: str = "vein-0.9.9-x86_64.flatpak · Sandboxed bundle"
     pub linux_tarball_url: str = FALLBACK_RELEASES_URL
     pub linux_tarball_meta: str = "x86_64 · .tar.gz · Extract & run"
     pub windows_installer_url: str = FALLBACK_RELEASES_URL

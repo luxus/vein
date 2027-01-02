@@ -444,3 +444,31 @@ test "real-base Magic item roundtrip strips affixes and recovers canonical base_
         adv_ok && plain_ok
     }
 }
+
+test "all PSEUDO_*_ID constants exist verbatim in trade2_stats.json" {
+    let stats_bytes = provide { std.sys.SystemFs } { read_data_file("trade2_stats.json") }
+    let stats_json = std.text.from_utf8_lossy(stats_bytes.view_of())
+    let ids: [str; 18] = [
+        PSEUDO_EMPTY_PREFIX_ID,
+        PSEUDO_EMPTY_SUFFIX_ID,
+        PSEUDO_EMPTY_ANY_ID,
+        PSEUDO_EXPLICIT_MODS_ID,
+        PSEUDO_UNREVEALED_MODS_ID,
+        PSEUDO_TOTAL_ELE_RES_ID,
+        PSEUDO_TOTAL_ALL_ELE_RES_ID,
+        PSEUDO_TOTAL_CHAOS_RES_ID,
+        PSEUDO_TOTAL_LIFE_ID,
+        PSEUDO_TOTAL_MANA_ID,
+        PSEUDO_TOTAL_STR_ID,
+        PSEUDO_TOTAL_DEX_ID,
+        PSEUDO_TOTAL_INT_ID,
+        PSEUDO_TOTAL_ALL_ATTRS_ID,
+        PSEUDO_TOTAL_ES_ID,
+        PSEUDO_INC_ES_ID,
+        PSEUDO_INC_MS_ID,
+        PSEUDO_USES_REMAINING_ID,
+    ]
+    for i in 0..ids.len() {
+        assert stats_json.contains("\"${ids[i]}\"")
+    }
+}

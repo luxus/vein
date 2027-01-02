@@ -1,0 +1,709 @@
+namespace vein_tool
+
+priv const REPOE_VERSION_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/exported-version.txt"
+priv const REPOE_MODS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/mods.json"
+priv const REPOE_OMENS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/base_items/Omen.json"
+priv const REPOE_CURRENCY_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/base_items/StackableCurrency.json"
+priv const REPOE_AUGMENTS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/augments.json"
+priv const REPOE_AMULETS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/base_items/Amulet.json"
+priv const REPOE_RINGS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/base_items/Ring.json"
+priv const REPOE_BELTS_URL: str = "https://raw.githubusercontent.com/repoe-fork/poe2/master/data/base_items/Belt.json"
+priv const NEVERSINK_REGULAR_URL: str = "https://raw.githubusercontent.com/NeverSinkDev/NeverSink-Filter-for-PoE2/main/NeverSink's%20filter%202%20-%201-REGULAR.filter"
+
+priv const USEFUL_CRAFT_TAGS: [str; 24] = [
+    "attack", "caster", "fire", "cold", "lightning", "chaos", "physical",
+    "elemental", "life", "defences", "speed", "critical", "attribute",
+    "gem", "mana", "minion", "spirit", "resistance", "damage", "flask",
+    "ailment", "curse", "aura", "resource",
+]
+
+priv const ONE_HAND_WEAPONS: [str; 8] = [
+    "Claw", "Dagger", "Flail", "OneHandedAxe", "OneHandedMace", "OneHandedSword", "Spear", "Wand",
+]
+priv const TWO_HAND_WEAPONS: [str; 8] = [
+    "Bow", "Crossbow", "Quarterstaff", "Staff", "Talisman", "TwoHandedAxe", "TwoHandedMace", "TwoHandedSword",
+]
+priv const MARTIAL_WEAPONS: [str; 14] = [
+    "Bow", "Claw", "Crossbow", "Dagger", "Flail", "OneHandedAxe", "OneHandedMace",
+    "OneHandedSword", "Quarterstaff", "Spear", "Talisman", "TwoHandedAxe", "TwoHandedMace", "TwoHandedSword",
+]
+
+priv struct StatIndex {
+    pub exact: Map<str, str>
+    pub loose: Map<str, str>
+    pub id_to_text: Map<str, str>
+    pub des_exact: Map<str, str>
+    pub des_loose: Map<str, str>
+    pub des_id_to_text: Map<str, str>
+}
+
+@derive(Copy)
+priv struct ModTierAccum {
+    pub level: u64
+    pub mag: f64
+}
+
+priv struct ModGroupAccum {
+    pub group: str
+    pub stat_ids: Vec<str>
+    pub text: str
+    pub tiers: Vec<ModTierAccum>
+    pub tags: Set<str>
+}
+
+priv struct ClassPoolAccum {
+    pub prefixes: Map<str, ModGroupAccum>
+    pub suffixes: Map<str, ModGroupAccum>
+    pub des_prefixes: Map<str, ModGroupAccum>
+    pub des_suffixes: Map<str, ModGroupAccum>
+}
+
+@derive(Copy)
+priv struct ModPoolStats {
+    pub scanned: u64 = 0u64
+    pub matched_mods: u64 = 0u64
+    pub unmatched_mods: u64 = 0u64
+    pub des_scanned: u64 = 0u64
+    pub des_matched: u64 = 0u64
+    pub groups: u64 = 0u64
+    pub tiers: u64 = 0u64
+    pub des_groups: u64 = 0u64
+}
+
+priv struct SyncCraftConfig {
+    pub cache_dir: str = ".cache/craft-sync"
+    pub data_dir: str = "blood/vein_app/data"
+    pub offline: bool = false
+}
+
+priv fn is_ascii_digit_b(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_ws_b(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' || b == '\n' }
+
+/// Strips PoE `[Tag|Display]` wiki link markup, keeping only the display text.
+pub fn strip_wiki_links(raw: str) -> str {
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if bytes[i] == '[' {
+            let j = i + 1u64
+            let bar: i64 = -1i64
+            while j < bytes.len() && bytes[j] != ']' {
+                if bytes[j] == '|' && bar < 0i64 { bar = j.to_i64() }
+                j += 1u64
+            }
+            if j < bytes.len() && bytes[j] == ']' {
+                let start = if bar >= 0i64 { bar.to_u64() + 1u64 } else { i + 1u64 }
+                out.push_bytes(bytes[start..j])
+                i = j + 1u64
+                continue
+            }
+        }
+        out.push_byte(bytes[i])
+        i += 1u64
+    }
+    (try out.to_str()).ok() ?? raw.clone()
+}
+
+priv fn collapse_spaces(raw: str) -> str {
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let prev_ws = true
+    for i in 0u64..bytes.len() {
+        if is_ws_b(bytes[i]) {
+            if !prev_ws {
+                out.push_byte(' ')
+                prev_ws = true
+            }
+        } else {
+            out.push_byte(bytes[i])
+            prev_ws = false
+        }
+    }
+    let s = (try out.to_str()).ok() ?? ""
+    s.trim().clone()
+}
+
+/// Cleans RePoE description text (single-line, wiki links stripped, whitespace collapsed).
+pub fn clean_repoe_desc(raw: str) -> str {
+    collapse_spaces(strip_wiki_links(raw))
+}
+
+priv fn try_skip_range_paren(bytes: [u8], start: u64) -> Option<u64> {
+    if bytes[start] != '(' { return .None }
+    let j = start + 1u64
+    let seen_sep = false
+    let digits_a = false
+    let digits_b = false
+    while j < bytes.len() && bytes[j] != ')' {
+        let c = bytes[j]
+        if is_ascii_digit_b(c) {
+            if seen_sep { digits_b = true } else { digits_a = true }
+        } else if c == '-' && digits_a && !seen_sep {
+            seen_sep = true
+        } else if c == 't' && j + 1u64 < bytes.len() && bytes[j + 1u64] == 'o' && digits_a && !seen_sep {
+            seen_sep = true
+            j += 1u64
+        } else if c != ' ' && c != '.' {
+            return .None
+        }
+        j += 1u64
+    }
+    if j < bytes.len() && bytes[j] == ')' && digits_a && seen_sep && digits_b {
+        .Some(j + 1u64)
+    } else {
+        .None
+    }
+}
+
+priv fn replace_numbers_and_ranges_hash(raw: str) -> str {
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if try_skip_range_paren(bytes, i) is .Some(next_i) {
+            out.push_byte('#')
+            i = next_i
+            continue
+        }
+        if is_ascii_digit_b(bytes[i]) {
+            i = skip_decimal_number(bytes, i)
+            out.push_byte('#')
+            continue
+        }
+        out.push_byte(bytes[i])
+        i += 1u64
+    }
+    (try out.to_str()).ok() ?? raw.clone()
+}
+
+/// Normalizes RePoE / `trade2` stat text to lowercase canonical `#`-placeholder form.
+pub fn normalize_stat_text(raw: str) -> str {
+    let cleaned = clean_repoe_desc(raw)
+    let hashed = replace_numbers_and_ranges_hash(cleaned)
+    let stripped = hashed.replace("(local)", "").replace("+", "")
+    std.text.ascii_lower_str(collapse_spaces(stripped))
+}
+
+priv fn strip_percent_space(norm: str) -> str {
+    norm.replace("#%", "#")
+}
+
+priv fn is_useful_craft_tag(tag: str) -> bool {
+    for i in 0u64..USEFUL_CRAFT_TAGS.len() {
+        if USEFUL_CRAFT_TAGS[i] == tag { return true }
+    }
+    false
+}
+
+priv fn insert_if_absent(mut m: Map<str, str>, key: str, val: str) {
+    if !m.contains(key) {
+        m.insert(key.clone(), val.clone())
+    }
+}
+
+priv fn index_stat_entry(
+    entry: view std.json.Value,
+    prefix: str,
+    mut tgt_exact: Map<str, str>,
+    mut tgt_loose: Map<str, str>,
+    mut tgt_text: Map<str, str>,
+) {
+    let sid = obj_str(entry, "id") ?? return
+    if !sid.starts_with(prefix) { return }
+    let text = (obj_str(entry, "text") ?? "").trim().clone()
+    if !text.is_empty() {
+        insert_if_absent(mut tgt_text, sid, clean_repoe_desc(text))
+    }
+    let norm = normalize_stat_text(text)
+    if norm.is_empty() { return }
+    if std.text.ascii_lower_str(text).contains("(local)") {
+        insert_if_absent(mut tgt_exact, "$norm [local]", sid)
+        insert_if_absent(mut tgt_loose, "${strip_percent_space(norm)} [local]", sid)
+    }
+    insert_if_absent(mut tgt_exact, norm, sid)
+    insert_if_absent(mut tgt_loose, strip_percent_space(norm), sid)
+}
+
+priv fn load_stat_aliases_into_index(aliases_text: str, mut idx: StatIndex) {
+    let doc = (try std.json.decode_value_bytes(aliases_text, 64)).ok() ?? return
+    let std.json.Value.List { items } = doc else { return }
+    for i in 0u64..items.len() {
+        let rec = items.get(i)
+        let ms = obj_str(rec, "m") ?? ""
+        if ms.is_empty() { continue }
+        let .Some(std.json.Value.List { items: s_list }) = rec.get_view("s") else { continue }
+        if s_list.len() != 1u64 { continue }
+        let std.json.Value.Str { value: sfx } = s_list.get(0u64) else { continue }
+        let cand_id = "explicit.$sfx"
+        if !idx.id_to_text.contains(cand_id) { continue }
+        let norm = normalize_stat_text(ms)
+        if !norm.is_empty() {
+            insert_if_absent(mut idx.exact, norm, cand_id)
+            insert_if_absent(mut idx.loose, strip_percent_space(norm), cand_id)
+        }
+    }
+}
+
+priv fn build_stat_index(stats_text: str, aliases_text: str) -> StatIndex {
+    let idx = StatIndex {
+        exact: Map.new()
+        loose: Map.new()
+        id_to_text: Map.new()
+        des_exact: Map.new()
+        des_loose: Map.new()
+        des_id_to_text: Map.new()
+    }
+    let doc = (try std.json.decode_value_bytes(stats_text, 64)).ok() ?? return idx
+    let .Some(std.json.Value.List { items: groups }) = doc.get_view("result") else { return idx }
+    for gi in 0u64..groups.len() {
+        let grp = groups.get(gi)
+        let gid = obj_str(grp, "id") ?? ""
+        let glabel = obj_str(grp, "label") ?? ""
+        let is_exp = gid == "explicit" || glabel == "Explicit"
+        let is_des = gid == "desecrated" || glabel == "Desecrated"
+        if !is_exp && !is_des { continue }
+        let .Some(std.json.Value.List { items: entries }) = grp.get_view("entries") else { continue }
+        for ei in 0u64..entries.len() {
+            if is_exp {
+                index_stat_entry(entries.get(ei), "explicit.stat_", mut idx.exact, mut idx.loose, mut idx.id_to_text)
+            } else {
+                index_stat_entry(entries.get(ei), "desecrated.stat_", mut idx.des_exact, mut idx.des_loose, mut idx.des_id_to_text)
+            }
+        }
+    }
+    if !aliases_text.is_empty() {
+        load_stat_aliases_into_index(aliases_text, mut idx)
+    }
+    idx
+}
+
+priv fn push_classes_slice(classes: [str], mut out: Set<str>) {
+    for i in 0u64..classes.len() {
+        out.insert(classes[i].clone())
+    }
+}
+
+priv fn add_single_tag_class(tag: str, mut out: Set<str>) -> bool {
+    let cls = match tag {
+        "amulet" => "Amulet"
+        "ring" => "Ring"
+        "belt" => "Belt"
+        "boots" => "Boots"
+        "gloves" => "Gloves"
+        "helmet" => "Helmet"
+        "body_armour" => "BodyArmour"
+        "focus" => "Focus"
+        "buckler" => "Buckler"
+        "shield" => "TowerShield"
+        "quiver" => "Quiver"
+        "bow" => "Bow"
+        "crossbow" => "Crossbow"
+        "wand" => "Wand"
+        "staff" => "Staff"
+        "sceptre" => "Sceptre"
+        "dagger" => "Dagger"
+        "claw" => "Claw"
+        "one_hand_sword" => "OneHandedSword"
+        "two_hand_sword" => "TwoHandedSword"
+        "one_hand_axe" => "OneHandedAxe"
+        "two_hand_axe" => "TwoHandedAxe"
+        "one_hand_mace" => "OneHandedMace"
+        "two_hand_mace" => "TwoHandedMace"
+        "warstaff" => "Quarterstaff"
+        "spear" => "Spear"
+        "flail" => "Flail"
+        "talisman" => "Talisman"
+        "jewel" => "Jewel"
+        _ => return false
+    }
+    out.insert(cls)
+    true
+}
+
+priv fn add_multi_tag_classes(tag: str, mut out: Set<str>) -> bool {
+    match tag {
+        "str_armour" => {
+            push_classes_slice(["BodyArmour", "Helmet", "Gloves", "Boots", "TowerShield"], mut out)
+            return true
+        }
+        "dex_armour" => {
+            push_classes_slice(["BodyArmour", "Helmet", "Gloves", "Boots", "Buckler"], mut out)
+            return true
+        }
+        "int_armour" => {
+            push_classes_slice(["BodyArmour", "Helmet", "Gloves", "Boots", "Focus"], mut out)
+            return true
+        }
+        "str_dex_armour" | "str_int_armour" | "dex_int_armour" | "str_dex_int_armour" | "armour" => {
+            push_classes_slice(["BodyArmour", "Helmet", "Gloves", "Boots"], mut out)
+            return true
+        }
+        "weapon" => {
+            push_classes_slice(MARTIAL_WEAPONS, mut out)
+            return true
+        }
+        "one_hand_weapon" => {
+            push_classes_slice(ONE_HAND_WEAPONS, mut out)
+            return true
+        }
+        "two_hand_weapon" => {
+            push_classes_slice(TWO_HAND_WEAPONS, mut out)
+            return true
+        }
+        "ranged" => {
+            push_classes_slice(["Bow", "Crossbow"], mut out)
+            return true
+        }
+        "attack_dagger" => {
+            out.insert("Dagger")
+            return true
+        }
+        "attack_staff" => {
+            out.insert("Quarterstaff")
+            return true
+        }
+        "axe" => {
+            push_classes_slice(["OneHandedAxe", "TwoHandedAxe"], mut out)
+            return true
+        }
+        "sword" => {
+            push_classes_slice(["OneHandedSword", "TwoHandedSword"], mut out)
+            return true
+        }
+        "mace" => {
+            push_classes_slice(["OneHandedMace", "TwoHandedMace"], mut out)
+            return true
+        }
+        "caster_weapon" => {
+            push_classes_slice(["Wand", "Staff"], mut out)
+            return true
+        }
+        _ => false
+    }
+}
+
+priv fn resolve_classes_for_mod(mod_val: view std.json.Value) -> Vec<str> {
+    let seen = Set.new<str>()
+    let .Some(std.json.Value.List { items }) = mod_val.get_view("spawn_weights") else { return [] }
+    for i in 0u64..items.len() {
+        let sw = items.get(i)
+        let w = match sw.get_view("weight") {
+            .Some(wv) => wv.as_f64() ?? 0.0
+            .None => 0.0
+        }
+        if w <= 0.0 { continue }
+        let tag = std.text.ascii_lower_str(obj_str(sw, "tag") ?? "")
+        if !add_multi_tag_classes(tag, mut seen) {
+            let _ = add_single_tag_class(tag, mut seen)
+        }
+    }
+    let out: Vec<str> = []
+    seen.for_each { k => out.push(k.clone()) }
+    out
+}
+
+priv fn mod_max_magnitude(mod_val: view std.json.Value) -> f64 {
+    let best = 0.0
+    let .Some(std.json.Value.List { items }) = mod_val.get_view("stats") else { return best }
+    for i in 0u64..items.len() {
+        let st = items.get(i)
+        if st.get_view("max") is .Some(mv) {
+            let v = std.f64.abs(mv.as_f64() ?? 0.0)
+            if v > best { best = v }
+        }
+    }
+    best
+}
+
+priv fn match_mod_stat_id(
+    mod_id: str,
+    mod_val: view std.json.Value,
+    exact: Map<str, str>,
+    loose: Map<str, str>,
+) -> Option<str> {
+    let text = (obj_str(mod_val, "text") ?? "").trim().clone()
+    if text.is_empty() { return .None }
+    let base_cands: Vec<str> = [normalize_stat_text(text)]
+    let lines = text.lines()
+    if lines.len() > 1u64 {
+        for li in 0u64..lines.len() {
+            let ln = lines[li].trim()
+            if !ln.is_empty() {
+                base_cands.push(normalize_stat_text(ln))
+                break
+            }
+        }
+    }
+    let prefer_local = mod_id.starts_with("Local")
+    for ci in 0u64..base_cands.len() {
+        let c = base_cands[ci]
+        if c.is_empty() { continue }
+        if prefer_local {
+            let lk = "$c [local]"
+            if exact.lookup(lk) is .Some(id) { return .Some(id.clone()) }
+            if loose.lookup("${strip_percent_space(c)} [local]") is .Some(id) { return .Some(id.clone()) }
+        }
+        if exact.lookup(c) is .Some(id) { return .Some(id.clone()) }
+        if loose.lookup(strip_percent_space(c)) is .Some(id) { return .Some(id.clone()) }
+    }
+    .None
+}
+
+priv struct ModSideEntry {
+    pub entry_key: str
+    pub grp_name: str
+    pub stat_id: str
+    pub display_text: str
+    pub req_lvl: u64
+    pub mag: f64
+}
+
+priv fn record_mod_in_side(
+    mut side: Map<str, ModGroupAccum>,
+    ent: ModSideEntry,
+    mod_val: view std.json.Value,
+) {
+    let acc = match side.lookup(ent.entry_key) {
+        .Some(a) => a.clone()
+        .None => ModGroupAccum {
+            group: ent.grp_name.clone()
+            stat_ids: [ent.stat_id.clone()]
+            text: ent.display_text.clone()
+            tiers: []
+            tags: Set.new()
+        }
+    }
+    if acc.text.is_empty() && !ent.display_text.is_empty() {
+        acc.text = ent.display_text.clone()
+    }
+    let has_sid = for i in 0u64..acc.stat_ids.len() {
+        if acc.stat_ids[i] == ent.stat_id { break true }
+    } else {
+        false
+    }
+    if !has_sid { acc.stat_ids.push(ent.stat_id.clone()) }
+    if mod_val.get_view("implicit_tags") is .Some(std.json.Value.List { items: tlist }) {
+        for ti in 0u64..tlist.len() {
+            let std.json.Value.Str { value: tv } = tlist.get(ti) else { continue }
+            let tl = std.text.ascii_lower_str(tv.trim())
+            if is_useful_craft_tag(tl) { acc.tags.insert(tl) }
+        }
+    }
+    acc.tiers.push(ModTierAccum { level: ent.req_lvl, mag: ent.mag })
+    side.insert(ent.entry_key.clone(), move acc)
+}
+
+priv fn ensure_class_pool(mut grouped: Map<str, ClassPoolAccum>, cls: str) {
+    if !grouped.contains(cls) {
+        grouped.insert(cls.clone(), ClassPoolAccum {
+            prefixes: Map.new()
+            suffixes: Map.new()
+            des_prefixes: Map.new()
+            des_suffixes: Map.new()
+        })
+    }
+}
+
+priv fn first_mod_group_name(mod_val: view std.json.Value, fallback_sid: str) -> str {
+    if mod_val.get_view("groups") is .Some(std.json.Value.List { items }) {
+        if items.len() > 0u64 {
+            let std.json.Value.Str { value } = items.get(0u64) else { return fallback_sid.clone() }
+            if !value.is_empty() { return value.clone() }
+        }
+    }
+    obj_str(mod_val, "type") ?? fallback_sid.clone()
+}
+
+priv fn process_one_repoe_mod(
+    mod_id: str,
+    mod_val: view std.json.Value,
+    idx: StatIndex,
+    mut grouped: Map<str, ClassPoolAccum>,
+    mut stats: ModPoolStats,
+) {
+    let domain = obj_str(mod_val, "domain") ?? ""
+    let gen_type = obj_str(mod_val, "generation_type") ?? ""
+    if gen_type != "prefix" && gen_type != "suffix" { return }
+    let is_des = domain == "desecrated"
+    if !is_des && ((domain != "item" && domain != "jewel") || obj_bool(mod_val, "is_essence_only")) { return }
+    let target_classes = resolve_classes_for_mod(mod_val)
+    if target_classes.is_empty() { return }
+    let sid = if is_des {
+        stats.des_scanned += 1u64
+        match match_mod_stat_id(mod_id, mod_val, idx.des_exact, idx.des_loose) {
+            .Some(s) => s
+            .None => match_mod_stat_id(mod_id, mod_val, idx.exact, idx.loose) ?? return
+        }
+    } else {
+        stats.scanned += 1u64
+        match match_mod_stat_id(mod_id, mod_val, idx.exact, idx.loose) {
+            .Some(s) => s
+            .None => {
+                stats.unmatched_mods += 1u64
+                return
+            }
+        }
+    }
+    if is_des { stats.des_matched += 1u64 } else { stats.matched_mods += 1u64 }
+    let grp_name = first_mod_group_name(mod_val, sid)
+    let display_text = idx.des_id_to_text.get_cloned(sid) ?? idx.id_to_text.get_cloned(sid) ?? clean_repoe_desc(obj_str(mod_val, "text") ?? "")
+    let req_lvl_raw = obj_int(mod_val, "required_level") ?? 1
+    let req_lvl = if req_lvl_raw > 0 { req_lvl_raw.to_u64() } else { 1u64 }
+    let mag = mod_max_magnitude(mod_val)
+    let ent = ModSideEntry {
+        entry_key: "$grp_name|$sid"
+        grp_name
+        stat_id: sid
+        display_text
+        req_lvl
+        mag
+    }
+    for ci in 0u64..target_classes.len() {
+        let cls = target_classes[ci]
+        ensure_class_pool(mut grouped, cls)
+        let .Some(pool_view) = grouped.lookup(cls) else { continue }
+        let pool = pool_view.clone()
+        if is_des && gen_type == "prefix" {
+            record_mod_in_side(mut pool.des_prefixes, ent, mod_val)
+        } else if is_des {
+            record_mod_in_side(mut pool.des_suffixes, ent, mod_val)
+        } else if gen_type == "prefix" {
+            record_mod_in_side(mut pool.prefixes, ent, mod_val)
+        } else {
+            record_mod_in_side(mut pool.suffixes, ent, mod_val)
+        }
+        grouped.insert(cls.clone(), move pool)
+    }
+}
+
+priv fn finalize_side_group_pairs(tiers: [ModTierAccum]) -> Vec<(u64, f64)> {
+    let by_lvl = Map.new<u64, f64>()
+    for ti in 0u64..tiers.len() {
+        let lv = if tiers[ti].level < 1u64 { 1u64 } else { tiers[ti].level }
+        let mg = tiers[ti].mag
+        match by_lvl.lookup(lv) {
+            .Some(prev) if prev >= mg => ()
+            _ => by_lvl.insert(lv, mg)
+        }
+    }
+    let pairs: Vec<(u64, f64)> = []
+    by_lvl.for_each { lv, mg => pairs.push((lv, mg)) }
+    pairs.sort_by { a, c =>
+        if a.0 != c.0 { c.0.cmp(a.0) } else if a.1 > c.1 { .Less } else if a.1 < c.1 { .Greater } else { .Equal }
+    }
+    pairs
+}
+
+priv fn push_str_list_json_items(mut b: std.bytes.Bytes, items: [str]) {
+    for i in 0u64..items.len() {
+        if i > 0u64 { b.push_byte(',') }
+        std.json.push_str_with(mut b, items[i], std.json.PutStrOptions {})
+    }
+}
+
+priv fn push_one_side_group_json(mut b: std.bytes.Bytes, g: ModGroupAccum, pairs: [(u64, f64)]) {
+    let sids = g.stat_ids.clone()
+    sids.sort()
+    let tags: Vec<str> = []
+    g.tags.for_each { t => tags.push(t.clone()) }
+    tags.sort()
+    b.push_str("{\"group\":")
+    std.json.push_str_with(mut b, g.group, std.json.PutStrOptions {})
+    b.push_str(",\"stat_ids\":[")
+    push_str_list_json_items(mut b, sids.view_of())
+    b.push_str("],\"text\":")
+    std.json.push_str_with(mut b, g.text, std.json.PutStrOptions {})
+    b.push_str(",\"tags\":[")
+    push_str_list_json_items(mut b, tags.view_of())
+    b.push_str("],\"weight_source\":\"uniform\",\"tiers\":[")
+    for pi in 0u64..pairs.len() {
+        if pi > 0u64 { b.push_byte(',') }
+        b.push_str("{\"tier\":")
+        b.push_u64(pi + 1u64)
+        b.push_str(",\"min_ilvl\":")
+        b.push_u64(pairs[pi].0)
+        b.push_str(",\"weight\":1000}")
+    }
+    b.push_str("]}")
+}
+
+priv fn push_finalized_side_json(mut b: std.bytes.Bytes, side: Map<str, ModGroupAccum>) -> (u64, u64) {
+    let keys: Vec<str> = []
+    side.for_each { k, _ => keys.push(k.clone()) }
+    keys.sort()
+    let groups_written: u64 = 0u64
+    let tiers_written: u64 = 0u64
+    b.push_byte('[')
+    for ki in 0u64..keys.len() {
+        let .Some(g) = side.lookup(keys[ki]) else { continue }
+        let pairs = finalize_side_group_pairs(g.tiers.view_of())
+        if pairs.is_empty() || g.stat_ids.is_empty() { continue }
+        if groups_written > 0u64 { b.push_byte(',') }
+        push_one_side_group_json(mut b, g, pairs.view_of())
+        groups_written += 1u64
+        tiers_written += pairs.len()
+    }
+    b.push_byte(']')
+    (groups_written, tiers_written)
+}
+
+priv fn build_mod_pools_json(
+    mods_text: str,
+    repoe_ver: str,
+    today: str,
+    idx: StatIndex,
+) -> Result<(str, ModPoolStats), str> {
+    let doc = match (try std.json.decode_value_bytes(mods_text, 64)) {
+        .Ok(d) => d
+        .Err(_) => return .Err("failed decoding mods.json")
+    }
+    let grouped = Map.new<str, ClassPoolAccum>()
+    let stats = ModPoolStats {}
+    let std.json.Value.Object { keys, values } = doc else { return .Err("mods.json root is not an object") }
+    for i in 0u64..keys.len() {
+        process_one_repoe_mod(keys.get(i), values.get(i), idx, mut grouped, mut stats)
+    }
+    let cls_names: Vec<str> = []
+    grouped.for_each { k, _ => cls_names.push(k.clone()) }
+    cls_names.sort()
+    let b = std.bytes.Bytes.with_capacity(512 * 1024)
+    b.push_str("{\"schema_version\":1,\"patch\":\"1.0\",\"repoe_version\":")
+    std.json.push_str_with(mut b, repoe_ver.trim(), std.json.PutStrOptions {})
+    b.push_str(",\"generated\":")
+    std.json.push_str_with(mut b, today, std.json.PutStrOptions {})
+    b.push_str(",\"classes\":{")
+    let wrote_cls = false
+    for ci in 0u64..cls_names.len() {
+        let cls = cls_names[ci]
+        let .Some(pool) = grouped.lookup(cls) else { continue }
+        if pool.prefixes.is_empty() && pool.suffixes.is_empty() && pool.des_prefixes.is_empty() && pool.des_suffixes.is_empty() { continue }
+        if wrote_cls { b.push_byte(',') }
+        wrote_cls = true
+        std.json.push_str_with(mut b, cls, std.json.PutStrOptions {})
+        b.push_str(":{\"prefixes\":")
+        let (pg, pt) = push_finalized_side_json(mut b, pool.prefixes)
+        stats.groups += pg
+        stats.tiers += pt
+        b.push_str(",\"suffixes\":")
+        let (sg, st) = push_finalized_side_json(mut b, pool.suffixes)
+        stats.groups += sg
+        stats.tiers += st
+        if !pool.des_prefixes.is_empty() {
+            b.push_str(",\"desecrated_prefixes\":")
+            let (dg, dt) = push_finalized_side_json(mut b, pool.des_prefixes)
+            stats.des_groups += dg
+            stats.tiers += dt
+        }
+        if !pool.des_suffixes.is_empty() {
+            b.push_str(",\"desecrated_suffixes\":")
+            let (dg, dt) = push_finalized_side_json(mut b, pool.des_suffixes)
+            stats.des_groups += dg
+            stats.tiers += dt
+        }
+        b.push_byte('}')
+    }
+    b.push_str("}}\n")
+    .Ok(((try b.to_str()).ok() ?? "{}\n", stats))
+}

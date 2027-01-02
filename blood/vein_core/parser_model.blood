@@ -5,7 +5,7 @@ namespace vein_core
 
 pub const PSEUDO_EMPTY_PREFIX_ID: str = "pseudo.pseudo_number_of_empty_prefix_mods"
 pub const PSEUDO_EMPTY_SUFFIX_ID: str = "pseudo.pseudo_number_of_empty_suffix_mods"
-pub const PSEUDO_EMPTY_ANY_ID: str = "pseudo.pseudo_number_of_empty_mods"
+pub const PSEUDO_EMPTY_ANY_ID: str = "pseudo.pseudo_number_of_empty_affix_mods"
 pub const PSEUDO_EXPLICIT_MODS_ID: str = "pseudo.pseudo_number_of_affix_mods"
 pub const PSEUDO_UNREVEALED_MODS_ID: str = "pseudo.pseudo_number_of_unrevealed_mods"
 pub const PSEUDO_TOTAL_ELE_RES_ID: str = "pseudo.pseudo_total_elemental_resistance"

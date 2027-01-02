@@ -404,7 +404,15 @@ priv fn render_dev_provenance_bar(check: vein_overlay.ActiveCheck, p: Palette, m
     }
     let timing = "Timing: ${format_dev_timing_summary(check)}"
     let jev_line = format_dev_jev_summary(check)
+    let ml_prov = match check.ml_estimate {
+        .Ready { estimate } if !estimate.provenance.is_empty() || estimate.stale_league => {
+            let stale_tag = if estimate.stale_league { " STALE-LEAGUE" } else { "" }
+            "ML(${estimate.model_version}$stale_tag: ${estimate.provenance})"
+        }
+        _ => ""
+    }
     let full = if tags.is_empty() { "$timing · $jev_line" } else { "$tags · $timing · $jev_line" }
+    if !ml_prov.is_empty() { full.push(" · $ml_prov") }
     let guard_note: str = match check.ai_triage {
         .Ready { triage } => triage.guardrail_note.clone()
         _ => ""

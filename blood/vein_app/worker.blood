@@ -368,7 +368,11 @@ pub fn load_local_ml_bundle() -> vein_overlay.LocalMlBundle needs { std.sys.Fs, 
     }
     let waystone = load_one_local_ml_model(model_dirs.view_of(), "waystone_phase1.mrwt", "waystone_phase1_vocab.json")
     let tablet = load_one_local_ml_model(model_dirs.view_of(), "tablet_phase1.mrwt", "tablet_phase1_vocab.json")
-    vein_overlay.LocalMlBundle { waystone, tablet }
+    let jewel = load_one_local_ml_model(model_dirs.view_of(), "jewel_phase2.mrwt", "jewel_phase2_vocab.json")
+    let jewellery = load_one_local_ml_model(model_dirs.view_of(), "jewellery_phase2.mrwt", "jewellery_phase2_vocab.json")
+    let armour = load_one_local_ml_model(model_dirs.view_of(), "armour_phase2.mrwt", "armour_phase2_vocab.json")
+    let weapon = load_one_local_ml_model(model_dirs.view_of(), "weapon_phase2.mrwt", "weapon_phase2_vocab.json")
+    vein_overlay.LocalMlBundle { waystone, tablet, jewel, jewellery, armour, weapon }
 }
 
 /// Loads official RePoE `craft_tools.json` (tool tooltips + base slot overrides) off the UI thread.

@@ -110,7 +110,7 @@ pub fn render(move model: Model, mut v: ui.View<Msg>) -> Model {
         v.stack("overlay_canvas_stack", ui.Box { w: .Fill, h: .Fill, style: clear_st }) { mut v =>
             if show_anchor {
                 if model.item_anchor_pos is .Some((ax, ay)) {
-                    render_item_anchor_veins(mut v, ax, ay, model.canvas_w, model.canvas_h, anchor_progress, model.item_anchor_seed, effective_reduced_motion(model), p)
+                    render_item_anchor_veins(mut v, ax, ay, model.canvas_w, model.canvas_h, anchor_progress, model.icons, effective_reduced_motion(model))
                 }
             }
             v.col("overlay_canvas", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: clear_st }) { mut v =>

@@ -1,0 +1,308 @@
+namespace vein_tool
+
+priv const SHOT_MAX_BYTES: u64 = 32 * 1024 * 1024
+
+priv struct ShotSceneSpec {
+    pub name: str
+    pub width: u32
+    pub height: u32
+}
+
+priv const EXPECTED_SCENES: [ShotSceneSpec; 4] = [
+    ShotSceneSpec { name: "popup", width: 2000u32, height: 1200u32 },
+    ShotSceneSpec { name: "search", width: 1760u32, height: 1160u32 },
+    ShotSceneSpec { name: "settings", width: 1760u32, height: 1280u32 },
+    ShotSceneSpec { name: "startup-splash", width: 600u32, height: 680u32 },
+]
+
+priv struct ShotCheckConfig {
+    pub bin_path: str = "blood/target/vein"
+    pub out_dir: str = "blood/target/shots-verify"
+    pub baseline_dir: Option<str> = .None
+    pub render: bool = false
+    pub min_luma: f64 = 10.0
+    pub max_luma: f64 = 245.0
+    pub min_stddev: f64 = 5.0
+    pub max_mean_diff: f64 = 4.0
+    pub max_luma_delta: f64 = 3.0
+    pub max_changed_pct: f64 = 8.0
+    pub pixel_tol: i64 = 12i64
+}
+
+@derive(Copy)
+priv struct LumaStats {
+    pub mean: f64
+    pub stddev: f64
+}
+
+@derive(Copy)
+priv struct DiffStats {
+    pub mean_diff: f64
+    pub changed_pct: f64
+}
+
+priv fn fmt_fixed2_tool(val: f64) -> str {
+    if !std.f64.is_finite(val) {
+        return "0.00"
+    }
+    let neg = val < 0.0
+    let av = if neg { -val } else { val }
+    let scaled = std.f64.round(av * 100.0).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    let pad = if frac < 10u64 { "0" } else { "" }
+    if neg { "-$whole.$pad$frac" } else { "$whole.$pad$frac" }
+}
+
+priv fn image_luma_stats(w: u32, h: u32, pixels: [u8]) -> LumaStats {
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let total: f64 = 0.0
+    let total_sq: f64 = 0.0
+    let count: u64 = 0u64
+    let y: u64 = 0u64
+    while y < hu {
+        let row_off = y * wu * 4u64
+        let x: u64 = 0u64
+        while x < wu {
+            let o = row_off + x * 4u64
+            let r = pixels[o].to_f64()
+            let g = pixels[o + 1u64].to_f64()
+            let b = pixels[o + 2u64].to_f64()
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            total = total + luma
+            total_sq = total_sq + luma * luma
+            count += 1u64
+            x += 2u64
+        }
+        y += 2u64
+    }
+    let denom = if count > 0u64 { count.to_f64() } else { 1.0 }
+    let mean = total / denom
+    let var_raw = (total_sq / denom) - (mean * mean)
+    let variance = if var_raw > 0.0 { var_raw } else { 0.0 }
+    LumaStats { mean, stddev: std.f64.sqrt(variance) }
+}
+
+priv fn abs_i64(v: i64) -> i64 {
+    if v < 0i64 { -v } else { v }
+}
+
+priv fn compare_rgba_images(w: u32, h: u32, a: [u8], b: [u8], pixel_tol: i64) -> DiffStats {
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let diff_sum: u64 = 0u64
+    let changed: u64 = 0u64
+    let samples: u64 = 0u64
+    let y: u64 = 0u64
+    while y < hu {
+        let row_off = y * wu * 4u64
+        let x: u64 = 0u64
+        while x < wu {
+            let o = row_off + x * 4u64
+            let dr = abs_i64(a[o].to_i64() - b[o].to_i64())
+            let dg = abs_i64(a[o + 1u64].to_i64() - b[o + 1u64].to_i64())
+            let db = abs_i64(a[o + 2u64].to_i64() - b[o + 2u64].to_i64())
+            diff_sum += (dr + dg + db).to_u64()
+            if dr > pixel_tol || dg > pixel_tol || db > pixel_tol {
+                changed += 1u64
+            }
+            samples += 1u64
+            x += 2u64
+        }
+        y += 2u64
+    }
+    let denom = if samples > 0u64 { samples.to_f64() } else { 1.0 }
+    DiffStats {
+        mean_diff: diff_sum.to_f64() / (denom * 3.0)
+        changed_pct: (changed.to_f64() * 100.0) / denom
+    }
+}
+
+priv fn decode_png_file(path: str) -> Result<image.Image, str> needs { std.sys.Fs } {
+    let raw = match (try std.sys.Fs.read_regular_bounded(path, SHOT_MAX_BYTES)) {
+        .Ok(b) => b
+        .Err(_) => return .Err("failed reading PNG $path")
+    }
+    try {
+        .Ok(image.png_decode(raw.view_of(), image.Caps.default(), image.PngConversion.Libpng)?)
+    } catch {
+        err => .Err("failed decoding PNG $path: ${std.text.show(err)}")
+    }
+}
+
+priv fn render_shot_scenes(cfg: ShotCheckConfig) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    if (try std.sys.Fs.make_dir_all(cfg.out_dir)) is .Err(_) {
+        return .Err("failed creating output dir ${cfg.out_dir}")
+    }
+    for i in 0u64..EXPECTED_SCENES.len() {
+        let sc = EXPECTED_SCENES[i]
+        let out_png = join_path(cfg.out_dir, "${sc.name}.png")
+        let cmd = std.sys.command(cfg.bin_path)
+        std.sys.arg(mut cmd, "--preview")
+        std.sys.arg(mut cmd, sc.name)
+        std.sys.arg(mut cmd, "--out")
+        std.sys.arg(mut cmd, out_png)
+        let out = match (try std.sys.run_bytes(cmd, 65_536)) {
+            .Ok(o) => o
+            .Err(_) => return .Err("failed launching ${cfg.bin_path} for scene ${sc.name}")
+        }
+        if !(out.status is .Code(0)) {
+            return .Err("${cfg.bin_path} --preview ${sc.name} failed with non-zero status")
+        }
+    }
+    .Ok(())
+}
+
+priv fn check_shot_baseline(
+    sc: ShotSceneSpec,
+    cand: image.Image,
+    cand_stats: LumaStats,
+    cfg: ShotCheckConfig,
+    mut reasons: Vec<str>,
+) -> str needs { std.sys.Fs } {
+    let .Some(bdir) = cfg.baseline_dir else { return "" }
+    let base_path = join_path(bdir, "${sc.name}.png")
+    if !is_file(base_path) {
+        reasons.push("missing baseline $base_path")
+        return ""
+    }
+    let base = match decode_png_file(base_path) {
+        .Ok(im) => im
+        .Err(msg) => {
+            reasons.push(msg)
+            return ""
+        }
+    }
+    if base.w != cand.w || base.h != cand.h {
+        reasons.push("baseline size ${base.w}x${base.h} != ${cand.w}x${cand.h}")
+        return ""
+    }
+    let bstats = image_luma_stats(base.w, base.h, base.pixels.view_of())
+    let luma_delta = std.f64.abs(cand_stats.mean - bstats.mean)
+    let diff = compare_rgba_images(cand.w, cand.h, base.pixels.view_of(), cand.pixels.view_of(), cfg.pixel_tol)
+    if luma_delta > cfg.max_luma_delta {
+        reasons.push("luma_delta ${fmt_fixed2_tool(luma_delta)} > ${fmt_fixed2_tool(cfg.max_luma_delta)}")
+    }
+    if diff.mean_diff > cfg.max_mean_diff {
+        reasons.push("mean_diff ${fmt_fixed2_tool(diff.mean_diff)} > ${fmt_fixed2_tool(cfg.max_mean_diff)}")
+    }
+    if diff.changed_pct > cfg.max_changed_pct {
+        reasons.push("changed ${fmt_fixed2_tool(diff.changed_pct)}% > ${fmt_fixed2_tool(cfg.max_changed_pct)}%")
+    }
+    " base_luma=${fmt_fixed2_tool(bstats.mean)} dluma=${fmt_fixed2_tool(luma_delta)} diff=${fmt_fixed2_tool(diff.mean_diff)} chg=${fmt_fixed2_tool(diff.changed_pct)}%"
+}
+
+priv fn check_one_shot(sc: ShotSceneSpec, cfg: ShotCheckConfig) -> (bool, str) needs { std.sys.Fs } {
+    let cand_path = join_path(cfg.out_dir, "${sc.name}.png")
+    if !is_file(cand_path) {
+        return (false, "FAIL ${sc.name}: missing candidate $cand_path")
+    }
+    let cand = match decode_png_file(cand_path) {
+        .Ok(im) => im
+        .Err(msg) => return (false, "FAIL ${sc.name}: $msg")
+    }
+    let reasons: Vec<str> = []
+    if cand.w != sc.width || cand.h != sc.height {
+        reasons.push("size ${cand.w}x${cand.h} != ${sc.width}x${sc.height}")
+    }
+    let stats = image_luma_stats(cand.w, cand.h, cand.pixels.view_of())
+    if stats.mean < cfg.min_luma || stats.mean > cfg.max_luma {
+        reasons.push("luma ${fmt_fixed2_tool(stats.mean)} outside [${fmt_fixed2_tool(cfg.min_luma)}, ${fmt_fixed2_tool(cfg.max_luma)}]")
+    }
+    if stats.stddev < cfg.min_stddev {
+        reasons.push("stddev ${fmt_fixed2_tool(stats.stddev)} < ${fmt_fixed2_tool(cfg.min_stddev)}")
+    }
+    let extra = ""
+    if sc.name == "startup-splash" {
+        let cx = cand.w.to_u64() / 2u64
+        let cy = cand.h.to_u64() / 2u64
+        let ca = cand.pixels[(cy * cand.w.to_u64() + cx) * 4u64 + 3u64]
+        if ca < 200u8 {
+            reasons.push("center_alpha $ca < 200")
+        }
+        extra = " center_a=$ca"
+    }
+    let base_extra = check_shot_baseline(sc, cand, stats, cfg, mut reasons)
+    let metrics = "${cand.w}x${cand.h} luma=${fmt_fixed2_tool(stats.mean)} std=${fmt_fixed2_tool(stats.stddev)}$extra$base_extra"
+    if reasons.is_empty() {
+        (true, "PASS ${sc.name}: $metrics")
+    } else {
+        (false, "FAIL ${sc.name}: $metrics (${std.text.join(reasons, "; ")})")
+    }
+}
+
+priv fn parse_shot_f64_flag(flag: str, raw: str) -> Result<f64, str> {
+    let val = (try std.num.parse_f64(raw.trim())).ok() ?? return .Err("invalid $flag value '$raw'")
+    if !std.f64.is_finite(val) {
+        return .Err("non-finite $flag value '$raw'")
+    }
+    .Ok(val)
+}
+
+priv fn apply_shot_value_flag(flag: str, val: str, mut cfg: ShotCheckConfig) -> Result<(), str> {
+    match flag {
+        "--bin" => cfg.bin_path = val.clone()
+        "--out-dir" => cfg.out_dir = val.clone()
+        "--baseline-dir" => cfg.baseline_dir = .Some(val.clone())
+        "--min-luma" => cfg.min_luma = parse_shot_f64_flag(flag, val)?
+        "--max-luma" => cfg.max_luma = parse_shot_f64_flag(flag, val)?
+        "--min-stddev" => cfg.min_stddev = parse_shot_f64_flag(flag, val)?
+        "--max-mean-diff" => cfg.max_mean_diff = parse_shot_f64_flag(flag, val)?
+        "--max-luma-delta" => cfg.max_luma_delta = parse_shot_f64_flag(flag, val)?
+        "--max-changed-pct" => cfg.max_changed_pct = parse_shot_f64_flag(flag, val)?
+        "--pixel-tol" => {
+            let parsed = (try std.num.parse_u64(val.trim())).ok() ?? return .Err("invalid --pixel-tol value '$val'")
+            cfg.pixel_tol = parsed.to_i64()
+        }
+        other => return .Err("unknown check-screenshots flag: $other")
+    }
+    .Ok(())
+}
+
+priv fn parse_shot_args(args: [str]) -> Result<ShotCheckConfig, str> {
+    let cfg = ShotCheckConfig {}
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--render" {
+            cfg.render = true
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= args.len() {
+            return .Err("missing value for $a")
+        }
+        apply_shot_value_flag(a, args[i + 1u64], mut cfg)?
+        i += 2u64
+    }
+    .Ok(cfg)
+}
+
+priv fn run_check_screenshots_cmd(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let cfg = match parse_shot_args(args) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("check-screenshots: $err")
+            return 2u8
+        }
+    }
+    if cfg.render {
+        if render_shot_scenes(cfg) is .Err(err) {
+            std.sys.Stdio.eprintln("check-screenshots: $err")
+            return 1u8
+        }
+    }
+    let failures: u64 = 0u64
+    for i in 0u64..EXPECTED_SCENES.len() {
+        let (ok, msg) = check_one_shot(EXPECTED_SCENES[i], cfg)
+        write_out_line(msg)
+        if !ok { failures += 1u64 }
+    }
+    if failures > 0u64 {
+        write_out_line("Screenshot gate failed: $failures/${EXPECTED_SCENES.len()} scene(s).")
+        return 1u8
+    }
+    write_out_line("Screenshot gate passed: ${EXPECTED_SCENES.len()}/${EXPECTED_SCENES.len()} scenes OK.")
+    0u8
+}

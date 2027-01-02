@@ -1,0 +1,483 @@
+namespace vein_tool
+
+priv const MANIFEST_SCHEMA_VERSION: u32 = 1u32
+priv const MANIFEST_MRWT_VERSION: u32 = 1u32
+priv const MANIFEST_MAX_FILE_BYTES: u64 = 32 * 1024 * 1024
+priv const MANIFEST_MAX_KEY_BYTES: u64 = 16 * 1024
+
+priv const MANIFEST_DATA_FILES: [str; 12] = [
+    "anointments.json",
+    "craft_tools.json",
+    "crafting_knowledge.json",
+    "ee2_parity.json",
+    "items.ndjson",
+    "lower_better_stats.json",
+    "mod_pools.json",
+    "neversink_bases.json",
+    "smart_rules.json",
+    "stat_aliases.json",
+    "trade2_stats.json",
+    "weights_overrides.json",
+]
+
+priv const ED25519_PKCS8_PREFIX: [u8; 16] = [
+    0x30u8, 0x2Eu8, 0x02u8, 0x01u8, 0x00u8, 0x30u8, 0x05u8, 0x06u8,
+    0x03u8, 0x2Bu8, 0x65u8, 0x70u8, 0x04u8, 0x22u8, 0x04u8, 0x20u8,
+]
+
+priv struct ManifestConfig {
+    pub src_dir: str = "blood/vein_app/data"
+    pub out_dir: str = "site/dist/assets/data"
+    pub sign_key: str = ""
+    pub published_at: str = ""
+}
+
+priv struct ManifestEntrySpec {
+    pub rel_path: str
+    pub src_path: str
+    pub kind: str
+}
+
+@derive(std.Json)
+priv struct VocabProvenanceOut {
+    @std.Json(omit_empty: true) pub league: Option<str> = .None
+    @std.Json(omit_empty: true) pub n_sold_eval: Option<u64> = .None
+    @std.Json(omit_empty: true) pub n_train: Option<u64> = .None
+    @std.Json(omit_empty: true) pub n_val: Option<u64> = .None
+    @std.Json(omit_empty: true) pub patch: Option<str> = .None
+    @std.Json(omit_empty: true) pub target_unit: Option<str> = .None
+    @std.Json(omit_empty: true) pub trained_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub val_coverage_80: Option<f64> = .None
+    @std.Json(omit_empty: true) pub val_mae_log: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ManifestFileOut {
+    pub bytes: u64
+    pub kind: str
+    pub path: str
+    pub sha256: str
+}
+
+priv struct ManifestProvenancePair {
+    pub path: str
+    pub prov: VocabProvenanceOut
+}
+
+priv fn pad2_u64(v: u64) -> str {
+    if v < 10u64 { "0$v" } else { "$v" }
+}
+
+/// Converts Unix epoch seconds to `(year, month, day, hour, minute, second)` in UTC.
+priv fn unix_secs_to_utc_parts(secs: u64) -> (i64, u64, u64, u64, u64, u64) {
+    let days = (secs / 86_400u64).to_i64()
+    let rem = secs % 86_400u64
+    let hour = rem / 3600u64
+    let minute = (rem % 3600u64) / 60u64
+    let second = rem % 60u64
+    let z = days + 719_468i64
+    let era = (if z >= 0i64 { z } else { z - 146_096i64 }) / 146_097i64
+    let doe = (z - era * 146_097i64).to_u64()
+    let yoe = (doe - doe / 1460u64 + doe / 36_524u64 - doe / 146_096u64) / 365u64
+    let y = yoe.to_i64() + era * 400i64
+    let doy = doe - (365u64 * yoe + yoe / 4u64 - yoe / 100u64)
+    let mp = (5u64 * doy + 2u64) / 153u64
+    let day = doy - (153u64 * mp + 2u64) / 5u64 + 1u64
+    let month = if mp < 10u64 { mp + 3u64 } else { mp - 9u64 }
+    let year = if month <= 2u64 { y + 1i64 } else { y }
+    (year, month, day, hour, minute, second)
+}
+
+/// Formats Unix epoch seconds as `YYYY-MM-DDTHH:MM:SSZ`.
+priv fn unix_secs_to_iso_utc(secs: u64) -> str {
+    let (y, mo, d, h, mi, s) = unix_secs_to_utc_parts(secs)
+    "$y-${pad2_u64(mo)}-${pad2_u64(d)}T${pad2_u64(h)}:${pad2_u64(mi)}:${pad2_u64(s)}Z"
+}
+
+/// Formats Unix epoch seconds as `YYYY-MM-DD`.
+priv fn unix_secs_to_iso_date(secs: u64) -> str {
+    let (y, mo, d, _, _, _) = unix_secs_to_utc_parts(secs)
+    "$y-${pad2_u64(mo)}-${pad2_u64(d)}"
+}
+
+priv fn today_iso_date() -> str needs { std.sys.Clock } {
+    let now_ns = std.sys.Clock.now()
+    let secs = if now_ns > 0 { now_ns / 1_000_000_000 } else { 0u64 }
+    unix_secs_to_iso_date(secs)
+}
+
+priv fn resolve_published_at(explicit: str) -> str needs { std.sys.Clock, std.sys.Env } {
+    let clean = explicit.trim()
+    if !clean.is_empty() {
+        return clean.clone()
+    }
+    if std.sys.Env.var("SOURCE_DATE_EPOCH") is .Some(raw_epoch) {
+        let parsed: Option<u64> = try std.num.parse_u64(raw_epoch.trim())
+        if parsed is .Some(secs) {
+            return unix_secs_to_iso_utc(secs)
+        }
+    }
+    let now_ns = std.sys.Clock.now()
+    let secs = if now_ns > 0 { now_ns / 1_000_000_000 } else { 0u64 }
+    unix_secs_to_iso_utc(secs)
+}
+
+priv fn is_safe_manifest_model_name(name: str) -> bool {
+    if !(name.ends_with(".mrwt") || name.ends_with(".json")) {
+        return false
+    }
+    let bytes: [u8] = name
+    let dot_pos = (try name.rfind(".")).ok() ?? return false
+    if dot_pos == 0u64 { return false }
+    for i in 0u64..dot_pos {
+        let b = bytes[i]
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn opt_nonempty_str(doc: view std.json.Value, key: str) -> Option<str> {
+    let s = obj_str(doc, key) ?? return .None
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+priv fn opt_nonzero_u64(doc: view std.json.Value, key: str) -> Option<u64> {
+    let v = obj_int(doc, key) ?? return .None
+    if v > 0 { .Some(v.to_u64()) } else { .None }
+}
+
+priv fn opt_nonzero_f64(doc: view std.json.Value, key: str) -> Option<f64> {
+    let .Some(fv) = doc.get_view(key) else { return .None }
+    let n = fv.as_f64() ?? return .None
+    if std.f64.is_finite(n) && n != 0.0 { .Some(n) } else { .None }
+}
+
+priv fn extract_vocab_provenance(bytes: [u8]) -> Option<VocabProvenanceOut> {
+    let text = std.text.from_utf8_lossy(bytes)
+    let doc = (try std.json.decode_value_bytes(text, 64)).ok() ?? return .None
+    let prov = VocabProvenanceOut {
+        league: opt_nonempty_str(doc, "league")
+        n_sold_eval: opt_nonzero_u64(doc, "n_sold_eval")
+        n_train: opt_nonzero_u64(doc, "n_train")
+        n_val: opt_nonzero_u64(doc, "n_val")
+        patch: opt_nonempty_str(doc, "patch")
+        target_unit: opt_nonempty_str(doc, "target_unit")
+        trained_at: opt_nonempty_str(doc, "trained_at")
+        val_coverage_80: opt_nonzero_f64(doc, "val_coverage_80")
+        val_mae_log: opt_nonzero_f64(doc, "val_mae_log")
+    }
+    let any = prov.league.is_some()
+        || prov.n_sold_eval.is_some()
+        || prov.n_train.is_some()
+        || prov.n_val.is_some()
+        || prov.patch.is_some()
+        || prov.target_unit.is_some()
+        || prov.trained_at.is_some()
+        || prov.val_coverage_80.is_some()
+        || prov.val_mae_log.is_some()
+    if any { .Some(prov) } else { .None }
+}
+
+priv fn collect_manifest_model_entries(
+    models_dir: str,
+    mut entries: Vec<ManifestEntrySpec>,
+    mut provs: Vec<ManifestProvenancePair>,
+) -> Result<(), str> needs { std.sys.Fs } {
+    let dir_entries = (try std.sys.Fs.list(models_dir)).ok() ?? return .Ok(())
+    let names: Vec<str> = []
+    for i in 0u64..dir_entries.len() {
+        names.push(dir_entries[i].name.clone())
+    }
+    names.sort()
+    for i in 0u64..names.len() {
+        let name = names[i]
+        if !is_safe_manifest_model_name(name) { continue }
+        let full = join_path(models_dir, name)
+        let raw = match (try std.sys.Fs.read_regular_bounded(full, MANIFEST_MAX_FILE_BYTES)) {
+            .Ok(b) => b
+            .Err(_) => continue
+        }
+        let rel = "models/$name"
+        if name.ends_with(".mrwt") {
+            if vein_overlay.decode_mrwt_modset(raw.view_of()) is .Err(_) {
+                return .Err("$full: invalid MRWT model")
+            }
+            entries.push(ManifestEntrySpec { rel_path: rel, src_path: full, kind: "model" })
+        } else if name.ends_with("_vocab.json") {
+            if extract_vocab_provenance(raw.view_of()) is .Some(prov) {
+                provs.push(ManifestProvenancePair { path: rel.clone(), prov })
+            }
+            entries.push(ManifestEntrySpec { rel_path: rel, src_path: full, kind: "model" })
+        }
+    }
+    .Ok(())
+}
+
+priv fn collect_manifest_entries(
+    src_dir: str,
+) -> Result<(Vec<ManifestEntrySpec>, Vec<ManifestProvenancePair>), str> needs { std.sys.Fs } {
+    let entries: Vec<ManifestEntrySpec> = []
+    let provs: Vec<ManifestProvenancePair> = []
+    for i in 0u64..MANIFEST_DATA_FILES.len() {
+        let name = MANIFEST_DATA_FILES[i]
+        let full = join_path(src_dir, name)
+        if (try std.sys.Fs.read_regular_bounded(full, MANIFEST_MAX_FILE_BYTES)) is .Err(_) {
+            return .Err("required data file missing or not regular: $full")
+        }
+        entries.push(ManifestEntrySpec { rel_path: name.clone(), src_path: full, kind: "data" })
+    }
+    let models_dir = join_path(src_dir, "models")
+    if is_dir(models_dir) {
+        collect_manifest_model_entries(models_dir, mut entries, mut provs)?
+    }
+    entries.sort_by { a, b => a.rel_path.cmp(b.rel_path) }
+    provs.sort_by { a, b => a.path.cmp(b.path) }
+    .Ok((move entries, move provs))
+}
+
+/// Decodes a PKCS#8 PEM Ed25519 private key and returns its 32-byte raw seed.
+priv fn parse_ed25519_pkcs8_pem(pem_text: str) -> Result<[u8; 32], str> {
+    let begin_hdr = "-----BEGIN PRIVATE KEY-----"
+    let end_hdr = "-----END PRIVATE KEY-----"
+    let start_pos = (try pem_text.find(begin_hdr)).ok() ?? return .Err("missing PKCS#8 BEGIN header")
+    let body_start = start_pos + begin_hdr.len()
+    let tail: view str = pem_text[body_start..pem_text.len()]
+    let end_rel = (try tail.find(end_hdr)).ok() ?? return .Err("missing PKCS#8 END header")
+    let body_raw: view str = tail[0..end_rel]
+    let b64 = std.bytes.Bytes.with_capacity(body_raw.len())
+    let raw_bytes: [u8] = body_raw
+    for i in 0u64..raw_bytes.len() {
+        let ch = raw_bytes[i]
+        if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
+            b64.push_byte(ch)
+        }
+    }
+    let der = match (try std.enc.base64_decode_vec(b64.view_of(), std.enc.Base64.Standard)) {
+        .Ok(v) => v
+        .Err(_) => return .Err("invalid base64 in PKCS#8 private key")
+    }
+    if der.len() != 48u64 {
+        return .Err("unexpected Ed25519 PKCS#8 DER length ${der.len()} (expected 48)")
+    }
+    for i in 0u64..16u64 {
+        if der[i] != ED25519_PKCS8_PREFIX[i] {
+            return .Err("unexpected Ed25519 PKCS#8 DER prefix")
+        }
+    }
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0u64..32u64 {
+        seed[i] = der[16u64 + i]
+    }
+    .Ok(seed)
+}
+
+/// Signs `message` bytes using a PKCS#8 PEM Ed25519 private key and self-verifies the 64-byte signature.
+priv fn sign_ed25519_with_pem(pem_text: str, message: [u8]) -> Result<[u8; 64], str> {
+    let seed = parse_ed25519_pkcs8_pem(pem_text)?
+    let sig = std.crypto.ed25519_sign_bytes(seed, message)
+    let pub_key = std.crypto.ed25519_public(seed)
+    if !(std.crypto.ed25519_verify_bytes(pub_key, message, sig) is std.crypto.SignatureCheck.Valid) {
+        return .Err("Ed25519 self-verification failed")
+    }
+    .Ok(sig)
+}
+
+priv fn encode_manifest_json(
+    published_at: str,
+    files: [ManifestFileOut],
+    provs: [ManifestProvenancePair],
+) -> str {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    b.push_str("{\n  \"files\": [")
+    for i in 0u64..files.len() {
+        let f = files[i]
+        if i > 0u64 { b.push_byte(',') }
+        b.push_str("\n    {\n      \"bytes\": ")
+        b.push_u64(f.bytes)
+        b.push_str(",\n      \"kind\": ")
+        std.json.push_str_with(mut b, f.kind, std.json.PutStrOptions {})
+        b.push_str(",\n      \"path\": ")
+        std.json.push_str_with(mut b, f.path, std.json.PutStrOptions {})
+        b.push_str(",\n      \"sha256\": ")
+        std.json.push_str_with(mut b, f.sha256, std.json.PutStrOptions {})
+        b.push_str("\n    }")
+    }
+    b.push_str("\n  ]")
+    if !provs.is_empty() {
+        b.push_str(",\n  \"models_provenance\": {")
+        for i in 0u64..provs.len() {
+            if i > 0u64 { b.push_byte(',') }
+            b.push_str("\n    ")
+            std.json.push_str_with(mut b, provs[i].path, std.json.PutStrOptions {})
+            b.push_str(": ")
+            b.push_str(std.json.encode(provs[i].prov))
+        }
+        b.push_str("\n  }")
+    }
+    b.push_str(",\n  \"mrwt_version\": ")
+    b.push_u64(MANIFEST_MRWT_VERSION.to_u64())
+    b.push_str(",\n  \"published_at\": ")
+    std.json.push_str_with(mut b, published_at, std.json.PutStrOptions {})
+    b.push_str(",\n  \"schema_version\": ")
+    b.push_u64(MANIFEST_SCHEMA_VERSION.to_u64())
+    b.push_str("\n}\n")
+    (try b.to_str()).ok() ?? "{}\n"
+}
+
+priv fn clear_stale_manifest_outputs(out_dir: str) -> Result<(), str> needs { std.sys.Fs } {
+    let models_out = join_path(out_dir, "models")
+    if is_dir(models_out) {
+        if (try std.sys.Fs.remove_tree(models_out)) is .Err(_) {
+            return .Err("failed removing stale dir $models_out")
+        }
+    }
+    let manifest_out = join_path(out_dir, "manifest.json")
+    if is_file(manifest_out) {
+        if (try std.sys.Fs.remove(manifest_out)) is .Err(_) {
+            return .Err("failed removing stale file $manifest_out")
+        }
+    }
+    let sig_out = join_path(out_dir, "manifest.json.sig")
+    if is_file(sig_out) {
+        if (try std.sys.Fs.remove(sig_out)) is .Err(_) {
+            return .Err("failed removing stale file $sig_out")
+        }
+    }
+    .Ok(())
+}
+
+priv fn parse_manifest_args(args: [str]) -> Result<ManifestConfig, str> {
+    let cfg = ManifestConfig {}
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if i + 1u64 >= args.len() {
+            return .Err("missing value for $a")
+        }
+        let val = args[i + 1u64]
+        match a {
+            "--src" => cfg.src_dir = val.clone()
+            "--out" => cfg.out_dir = val.clone()
+            "--sign-key" => cfg.sign_key = val.clone()
+            "--published-at" => cfg.published_at = val.clone()
+            other => return .Err("unknown build-manifest flag: $other")
+        }
+        i += 2u64
+    }
+    .Ok(cfg)
+}
+
+priv fn bytes_slice_to_vec(src: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(src.len())
+    for i in 0u64..src.len() {
+        out.push(src[i])
+    }
+    out
+}
+
+priv fn copy_and_hash_manifest_files(
+    entries: [ManifestEntrySpec],
+    out_dir: str,
+) -> Result<Vec<ManifestFileOut>, str> needs { std.sys.Fs } {
+    let out_files: Vec<ManifestFileOut> = []
+    for i in 0u64..entries.len() {
+        let ent = entries[i]
+        let raw = match (try std.sys.Fs.read_regular_bounded(ent.src_path, MANIFEST_MAX_FILE_BYTES)) {
+            .Ok(b) => b
+            .Err(_) => return .Err("failed reading ${ent.src_path}")
+        }
+        let dest_path = join_path(out_dir, ent.rel_path)
+        if (try std.path.parent(dest_path)) is .Ok(parent) {
+            if !parent.is_empty() && (try std.sys.Fs.make_dir_all(parent)) is .Err(_) {
+                return .Err("failed creating dir $parent")
+            }
+        }
+        let raw_len = raw.len()
+        let sha = vein_trade.sha256_hex(raw.view_of())
+        let raw_vec = bytes_slice_to_vec(raw.view_of())
+        if (try std.sys.Fs.write(dest_path, raw_vec)) is .Err(_) {
+            return .Err("failed writing $dest_path")
+        }
+        out_files.push(ManifestFileOut {
+            bytes: raw_len
+            kind: ent.kind.clone()
+            path: ent.rel_path.clone()
+            sha256: sha
+        })
+    }
+    .Ok(move out_files)
+}
+
+priv fn run_build_manifest_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let cfg = match parse_manifest_args(args) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("build-manifest: $err")
+            return 2u8
+        }
+    }
+    if !is_dir(cfg.src_dir) {
+        std.sys.Stdio.eprintln("build-manifest: source directory does not exist: ${cfg.src_dir}")
+        return 1u8
+    }
+    let (entries, provs) = match collect_manifest_entries(cfg.src_dir) {
+        .Ok(pair) => pair
+        .Err(err) => {
+            std.sys.Stdio.eprintln("build-manifest: $err")
+            return 1u8
+        }
+    }
+    if (try std.sys.Fs.make_dir_all(cfg.out_dir)) is .Err(_) {
+        std.sys.Stdio.eprintln("build-manifest: failed creating ${cfg.out_dir}")
+        return 1u8
+    }
+    if clear_stale_manifest_outputs(cfg.out_dir) is .Err(err) {
+        std.sys.Stdio.eprintln("build-manifest: $err")
+        return 1u8
+    }
+    let out_files = match copy_and_hash_manifest_files(entries.view_of(), cfg.out_dir) {
+        .Ok(v) => v
+        .Err(err) => {
+            std.sys.Stdio.eprintln("build-manifest: $err")
+            return 1u8
+        }
+    }
+    let published_at = resolve_published_at(cfg.published_at)
+    let manifest_json = encode_manifest_json(published_at, out_files.view_of(), provs.view_of())
+    let manifest_path = join_path(cfg.out_dir, "manifest.json")
+    if (try std.sys.write_text(manifest_path, manifest_json)) is .Err(_) {
+        std.sys.Stdio.eprintln("build-manifest: failed writing $manifest_path")
+        return 1u8
+    }
+    let key_path = if !cfg.sign_key.trim().is_empty() {
+        cfg.sign_key.trim().clone()
+    } else {
+        (std.sys.Env.var("VEIN_DATA_SIGNING_KEY_FILE") ?? "").trim().clone()
+    }
+    if key_path.is_empty() {
+        write_out_line("OK manifest (unsigned): $manifest_path (${out_files.len()} files)")
+        return 0u8
+    }
+    let pem_bytes = match (try std.sys.Fs.read_regular_bounded(key_path, MANIFEST_MAX_KEY_BYTES)) {
+        .Ok(b) => b
+        .Err(_) => {
+            std.sys.Stdio.eprintln("build-manifest: signing key file not found: $key_path")
+            return 1u8
+        }
+    }
+    let sig = match sign_ed25519_with_pem(std.text.from_utf8_lossy(pem_bytes.view_of()), std.bytes.of_str(manifest_json).view_of()) {
+        .Ok(s) => s
+        .Err(err) => {
+            std.sys.Stdio.eprintln("build-manifest: $err")
+            return 1u8
+        }
+    }
+    let sig_path = join_path(cfg.out_dir, "manifest.json.sig")
+    if (try std.sys.Fs.write(sig_path, bytes_slice_to_vec(sig))) is .Err(_) {
+        std.sys.Stdio.eprintln("build-manifest: failed writing $sig_path")
+        return 1u8
+    }
+    write_out_line("OK manifest + signed: $manifest_path (${out_files.len()} files, 64B sig)")
+    0u8
+}

@@ -1,0 +1,134 @@
+namespace vein_tool
+
+test "check_screenshots computes exact luma stats, diffs, and decodes real repo PNG" {
+    let px_a: Vec<u8> = [100u8, 100u8, 100u8, 255u8, 0u8, 0u8, 0u8, 255u8, 100u8, 100u8, 100u8, 255u8, 0u8, 0u8, 0u8, 255u8]
+    let px_b: Vec<u8> = [120u8, 120u8, 120u8, 255u8, 0u8, 0u8, 0u8, 255u8, 120u8, 120u8, 120u8, 255u8, 0u8, 0u8, 0u8, 255u8]
+    let st = image_luma_stats(2u32, 2u32, px_a.view_of())
+    assert std.f64.abs(st.mean - 100.0) < 1.0e-4
+    let diff = compare_rgba_images(2u32, 2u32, px_a.view_of(), px_b.view_of(), 12i64)
+    assert std.f64.abs(diff.mean_diff - 20.0) < 1.0e-4
+    assert std.f64.abs(diff.changed_pct - 100.0) < 1.0e-4
+
+    provide { std.sys.SystemFs } {
+        let .Ok(im) = decode_png_file("vein_app/data/vein-logo.png") else {
+            assert false
+            return
+        }
+        assert im.w > 0u32 && im.h > 0u32
+        assert im.pixels.len() == (im.w.to_u64() * im.h.to_u64() * 4u64)
+    }
+}
+
+test "build_manifest validates MRWT models, extracts provenance, and formats UTC dates" {
+    assert unix_secs_to_iso_utc(0u64) == "1970-01-01T00:00:00Z"
+    assert unix_secs_to_iso_date(1_767_312_000u64) == "2026-01-02"
+    assert is_safe_manifest_model_name("waystone_phase1.mrwt")
+    assert is_safe_manifest_model_name("armour_phase2_vocab.json")
+    assert !is_safe_manifest_model_name("../evil.mrwt")
+    assert !is_safe_manifest_model_name("bad/name.mrwt")
+
+    let prov_json = "{\"league\":\"Conquerors of Wraeclast\",\"patch\":\"1.0\",\"n_train\":500,\"val_mae_log\":0.32,\"val_coverage_80\":0.81,\"empty\":\"\"}"
+    let .Some(prov) = extract_vocab_provenance(std.bytes.of_str(prov_json).view_of()) else {
+        assert false
+        return
+    }
+    assert prov.league is .Some(lg) && lg == "Conquerors of Wraeclast"
+    assert prov.n_train is .Some(500u64)
+    assert prov.val_mae_log is .Some(_)
+
+    let seed: [u8; 32] = [7u8; 32]
+    let der = std.bytes.Bytes.with_capacity(48u64)
+    der.push_bytes(ED25519_PKCS8_PREFIX)
+    der.push_bytes(seed)
+    let pem_b64 = std.enc.base64_str(der.view_of(), std.enc.Base64.Standard)
+    let pem = "-----BEGIN PRIVATE KEY-----\n$pem_b64\n-----END PRIVATE KEY-----\n"
+    let msg = std.bytes.of_str("{\"manifest\":1}")
+    let .Ok(sig) = sign_ed25519_with_pem(pem, msg.view_of()) else {
+        assert false
+        return
+    }
+    let pk_hex = std.enc.hex_32(std.crypto.ed25519_public(seed))
+    assert vein_trade.verify_ed25519_checksum(pk_hex, msg.view_of(), sig)
+
+    provide { std.sys.SystemFs } {
+        let .Ok((entries, _)) = collect_manifest_entries("vein_app/data") else {
+            assert false
+            return
+        }
+        assert entries.len() >= 12u64
+    }
+}
+
+test "sync_craft normalizes stats, classifies tools, and parses NeverSink bases" {
+    assert strip_wiki_links("25% increased [Physical] Damage and [EnergyShield|Energy Shield]") == "25% increased Physical Damage and Energy Shield"
+    assert normalize_stat_text("Adds (10-20) to (30 to 40) [Physical|Physical] Damage (local)") == "adds # to # physical damage"
+    assert classify_currency_tool("Exalted Orb", "Augments a rare item") is .Some("orb")
+    assert classify_currency_tool("Orb of Annulment", "Removes a random modifier") is .Some("orb")
+    assert classify_currency_tool("Greater Essence of Speed", "") is .Some("essence")
+    assert classify_currency_tool("Scroll of Wisdom", "Identifies an item") is .None
+
+    let ns_sample = "# VERSION: 0.99\n# [[0301]] Chancing\nShow # $$type->chancing tier1\nRarity Normal\nBaseType \"Stellar Amulet\" \"Heavy Belt\"\nItemLevel >= 75\n# [[0200]] Exotic\nShow # exoticbases\nBaseType \"Solar Amulet\"\n"
+    let (ns_json, n_bases, ver) = parse_neversink_bases_json(ns_sample, "2027-01-02")
+    assert ver == "0.99"
+    assert n_bases == 3u64
+    assert ns_json.contains("Stellar Amulet")
+    assert ns_json.contains("Chancing Base")
+    assert ns_json.contains("Solar Amulet")
+}
+
+test "prepare_dataset extracts exact 6-kind dims, unsigned ranges, splits, and recheck lifetimes" {
+    assert std.f64.abs((parse_range_avg_in_text("100-200") ?? 0.0) - 150.0) < 1.0e-6
+    assert std.f64.abs((parse_range_avg_in_text("10 to 30") ?? 0.0) - 20.0) < 1.0e-6
+    assert prep_short_mod_label("Monsters have 117% increased Critical Hit Chance in Map") == "Critical Hit Chance"
+    assert parse_iso_ts_secs("1970-01-02T00:00:00Z") == 86_400.0
+
+    let weapon_json = "{\"baseType\":\"Warbow\",\"rarity\":\"Rare\",\"ilvl\":80,\"identified\":true,\"sockets\":[{}],\"properties\":[{\"name\":\"[Bow]\",\"values\":[]},{\"name\":\"[Physical] Damage\",\"values\":[[\"100-200\",1]]},{\"name\":\"Fire Damage\",\"values\":[[\"10-30\",4]]},{\"name\":\"Attacks per Second\",\"values\":[[\"1.20\",0]]},{\"name\":\"[Critical|Critical Hit] Chance\",\"values\":[[\"6.50%\",0]]}],\"explicitMods\":[{\"description\":\"Adds 10 to 20 [Physical] Damage\",\"hash\":\"stat.explicit.stat_1\",\"mods\":[{\"magnitudes\":[{\"min\":\"8\",\"max\":\"12\"}]}]}]}"
+    let .Ok(w_doc) = (try std.json.decode_value_bytes(weapon_json, 32)) else {
+        assert false
+        return
+    }
+    let (w_num, _) = prep_extract_numeric_features("bow_rare", w_doc, "weapon", 1u64)
+    assert w_num.len() == 22u64
+    assert std.f64.abs(w_num[10u64] - 180.0) < 1.0e-4
+    assert std.f64.abs(w_num[11u64] - 24.0) < 1.0e-4
+    assert std.f64.abs(w_num[12u64] - 204.0) < 1.0e-4
+    assert w_num[15u64] == 1.0
+
+    let armour_json = "{\"baseType\":\"Swiftstalker Coat\",\"rarity\":\"Rare\",\"ilvl\":80,\"identified\":true,\"sockets\":[{},{}],\"properties\":[{\"name\":\"Body Armour\",\"values\":[]},{\"name\":\"[Quality]\",\"values\":[[\"+20%\",1]]},{\"name\":\"[Evasion|Evasion Rating]\",\"values\":[[\"800\",1]]}],\"explicitMods\":[]}"
+    let .Ok(a_doc) = (try std.json.decode_value_bytes(armour_json, 32)) else {
+        assert false
+        return
+    }
+    let (a_num, _) = prep_extract_numeric_features("chest_rare", a_doc, "armour", 0u64)
+    assert a_num.len() == 21u64
+    assert a_num[8u64] == 20.0 && a_num[9u64] == 2.0 && a_num[11u64] == 800.0 && a_num[15u64] == 1.0
+
+    let jewel_json = "{\"baseType\":\"Time-Lost Sapphire\",\"rarity\":\"Rare\",\"ilvl\":79,\"identified\":true,\"properties\":[],\"explicitMods\":[]}"
+    let .Ok(j_doc) = (try std.json.decode_value_bytes(jewel_json, 32)) else {
+        assert false
+        return
+    }
+    let (j_num, _) = prep_extract_numeric_features("jewel_rare", j_doc, "jewel", 0u64)
+    assert j_num.len() == 9u64 && j_num[8u64] == 7.0
+
+    let ring_json = "{\"baseType\":\"Gold Ring\",\"rarity\":\"Rare\",\"ilvl\":82,\"identified\":true,\"properties\":[{\"name\":\"Ring\",\"values\":[]},{\"name\":\"Quality (Life Modifiers)\",\"values\":[[\"+20%\",1]]}],\"explicitMods\":[]}"
+    let .Ok(r_doc) = (try std.json.decode_value_bytes(ring_json, 32)) else {
+        assert false
+        return
+    }
+    let (r_num, _) = prep_extract_numeric_features("ring_rare", r_doc, "jewellery", 0u64)
+    assert r_num.len() == 12u64 && r_num[8u64] == 20.0 && r_num[10u64] == 1.0
+
+    let recheck_jsonl = "{\"listing_id\":\"l0\",\"rechecked_at_unix\":1000,\"gone\":true,\"evicted\":false,\"repriced\":true,\"relisted\":false,\"elapsed_hours\":3.0,\"original_price_amount\":10.0,\"original_price_currency\":\"exalted\",\"current_price_amount\":8.0,\"current_price_currency\":\"exalted\"}\n{\"listing_id\":\"l1\",\"rechecked_at_unix\":2000,\"gone\":false,\"evicted\":false,\"repriced\":false,\"relisted\":true,\"elapsed_hours\":60.0,\"original_price_amount\":12.0,\"original_price_currency\":\"exalted\",\"current_price_amount\":12.0,\"current_price_currency\":\"exalted\"}"
+    let lts = reconstruct_recheck_lifetimes(recheck_jsonl)
+    let .Some(l0) = lts.lookup("l0") else {
+        assert false
+        return
+    }
+    assert l0.gone && !l0.evicted && l0.repriced && std.f64.abs(l0.price_ratio - 0.8) < 1.0e-6
+    let .Some(l1) = lts.lookup("l1") else {
+        assert false
+        return
+    }
+    assert !l1.gone && l1.relisted && l1.elapsed_hours == 60.0
+}

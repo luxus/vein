@@ -149,3 +149,161 @@ test "mrwt_f16_to_f32 decodes normal, subnormal, signed, and zero IEEE-754 half 
     assert std.f32.abs(lo_s - 0.7f32) < 1.0e-5f32
     assert std.f32.abs(hi_s - 1.3f32) < 1.0e-5f32
 }
+
+test "local_ml provenance formatting, stale-league downgrade, and craft break-even math" {
+    let loaded = provide { std.sys.SystemFs } {
+        let ws_mrwt = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1.mrwt", 2 * 1024 * 1024)).ok()
+        let ws_vocab = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1_vocab.json", 512 * 1024)).ok()
+        (ws_mrwt, ws_vocab)
+    }
+    let (.Some(ws_mrwt), .Some(ws_vocab)) = loaded else {
+        assert false
+        return
+    }
+    let .Ok(ws_model) = load_local_ml_model(ws_mrwt.view_of(), ws_vocab.view_of()) else {
+        assert false
+        return
+    }
+    ws_model.league = "Conquerors of Wraeclast"
+    ws_model.patch = "1.0"
+    ws_model.n_train = 5400u64
+    ws_model.n_sold_eval = 420u64
+    ws_model.val_mae_log = 0.31
+    ws_model.val_coverage_80 = 0.81
+    let prov = ws_model.provenance_summary()
+    assert prov.contains("Conquerors of Wraeclast")
+    assert prov.contains("p1.0")
+    assert prov.contains("n=5400")
+    assert prov.contains("sold=420")
+    assert prov.contains("mae=0.31")
+    assert prov.contains("cov80=81%")
+    assert downgrade_reliability(.High) is .Moderate
+    assert downgrade_reliability(.Moderate) is .Low
+    assert downgrade_reliability(.Low) is .Low
+
+    let stale_item = vein_core.ParsedItem {
+        item_class: "Waystones"
+        category: .Some(.Waystone)
+        rarity: .Some(.Rare)
+        base_type: .Some("Waystone (Tier 15)")
+        item_level: .Some(82u32)
+    }
+    let stale_chk = ActiveCheck.new(stale_item, "", "Other League", 0, 0.85, "securable", "exalted", .Smart, vein_core.PreselectOverrides {}, .None, .None)
+    let .Some(est) = evaluate_local_ml_estimate(stale_chk, LocalMlBundle { waystone: .Some(ws_model) }, .None) else {
+        assert false
+        return
+    }
+    assert est.stale_league
+    assert est.provenance.contains("n=5400")
+
+    let be = compute_oracle_break_even_pct(2.0, 100.0, 2000.0) ?? -1.0
+    assert std.f64.abs(be - 10.0) < 1.0e-6
+    assert compute_oracle_break_even_pct(5.0, 0.0, 0.0).is_none()
+    assert is_recovery_viable(100.0, .Some(40.0))
+    assert !is_recovery_viable(60.0, .Some(40.0))
+    assert !is_recovery_viable(100.0, .None)
+}
+
+test "phase2 local_ml feature vectors match exact dimensions and values across all 4 kinds" {
+    let loaded = provide { std.sys.SystemFs } {
+        let ws_mrwt = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1.mrwt", 2 * 1024 * 1024)).ok()
+        let ws_vocab = (try std.sys.Fs.read_regular_bounded("vein_app/data/models/waystone_phase1_vocab.json", 512 * 1024)).ok()
+        (ws_mrwt, ws_vocab)
+    }
+    let (.Some(ws_mrwt), .Some(ws_vocab)) = loaded else {
+        assert false
+        return
+    }
+    let .Ok(dummy_model) = load_local_ml_model(ws_mrwt.view_of(), ws_vocab.view_of()) else {
+        assert false
+        return
+    }
+    let bundle = LocalMlBundle {
+        jewel: .Some(dummy_model.clone())
+        jewellery: .Some(dummy_model.clone())
+        armour: .Some(dummy_model.clone())
+        weapon: .Some(dummy_model)
+    }
+    assert bundle.has_any()
+
+    let j_item = vein_core.ParsedItem {
+        item_class: "Jewels"
+        category: .Some(.Jewel)
+        rarity: .Some(.Rare)
+        base_type: .Some("Time-Lost Sapphire")
+        item_level: .Some(79u32)
+    }
+    let .Some((_, j_num, _, _, j_exp_idx)) = extract_local_ml_features(j_item, bundle) else {
+        assert false
+        return
+    }
+    assert j_num.len() == 9u64
+    assert j_exp_idx == 6u64
+    assert j_num[8u64] == 7.0f32
+
+    let r_item = vein_core.ParsedItem {
+        item_class: "Rings"
+        category: .Some(.Ring)
+        rarity: .Some(.Rare)
+        base_type: .Some("Gold Ring")
+        item_level: .Some(82u32)
+        quality: .Some(20u32)
+    }
+    let .Some((_, r_num, _, _, r_exp_idx)) = extract_local_ml_features(r_item, bundle) else {
+        assert false
+        return
+    }
+    assert r_num.len() == 12u64
+    assert r_exp_idx == 6u64
+    assert r_num[8u64] == 20.0f32
+    assert r_num[10u64] == 1.0f32
+
+    let a_item = vein_core.ParsedItem {
+        item_class: "Body Armours"
+        category: .Some(.BodyArmour)
+        rarity: .Some(.Rare)
+        base_type: .Some("Swiftstalker Coat")
+        item_level: .Some(80u32)
+        quality: .Some(20u32)
+        augment_sockets: .Some(2u32)
+        armour: vein_core.ArmourStats { armour: .Some(100u32), evasion: .Some(800u32), energy_shield: .Some(50u32) }
+    }
+    let .Some((_, a_num, _, _, a_exp_idx)) = extract_local_ml_features(a_item, bundle) else {
+        assert false
+        return
+    }
+    assert a_num.len() == 21u64
+    assert a_exp_idx == 6u64
+    assert a_num[8u64] == 20.0f32
+    assert a_num[9u64] == 2.0f32
+    assert a_num[10u64] == 100.0f32
+    assert a_num[11u64] == 800.0f32
+    assert a_num[12u64] == 50.0f32
+    assert a_num[15u64] == 1.0f32
+
+    let w_item = vein_core.ParsedItem {
+        item_class: "Bows"
+        category: .Some(.Bow)
+        rarity: .Some(.Rare)
+        base_type: .Some("Warbow")
+        item_level: .Some(81u32)
+        quality: .Some(20u32)
+        augment_sockets: .Some(1u32)
+        weapon: vein_core.WeaponStats {
+            physical_damage: .Some((100.0, 200.0))
+            elemental_damage: [(10.0, 30.0)]
+            crit_chance: .Some(6.5)
+            attacks_per_second: .Some(1.2)
+        }
+    }
+    let .Some((_, w_num, _, _, w_exp_idx)) = extract_local_ml_features(w_item, bundle) else {
+        assert false
+        return
+    }
+    assert w_num.len() == 22u64
+    assert w_exp_idx == 6u64
+    assert std.f32.abs(w_num[10u64] - 180.0f32) < 1.0e-3f32
+    assert std.f32.abs(w_num[11u64] - 24.0f32) < 1.0e-3f32
+    assert std.f32.abs(w_num[12u64] - 204.0f32) < 1.0e-3f32
+    assert w_num[15u64] == 1.0f32
+}

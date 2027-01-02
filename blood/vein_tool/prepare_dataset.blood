@@ -1,0 +1,799 @@
+namespace vein_tool
+
+priv struct PrepDatasetConfig {
+    pub raw_path: str = ""
+    pub recheck_path: str = ""
+    pub kind: str = "all"
+    pub out_path: str = ""
+    pub vocab_out_path: str = ""
+    pub league: str = "Conquerors of Wraeclast"
+    pub patch: str = "1.0"
+    pub target_unit: str = "divine"
+    pub include_age_feature: bool = false
+    pub min_vocab_freq: u64 = 2u64
+    pub coverage_report: bool = false
+    pub preds_in_path: str = ""
+    pub update_provenance: bool = false
+    pub vocab_path: str = ""
+    pub train_log_path: str = ""
+}
+
+@derive(Copy)
+priv struct RecheckLifetime {
+    pub gone: bool = false
+    pub evicted: bool = false
+    pub repriced: bool = false
+    pub relisted: bool = false
+    pub passes: u64 = 0u64
+    pub elapsed_hours: f64 = 0.0
+    pub has_price_ratio: bool = false
+    pub price_ratio: f64 = 0.0
+}
+
+priv struct RawHarvestItem {
+    pub listing_id: str
+    pub kind: str
+    pub stratum: str
+    pub account_hash: str
+    pub fetched_at_unix: u64
+    pub indexed: str
+    pub price_exalted: f64
+    pub price_divine: f64
+    pub price_amount: f64
+    pub divine_to_exalted: f64
+    pub base_type: str
+    pub rarity: str
+    pub mods: Vec<ExtractedMod>
+    pub item_json: str
+}
+
+priv struct FilteredPrepItem {
+    pub raw: RawHarvestItem
+    pub split: u8
+    pub target: f64
+}
+
+@derive(Copy)
+priv struct StratumCovAccum {
+    pub n: u64 = 0u64
+    pub checked: u64 = 0u64
+    pub gone: u64 = 0u64
+    pub epi_sum: f64 = 0.0
+    pub epi_n: u64 = 0u64
+}
+
+priv fn parse_u64_slice(s: str, lo: u64, hi: u64) -> Option<u64> {
+    if hi > s.len() || lo >= hi { return .None }
+    let v: view str = s[lo..hi]
+    (try std.num.parse_u64(v)).ok()
+}
+
+/// Converts ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS...` to Unix epoch seconds.
+priv fn parse_iso_ts_secs(raw: str) -> f64 {
+    let s = raw.trim()
+    if s.len() < 19u64 { return 0.0 }
+    let .Some(yr) = parse_u64_slice(s, 0u64, 4u64) else { return 0.0 }
+    let .Some(mo) = parse_u64_slice(s, 5u64, 7u64) else { return 0.0 }
+    let .Some(da) = parse_u64_slice(s, 8u64, 10u64) else { return 0.0 }
+    let .Some(hr) = parse_u64_slice(s, 11u64, 13u64) else { return 0.0 }
+    let .Some(mi) = parse_u64_slice(s, 14u64, 16u64) else { return 0.0 }
+    let .Some(se) = parse_u64_slice(s, 17u64, 19u64) else { return 0.0 }
+    let y = yr.to_i64() - (if mo <= 2u64 { 1i64 } else { 0i64 })
+    let era = (if y >= 0i64 { y } else { y - 399i64 }) / 400i64
+    let yoe = (y - era * 400i64).to_u64()
+    let mp = if mo > 2u64 { mo - 3u64 } else { mo + 9u64 }
+    let doy = (153u64 * mp + 2u64) / 5u64 + da - 1u64
+    let doe = yoe * 365u64 + yoe / 4u64 - yoe / 100u64 + doy
+    let days = era * 146_097i64 + doe.to_i64() - 719_468i64
+    if days < 0i64 { return 0.0 }
+    (days * 86_400i64 + hr.to_i64() * 3600i64 + mi.to_i64() * 60i64 + se.to_i64()).to_f64()
+}
+
+priv fn median_f64_tool(vals: [f64]) -> f64 {
+    if vals.is_empty() { return 0.0 }
+    let copy: Vec<f64> = Vec.with_capacity(vals.len())
+    for i in 0u64..vals.len() {
+        copy.push(vals[i])
+    }
+    copy.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let mid = copy.len() / 2u64
+    if copy.len() % 2u64 == 1u64 { copy[mid] } else { 0.5 * (copy[mid - 1u64] + copy[mid]) }
+}
+
+priv fn obj_f64(v: view std.json.Value, key: str) -> f64 {
+    match v.get_view(key) {
+        .Some(fv) => fv.as_f64() ?? 0.0
+        .None => 0.0
+    }
+}
+
+priv fn merge_recheck_lifetime(prev: RecheckLifetime, doc: view std.json.Value) -> RecheckLifetime {
+    let gone = obj_bool(doc, "gone")
+    let evicted = obj_bool(doc, "evicted")
+    let elapsed_h = obj_f64(doc, "elapsed_hours")
+    let orig_amt = obj_f64(doc, "original_price_amount")
+    let orig_cur = obj_str(doc, "original_price_currency") ?? ""
+    let cur_cur = obj_str(doc, "current_price_currency") ?? orig_cur
+    let has_cur = doc.get_view("current_price_amount") is .Some(cv) && cv.as_f64().is_some()
+    let has_ratio = has_cur && orig_amt > 0.0 && cur_cur == orig_cur
+    let ratio = if has_ratio { obj_f64(doc, "current_price_amount") / orig_amt } else { 0.0 }
+    let merged_gone = prev.gone || gone
+    let merged_evicted = merged_gone && (!prev.gone || prev.evicted) && (!gone || evicted)
+    RecheckLifetime {
+        gone: merged_gone
+        evicted: merged_evicted
+        repriced: prev.repriced || obj_bool(doc, "repriced")
+        relisted: prev.relisted || obj_bool(doc, "relisted")
+        passes: prev.passes + 1u64
+        elapsed_hours: if elapsed_h > prev.elapsed_hours { elapsed_h } else { prev.elapsed_hours }
+        has_price_ratio: has_ratio || prev.has_price_ratio
+        price_ratio: if has_ratio { ratio } else { prev.price_ratio }
+    }
+}
+
+priv fn reconstruct_recheck_lifetimes(recheck_text: str) -> Map<str, RecheckLifetime> {
+    let out = Map.new<str, RecheckLifetime>()
+    let lines = recheck_text.lines()
+    for i in 0u64..lines.len() {
+        let s = lines[i].trim()
+        if s.is_empty() { continue }
+        let doc = (try std.json.decode_value_bytes(s, 32)).ok() ?? continue
+        let lid = obj_str(doc, "listing_id") ?? ""
+        if lid.is_empty() { continue }
+        let prev = out.lookup(lid) ?? RecheckLifetime {}
+        out.insert(lid, merge_recheck_lifetime(prev, doc))
+    }
+    out
+}
+
+priv fn parse_raw_harvest_rows(raw_text: str, kind_filter: str) -> Vec<RawHarvestItem> {
+    let out: Vec<RawHarvestItem> = []
+    let lines = raw_text.lines()
+    for i in 0u64..lines.len() {
+        let s = lines[i].trim()
+        if s.is_empty() { continue }
+        let doc = (try std.json.decode_value_bytes(s, 64)).ok() ?? continue
+        let kind = obj_str(doc, "kind") ?? "armour"
+        if kind_filter != "all" && kind != kind_filter { continue }
+        let .Some(item_val) = doc.get_view("item") else { continue }
+        let base_type = obj_str(item_val, "baseType") ?? obj_str(item_val, "typeLine") ?? ""
+        let rarity = obj_str(item_val, "rarity") ?? "Rare"
+        let mods = prep_extract_item_mods(item_val, kind)
+        let fetched_raw = obj_int(doc, "fetched_at_unix") ?? 0
+        out.push(RawHarvestItem {
+            listing_id: obj_str(doc, "listing_id") ?? ""
+            kind
+            stratum: obj_str(doc, "stratum") ?? "unknown"
+            account_hash: obj_str(doc, "account_hash") ?? ""
+            fetched_at_unix: if fetched_raw > 0 { fetched_raw.to_u64() } else { 0u64 }
+            indexed: obj_str(doc, "indexed") ?? ""
+            price_exalted: obj_f64(doc, "price_exalted")
+            price_divine: obj_f64(doc, "price_divine")
+            price_amount: obj_f64(doc, "price_amount")
+            divine_to_exalted: obj_f64(doc, "divine_to_exalted")
+            base_type
+            rarity
+            mods
+            item_json: item_val.encode()
+        })
+    }
+    out
+}
+
+priv fn collapse_seller_duplicates(mut rows: Vec<RawHarvestItem>) -> Vec<RawHarvestItem> {
+    rows.sort_by { a, b => b.fetched_at_unix.cmp(a.fetched_at_unix) }
+    let seen = Set.new<u64>()
+    let kept: Vec<RawHarvestItem> = []
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let sids: Vec<str> = []
+        for mi in 0u64..r.mods.len() { sids.push(r.mods[mi].sid.clone()) }
+        sids.sort()
+        let px_key = if r.price_exalted > 0.0 { std.f64.round(r.price_exalted * 100.0).to_u64() } else { std.f64.round(r.price_amount * 100.0).to_u64() }
+        let seller = if r.account_hash.is_empty() { r.listing_id } else { r.account_hash }
+        let h = vein_overlay.fnv1a_64_bytes("$seller|${r.base_type}|$px_key|${std.text.join(sids, ",")}")
+        if seen.insert(h) {
+            kept.push(r.clone())
+        }
+    }
+    kept
+}
+
+priv fn assign_chronological_seller_splits(rows: [RawHarvestItem]) -> Vec<u8> {
+    let seller_latest = Map.new<str, u64>()
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let seller = if r.account_hash.is_empty() { r.listing_id } else { r.account_hash }
+        match seller_latest.lookup(seller) {
+            .Some(prev) if prev > r.fetched_at_unix => ()
+            _ => seller_latest.insert(seller.clone(), r.fetched_at_unix)
+        }
+    }
+    let pairs: Vec<(str, u64)> = []
+    seller_latest.for_each { s, ts => pairs.push((s.clone(), ts)) }
+    pairs.sort_by { a, b =>
+        let c = a.1.cmp(b.1)
+        if c is .Equal { a.0.cmp(b.0) } else { c }
+    }
+    let n_s = pairs.len()
+    let n_part = if n_s >= 4u64 {
+        let p = std.f64.round(n_s.to_f64() * 0.10).to_u64()
+        if p < 1u64 { 1u64 } else { p }
+    } else {
+        0u64
+    }
+    let cut_train = if n_s > n_part * 3u64 { n_s - n_part * 3u64 } else { 0u64 }
+    let cut_val = cut_train + n_part
+    let cut_cal = cut_val + n_part
+    let seller_split = Map.new<str, u8>()
+    for i in 0u64..n_s {
+        let sp: u8 = if i < cut_train { 0u8 } else if i < cut_val { 1u8 } else if i < cut_cal { 2u8 } else { 3u8 }
+        seller_split.insert(pairs[i].0.clone(), sp)
+    }
+    let out: Vec<u8> = Vec.with_capacity(rows.len())
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let seller = if r.account_hash.is_empty() { r.listing_id } else { r.account_hash }
+        out.push(seller_split.lookup(seller) ?? 0u8)
+    }
+    out
+}
+
+priv fn compute_listing_age_hours(r: RawHarvestItem) -> f64 {
+    let idx_ts = parse_iso_ts_secs(r.indexed)
+    let ft = r.fetched_at_unix.to_f64()
+    if ft > 0.0 && idx_ts > 0.0 && ft > idx_ts {
+        (ft - idx_ts) / 3600.0
+    } else {
+        0.0
+    }
+}
+
+priv fn compute_weight_and_censor(r: RawHarvestItem, life_opt: Option<RecheckLifetime>, newest_ts: f64) -> (f64, u8) {
+    let ft = if r.fetched_at_unix > 0u64 { r.fetched_at_unix.to_f64() } else { newest_ts }
+    let snap_days = if newest_ts > ft { (newest_ts - ft) / 86_400.0 } else { 0.0 }
+    let recency_w = std.f64.exp(-0.6931471805599453 * snap_days / 7.0)
+    let div_rate = if r.divine_to_exalted > 0.0 { r.divine_to_exalted } else { 300.0 }
+    let stale_thresh = if r.price_exalted >= div_rate * 0.5 { 72.0 } else { 24.0 }
+    if life_opt is .Some(life) {
+        if life.gone && !life.evicted {
+            let bonus = if life.elapsed_hours <= stale_thresh { 2.5 } else { 1.3 }
+            return (recency_w * bonus, 0u8)
+        }
+        if !life.gone && life.elapsed_hours >= stale_thresh {
+            return (recency_w * 0.75, 1u8)
+        }
+        return (recency_w, 0u8)
+    }
+    if compute_listing_age_hours(r) >= stale_thresh {
+        (recency_w * 0.5, 1u8)
+    } else {
+        (recency_w, 0u8)
+    }
+}
+
+priv fn is_prep_train_outlier(kind: str, rarity: str, px_div: f64) -> bool {
+    let cap = match kind {
+        "waystone" => 20.0
+        "tablet" => 40.0
+        _ => 500.0
+    }
+    if px_div > cap { return true }
+    kind == "waystone" && rarity != "Rare" && px_div > 3.0
+}
+
+priv fn compute_spread_json(rows: [RawHarvestItem], lifetimes: Map<str, RecheckLifetime>) -> str {
+    let sold_px: Vec<f64> = []
+    let active_px: Vec<f64> = []
+    let ratios: Vec<f64> = []
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let .Some(life) = lifetimes.lookup(r.listing_id) else { continue }
+        if r.price_exalted <= 0.0 { continue }
+        if life.gone && !life.evicted {
+            sold_px.push(r.price_exalted)
+            if life.has_price_ratio { ratios.push(life.price_ratio) }
+        } else if !life.gone {
+            active_px.push(r.price_exalted)
+        }
+    }
+    let med_sold = if !sold_px.is_empty() { fmt_fixed2_tool(median_f64_tool(sold_px)) } else { "null" }
+    let med_active = if !active_px.is_empty() { fmt_fixed2_tool(median_f64_tool(active_px)) } else { "null" }
+    let spread = if !sold_px.is_empty() && !active_px.is_empty() {
+        let ms = median_f64_tool(sold_px)
+        let ma = median_f64_tool(active_px)
+        if ma > 0.0 { fmt_fixed2_tool(((ms - ma) / ma) * 100.0) } else { "null" }
+    } else {
+        "null"
+    }
+    let med_rat = if !ratios.is_empty() { fmt_fixed2_tool(median_f64_tool(ratios)) } else { "null" }
+    "{\"n_sold\":${sold_px.len()},\"n_active\":${active_px.len()},\"median_sold_ex\":$med_sold,\"median_active_ex\":$med_active,\"spread_pct\":$spread,\"median_reprice_ratio\":$med_rat}"
+}
+
+priv fn print_coverage_report(
+    rows: [RawHarvestItem],
+    lifetimes: Map<str, RecheckLifetime>,
+    preds_text: str,
+) needs { std.sys.Stdio } {
+    let by_stratum = Map.new<str, StratumCovAccum>()
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let acc = by_stratum.lookup(r.stratum) ?? StratumCovAccum {}
+        acc.n += 1u64
+        if lifetimes.lookup(r.listing_id) is .Some(life) {
+            acc.checked += 1u64
+            if life.gone { acc.gone += 1u64 }
+        }
+        by_stratum.insert(r.stratum.clone(), acc)
+    }
+    if !preds_text.is_empty() {
+        let plines = preds_text.lines()
+        for i in 0u64..plines.len() {
+            let s = plines[i].trim()
+            if s.is_empty() { continue }
+            let doc = (try std.json.decode_value_bytes(s, 16)).ok() ?? continue
+            let st = obj_str(doc, "stratum") ?? "unknown"
+            let acc = by_stratum.lookup(st) ?? StratumCovAccum {}
+            acc.epi_sum = acc.epi_sum + obj_f64(doc, "epistemic_std")
+            acc.epi_n += 1u64
+            by_stratum.insert(st, acc)
+        }
+    }
+    write_out_line("Coverage report: ${rows.len()} deduplicated listings across ${by_stratum.len()} strata")
+    write_out_line("Recheck spread: ${compute_spread_json(rows, lifetimes)}")
+    let ranked: Vec<(f64, str, StratumCovAccum)> = []
+    by_stratum.for_each { st, acc =>
+        let mean_epi = if acc.epi_n > 0u64 { acc.epi_sum / acc.epi_n.to_f64() } else { 0.0 }
+        let denom = if acc.n > 0u64 { acc.n.to_f64() } else { 1.0 }
+        let score = (100.0 / denom) + mean_epi * 5.0
+        ranked.push((score, st.clone(), acc))
+    }
+    ranked.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    write_out_line("Top priority strata for next harvest (uncertainty/coverage only, no price-target bias):")
+    let limit = if ranked.len() < 12u64 { ranked.len() } else { 12u64 }
+    for i in 0u64..limit {
+        let (_, st, acc) = ranked[i]
+        let gone_pct = if acc.checked > 0u64 { std.f64.round(100.0 * acc.gone.to_f64() / acc.checked.to_f64()).to_u64() } else { 0u64 }
+        let epi_note = if acc.epi_n > 0u64 { " epi=${fmt_fixed2_tool(acc.epi_sum / acc.epi_n.to_f64())}" } else { "" }
+        write_out_line("  $st  n=${acc.n}  chk=${acc.checked} gone=$gone_pct%$epi_note")
+    }
+}
+
+priv fn push_f64_fixed(mut b: std.bytes.Bytes, val: f64, places: u64) {
+    let v = if std.f64.is_finite(val) { val } else { 0.0 }
+    if v < 0.0 {
+        b.push_byte('-')
+        push_f64_fixed(mut b, -v, places)
+        return
+    }
+    let scale = 1u64
+    for _ in 0u64..places { scale *= 10u64 }
+    let scaled = std.f64.round(v * scale.to_f64()).to_u64()
+    b.push_u64(scaled / scale)
+    b.push_byte('.')
+    let frac = scaled % scale
+    let div = scale / 10u64
+    while div > 1u64 && frac < div {
+        b.push_byte('0')
+        div /= 10u64
+    }
+    b.push_u64(frac)
+}
+
+priv fn push_f64_list_json(mut b: std.bytes.Bytes, vals: [f64], places: u64) {
+    b.push_byte('[')
+    for i in 0u64..vals.len() {
+        if i > 0u64 { b.push_byte(',') }
+        push_f64_fixed(mut b, vals[i], places)
+    }
+    b.push_byte(']')
+}
+
+priv fn extract_after_key_f64(text: str, key: str) -> Option<f64> {
+    let pos = (try text.find(key)).ok() ?? return .None
+    let rest: view str = text[(pos + key.len())..text.len()]
+    parse_first_signed_f64(rest)
+}
+
+priv fn update_provenance_from_log(vocab_path: str, log_path: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio } {
+    let vocab_text = read_text_file(vocab_path)?
+    let log_text = read_text_file(log_path)?
+    let mae_opt: Option<f64> = .None
+    let cov_opt: Option<f64> = .None
+    if (try log_text.find("Q8F16:")) is .Ok(pos) {
+        let tail: view str = log_text[pos..log_text.len()]
+        mae_opt = extract_after_key_f64(tail, "log_MAE=")
+        if extract_after_key_f64(tail, "cov:") is .Some(cov_pct) {
+            cov_opt = .Some(cov_pct / 100.0)
+        }
+    } else if (try log_text.find("best val_log_MAE=")) is .Ok(pos) {
+        let tail: view str = log_text[pos..log_text.len()]
+        mae_opt = extract_after_key_f64(tail, "val_log_MAE=")
+    }
+    let doc = match (try std.json.decode_value_bytes(vocab_text, 64)) {
+        .Ok(d) => d
+        .Err(_) => return .Err("failed decoding vocab JSON: $vocab_path")
+    }
+    let std.json.Value.Object { keys, values } = doc else { return .Err("vocab JSON root is not an object") }
+    let b = std.bytes.Bytes.with_capacity(vocab_text.len() + 128u64)
+    b.push_str("{\n")
+    let wrote = false
+    for i in 0u64..keys.len() {
+        let k = keys.get(i)
+        if k == "val_mae_log" || k == "val_coverage_80" { continue }
+        if wrote { b.push_str(",\n") }
+        wrote = true
+        b.push_str("  ")
+        std.json.push_str_with(mut b, k, std.json.PutStrOptions {})
+        b.push_str(": ")
+        b.push_str(values.get(i).encode())
+    }
+    if mae_opt is .Some(mv) {
+        if wrote { b.push_str(",\n") }
+        wrote = true
+        b.push_str("  \"val_mae_log\": ")
+        push_f64_fixed(mut b, mv, 4u64)
+    }
+    if cov_opt is .Some(cv) {
+        if wrote { b.push_str(",\n") }
+        b.push_str("  \"val_coverage_80\": ")
+        push_f64_fixed(mut b, cv, 4u64)
+    }
+    b.push_str("\n}\n")
+    let out_text = (try b.to_str()).ok() ?? return .Err("invalid UTF-8 in vocab JSON")
+    if (try std.sys.write_text(vocab_path, out_text)) is .Err(_) {
+        return .Err("failed writing $vocab_path")
+    }
+    write_out_line("OK updated provenance in $vocab_path: mae=${mae_opt ?? 0.0} cov=${cov_opt ?? 0.0}")
+    .Ok(())
+}
+
+priv struct PrepVocabTables {
+    pub vocab_idx: Map<str, u64>
+    pub names: Vec<str>
+    pub stat_ids: Vec<str>
+    pub short_labels: Vec<str>
+    pub min_vals: Vec<f64>
+    pub max_vals: Vec<f64>
+}
+
+@derive(Copy)
+priv struct PrepWriteStats {
+    pub n_train: u64 = 0u64
+    pub n_val: u64 = 0u64
+    pub n_cal: u64 = 0u64
+    pub n_test: u64 = 0u64
+    pub n_censored: u64 = 0u64
+    pub n_sold_eval: u64 = 0u64
+}
+
+priv fn collect_train_mod_stats(
+    r: RawHarvestItem,
+    is_train: bool,
+    mut train_freq: Map<str, u64>,
+    mut hash_label: Map<str, str>,
+    mut hash_min: Map<str, f64>,
+    mut hash_max: Map<str, f64>,
+) {
+    let cap = prep_mod_cap_for_kind(r.kind)
+    let lim = if r.mods.len() < cap { r.mods.len() } else { cap }
+    for mi in 0u64..lim {
+        let m = r.mods[mi]
+        insert_if_absent(mut hash_label, m.sid, m.desc)
+        if !is_train { continue }
+        train_freq.insert(m.sid.clone(), (train_freq.lookup(m.sid) ?? 0u64) + 1u64)
+        match hash_min.lookup(m.sid) {
+            .Some(prev) if prev <= m.raw_val => ()
+            _ => hash_min.insert(m.sid.clone(), m.raw_val)
+        }
+        match hash_max.lookup(m.sid) {
+            .Some(prev) if prev >= m.raw_val => ()
+            _ => hash_max.insert(m.sid.clone(), m.raw_val)
+        }
+    }
+}
+
+priv fn build_prep_vocab_tables(
+    train_freq: Map<str, u64>,
+    hash_label: Map<str, str>,
+    hash_min: Map<str, f64>,
+    hash_max: Map<str, f64>,
+    min_vocab_freq: u64,
+) -> PrepVocabTables {
+    let ordered: Vec<(str, u64)> = []
+    train_freq.for_each { sid, cnt => if cnt >= min_vocab_freq { ordered.push((sid.clone(), cnt)) } }
+    ordered.sort_by { a, b =>
+        let c = b.1.cmp(a.1)
+        if c is .Equal { a.0.cmp(b.0) } else { c }
+    }
+    let tables = PrepVocabTables {
+        vocab_idx: Map.new()
+        names: ["<UNK>"]
+        stat_ids: [""]
+        short_labels: [""]
+        min_vals: [0.0]
+        max_vals: [1.0]
+    }
+    for i in 0u64..ordered.len() {
+        let sid = ordered[i].0
+        tables.vocab_idx.insert(sid.clone(), i + 1u64)
+        let lbl = hash_label.lookup(sid) ?? ""
+        tables.names.push("$sid :: $lbl")
+        tables.stat_ids.push(prep_strip_stat_prefix(sid))
+        tables.short_labels.push(prep_short_mod_label(lbl))
+        tables.min_vals.push(hash_min.lookup(sid) ?? 0.0)
+        tables.max_vals.push(hash_max.lookup(sid) ?? 1.0)
+    }
+    tables
+}
+
+priv fn bump_prep_write_stats(split: u8, cens: u8, life_opt: Option<RecheckLifetime>, mut st: PrepWriteStats) {
+    if cens == 1u8 { st.n_censored += 1u64 }
+    match split {
+        0u8 => st.n_train += 1u64
+        1u8 => st.n_val += 1u64
+        2u8 => st.n_cal += 1u64
+        _ => st.n_test += 1u64
+    }
+    if (split == 1u8 || split == 3u8) {
+        if life_opt is .Some(life) {
+            if life.gone && !life.evicted { st.n_sold_eval += 1u64 }
+        }
+    }
+}
+
+priv fn append_prepared_row_json(
+    mut jb: std.bytes.Bytes,
+    fi: FilteredPrepItem,
+    tables: PrepVocabTables,
+    lifetimes: Map<str, RecheckLifetime>,
+    newest_ts: f64,
+    include_age: bool,
+    mut st: PrepWriteStats,
+) {
+    let r = fi.raw
+    let cap = prep_mod_cap_for_kind(r.kind)
+    let lim = if r.mods.len() < cap { r.mods.len() } else { cap }
+    let mod_ids: Vec<u64> = []
+    let mod_vals: Vec<f64> = []
+    for mi in 0u64..lim {
+        let m = r.mods[mi]
+        mod_ids.push(tables.vocab_idx.lookup(m.sid) ?? 0u64)
+        mod_vals.push(prep_signed_log_scale(m.raw_val))
+        mod_vals.push(m.roll_pct)
+        mod_vals.push(m.f_imp.to_f64())
+        mod_vals.push(m.f_frac.to_f64())
+        mod_vals.push(m.f_des.to_f64())
+        mod_vals.push(m.f_craft.to_f64())
+    }
+    let item_doc = (try std.json.decode_value_bytes(r.item_json, 64)).ok() ?? std.json.Value.Null
+    let (num, grp) = prep_extract_numeric_features(r.stratum, item_doc, r.kind, lim)
+    if include_age { num.push(std.f64.ln(1.0 + compute_listing_age_hours(r))) }
+    let life_opt = lifetimes.lookup(r.listing_id)
+    let (w, cens) = compute_weight_and_censor(r, life_opt, newest_ts)
+    bump_prep_write_stats(fi.split, cens, life_opt, mut st)
+    jb.push_str("{\"split\":")
+    jb.push_u64(fi.split.to_u64())
+    jb.push_str(",\"y\":")
+    push_f64_fixed(mut jb, std.f64.ln(fi.target), 6u64)
+    jb.push_str(",\"weight\":")
+    push_f64_fixed(mut jb, w, 4u64)
+    jb.push_str(",\"censored_upper\":")
+    jb.push_u64(cens.to_u64())
+    jb.push_str(",\"group\":")
+    std.json.push_str_with(mut jb, grp, std.json.PutStrOptions {})
+    jb.push_str(",\"stratum\":")
+    std.json.push_str_with(mut jb, r.stratum, std.json.PutStrOptions {})
+    jb.push_str(",\"label\":")
+    std.json.push_str_with(mut jb, r.base_type, std.json.PutStrOptions {})
+    jb.push_str(",\"num\":")
+    push_f64_list_json(mut jb, num.view_of(), 6u64)
+    jb.push_str(",\"mod_ids\":[")
+    for mi in 0u64..mod_ids.len() {
+        if mi > 0u64 { jb.push_byte(',') }
+        jb.push_u64(mod_ids[mi])
+    }
+    jb.push_str("],\"mod_vals\":")
+    push_f64_list_json(mut jb, mod_vals.view_of(), 6u64)
+    jb.push_str("}\n")
+}
+
+priv fn ensure_output_parent(path: str, label: str) -> Result<(), str> needs { std.sys.Fs } {
+    if (try std.path.parent(path)) is .Ok(parent) {
+        if !parent.is_empty() && (try std.sys.Fs.make_dir_all(parent)) is .Err(_) {
+            return .Err("failed creating $label dir $parent")
+        }
+    }
+    .Ok(())
+}
+
+priv fn write_prepared_dataset_outputs(
+    cfg: PrepDatasetConfig,
+    rows: [RawHarvestItem],
+    lifetimes: Map<str, RecheckLifetime>,
+    today: str,
+) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio } {
+    let splits = assign_chronological_seller_splits(rows)
+    let newest_ts = 0.0
+    let div_rates: Vec<f64> = []
+    for i in 0u64..rows.len() {
+        let ft = rows[i].fetched_at_unix.to_f64()
+        if ft > newest_ts { newest_ts = ft }
+        if rows[i].divine_to_exalted > 0.0 { div_rates.push(rows[i].divine_to_exalted) }
+    }
+    let med_div = if !div_rates.is_empty() { median_f64_tool(div_rates) } else { 300.0 }
+    let filtered: Vec<FilteredPrepItem> = []
+    let train_freq = Map.new<str, u64>()
+    let hash_label = Map.new<str, str>()
+    let hash_min = Map.new<str, f64>()
+    let hash_max = Map.new<str, f64>()
+    let scrubbed_train: u64 = 0u64
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let sp = splits[i]
+        let px_div = if r.price_divine > 0.0 { r.price_divine } else if r.price_exalted > 0.0 { r.price_exalted / med_div } else { 0.0 }
+        let target = if cfg.target_unit == "divine" { px_div } else { r.price_exalted }
+        if !(target > 0.0 && std.f64.is_finite(target) && px_div > 0.0) { continue }
+        if sp == 0u8 && is_prep_train_outlier(r.kind, r.rarity, px_div) {
+            scrubbed_train += 1u64
+            continue
+        }
+        collect_train_mod_stats(r, sp == 0u8, mut train_freq, mut hash_label, mut hash_min, mut hash_max)
+        filtered.push(FilteredPrepItem { raw: r.clone(), split: sp, target })
+    }
+    let tables = build_prep_vocab_tables(train_freq, hash_label, hash_min, hash_max, cfg.min_vocab_freq)
+    let st = PrepWriteStats {}
+    let jb = std.bytes.Bytes.with_capacity(filtered.len() * 256u64)
+    for i in 0u64..filtered.len() {
+        append_prepared_row_json(mut jb, filtered[i], tables, lifetimes, newest_ts, cfg.include_age_feature, mut st)
+    }
+    ensure_output_parent(cfg.out_path, "output")?
+    ensure_output_parent(cfg.vocab_out_path, "vocab output")?
+    let jsonl_text = (try jb.to_str()).ok() ?? return .Err("invalid UTF-8 in dataset output")
+    if (try std.sys.write_text(cfg.out_path, jsonl_text)) is .Err(_) {
+        return .Err("failed writing ${cfg.out_path}")
+    }
+    let vb = std.bytes.Bytes.with_capacity(8192u64)
+    vb.push_str("{\n  \"trained_at\": ")
+    std.json.push_str_with(mut vb, today, std.json.PutStrOptions {})
+    vb.push_str(",\n  \"league\": ")
+    std.json.push_str_with(mut vb, cfg.league, std.json.PutStrOptions {})
+    vb.push_str(",\n  \"patch\": ")
+    std.json.push_str_with(mut vb, cfg.patch, std.json.PutStrOptions {})
+    vb.push_str(",\n  \"target_unit\": ")
+    std.json.push_str_with(mut vb, cfg.target_unit, std.json.PutStrOptions {})
+    vb.push_str(",\n  \"train_divine_to_exalted\": ")
+    push_f64_fixed(mut vb, med_div, 2u64)
+    vb.push_str(",\n  \"mod_val_dim\": 6,\n  \"n_train\": ")
+    vb.push_u64(st.n_train)
+    vb.push_str(",\n  \"n_val\": ")
+    vb.push_u64(st.n_val)
+    vb.push_str(",\n  \"n_cal\": ")
+    vb.push_u64(st.n_cal)
+    vb.push_str(",\n  \"n_test\": ")
+    vb.push_u64(st.n_test)
+    vb.push_str(",\n  \"n_scrubbed_train\": ")
+    vb.push_u64(scrubbed_train)
+    vb.push_str(",\n  \"n_censored_upper\": ")
+    vb.push_u64(st.n_censored)
+    vb.push_str(",\n  \"n_sold_eval\": ")
+    vb.push_u64(st.n_sold_eval)
+    vb.push_str(",\n  \"asking_vs_sold_spread\": ")
+    vb.push_str(compute_spread_json(rows, lifetimes))
+    vb.push_str(",\n  \"names\": ")
+    vb.push_str(std.json.encode(tables.names))
+    vb.push_str(",\n  \"stat_ids\": ")
+    vb.push_str(std.json.encode(tables.stat_ids))
+    vb.push_str(",\n  \"short_labels\": ")
+    vb.push_str(std.json.encode(tables.short_labels))
+    vb.push_str(",\n  \"min_vals\": ")
+    push_f64_list_json(mut vb, tables.min_vals.view_of(), 4u64)
+    vb.push_str(",\n  \"max_vals\": ")
+    push_f64_list_json(mut vb, tables.max_vals.view_of(), 4u64)
+    vb.push_str("\n}\n")
+    let vocab_text = (try vb.to_str()).ok() ?? return .Err("invalid UTF-8 in vocab output")
+    if (try std.sys.write_text(cfg.vocab_out_path, vocab_text)) is .Err(_) {
+        return .Err("failed writing ${cfg.vocab_out_path}")
+    }
+    write_out_line("OK wrote ${filtered.len()} rows -> ${cfg.out_path} and provenance/vocab -> ${cfg.vocab_out_path} (scrubbed_train=$scrubbed_train vocab=${tables.names.len()})")
+    .Ok(())
+}
+
+priv fn parse_prep_args(args: [str]) -> Result<PrepDatasetConfig, str> {
+    let cfg = PrepDatasetConfig {}
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--include-age-feature" {
+            cfg.include_age_feature = true
+            i += 1u64
+            continue
+        }
+        if a == "--coverage-report" {
+            cfg.coverage_report = true
+            i += 1u64
+            continue
+        }
+        if a == "--update-provenance" {
+            cfg.update_provenance = true
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= args.len() { return .Err("missing value for $a") }
+        let val = args[i + 1u64]
+        match a {
+            "--raw" => cfg.raw_path = val.clone()
+            "--recheck" => cfg.recheck_path = val.clone()
+            "--kind" => cfg.kind = val.clone()
+            "--out" => cfg.out_path = val.clone()
+            "--vocab-out" => cfg.vocab_out_path = val.clone()
+            "--league" => cfg.league = val.clone()
+            "--patch" => cfg.patch = val.clone()
+            "--target-unit" => cfg.target_unit = val.clone()
+            "--min-vocab-freq" => cfg.min_vocab_freq = (try std.num.parse_u64(val.trim())).ok() ?? return .Err("invalid --min-vocab-freq '$val'")
+            "--preds-in" => cfg.preds_in_path = val.clone()
+            "--vocab" => cfg.vocab_path = val.clone()
+            "--train-log" => cfg.train_log_path = val.clone()
+            other => return .Err("unknown prepare-dataset flag: $other")
+        }
+        i += 2u64
+    }
+    .Ok(cfg)
+}
+
+priv fn run_prepare_dataset_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let cfg = match parse_prep_args(args) {
+        .Ok(c) => c
+        .Err(err) => {
+            std.sys.Stdio.eprintln("prepare-dataset: $err")
+            return 2u8
+        }
+    }
+    if cfg.update_provenance {
+        if cfg.vocab_path.is_empty() || cfg.train_log_path.is_empty() {
+            std.sys.Stdio.eprintln("prepare-dataset: --vocab and --train-log are required for --update-provenance")
+            return 2u8
+        }
+        return match update_provenance_from_log(cfg.vocab_path, cfg.train_log_path) {
+            .Ok(()) => 0u8
+            .Err(err) => {
+                std.sys.Stdio.eprintln("prepare-dataset: $err")
+                1u8
+            }
+        }
+    }
+    if cfg.raw_path.is_empty() || !is_file(cfg.raw_path) {
+        std.sys.Stdio.eprintln("prepare-dataset: --raw PATH is required")
+        return 2u8
+    }
+    let raw_text = match read_text_file(cfg.raw_path) {
+        .Ok(t) => t
+        .Err(err) => {
+            std.sys.Stdio.eprintln("prepare-dataset: $err")
+            return 1u8
+        }
+    }
+    let parsed_rows = parse_raw_harvest_rows(raw_text, cfg.kind)
+    let rows = collapse_seller_duplicates(mut parsed_rows)
+    let recheck_text = if !cfg.recheck_path.is_empty() && is_file(cfg.recheck_path) {
+        read_text_file(cfg.recheck_path).ok() ?? ""
+    } else {
+        ""
+    }
+    let lifetimes = if !recheck_text.is_empty() { reconstruct_recheck_lifetimes(recheck_text) } else { Map.new() }
+    if cfg.coverage_report {
+        let preds_text = if !cfg.preds_in_path.is_empty() && is_file(cfg.preds_in_path) {
+            read_text_file(cfg.preds_in_path).ok() ?? ""
+        } else {
+            ""
+        }
+        print_coverage_report(rows.view_of(), lifetimes, preds_text)
+    }
+    if !cfg.out_path.is_empty() && !cfg.vocab_out_path.is_empty() {
+        if write_prepared_dataset_outputs(cfg, rows.view_of(), lifetimes, today_iso_date()) is .Err(err) {
+            std.sys.Stdio.eprintln("prepare-dataset: $err")
+            return 1u8
+        }
+    }
+    0u8
+}

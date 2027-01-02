@@ -12,7 +12,7 @@ APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${A
 APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-0.9.8}"
+version="${1:-0.9.9}"
 
 if [[ ! -f "$root/blood/target/vein" ]]; then
   echo "error: blood/target/vein not found" >&2

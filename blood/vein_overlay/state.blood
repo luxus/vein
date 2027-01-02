@@ -39,6 +39,8 @@ pub struct MlEstimate {
     pub impact_summary: str = ""
     pub trained_at: str = ""
     pub model_version: str = ""
+    pub provenance: str = ""
+    pub stale_league: bool = false
     pub source_label: str = "Vein ML"
 }
 

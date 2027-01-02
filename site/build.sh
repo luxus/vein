@@ -75,6 +75,11 @@ run_inner() {
 
     rm -rf dist
     ./target/site-build dist/assets
+    mkdir -p "$REPO_ROOT/blood/target"
+    (cd "$REPO_ROOT/blood" && blood pkg fetch && BLOOD_HOST_CC="${BLOOD_HOST_CC:-clang}" BLOOD_CC="$host_cc_wrapper" blood build vein_tool.main -o target/vein-tool)
+    "$REPO_ROOT/blood/target/vein-tool" build-manifest \
+        --src "$REPO_ROOT/blood/vein_app/data" \
+        --out "$SCRIPT_DIR/dist/assets/data"
 }
 
 if command -v blood >/dev/null 2>&1 && blood --version 2>/dev/null | grep -q "0.0.30"; then
@@ -119,9 +124,10 @@ else
             blood --db "$blood_db" build vein_site_builder.main -o target/site-build
         rm -rf dist
         ./target/site-build dist/assets
-    ' _ "$SCRIPT_DIR" "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh" "$BLOOD_DB"
+        mkdir -p "$5/blood/target"
+        (cd "$5/blood" && blood pkg fetch && BLOOD_HOST_CC=clang BLOOD_CC="$host_cc_wrapper" blood build vein_tool.main -o target/vein-tool)
+        "$5/blood/target/vein-tool" build-manifest \
+            --src "$5/blood/vein_app/data" \
+            --out "$1/dist/assets/data"
+    ' _ "$SCRIPT_DIR" "${UNWRAPPED_CLANG:-clang}" "$REPO_ROOT/blood/cc.sh" "$BLOOD_DB" "$REPO_ROOT"
 fi
-
-python3 "$REPO_ROOT/scripts/build_data_manifest.py" \
-    --src "$REPO_ROOT/blood/vein_app/data" \
-    --out "$SCRIPT_DIR/dist/assets/data"

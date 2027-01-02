@@ -5,10 +5,12 @@ priv struct GlowBuffers {
     pub need_core: bool
     pub need_mid: bool
     pub need_outer: bool
+    pub need_fissure: bool
     pub full: Vec<u8> = []
     pub core: Vec<u8> = []
     pub mid: Vec<u8> = []
     pub outer: Vec<u8> = []
+    pub fissure: Vec<u8> = []
 }
 
 priv fn push_rgba_zero(mut buf: Vec<u8>) {
@@ -27,11 +29,24 @@ priv fn push_glow_pixel_clamped(mut buf: Vec<u8>, r: u8, g: i32, b: i32, a: f32)
     buf.push(glow_byte(a))
 }
 
-priv fn push_glow_zero_pixel(mut bufs: GlowBuffers) {
-    if bufs.need_full { push_rgba_zero(mut bufs.full) }
-    if bufs.need_core { push_rgba_zero(mut bufs.core) }
-    if bufs.need_mid { push_rgba_zero(mut bufs.mid) }
-    if bufs.need_outer { push_rgba_zero(mut bufs.outer) }
+priv fn push_fissure_pixel(mut buf: Vec<u8>, r: i32, g: i32, b: i32, a: i32, excess: i32) {
+    if a <= 0 || excess < 10 {
+        push_rgba_zero(mut buf)
+        return
+    }
+    let af = a.to_f32() / 255.0
+    if excess <= 26 {
+        let rim_k = (excess - 10).to_f32() / 16.0
+        let cr = 24.0 + (r.to_f32() - 24.0) * rim_k * 0.45
+        let cg = 2.0 + (g.to_f32() - 2.0) * rim_k * 0.25
+        let cb = 5.0 + (b.to_f32() - 5.0) * rim_k * 0.25
+        push_glow_pixel_clamped(mut buf, glow_byte(cr), glow_byte(cg).to_i32(), glow_byte(cb).to_i32(), rim_k * 215.0 * af)
+    } else {
+        let body_k = if excess >= 42 { 1.0 } else { (excess - 26).to_f32() / 16.0 }
+        let out_a = (215.0 + 40.0 * body_k) * af
+        let rr = if r > 255 { 255u8 } else { r.to_u8() }
+        push_glow_pixel_clamped(mut buf, rr, g, b, out_a)
+    }
 }
 
 priv fn push_glow_lit_pixel(
@@ -64,6 +79,31 @@ priv fn push_glow_lit_pixel(
     }
 }
 
+priv fn push_glow_zero_pixel(mut bufs: GlowBuffers) {
+    if bufs.need_full { push_rgba_zero(mut bufs.full) }
+    if bufs.need_core { push_rgba_zero(mut bufs.core) }
+    if bufs.need_mid { push_rgba_zero(mut bufs.mid) }
+    if bufs.need_outer { push_rgba_zero(mut bufs.outer) }
+}
+
+priv fn process_glow_pixel(rgba: [u8], idx: u64, dx: f32, dy: f32, mut bufs: GlowBuffers) {
+    let r = rgba[idx].to_i32()
+    let g = rgba[idx + 1].to_i32()
+    let b = rgba[idx + 2].to_i32()
+    let a = rgba[idx + 3].to_i32()
+    let mg = if g > b { g } else { b }
+    let excess = if r > mg { r - mg } else { 0 }
+    if bufs.need_fissure {
+        push_fissure_pixel(mut bufs.fissure, r, g, b, a, excess)
+    }
+    if a > 0 && excess > 24 {
+        let dist = glow_sqrt_pos(dx * dx + dy * dy)
+        push_glow_lit_pixel(mut bufs, r, g, b, a, excess, dist)
+    } else {
+        push_glow_zero_pixel(mut bufs)
+    }
+}
+
 priv fn build_glow_buffers(rgba: [u8], w: u64, h: u64, mut bufs: GlowBuffers) {
     let wf = if w > 1 { (w - 1).to_f32() } else { 1.0 }
     let hf = if h > 1 { (h - 1).to_f32() } else { 1.0 }
@@ -74,19 +114,8 @@ priv fn build_glow_buffers(rgba: [u8], w: u64, h: u64, mut bufs: GlowBuffers) {
         for px in 0..w {
             let idx = row_off + px * 4
             if idx + 3 >= rgba.len() { break }
-            let r = rgba[idx].to_i32()
-            let g = rgba[idx + 1].to_i32()
-            let b = rgba[idx + 2].to_i32()
-            let a = rgba[idx + 3].to_i32()
-            let mg = if g > b { g } else { b }
-            let excess = if r > mg { r - mg } else { 0 }
-            if a > 0 && excess > 24 {
-                let dx = (px.to_f32() / wf - 0.50) * 1.15
-                let dist = glow_sqrt_pos(dx * dx + dy * dy)
-                push_glow_lit_pixel(mut bufs, r, g, b, a, excess, dist)
-            } else {
-                push_glow_zero_pixel(mut bufs)
-            }
+            let dx = (px.to_f32() / wf - 0.50) * 1.15
+            process_glow_pixel(rgba, idx, dx, dy, mut bufs)
         }
     }
 }
@@ -97,6 +126,7 @@ priv fn has_all_brand_logos(store: IconGpuStore) -> bool {
         && store.get("brand:vein_glow_core") is .Some(_)
         && store.get("brand:vein_glow_mid") is .Some(_)
         && store.get("brand:vein_glow_outer") is .Some(_)
+        && store.get("brand:vein_fissure") is .Some(_)
 }
 
 priv fn load_brand_logo_bytes() -> Option<(Vec<u8>, u64, u64)> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -129,21 +159,25 @@ pub fn seed_brand_logo(mut sh: ui.Window, mut store: IconGpuStore) needs { ui.Wi
     let need_core = store.get("brand:vein_glow_core") is .None
     let need_mid = store.get("brand:vein_glow_mid") is .None
     let need_outer = store.get("brand:vein_glow_outer") is .None
-    if !(need_full || need_core || need_mid || need_outer) { return }
+    let need_fissure = store.get("brand:vein_fissure") is .None
+    if !(need_full || need_core || need_mid || need_outer || need_fissure) { return }
     let total = w * h * 4
     let bufs = GlowBuffers {
         need_full
         need_core
         need_mid
         need_outer
+        need_fissure
         full: if need_full { Vec.with_capacity(total) } else { [] }
         core: if need_core { Vec.with_capacity(total) } else { [] }
         mid: if need_mid { Vec.with_capacity(total) } else { [] }
         outer: if need_outer { Vec.with_capacity(total) } else { [] }
+        fissure: if need_fissure { Vec.with_capacity(total) } else { [] }
     }
     build_glow_buffers(rgba.view_of(), w, h, mut bufs)
     if bufs.need_full { store.insert("brand:vein_glow", sh.upload_image(bufs.full.view_of(), w, h)) }
     if bufs.need_core { store.insert("brand:vein_glow_core", sh.upload_image(bufs.core.view_of(), w, h)) }
     if bufs.need_mid { store.insert("brand:vein_glow_mid", sh.upload_image(bufs.mid.view_of(), w, h)) }
     if bufs.need_outer { store.insert("brand:vein_glow_outer", sh.upload_image(bufs.outer.view_of(), w, h)) }
+    if bufs.need_fissure { store.insert("brand:vein_fissure", sh.upload_image(bufs.fissure.view_of(), w, h)) }
 }

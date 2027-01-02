@@ -1,6 +1,6 @@
 # Blood Rewrite Ledger and `pkg/ui` Platform Gaps
 
-Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.8`** +
+Live status of `vein` in pure Blood (`.blood`). Updated for **`v0.9.9`** +
 Blood **`v0.0.30`** (`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`) +
 `grisetio/blood-nix` **`v0.11.0`** (`099288efcd8903807f3d17ecc854bed8f050d4e5`, offline `Ffi.archives` + in-process `libLLVM` + Linux `perf`)
 (2026-12-31): signature Vein Bloody obsidian-crimson UI, transparent
